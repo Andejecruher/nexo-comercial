@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 
 import { createSaasApp } from './app';
+import { parseWhatsappCredentialKey } from './whatsapp-credentials';
 
 const postgresUrl = z
   .url()
@@ -10,6 +11,7 @@ const settings = z.object({
   SAAS_RUNTIME_DATABASE_URL: postgresUrl,
   SAAS_PLATFORM_DATABASE_URL: postgresUrl.optional(),
   SAAS_JWT_SECRET: z.string().min(32),
+  SAAS_WHATSAPP_CREDENTIALS_KEY: z.string().optional(),
   SAAS_WEB_ORIGIN: z.url(),
   SAAS_PORT: z.coerce.number().int().min(1).max(65535).default(8001),
   SAAS_HOST: z.string().default('127.0.0.1'),
@@ -19,6 +21,7 @@ const settings = z.object({
 
 async function start() {
   const env = settings.parse(process.env);
+  const whatsappCredentialKey = parseWhatsappCredentialKey(env.SAAS_WHATSAPP_CREDENTIALS_KEY);
   const web = new URL(env.SAAS_WEB_ORIGIN);
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(web.hostname);
   const insecure = env.SAAS_LOCAL_INSECURE_COOKIES === 'true';
@@ -65,6 +68,7 @@ async function start() {
       webOrigin: web.origin,
       jwtSecret: env.SAAS_JWT_SECRET,
       secureCookies: !insecure,
+      whatsappCredentialKey,
     });
     const server = app.listen(env.SAAS_PORT, env.SAAS_HOST);
     let stopping = false;

@@ -18,6 +18,7 @@ import {
   saasUrl,
 } from './client';
 import { logoutStateChannel, logoutStatePrefix } from './logout-state';
+import { WhatsappAdmin } from './whatsapp-admin';
 
 const selectionKey = 'nexo-saas-active-company';
 const aborted = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
@@ -767,6 +768,21 @@ function CompanyWorkspace({
               api.gate.assertCurrent(scope);
               setData(result);
             }}
+          />
+        ) : undefined}
+        {scope &&
+        data &&
+        can(data.tenant, 'whatsapp.read') &&
+        data.tenant.modules.some(({ slug, contracted }) => slug === 'whatsapp' && contracted) &&
+        data.tenant.modules.some(
+          ({ slug, contracted, available }) =>
+            slug === 'whatsapp.foundation' && contracted && available,
+        ) ? (
+          <WhatsappAdmin
+            api={api}
+            scope={scope}
+            canManage={can(data.tenant, 'whatsapp.manage')}
+            canRotate={can(data.tenant, 'whatsapp.credentials.rotate')}
           />
         ) : undefined}
       </main>

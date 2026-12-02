@@ -395,6 +395,8 @@ model Tenant {
   tenant_invitations    TenantInvitation[]
   tenant_memberships    TenantMembership[]
   tenant_settings       TenantSettings?
+  whatsapp_asset_claims WhatsappAssetClaim[]
+  whatsapp_integrations WhatsappIntegration[]
 
   @@index([status, id])
   @@map("tenants")
@@ -419,4 +421,105 @@ model User {
   tenant_memberships    TenantMembership[]
 
   @@map("users")
+}
+
+/// Trusted, non-runtime inventory. SQL enforces the exact app → WABA → phone hierarchy and RLS.
+model WhatsappAssetClaim {
+  kind               String
+  external_id        String  @db.VarChar(32)
+  tenant_id          String  @db.Uuid
+  parent_kind        String?
+  parent_external_id String? @db.VarChar(32)
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+  tenant             Tenant  @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  parent             WhatsappAssetClaim? @relation("WhatsappClaimTree", fields: [parent_kind, parent_external_id, tenant_id], references: [kind, external_id, tenant_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_claim_parent_fkey")
+  children           WhatsappAssetClaim[] @relation("WhatsappClaimTree")
+  integrations       WhatsappIntegration[]
+  accounts           WhatsappBusinessAccount[]
+  lines              WhatsappLine[]
+
+  @@id([kind, external_id])
+  @@unique([kind, external_id, tenant_id])
+  @@unique([kind, external_id, tenant_id, parent_kind, parent_external_id], map: "whatsapp_claim_exact_key")
+  @@index([parent_kind, parent_external_id, tenant_id], map: "whatsapp_claim_parent_idx")
+  @@index([tenant_id], map: "whatsapp_claim_tenant_idx")
+  @@map("whatsapp_asset_claims")
+}
+
+/// SaaS configuration only; SQL migrations own all CHECK constraints and RLS.
+model WhatsappIntegration {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String     @db.Uuid
+  meta_app_id String     @unique @db.VarChar(32)
+  claim_kind  String     @default("app")
+  name        String     @db.VarChar(120)
+  enabled     Boolean    @default(true)
+  created_at  DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime   @default(now()) @db.Timestamptz(6)
+  tenant      Tenant     @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  claim       WhatsappAssetClaim @relation(fields: [claim_kind, meta_app_id, tenant_id], references: [kind, external_id, tenant_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_integration_claim_fkey")
+  accounts    WhatsappBusinessAccount[]
+  credentials WhatsappCredential[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, id, meta_app_id])
+  @@map("whatsapp_integrations")
+}
+
+/// The compound parent and claim constraints enforce the provisioned Meta app.
+model WhatsappBusinessAccount {
+  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String     @db.Uuid
+  integration_id    String     @db.Uuid
+  meta_app_id       String     @db.VarChar(32)
+  waba_id           String     @unique @db.VarChar(32)
+  claim_kind        String     @default("waba")
+  parent_claim_kind String     @default("app")
+  created_at        DateTime   @default(now()) @db.Timestamptz(6)
+  integration       WhatsappIntegration @relation(fields: [tenant_id, integration_id, meta_app_id], references: [tenant_id, id, meta_app_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_account_integration_fkey")
+  claim             WhatsappAssetClaim @relation(fields: [claim_kind, waba_id, tenant_id, parent_claim_kind, meta_app_id], references: [kind, external_id, tenant_id, parent_kind, parent_external_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_account_claim_fkey")
+  lines             WhatsappLine[]
+
+  @@unique([tenant_id, id, waba_id])
+  @@index([tenant_id, integration_id, meta_app_id], map: "whatsapp_account_integration_idx")
+  @@map("whatsapp_business_accounts")
+}
+
+/// SQL migrations own RLS, CHECK constraints and the active/default partial indexes.
+model WhatsappLine {
+  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String     @db.Uuid
+  account_id        String     @db.Uuid
+  waba_id           String     @db.VarChar(32)
+  phone_number_id   String     @unique @db.VarChar(32)
+  claim_kind        String     @default("phone")
+  parent_claim_kind String     @default("waba")
+  channel           String     @default("whatsapp")
+  provider          String     @default("meta")
+  name              String     @db.VarChar(120)
+  display_phone     String?    @db.VarChar(32)
+  enabled           Boolean    @default(true)
+  is_default        Boolean    @default(false)
+  created_at        DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime   @default(now()) @db.Timestamptz(6)
+  account           WhatsappBusinessAccount @relation(fields: [tenant_id, account_id, waba_id], references: [tenant_id, id, waba_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_line_account_fkey")
+  claim             WhatsappAssetClaim @relation(fields: [claim_kind, phone_number_id, tenant_id, parent_claim_kind, waba_id], references: [kind, external_id, tenant_id, parent_kind, parent_external_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_line_claim_fkey")
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, account_id, waba_id], map: "whatsapp_line_account_idx")
+  @@map("whatsapp_lines")
+}
+
+/// Runtime has no direct read/write grant to encrypted credentials.
+model WhatsappCredential {
+  tenant_id      String   @db.Uuid
+  integration_id String   @db.Uuid
+  kind           String
+  encrypted      Bytes
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime @default(now()) @db.Timestamptz(6)
+  integration    WhatsappIntegration @relation(fields: [tenant_id, integration_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_credential_integration_fkey")
+
+  @@id([tenant_id, integration_id, kind])
+  @@map("whatsapp_credentials")
 }

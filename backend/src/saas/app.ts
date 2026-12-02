@@ -19,6 +19,8 @@ import { runInTenant, type TenantContext } from './context';
 import { contactInput, contactQuery, crm, pageCursor, tagInput } from './crm';
 import { handleSaasError, SaasError } from './errors';
 import { createIdentity, hashToken, newToken } from './identity';
+import { whatsapp } from './whatsapp-admin';
+import { createWhatsappCredentialSealer } from './whatsapp-credentials';
 
 const uuid = z.uuid();
 const email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -38,6 +40,7 @@ interface AppOptions {
   jwtSecret: string;
   webOrigin: string;
   secureCookies: boolean;
+  whatsappCredentialKey?: Buffer;
 }
 
 const route =
@@ -83,8 +86,10 @@ export function createSaasApp({
   jwtSecret,
   webOrigin,
   secureCookies,
+  whatsappCredentialKey,
 }: AppOptions): Express {
   const identity = createIdentity(prisma, jwtSecret, secureCookies);
+  const sealWhatsappCredential = createWhatsappCredentialSealer(whatsappCredentialKey);
   const app = express();
   app.disable('x-powered-by');
   app.set('etag', false);
@@ -493,6 +498,67 @@ export function createSaasApp({
       'tags.write',
       (tx, ctx, req) =>
         crm.unassign(tx, ctx.tenantId, uuid.parse(req.params.id), uuid.parse(req.params.tagId)),
+      204,
+    ),
+  );
+
+  api.get(
+    '/whatsapp',
+    scoped('whatsapp.read', (tx, ctx) => whatsapp.configuration(tx, ctx.tenantId)),
+  );
+  api.post(
+    '/whatsapp/integrations',
+    scoped(
+      'whatsapp.manage',
+      (tx, ctx, req) => whatsapp.createIntegration(tx, ctx.tenantId, req.body),
+      201,
+    ),
+  );
+  api.patch(
+    '/whatsapp/integrations/:id',
+    scoped(
+      'whatsapp.manage',
+      (tx, ctx, req) =>
+        whatsapp.updateIntegration(tx, ctx.tenantId, uuid.parse(req.params.id), req.body),
+      204,
+    ),
+  );
+  api.post(
+    '/whatsapp/accounts',
+    scoped(
+      'whatsapp.manage',
+      (tx, ctx, req) => whatsapp.createAccount(tx, ctx.tenantId, req.body),
+      201,
+    ),
+  );
+  api.post(
+    '/whatsapp/lines',
+    scoped(
+      'whatsapp.manage',
+      (tx, ctx, req) => whatsapp.createLine(tx, ctx.tenantId, req.body),
+      201,
+    ),
+  );
+  api.patch(
+    '/whatsapp/lines/:id',
+    scoped(
+      'whatsapp.manage',
+      (tx, ctx, req) => whatsapp.updateLine(tx, ctx.tenantId, uuid.parse(req.params.id), req.body),
+      204,
+    ),
+  );
+  api.put(
+    '/whatsapp/integrations/:id/credentials',
+    scoped(
+      'whatsapp.credentials.rotate',
+      (tx, ctx, req) =>
+        whatsapp.rotateCredentials(
+          tx,
+          ctx.tenantId,
+          uuid.parse(req.params.id),
+          req.body,
+          sealWhatsappCredential,
+        ),
       204,
     ),
   );
