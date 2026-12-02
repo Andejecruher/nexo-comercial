@@ -1,3 +1,4 @@
+import './saas/legacy-only';
 import {
   DELIVERY_STATUS_CRON_RECONCILE_BATCH_SIZE,
   DeliveryStatusService,

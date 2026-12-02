@@ -1,0 +1,422 @@
+// SQL migrations remain authoritative for RLS, triggers, CHECKs and partial indexes.
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../generated/saas"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("SAAS_DATABASE_URL")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model CitizenTag {
+  tenant_id             String           @db.Uuid
+  citizen_id            String           @db.Uuid
+  tag_id                String           @db.Uuid
+  assigned_by_member_id String           @db.Uuid
+  assigned_at           DateTime         @default(now()) @db.Timestamptz(6)
+  tenant_memberships    TenantMembership @relation(fields: [tenant_id, assigned_by_member_id], references: [tenant_id, id], onUpdate: NoAction)
+  citizens              Citizen          @relation(fields: [tenant_id, citizen_id], references: [tenant_id, id], onDelete: Cascade, onUpdate: NoAction)
+  tags                  Tag              @relation(fields: [tenant_id, tag_id], references: [tenant_id, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([tenant_id, citizen_id, tag_id])
+  @@index([tenant_id, tag_id])
+  @@map("citizen_tags")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model Citizen {
+  id           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String       @db.Uuid
+  phone        String       @db.VarChar(15)
+  name         String       @default("") @db.VarChar(200)
+  email        String?      @db.VarChar(320)
+  created_at   DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime     @default(now()) @db.Timestamptz(6)
+  citizen_tags CitizenTag[]
+  tenants      Tenant       @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, phone])
+  @@map("citizens")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model Module {
+  slug                  String       @id @db.VarChar(80)
+  name                  String       @db.VarChar(120)
+  technically_available Boolean      @default(false)
+  status                String       @default("active") @db.VarChar(16)
+  created_at            DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime     @default(now()) @db.Timestamptz(6)
+  permissions           Permission[]
+  plan_modules          PlanModule[]
+
+  @@map("modules")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model PasswordReset {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String    @db.Uuid
+  token_hash Bytes     @unique
+  expires_at DateTime  @db.Timestamptz(6)
+  used_at    DateTime? @db.Timestamptz(6)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  users      User      @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([user_id, expires_at])
+  @@map("password_resets")
+}
+
+model Permission {
+  slug             String           @id @db.VarChar(100)
+  module_slug      String?          @db.VarChar(80)
+  description      String
+  created_at       DateTime         @default(now()) @db.Timestamptz(6)
+  modules          Module?          @relation(fields: [module_slug], references: [slug], onDelete: Restrict, onUpdate: NoAction)
+  role_permissions RolePermission[]
+
+  @@map("permissions")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model PlanLimit {
+  plan_id    String   @db.Uuid
+  limit_key  String   @db.VarChar(80)
+  value      BigInt
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  plans      Plan     @relation(fields: [plan_id], references: [id], onUpdate: NoAction)
+
+  @@id([plan_id, limit_key])
+  @@map("plan_limits")
+}
+
+model PlanModule {
+  plan_id     String   @db.Uuid
+  module_slug String   @db.VarChar(80)
+  enabled     Boolean  @default(true)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  modules     Module   @relation(fields: [module_slug], references: [slug], onUpdate: NoAction)
+  plans       Plan     @relation(fields: [plan_id], references: [id], onUpdate: NoAction)
+
+  @@id([plan_id, module_slug])
+  @@map("plan_modules")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model Plan {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code          String         @db.VarChar(80)
+  version       Int            @default(1)
+  name          String         @db.VarChar(120)
+  status        String         @default("draft") @db.VarChar(16)
+  created_at    DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime       @default(now()) @db.Timestamptz(6)
+  plan_limits   PlanLimit[]
+  plan_modules  PlanModule[]
+  subscriptions Subscription[]
+
+  @@unique([code, version])
+  @@index([status, code])
+  @@map("plans")
+}
+
+model PlatformAdmin {
+  user_id    String   @id @db.Uuid
+  active     Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  users      User     @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@map("platform_admins")
+}
+
+model PlatformAuditEvent {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor_user_id  String   @db.Uuid
+  tenant_id      String?  @db.Uuid
+  action         String   @db.VarChar(100)
+  target_id      String?  @db.Uuid
+  correlation_id String   @db.Uuid
+  occurred_at    DateTime @default(now()) @db.Timestamptz(6)
+  users          User     @relation(fields: [actor_user_id], references: [id], onUpdate: NoAction)
+  tenants        Tenant?  @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([tenant_id, occurred_at, id])
+  @@map("platform_audit_events")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model RefreshSession {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id       String    @db.Uuid
+  token_hash    Bytes     @unique
+  authz_version Int
+  expires_at    DateTime  @db.Timestamptz(6)
+  revoked_at    DateTime? @db.Timestamptz(6)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  users         User      @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([user_id, expires_at])
+  @@map("refresh_sessions")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model RolePermission {
+  tenant_id       String     @db.Uuid
+  role_id         String     @db.Uuid
+  permission_slug String     @db.VarChar(100)
+  created_at      DateTime   @default(now()) @db.Timestamptz(6)
+  permissions     Permission @relation(fields: [permission_slug], references: [slug], onUpdate: NoAction)
+  roles           Role       @relation(fields: [tenant_id, role_id], references: [tenant_id, id], onUpdate: NoAction)
+
+  @@id([tenant_id, role_id, permission_slug])
+  @@map("role_permissions")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model Role {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String             @db.Uuid
+  slug                String             @db.VarChar(80)
+  name                String             @db.VarChar(120)
+  system_role         Boolean            @default(false)
+  created_at          DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime           @default(now()) @db.Timestamptz(6)
+  role_permissions    RolePermission[]
+  tenants             Tenant             @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+  tenant_invitations  TenantInvitation[]
+  tenant_member_roles TenantMemberRole[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, slug])
+  @@map("roles")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model Subscription {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String    @db.Uuid
+  plan_id     String    @db.Uuid
+  status      String    @db.VarChar(16)
+  starts_at   DateTime  @default(now()) @db.Timestamptz(6)
+  ends_at     DateTime? @db.Timestamptz(6)
+  canceled_at DateTime? @db.Timestamptz(6)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime  @default(now()) @db.Timestamptz(6)
+  plans       Plan      @relation(fields: [plan_id], references: [id], onUpdate: NoAction)
+  tenants     Tenant    @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, starts_at(sort: Desc), id])
+  @@map("subscriptions")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model Tag {
+  id           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String       @db.Uuid
+  name         String       @db.VarChar(80)
+  color        String       @default("#374151") @db.VarChar(7)
+  created_at   DateTime     @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime     @default(now()) @db.Timestamptz(6)
+  citizen_tags CitizenTag[]
+  tenants      Tenant       @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, name])
+  @@map("tags")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model TenantAuditEvent {
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String            @db.Uuid
+  actor_member_id    String?           @db.Uuid
+  actor_user_id      String            @db.Uuid
+  action             String            @db.VarChar(100)
+  target_id          String?           @db.Uuid
+  correlation_id     String            @db.Uuid
+  occurred_at        DateTime          @default(now()) @db.Timestamptz(6)
+  users              User              @relation(fields: [actor_user_id], references: [id], onUpdate: NoAction)
+  tenant_memberships TenantMembership? @relation(fields: [tenant_id, actor_member_id], references: [tenant_id, id], onUpdate: NoAction)
+  tenants            Tenant            @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+
+  @@index([tenant_id, occurred_at, id])
+  @@map("tenant_audit_events")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model TenantBranding {
+  tenant_id              String                @id @db.Uuid
+  app_name               String                @default("Nexo Comercial") @db.VarChar(80)
+  short_name             String                @default("Nexo") @db.VarChar(32)
+  primary_color          String                @default("#711b2c") @db.VarChar(7)
+  accent_color           String                @default("#b8973a") @db.VarChar(7)
+  font_family            String                @default("montserrat") @db.VarChar(20)
+  default_theme          String                @default("light") @db.VarChar(8)
+  support_email          String?               @db.VarChar(320)
+  hide_nexo_brand        Boolean               @default(false)
+  public_enabled         Boolean               @default(false)
+  version                BigInt                @default(1)
+  created_at             DateTime              @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime              @default(now()) @db.Timestamptz(6)
+  secondary_color        String                @default("#374151") @db.VarChar(7)
+  support_label          String?               @db.VarChar(80)
+  support_url            String?               @db.VarChar(512)
+  support_public         Boolean               @default(false)
+  updated_by_member_id   String?               @db.Uuid
+  tenants                Tenant                @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+  tenant_memberships     TenantMembership?     @relation(fields: [tenant_id, updated_by_member_id], references: [tenant_id, id], onUpdate: NoAction)
+  tenant_branding_assets TenantBrandingAsset[]
+
+  @@map("tenant_branding")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model TenantBrandingAsset {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String         @db.Uuid
+  kind            String         @db.VarChar(20)
+  mime            String         @default("image/png") @db.VarChar(16)
+  content         Bytes
+  digest          String         @db.VarChar(64)
+  created_at      DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime       @default(now()) @db.Timestamptz(6)
+  tenant_branding TenantBranding @relation(fields: [tenant_id], references: [tenant_id], onUpdate: NoAction)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, kind])
+  @@map("tenant_branding_assets")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model TenantInvitation {
+  id                   String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String           @db.Uuid
+  email_normalized     String           @db.VarChar(320)
+  token_hash           Bytes            @unique
+  status               String           @default("pending") @db.VarChar(16)
+  invited_by_member_id String           @db.Uuid
+  role_id              String           @db.Uuid
+  accepted_by_user_id  String?          @db.Uuid
+  expires_at           DateTime         @db.Timestamptz(6)
+  accepted_at          DateTime?        @db.Timestamptz(6)
+  created_at           DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime         @default(now()) @db.Timestamptz(6)
+  users                User?            @relation(fields: [accepted_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tenants              Tenant           @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+  tenant_memberships   TenantMembership @relation(fields: [tenant_id, invited_by_member_id], references: [tenant_id, id], onUpdate: NoAction)
+  roles                Role             @relation(fields: [tenant_id, role_id], references: [tenant_id, id], onUpdate: NoAction)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, status, expires_at])
+  @@map("tenant_invitations")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model TenantMemberRole {
+  tenant_id          String           @db.Uuid
+  membership_id      String           @db.Uuid
+  role_id            String           @db.Uuid
+  created_at         DateTime         @default(now()) @db.Timestamptz(6)
+  tenant_memberships TenantMembership @relation(fields: [tenant_id, membership_id], references: [tenant_id, id], onUpdate: NoAction)
+  roles              Role             @relation(fields: [tenant_id, role_id], references: [tenant_id, id], onUpdate: NoAction)
+
+  @@id([tenant_id, membership_id, role_id])
+  @@index([tenant_id, role_id, membership_id])
+  @@map("tenant_member_roles")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model TenantMembership {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String             @db.Uuid
+  user_id             String             @db.Uuid
+  status              String             @default("active") @db.VarChar(16)
+  authz_version       BigInt             @default(1)
+  revoked_at          DateTime?          @db.Timestamptz(6)
+  created_at          DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime           @default(now()) @db.Timestamptz(6)
+  citizen_tags        CitizenTag[]
+  tenant_audit_events TenantAuditEvent[]
+  tenant_branding     TenantBranding[]
+  tenant_invitations  TenantInvitation[]
+  tenant_member_roles TenantMemberRole[]
+  tenants             Tenant             @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+  users               User               @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id])
+  @@index([user_id, status, tenant_id])
+  @@map("tenant_memberships")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model TenantSettings {
+  tenant_id  String   @id @db.Uuid
+  timezone   String   @default("America/Mexico_City") @db.VarChar(64)
+  locale     String   @default("es-MX") @db.VarChar(16)
+  version    BigInt   @default(1)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  tenants    Tenant   @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+
+  @@map("tenant_settings")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model Tenant {
+  id                    String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug                  String               @unique @db.VarChar(63)
+  legal_name            String               @db.VarChar(255)
+  status                String               @default("provisioning") @db.VarChar(16)
+  ownership_revision    BigInt               @default(0)
+  created_at            DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime             @default(now()) @db.Timestamptz(6)
+  citizens              Citizen[]
+  platform_audit_events PlatformAuditEvent[]
+  roles                 Role[]
+  subscriptions         Subscription[]
+  tags                  Tag[]
+  tenant_audit_events   TenantAuditEvent[]
+  tenant_branding       TenantBranding?
+  tenant_invitations    TenantInvitation[]
+  tenant_memberships    TenantMembership[]
+  tenant_settings       TenantSettings?
+
+  @@index([status, id])
+  @@map("tenants")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model User {
+  id                    String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email                 String               @unique @db.VarChar(320)
+  password_hash         String
+  verified_email        String?              @db.VarChar(320)
+  status                String               @default("active") @db.VarChar(16)
+  authz_version         Int                  @default(1)
+  created_at            DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime             @default(now()) @db.Timestamptz(6)
+  password_resets       PasswordReset[]
+  platform_admins       PlatformAdmin?
+  platform_audit_events PlatformAuditEvent[]
+  refresh_sessions      RefreshSession[]
+  tenant_audit_events   TenantAuditEvent[]
+  tenant_invitations    TenantInvitation[]
+  tenant_memberships    TenantMembership[]
+
+  @@map("users")
+}
