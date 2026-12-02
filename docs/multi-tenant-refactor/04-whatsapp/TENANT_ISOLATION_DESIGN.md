@@ -1,0 +1,15 @@
+# Aislamiento WhatsApp por empresa y línea
+
+`Tenant → CommunicationLine → Conversation → Message` define el camino de autorización y persistencia. `Contact` pertenece a tenant y puede compartir su perfil con conversaciones distintas de la misma empresa. Cada tenant puede tener varias cuentas WABA y cada cuenta varias líneas. El mismo número humano puede existir en empresas distintas. Los identificadores externos de Meta se tratan como referencias verificadas del proveedor, separadas del número E.164 almacenado. [CommunicationLine y Citizen](../../../backend/prisma/schema.prisma) · [Canonicalización actual](../../../backend/src/repositories/conversation.repository.ts)
+
+| Actor | Cómo obtiene empresa y línea |
+|---|---|
+| Agente humano | Sesión → membresía y plan → permiso de recurso y filtros de scope → carga de línea o derivación desde conversación bajo RLS. Cada operación sobre historial, envío, descargas o lectura valida el mismo alcance. |
+| Meta | Identidad de integración y HMAC → registro de `phone_number_id`/WABA → fragmento verificado → unidad de escritura por tenant. |
+| Worker | Identidad técnica y localizador persistido → validar tipo y claim → transacciones de tenant y línea del registro durable. |
+| IA | Hereda contexto de conversación y línea verificada. Selección de agente, prompt, historial, attachments y tools se efectúa con el mismo tenant y capacidades explícitas por operación. |
+| Plataforma | Alta/rotación operativa mediante permisos específicos con auditoría. Acceso a contenido empresarial requiere un mecanismo explícito de autorización empresarial. |
+
+El modelo actual ya conserva `metadata.departmentIds` de línea, filtros por agente/línea de UI, permisos por departamento y asignaciones de conversación. Estos datos sirven para routing y segmentación. La revisión de `ScopeService` y `canSubscribeToConversation` identifica controles de conversación por usuario/departamento; la metadata de línea se persiste en el controlador. La evidencia revisada no acredita un control uniforme de línea aplicado a todas las rutas, campañas y sockets. Confirmar si el producto necesita ACL por línea. Reutilizar alcance por equipo si cubre las reglas. Si se exige exclusión estricta, modelar asociación línea–departamento y excepciones de membresía, con FK compuestas, y decidir su precedencia antes de introducir `communication_line_members`. [Scope](../../../backend/src/services/scope.service.ts) · [Admin IA](../../../backend/src/controllers/admin-ai.controller.ts) · [Socket auth](../../../backend/src/services/realtime/socket-subscribe-auth.ts)
+
+La línea predeterminada se elige solo para un flujo de creación explícito bajo el tenant validado. Para mensaje existente, status, reintento, upload, recuperación y typing, línea desconocida o inactiva produce rechazo o cuarentena según el tipo de trabajo. La referencia de línea de una conversación no cambia para acomodar un callback o una rotación de credenciales. [Resolver vigente](../../../backend/src/services/whatsapp/whatsapp-line-config.resolver.ts) · [Modelo destino](DATABASE_DESIGN.md)

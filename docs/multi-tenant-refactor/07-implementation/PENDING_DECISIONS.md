@@ -1,0 +1,17 @@
+# Decisiones pendientes
+
+Las decisiones aprobadas están en [arquitectura](../00-architecture/ARCHITECTURE_DECISIONS.md). Las siguientes resuelven contratos de implementación y producto.
+
+| Cuándo | Decisión | Propuesta inicial y evidencia necesaria |
+|---|---|---|
+| Antes de Fase 01 | URL de selección y forma del TenantContext | Slug de ruta en experiencia de entrada y resolución de membresía por request, con selector tras login genérico. Confirmar enlaces existentes, redirects e invitaciones. [Login actual](../../../frontend/app/(auth)/login/page.tsx) |
+| Antes de Fase 01 | Catálogo comercial, límites, vigencia y suspensión | Versiones inmutables de planes. Definir capacidad mínima, límite por módulo y efectos sobre pendientes, lecturas, webhooks y marca. [Planes](../02-core/PLANS_AND_MODULES.md) |
+| Antes de Fase 01 | Granularidad de cuentas y credenciales DB | Identidades separadas y funciones de discovery/reconciliación mínimas. Confirmar proveedor, pooling, despliegue de roles y condiciones de operaciones de plataforma auditadas. [Conexión actual](../../CLOUD_SQL_CONNECTION.md) |
+| Antes de Fase 01 | Identidad, privacidad y compatibilidad de Contact | Confirmar alta/invitación de usuario existente, reglas de registro con colonia, tratamiento de CURP, consumidores externos, geografía compartida y copy de privacidad. [Transformación](../00-architecture/MODULE_DEPENDENCIES.md#transformación-comercial) |
+| En Fase 01 antes de publicar branding | Slug de entrada, visibilidad y defaults visuales | Opt-in de publicación, soporte limitado, revisión de contraste y política de assets/TTL. [Branding](../03-branding/TENANT_BRANDING_DESIGN.md) |
+| Antes de Fase 02 | ACL por línea | Confirmar si los campos de departamento y el scope de asignación cubren el producto. En caso de excepciones por persona, acordar precedencia y revocación antes de tabla adicional. [Aislamiento WhatsApp](../04-whatsapp/TENANT_ISOLATION_DESIGN.md) |
+| Antes de Fase 02 | Identidad de app Meta, WABA y credenciales | Definir si cada WABA activa debe tener propietario exclusivo o requiere asignación explícita de plantilla/línea en otra relación, si una app puede servir a varios tenants y cómo manejar sobres mixtos. Preferir ownership inequívoco y callback por integración. [Webhook](../04-whatsapp/WEBHOOK_ROUTING.md) |
+| Antes de Fase 02 | Tratamiento de conversaciones legítimamente sin línea y paridad de espejo | Revisar consumidores existentes, incluida compatibilidad de SQL de lock, y confirmar cómo demostrar inmutabilidad y cuándo retirar el espejo. [Diseño DB WhatsApp](../04-whatsapp/DATABASE_DESIGN.md) |
+| Antes de Fase 02 | Drenaje y compatibilidad de tareas, políticas de retención | Determinar checkpoints de jobs, recibos/locks vencidos, replay y retención de snapshots, logs, IA y media. Acordar si se invalidan o reconcilian jobs pendientes al suspender línea o empresa. [Procesamiento](../04-whatsapp/EVENT_PROCESSING.md) |
+| Antes de Fase 03 | Entrega de media de campañas y consentimiento | Probar media ID de Meta o URL corta en sandbox, TTL de recuperación, CSV y evidencia de opt-in. [Campañas](../04-whatsapp/CAMPAIGN_PRESERVATION.md) |
+| Antes de piloto | Consumidores externos y operación | Inventariar integraciones y enlaces existentes con propietarios. Acordar ventana de corte, observabilidad, recurso de reversión y proceso de suspensión. [Plan de migración](../01-database/MIGRATION_STRATEGY.md) |

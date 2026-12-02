@@ -1,0 +1,16 @@
+# Estrategia de nueva línea base
+
+La consolidación anterior está implementada en el checkout actual. Git conserva las 78 migraciones del commit `603c480ca437d44ee02dca9392e2ee4d7bd20b57`; el árbol activo tiene 60, incluyendo 58 DDL de tablas. El plan histórico explica cómo se obtuvo esa equivalencia para esquemas explícitos. La transformación SaaS introducirá diferencias deliberadas respecto de ese catálogo. El punto de referencia del diseño es `147edece2dcd7f7b22e9b62979e4434436ef9d9e`. [Historial activo](../../../backend/prisma/docs/MIGRATION_HISTORY.md) · [Plan anterior](../../database-refactor/MIGRATION_PLAN.md) · [Validación anterior](../../database-refactor/DATABASE_VALIDATION.md)
+
+| Orden futuro | Bloque y dependencias | Criterio de avance |
+|---:|---|---|
+| 1 | Extensiones, tipos, roles DB y catálogos globales. Identidad, miembros, ACL, planes, ajustes, branding y auditoría | PostgreSQL vacío se aprovisiona con identidad de migrador. Roles runtime tienen grants mínimos. |
+| 2 | Geografía, CRM, equipos, horarios, eventos y configuraciones IA | Seed global idempotente. Bootstrap empresarial idempotente por empresa. FK compuestas a padres válidos. |
+| 3 | Líneas, registro, conversaciones, tickets, mensajes, medios e IA runtime | Índices parciales, locks de FSM y ciclos SQL instalados con pruebas de comportamiento. |
+| 4 | Inbox, ventanas y claims, outbox, notificaciones, realtime y bulk | Selección de trabajo mínima, índices de recuperación y RLS en particiones lógicas antes de aceptar ingreso. |
+| 5 | WABA/plantillas según la decisión de ownership, campañas y adjuntos | FK de campaña a relación WABA–línea verificadas. Si WABA es padre de líneas, su registro se instala en el bloque 3; el catálogo de plantillas y campañas se completa aquí. |
+| 6 | Validación reproducible, carga de fixtures y activación controlada | Pruebas funcionales, aislamiento DB y externo, relevo de ingress, plan de reversión y monitoreo. |
+
+Los monitores de migración deben comparar dos bases **nuevas y aisladas** después de la aprobación de implementación. Una sirve de referencia del commit activo y la otra contiene la línea base SaaS. Comparar catálogos y comportamiento, registrar diferencias intencionales de PK/FK, tipos, defaults, índices, triggers, políticas, grants y funciones, y repetir un aprovisionamiento desde cero. Auditar SQL manual y DDL generado, así como uso de Prisma transaccional, seeds y scripts de despliegue. [Invariantes actuales](../../../backend/src/__tests__/postgres/baseline-invariants.postgres.test.ts) · [Seed actual](../../../backend/prisma/seed/index.ts) · [Migrador](../../../backend/scripts/prod-migrate.sh)
+
+El entorno antiguo y su historial de `_prisma_migrations` permanecen separados. La línea base nueva está destinada a instalaciones vacías con verificación previa de destino e historial. Conservar el árbol anterior en Git. Aprovisionar nuevos tenants, líneas y catálogos con credenciales de prueba primero. Para el corte real, definir un único receptor de cada callback y detener el despacho del entorno anterior para esa integración, drenar o declarar el destino de pendientes, validar reintentos y revertir el enrutamiento mediante un procedimiento aprobado. Las migraciones existentes no se ejecutaron en esta auditoría. [Plan de fase](../07-implementation/ROADMAP.md)
