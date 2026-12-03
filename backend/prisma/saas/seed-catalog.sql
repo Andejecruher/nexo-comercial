@@ -48,6 +48,13 @@ FROM saas.plan_modules WHERE module_slug = 'whatsapp'
   AND EXISTS (SELECT FROM saas.modules WHERE slug = 'whatsapp.foundation')
 ON CONFLICT (plan_id, module_slug) DO NOTHING;
 
+-- History is separately entitled and does not make operational WhatsApp available.
+INSERT INTO saas.plan_modules (plan_id, module_slug, enabled)
+SELECT plan_id, 'communications.history', enabled
+FROM saas.plan_modules WHERE module_slug = 'whatsapp'
+  AND EXISTS (SELECT FROM saas.modules WHERE slug = 'communications.history')
+ON CONFLICT (plan_id, module_slug) DO NOTHING;
+
 WITH quota(plan_code, limit_key, value) AS (VALUES
   ('starter', 'whatsapp_lines', 1), ('starter', 'users', 3), ('starter', 'contacts', 1000), ('starter', 'ai_agents', 0),
   ('business', 'whatsapp_lines', 5), ('business', 'users', 15), ('business', 'contacts', 10000), ('business', 'ai_agents', 0),

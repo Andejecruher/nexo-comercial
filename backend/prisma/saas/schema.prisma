@@ -28,15 +28,16 @@ model CitizenTag {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model Citizen {
-  id           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id    String       @db.Uuid
-  phone        String       @db.VarChar(15)
-  name         String       @default("") @db.VarChar(200)
-  email        String?      @db.VarChar(320)
-  created_at   DateTime     @default(now()) @db.Timestamptz(6)
-  updated_at   DateTime     @default(now()) @db.Timestamptz(6)
-  citizen_tags CitizenTag[]
-  tenants      Tenant       @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String         @db.Uuid
+  phone         String         @db.VarChar(15)
+  name          String         @default("") @db.VarChar(200)
+  email         String?        @db.VarChar(320)
+  created_at    DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime       @default(now()) @db.Timestamptz(6)
+  citizen_tags  CitizenTag[]
+  tenants       Tenant         @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+  conversations Conversation[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, phone])
@@ -339,21 +340,25 @@ model TenantMemberRole {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model TenantMembership {
-  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id           String             @db.Uuid
-  user_id             String             @db.Uuid
-  status              String             @default("active") @db.VarChar(16)
-  authz_version       BigInt             @default(1)
-  revoked_at          DateTime?          @db.Timestamptz(6)
-  created_at          DateTime           @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime           @default(now()) @db.Timestamptz(6)
-  citizen_tags        CitizenTag[]
-  tenant_audit_events TenantAuditEvent[]
-  tenant_branding     TenantBranding[]
-  tenant_invitations  TenantInvitation[]
-  tenant_member_roles TenantMemberRole[]
-  tenants             Tenant             @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
-  users               User               @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  id                             String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                      String                        @db.Uuid
+  user_id                        String                        @db.Uuid
+  status                         String                        @default("active") @db.VarChar(16)
+  authz_version                  BigInt                        @default(1)
+  revoked_at                     DateTime?                     @db.Timestamptz(6)
+  created_at                     DateTime                      @default(now()) @db.Timestamptz(6)
+  updated_at                     DateTime                      @default(now()) @db.Timestamptz(6)
+  citizen_tags                   CitizenTag[]
+  tenant_audit_events            TenantAuditEvent[]
+  tenant_branding                TenantBranding[]
+  tenant_invitations             TenantInvitation[]
+  tenant_member_roles            TenantMemberRole[]
+  tenants                        Tenant                        @relation(fields: [tenant_id], references: [id], onUpdate: NoAction)
+  users                          User                          @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  communication_line_memberships CommunicationLineMembership[]
+  conversation_assignments       Assignment[]
+  conversation_meta              ConversationMeta[]
+  conversation_reads             ConversationRead[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, user_id])
@@ -487,23 +492,25 @@ model WhatsappBusinessAccount {
 
 /// SQL migrations own RLS, CHECK constraints and the active/default partial indexes.
 model WhatsappLine {
-  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id         String     @db.Uuid
-  account_id        String     @db.Uuid
-  waba_id           String     @db.VarChar(32)
-  phone_number_id   String     @unique @db.VarChar(32)
-  claim_kind        String     @default("phone")
-  parent_claim_kind String     @default("waba")
-  channel           String     @default("whatsapp")
-  provider          String     @default("meta")
-  name              String     @db.VarChar(120)
-  display_phone     String?    @db.VarChar(32)
-  enabled           Boolean    @default(true)
-  is_default        Boolean    @default(false)
-  created_at        DateTime   @default(now()) @db.Timestamptz(6)
-  updated_at        DateTime   @default(now()) @db.Timestamptz(6)
-  account           WhatsappBusinessAccount @relation(fields: [tenant_id, account_id, waba_id], references: [tenant_id, id, waba_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_line_account_fkey")
-  claim             WhatsappAssetClaim @relation(fields: [claim_kind, phone_number_id, tenant_id, parent_claim_kind, waba_id], references: [kind, external_id, tenant_id, parent_kind, parent_external_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_line_claim_fkey")
+  id                             String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                      String                        @db.Uuid
+  account_id                     String                        @db.Uuid
+  waba_id                        String                        @db.VarChar(32)
+  phone_number_id                String                        @unique @db.VarChar(32)
+  claim_kind                     String                        @default("phone")
+  parent_claim_kind              String                        @default("waba")
+  channel                        String                        @default("whatsapp")
+  provider                       String                        @default("meta")
+  name                           String                        @db.VarChar(120)
+  display_phone                  String?                       @db.VarChar(32)
+  enabled                        Boolean                       @default(true)
+  is_default                     Boolean                       @default(false)
+  created_at                     DateTime                      @default(now()) @db.Timestamptz(6)
+  updated_at                     DateTime                      @default(now()) @db.Timestamptz(6)
+  account                        WhatsappBusinessAccount       @relation(fields: [tenant_id, account_id, waba_id], references: [tenant_id, id, waba_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_line_account_fkey")
+  claim                          WhatsappAssetClaim            @relation(fields: [claim_kind, phone_number_id, tenant_id, parent_claim_kind, waba_id], references: [kind, external_id, tenant_id, parent_kind, parent_external_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_line_claim_fkey")
+  communication_line_memberships CommunicationLineMembership[]
+  conversations                  Conversation[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, account_id, waba_id], map: "whatsapp_line_account_idx")
@@ -522,4 +529,206 @@ model WhatsappCredential {
 
   @@id([tenant_id, integration_id, kind])
   @@map("whatsapp_credentials")
+}
+
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model CommunicationLineMembership {
+  tenant_id          String           @db.Uuid
+  line_id            String           @db.Uuid
+  membership_id      String           @db.Uuid
+  granted_at         DateTime         @default(now()) @db.Timestamptz(6)
+  revoked_at         DateTime?        @db.Timestamptz(6)
+  whatsapp_lines     WhatsappLine     @relation(fields: [tenant_id, line_id], references: [tenant_id, id], onUpdate: NoAction)
+  tenant_memberships TenantMembership @relation(fields: [tenant_id, membership_id], references: [tenant_id, id], onUpdate: NoAction)
+
+  @@id([tenant_id, line_id, membership_id])
+  @@map("communication_line_memberships")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model Assignment {
+  id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String           @db.Uuid
+  line_id            String           @db.Uuid
+  conversation_id    String           @db.Uuid
+  membership_id      String           @db.Uuid
+  ticket_id          String?          @db.Uuid
+  assigned_at        DateTime         @default(now()) @db.Timestamptz(6)
+  ended_at           DateTime?        @db.Timestamptz(6)
+  tickets            Ticket?          @relation(fields: [tenant_id, line_id, conversation_id, ticket_id], references: [tenant_id, line_id, conversation_id, id], onUpdate: NoAction, map: "conversation_assignments_tenant_id_line_id_conversation_i_fkey1")
+  conversations      Conversation     @relation(fields: [tenant_id, line_id, conversation_id], references: [tenant_id, line_id, id], onUpdate: NoAction)
+  tenant_memberships TenantMembership @relation(fields: [tenant_id, membership_id], references: [tenant_id, id], onUpdate: NoAction)
+
+  @@index([tenant_id, line_id, conversation_id, assigned_at(sort: Desc), id(sort: Desc)], map: "conversation_assignments_history_idx")
+  @@index([tenant_id, membership_id], map: "conversation_assignments_membership_idx")
+  @@map("conversation_assignments")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model Attachment {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  line_id         String   @db.Uuid
+  conversation_id String   @db.Uuid
+  message_id      String   @db.Uuid
+  object_id       String   @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  storage_key     String?  @unique @default(dbgenerated("((((((('tenants/'::text || (tenant_id)::text) || '/communications/'::text) || (line_id)::text) || '/'::text) || (conversation_id)::text) || '/attachments/'::text) || (object_id)::text)"))
+  file_name       String   @db.VarChar(255)
+  mime_type       String   @db.VarChar(127)
+  size_bytes      BigInt
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  messages        Message  @relation(fields: [tenant_id, line_id, conversation_id, message_id], references: [tenant_id, line_id, conversation_id, id], onUpdate: NoAction)
+
+  @@index([tenant_id, line_id, conversation_id, message_id, id], map: "conversation_attachments_message_idx")
+  @@map("conversation_attachments")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model ConversationMeta {
+  tenant_id                String            @db.Uuid
+  line_id                  String            @db.Uuid
+  conversation_id          String            @db.Uuid
+  version                  Int               @default(0)
+  flow_state               String            @default("BOT_FLOW")
+  locked_by_member_id      String?           @db.Uuid
+  locked_at                DateTime?         @db.Timestamptz(6)
+  fsm_lock_token           String?           @db.VarChar(64)
+  fsm_locked_at            DateTime?         @db.Timestamptz(6)
+  handover_at              DateTime?         @db.Timestamptz(6)
+  handoff_kind             String?           @db.VarChar(50)
+  updated_at               DateTime          @default(now()) @db.Timestamptz(6)
+  conversation             Conversation      @relation("conversation_meta_tenant_id_line_id_conversation_idToconversations", fields: [tenant_id, line_id, conversation_id], references: [tenant_id, line_id, id], onUpdate: NoAction)
+  tenant_memberships       TenantMembership? @relation(fields: [tenant_id, locked_by_member_id], references: [tenant_id, id], onUpdate: NoAction)
+  required_by_conversation Conversation?     @relation("conversations_tenant_id_line_id_idToconversation_meta")
+
+  @@id([tenant_id, line_id, conversation_id])
+  @@map("conversation_meta")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model ConversationRead {
+  tenant_id          String           @db.Uuid
+  line_id            String           @db.Uuid
+  conversation_id    String           @db.Uuid
+  membership_id      String           @db.Uuid
+  last_message_id    String           @db.Uuid
+  updated_at         DateTime         @default(now()) @db.Timestamptz(6)
+  messages           Message          @relation(fields: [tenant_id, line_id, conversation_id, last_message_id], references: [tenant_id, line_id, conversation_id, id], onUpdate: NoAction)
+  tenant_memberships TenantMembership @relation(fields: [tenant_id, membership_id], references: [tenant_id, id], onUpdate: NoAction)
+
+  @@id([tenant_id, line_id, conversation_id, membership_id])
+  @@index([tenant_id, membership_id], map: "conversation_reads_membership_idx")
+  @@map("conversation_reads")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model Conversation {
+  id                       String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String            @db.Uuid
+  line_id                  String            @db.Uuid
+  citizen_id               String            @db.Uuid
+  channel                  String            @default("whatsapp")
+  status                   String            @default("open")
+  is_canonical             Boolean           @default(true)
+  attendance_mode          String            @default("bot")
+  bot_enabled              Boolean           @default(false)
+  realtime_version         Int               @default(0)
+  created_at               DateTime          @default(now()) @db.Timestamptz(3)
+  updated_at               DateTime          @default(now()) @db.Timestamptz(3)
+  conversation_assignments Assignment[]
+  meta                     ConversationMeta? @relation("conversation_meta_tenant_id_line_id_conversation_idToconversations")
+  required_meta            ConversationMeta  @relation("conversations_tenant_id_line_id_idToconversation_meta", fields: [tenant_id, line_id, id], references: [tenant_id, line_id, conversation_id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_meta_required_fkey")
+  citizens                 Citizen           @relation(fields: [tenant_id, citizen_id], references: [tenant_id, id], onUpdate: NoAction)
+  whatsapp_lines           WhatsappLine      @relation(fields: [tenant_id, line_id], references: [tenant_id, id], onUpdate: NoAction)
+  messages                 Message[]
+  tickets                  Ticket[]
+
+  @@unique([tenant_id, line_id, id])
+  @@index([tenant_id, citizen_id, line_id], map: "conversations_contact_idx")
+  @@index([tenant_id, line_id, created_at(sort: Desc), id(sort: Desc)], map: "conversations_page_idx")
+  @@index([tenant_id, line_id, status, created_at(sort: Desc), id(sort: Desc)], map: "conversations_status_page_idx")
+  @@map("conversations")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model MessageStatus {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  line_id         String   @db.Uuid
+  conversation_id String   @db.Uuid
+  message_id      String   @db.Uuid
+  status          String
+  event_key       String   @db.VarChar(255)
+  occurred_at     DateTime @db.Timestamptz(6)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  messages        Message  @relation(fields: [tenant_id, line_id, conversation_id, message_id], references: [tenant_id, line_id, conversation_id, id], onUpdate: NoAction)
+
+  @@unique([tenant_id, line_id, message_id, event_key])
+  @@index([tenant_id, line_id, conversation_id, message_id, occurred_at, id], map: "message_statuses_history_idx")
+  @@map("message_statuses")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model Message {
+  id                       String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String             @db.Uuid
+  line_id                  String             @db.Uuid
+  conversation_id          String             @db.Uuid
+  direction                String
+  message_type             String             @default("text")
+  body                     String
+  external_message_id      String?            @db.VarChar(255)
+  idempotency_key          String             @db.VarChar(255)
+  meta                     Json               @default("{}")
+  created_at               DateTime           @default(now()) @db.Timestamptz(3)
+  conversation_attachments Attachment[]
+  conversation_reads       ConversationRead[]
+  message_statuses         MessageStatus[]
+  conversations            Conversation       @relation(fields: [tenant_id, line_id, conversation_id], references: [tenant_id, line_id, id], onUpdate: NoAction)
+  ticket_messages          TicketMessage?
+
+  @@unique([tenant_id, line_id, conversation_id, id])
+  @@unique([tenant_id, line_id, external_message_id])
+  @@unique([tenant_id, line_id, idempotency_key])
+  @@index([tenant_id, line_id, conversation_id, created_at(sort: Desc), id(sort: Desc)], map: "messages_history_idx")
+  @@map("messages")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model TicketMessage {
+  tenant_id       String   @db.Uuid
+  line_id         String   @db.Uuid
+  conversation_id String   @db.Uuid
+  ticket_id       String   @db.Uuid
+  message_id      String   @db.Uuid
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  messages        Message  @relation(fields: [tenant_id, line_id, conversation_id, message_id], references: [tenant_id, line_id, conversation_id, id], onUpdate: NoAction)
+  tickets         Ticket   @relation(fields: [tenant_id, line_id, conversation_id, ticket_id], references: [tenant_id, line_id, conversation_id, id], onUpdate: NoAction)
+
+  @@id([tenant_id, line_id, conversation_id, message_id])
+  @@index([tenant_id, line_id, conversation_id, ticket_id], map: "ticket_messages_ticket_idx")
+  @@map("ticket_messages")
+}
+
+/// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
+model Ticket {
+  id                       String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                String          @db.Uuid
+  line_id                  String          @db.Uuid
+  conversation_id          String          @db.Uuid
+  status                   String          @default("OPEN")
+  priority                 String          @default("MEDIUM")
+  title                    String?         @db.VarChar(255)
+  close_reason             String?         @db.VarChar(50)
+  closed_at                DateTime?       @db.Timestamptz(6)
+  created_at               DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at               DateTime        @default(now()) @db.Timestamptz(6)
+  conversation_assignments Assignment[]
+  ticket_messages          TicketMessage[]
+  conversations            Conversation    @relation(fields: [tenant_id, line_id, conversation_id], references: [tenant_id, line_id, id], onUpdate: NoAction)
+
+  @@unique([tenant_id, line_id, conversation_id, id])
+  @@index([tenant_id, line_id, conversation_id, created_at(sort: Desc), id(sort: Desc)], map: "tickets_history_idx")
+  @@map("tickets")
 }

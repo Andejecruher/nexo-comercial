@@ -16,6 +16,12 @@ import {
   type BrandingRow,
 } from './branding';
 import { runInTenant, type TenantContext } from './context';
+import {
+  conversationHistory,
+  conversationsQuery,
+  historyPageQuery,
+  historyPermission,
+} from './conversation-history';
 import { contactInput, contactQuery, crm, pageCursor, tagInput } from './crm';
 import { handleSaasError, SaasError } from './errors';
 import { createIdentity, hashToken, newToken } from './identity';
@@ -560,6 +566,55 @@ export function createSaasApp({
           sealWhatsappCredential,
         ),
       204,
+    ),
+  );
+
+  const historyLines = '/communications/lines';
+  const conversations = historyLines + '/:lineId/conversations';
+  const conversation = conversations + '/:conversationId';
+  const lineScope = (ctx: TenantContext, req: Request) => ({
+    tenantId: ctx.tenantId,
+    membershipId: ctx.membershipId,
+    lineId: uuid.parse(req.params.lineId),
+  });
+  const conversationScope = (ctx: TenantContext, req: Request) => ({
+    ...lineScope(ctx, req),
+    conversationId: uuid.parse(req.params.conversationId),
+  });
+  api.get(
+    historyLines,
+    scoped(historyPermission, (tx, ctx) => conversationHistory.lines(tx, ctx.tenantId)),
+  );
+  api.get(
+    conversations,
+    scoped(historyPermission, (tx, ctx, req) =>
+      conversationHistory.list(tx, lineScope(ctx, req), conversationsQuery.parse(req.query)),
+    ),
+  );
+  api.get(
+    conversation,
+    scoped(historyPermission, (tx, ctx, req) =>
+      conversationHistory.detail(tx, conversationScope(ctx, req)),
+    ),
+  );
+  api.get(
+    conversation + '/messages',
+    scoped(historyPermission, (tx, ctx, req) =>
+      conversationHistory.messages(
+        tx,
+        conversationScope(ctx, req),
+        historyPageQuery.parse(req.query),
+      ),
+    ),
+  );
+  api.get(
+    conversation + '/attachments/:attachmentId',
+    scoped(historyPermission, (tx, ctx, req) =>
+      conversationHistory.attachment(
+        tx,
+        conversationScope(ctx, req),
+        uuid.parse(req.params.attachmentId),
+      ),
     ),
   );
 

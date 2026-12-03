@@ -291,3 +291,95 @@
   padding: 0;
   overflow-wrap: anywhere;
 }
+
+.saas-history,
+.saas-history-list,
+.saas-history-thread {
+  display: grid;
+  align-content: start;
+  gap: 0.85rem;
+  min-inline-size: 0;
+}
+.saas-history-heading,
+.saas-history-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.saas-history-heading h2,
+.saas-history-thread h3 {
+  overflow-wrap: anywhere;
+}
+.saas-history-badge {
+  border: 1px solid var(--saas-line);
+  border-radius: 2rem;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.saas-history-line {
+  max-inline-size: 28rem;
+}
+.saas-history-filters,
+.saas-history-grid {
+  display: grid;
+  gap: 0.85rem;
+}
+.saas-history-rows {
+  display: grid;
+  gap: 0.55rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.saas-history-list li button {
+  display: grid;
+  inline-size: 100%;
+  gap: 0.2rem;
+  padding: 0.65rem 0.8rem;
+  text-align: start;
+  background: var(--saas-paper);
+  color: var(--saas-ink);
+  border-color: var(--saas-line);
+}
+.saas-history-list li button[aria-pressed='true'] {
+  border-inline-start: 0.25rem solid var(--saas-brand);
+  background: var(--saas-page);
+}
+.saas-history-list li span {
+  font-weight: 500;
+  font-size: 0.8rem;
+}
+.saas-history-thread {
+  border: 1px solid var(--saas-line);
+  border-radius: 0.4rem;
+  padding: 0.9rem;
+}
+.saas-history-message {
+  border: 1px solid var(--saas-line);
+  border-radius: 0.4rem;
+  padding: 0.55rem 0.75rem;
+}
+.saas-history-message[data-direction='outbound'] {
+  margin-inline-start: clamp(0rem, 4vw, 2rem);
+  background: var(--saas-page);
+}
+.saas-history-body {
+  white-space: pre-wrap;
+}
+.saas-history-files {
+  padding-inline-start: 1.2rem;
+}
+@media (min-width: 52rem) {
+  .saas-history-filters {
+    grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)) auto;
+    align-items: end;
+  }
+  .saas-history-grid {
+    grid-template-columns: minmax(14rem, 1fr) minmax(0, 2fr);
+    align-items: start;
+  }
+}

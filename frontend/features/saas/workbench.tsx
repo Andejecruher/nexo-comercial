@@ -17,6 +17,7 @@ import {
   SaasRequestError,
   saasUrl,
 } from './client';
+import { ConversationHistory } from './conversation-history';
 import { logoutStateChannel, logoutStatePrefix } from './logout-state';
 import { WhatsappAdmin } from './whatsapp-admin';
 
@@ -769,6 +770,16 @@ function CompanyWorkspace({
               setData(result);
             }}
           />
+        ) : undefined}
+        {scope &&
+        data &&
+        can(data.tenant, 'communications.history.read') &&
+        data.tenant.modules.some(({ slug, contracted }) => slug === 'whatsapp' && contracted) &&
+        data.tenant.modules.some(
+          ({ slug, contracted, available }) =>
+            slug === 'communications.history' && contracted && available,
+        ) ? (
+          <ConversationHistory api={api} scope={scope} />
         ) : undefined}
         {scope &&
         data &&
