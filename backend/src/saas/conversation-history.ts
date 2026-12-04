@@ -107,20 +107,6 @@ async function requireConversation(
   if (!row) throw new SaasError(404, 'not_found');
 }
 
-// "v" must be the already scoped conversation row. The same tuple orders both history and read markers.
-const unreadSql = (memberId: string) => Prisma.sql`
-  (SELECT count(*)::text FROM saas.messages m
-   WHERE (m.tenant_id, m.line_id, m.conversation_id) = (v.tenant_id, v.line_id, v.id)
-     AND m.direction = 'inbound'
-     AND COALESCE((m.created_at, m.id) > (
-       SELECT seen.created_at, seen.id FROM saas.conversation_reads r
-       JOIN saas.messages seen ON (seen.tenant_id, seen.line_id, seen.conversation_id, seen.id)
-         = (r.tenant_id, r.line_id, r.conversation_id, r.last_message_id)
-       WHERE (r.tenant_id, r.line_id, r.conversation_id, r.membership_id)
-         = (v.tenant_id, v.line_id, v.id, ${memberId}::uuid)
-     ), true))
-`;
-
 export const conversationHistory = {
   async lines(
     tx: Transaction,
@@ -142,7 +128,7 @@ export const conversationHistory = {
     input: z.infer<typeof conversationsQuery>,
   ): Promise<Page<ConversationEntry>> {
     await requireLine(tx, scope);
-    const { tenantId, lineId, membershipId } = scope;
+    const { tenantId, lineId } = scope;
     const { limit } = input;
     const cursor = sqlOptional(input.cursor);
     const q = sqlOptional(input.q);
@@ -173,7 +159,7 @@ export const conversationHistory = {
         (${cursor}::uuid IS NULL OR EXISTS (SELECT FROM anchor)) AS "cursorFound",
         COALESCE((SELECT jsonb_agg(jsonb_build_object(
           'id', v.id, 'createdAt', v.created_at, 'updatedAt', v.updated_at, 'status', v.status,
-          'isCanonical', v.is_canonical, 'contact', v.contact, 'unreadCount', ${unreadSql(membershipId)}
+          'isCanonical', v.is_canonical, 'contact', v.contact, 'unreadCount', saas.conversation_unread_count(v.tenant_id, v.line_id, v.id)
         ) ORDER BY v.created_at DESC, v.id DESC) FROM selected v), '[]'::jsonb) AS items
     `;
     return page(result, limit);
@@ -186,7 +172,7 @@ export const conversationHistory = {
     const [result] = await tx.$queryRaw<ConversationDetail[]>`
       SELECT v.id, v.status, v.channel, v.is_canonical AS "isCanonical", v.attendance_mode AS "attendanceMode",
         v.bot_enabled AS "botEnabled", v.realtime_version AS "realtimeVersion",
-        v.created_at AS "createdAt", v.updated_at AS "updatedAt", ${unreadSql(membershipId)} AS "unreadCount",
+        v.created_at AS "createdAt", v.updated_at AS "updatedAt", saas.conversation_unread_count(v.tenant_id, v.line_id, v.id) AS "unreadCount",
         jsonb_build_object('id', c.id, 'name', c.name, 'phone', c.phone) AS contact,
         jsonb_build_object('flowState', cm.flow_state, 'version', cm.version, 'updatedAt', cm.updated_at) AS meta,
         (SELECT r.last_message_id FROM saas.conversation_reads r

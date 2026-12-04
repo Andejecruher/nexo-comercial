@@ -1,0 +1,141 @@
+import type { PrismaClient } from '@prisma/client';
+import { createServer } from 'node:http';
+
+import { createSaasApp } from '../app';
+import { createIdentity } from '../identity';
+import { createSimulatedWhatsAppBatchRunner } from './batches';
+import { createSimulatedWhatsAppInbox } from './inbox';
+import type { WebhookDirectory } from '../whatsapp-webhook';
+import {
+  createSimulatedWhatsAppMediaRunner,
+  createSimulatedWhatsAppMediaSource,
+  type MediaFixture,
+} from './media';
+import { createSimulatedWhatsAppReceiptRunner } from './receipts';
+import { attachWhatsappRealtime } from './realtime';
+import {
+  createSimulatedWhatsAppSendRunner,
+  simulatedWhatsAppProvider,
+  type SimulatedWhatsAppProvider,
+} from './send';
+
+export interface SimulationWakeups {
+  publish(): Promise<void>;
+  listen(run: () => void): () => void;
+}
+
+interface SimulationOptions {
+  runtime: PrismaClient;
+  worker: PrismaClient;
+  directory: WebhookDirectory;
+  webOrigin: string;
+  jwtSecret: string;
+  wakeups?: SimulationWakeups;
+  mediaFixtures?: readonly MediaFixture[];
+  provider?: SimulatedWhatsAppProvider;
+}
+
+interface SimulatedWhatsAppProfile {
+  app: ReturnType<typeof createSaasApp>;
+  server: ReturnType<typeof createServer>;
+  io: ReturnType<typeof attachWhatsappRealtime>;
+  pump(): Promise<void>;
+  startWorkers(onFailure?: () => void): () => Promise<void>;
+}
+
+interface SimulationStage {
+  tick(): Promise<string>;
+  active?: Promise<string>;
+}
+
+export async function createSimulatedWhatsAppProfile(
+  options: SimulationOptions,
+): Promise<SimulatedWhatsAppProfile> {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('WhatsApp simulation is not available in production');
+  }
+  const origin = new URL(options.webOrigin);
+  if (
+    origin.origin !== options.webOrigin ||
+    !['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)
+  ) {
+    throw new Error('WhatsApp simulation requires a loopback web origin');
+  }
+  const persist = await createSimulatedWhatsAppInbox(options.worker);
+  const wakeups = options.wakeups;
+  const app = createSaasApp({
+    prisma: options.runtime,
+    webOrigin: origin.origin,
+    jwtSecret: options.jwtSecret,
+    secureCookies: origin.protocol === 'https:',
+    simulatedWhatsAppIngress: {
+      directory: options.directory,
+      persist,
+      wake: wakeups ? () => wakeups.publish() : undefined,
+    },
+    simulatedWhatsAppActions: true,
+  });
+  const server = createServer(app);
+  const io = attachWhatsappRealtime(server, {
+    prisma: options.runtime,
+    identity: createIdentity(options.runtime, options.jwtSecret, origin.protocol === 'https:'),
+    allowedOrigins: [origin.origin],
+  });
+  const batches = createSimulatedWhatsAppBatchRunner(options.worker);
+  const sends = createSimulatedWhatsAppSendRunner(
+    options.worker,
+    options.provider ?? simulatedWhatsAppProvider,
+  );
+  const receipts = createSimulatedWhatsAppReceiptRunner(options.worker);
+  const media = createSimulatedWhatsAppMediaRunner(
+    options.worker,
+    createSimulatedWhatsAppMediaSource(options.mediaFixtures),
+  );
+  const stages: SimulationStage[] = [batches, sends, receipts, media];
+  let activePump: Promise<void> | undefined;
+
+  function runStage(stage: SimulationStage): Promise<string> {
+    stage.active ??= stage.tick().finally(() => {
+      stage.active = undefined;
+    });
+    return stage.active;
+  }
+
+  function pump(): Promise<void> {
+    // Explicit manual passes still run in order so each stage sees earlier writes.
+    activePump ??= (async () => {
+      for (const stage of stages) await runStage(stage);
+    })().finally(() => {
+      activePump = undefined;
+    });
+    return activePump;
+  }
+
+  function startWorkers(onFailure: () => void = () => undefined) {
+    let draining: Promise<void> | undefined;
+    // Pub/Sub is a wake signal only. It does not select authority or contain a business payload.
+    // Polling recovers committed work even when the broker never receives a hint.
+    const wake = () => {
+      if (draining) return;
+      // One active tick per stage; observe failures only when starting a new tick.
+      for (const stage of stages) {
+        if (!stage.active) void runStage(stage).catch(onFailure);
+      }
+    };
+    const stopListening = options.wakeups?.listen(wake);
+    const timer = setInterval(wake, 250);
+    timer.unref();
+    wake();
+    return async () => {
+      if (!draining) {
+        clearInterval(timer);
+        const pending = stages.flatMap<Promise<unknown>>(({ active }) => (active ? [active] : []));
+        if (activePump) pending.push(activePump);
+        draining = Promise.allSettled(pending).then(() => undefined);
+        stopListening?.();
+      }
+      await draining;
+    };
+  }
+  return { app, server, io, pump, startWorkers };
+}

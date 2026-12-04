@@ -383,3 +383,28 @@
     align-items: start;
   }
 }
+
+.saas-history-actions {
+  display: grid;
+  gap: 0.75rem;
+  border-block-start: 1px solid currentColor;
+  padding-block-start: 1rem;
+}
+
+.saas-history-actions form,
+.saas-history-actions label {
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.saas-history-actions textarea {
+  inline-size: 100%;
+  min-block-size: 5rem;
+  resize: vertical;
+}
+
+.saas-history-actions button {
+  justify-self: start;
+  min-block-size: 44px;
+}

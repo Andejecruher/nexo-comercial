@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { SaasWorkbench } from '@/features/saas/workbench';
+import { SaasClient } from '@/features/saas/client';
 
 const companies = [
   { id: 'company-a', slug: 'a', name: 'Company A' },
@@ -53,7 +54,11 @@ const messages = (label: string) => ({
   ],
 });
 
-function mockWorkspace(history: (path: string, tenant: string) => Response | Promise<Response>) {
+function mockWorkspace(
+  history: (path: string, tenant: string) => Response | Promise<Response>,
+  simulation = false,
+  lines?: () => { id: string; name: string; realtime?: boolean }[],
+) {
   const calls: { path: string; tenant: string; method: string }[] = [];
   vi.stubGlobal(
     'fetch',
@@ -71,13 +76,15 @@ function mockWorkspace(history: (path: string, tenant: string) => Response | Pro
       if (path === '/communications/lines')
         return Response.json({
           operational: false,
+          ...(simulation ? { mode: 'simulation' } : {}),
           items:
-            tenant === 'company-a'
+            lines?.() ??
+            (tenant === 'company-a'
               ? [
                   { id: 'line-a1', name: 'Atención A1' },
                   { id: 'line-a2', name: 'Atención A2' },
                 ]
-              : [{ id: 'line-b1', name: 'Atención B1' }],
+              : [{ id: 'line-b1', name: 'Atención B1' }]),
         });
       calls.push({ path, tenant, method: init?.method ?? 'GET' });
       return history(path, tenant);
@@ -90,6 +97,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   sessionStorage.clear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -161,4 +169,183 @@ it('clears the old tenant thread, rejects late results and exposes no send or do
   expect(within(inbox).getByText('Mensajería no disponible')).toBeDefined();
   expect(within(inbox).queryByRole('button', { name: /enviar|descargar/i })).toBeNull();
   expect(calls.every(({ method }) => method === 'GET')).toBe(true);
+});
+
+it('does not restore a successful simulated send after moving to an unavailable line', async () => {
+  const sent = deferred();
+  const calls = mockWorkspace((path) => {
+    const first = path.includes('line-a1');
+    const label = first ? 'Primera' : 'Segunda';
+    if (path.endsWith('/simulation/messages')) return sent.response;
+    if (path.endsWith('/simulation')) {
+      return Response.json({
+        mode: 'simulation',
+        send: first,
+        assign: false,
+        realtime: false,
+        media: false,
+        read: false,
+        assignees: [],
+        sends: [],
+      });
+    }
+    if (/\/messages(\?|$)/.test(path)) return Response.json(messages(label));
+    if (path.includes('/conversation-'))
+      return Response.json({
+        ...summary(label),
+        attendanceMode: 'human',
+        meta: { flowState: 'HUMAN_FLOW', version: 1 },
+        tickets: [],
+        assignments: [],
+      });
+    return Response.json(page(label));
+  }, true);
+  render(<SaasWorkbench />);
+  await selectCompany('company-a');
+  fireEvent.click(await screen.findByRole('button', { name: /Primera/ }));
+  const body = await screen.findByLabelText('Mensaje simulado');
+  fireEvent.change(body, { target: { value: 'No se envía a Meta' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Encolar simulación' }));
+  await waitFor(() =>
+    expect(
+      calls.some(
+        ({ path, method }) =>
+          path.includes('line-a1') && path.endsWith('/simulation/messages') && method === 'POST',
+      ),
+    ).toBe(true),
+  );
+
+  fireEvent.change(screen.getByLabelText('Línea de consulta'), { target: { value: 'line-a2' } });
+  fireEvent.click(await screen.findByRole('button', { name: /Segunda/ }));
+  await screen.findByText('El envío simulado no está disponible para esta conversación.');
+  await act(async () => sent.finish({ mode: 'simulation', state: 'queued_or_existing' }));
+  expect(screen.queryByText('Mensaje encolado en simulación.')).toBeNull();
+  expect(screen.queryByLabelText('Mensaje simulado')).toBeNull();
+  expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+});
+
+it('refreshes an empty live inbox and hides its old rows until authorization is read again', async () => {
+  let update: ((revoked: boolean) => void) | undefined;
+  const stop = vi.fn();
+  const watch = vi
+    .spyOn(SaasClient.prototype, 'watchSimulatedLine')
+    .mockImplementation((_scope, _line, callback) => {
+      update = callback;
+      return stop;
+    });
+  let rows = { total: '0', items: [] as ReturnType<typeof summary>[] };
+  let granted = true;
+  const stale = deferred();
+  let hold = false;
+  mockWorkspace(
+    () => (hold ? stale.response : Response.json(rows)),
+    true,
+    () => (granted ? [{ id: 'line-a1', name: 'Atención A1', realtime: true }] : []),
+  );
+  render(<SaasWorkbench />);
+  await selectCompany('company-a');
+  await screen.findByText('No hay conversaciones para los filtros activos.');
+  expect(watch).toHaveBeenCalledWith(
+    expect.objectContaining({ tenantId: 'company-a' }),
+    'line-a1',
+    expect.any(Function),
+  );
+  rows = page('Nueva conversación');
+  await act(async () => update?.(false));
+  await screen.findByRole('button', { name: /Nueva conversación.*2 sin leer/ });
+  hold = true;
+  await act(async () => update?.(false));
+  granted = false;
+  await act(async () => update?.(true));
+  expect(screen.queryByText('Nueva conversación')).toBeNull();
+  expect(screen.queryByText('Atención A1')).toBeNull();
+  await screen.findByText('No tienes acceso a ninguna línea activa para consulta.');
+  await act(async () => stale.finish(page('Respuesta anterior')));
+  expect(screen.queryByText('Respuesta anterior')).toBeNull();
+  expect(stop).toHaveBeenCalled();
+});
+
+it('shows a terminal dispatch status on an older message page, without reading the latest-send summary', async () => {
+  mockWorkspace((path) => {
+    if (path.endsWith('/messages?cursor=anchor')) {
+      const older = messages('Mensaje anterior');
+      return Response.json({
+        ...older,
+        items: older.items.map((message) => ({
+          ...message,
+          direction: 'outbound',
+          dispatchState: 'retry_exhausted',
+        })),
+      });
+    }
+    if (path.endsWith('/messages'))
+      return Response.json({ ...messages('Mensaje reciente'), nextCursor: 'anchor' });
+    if (path.endsWith('/simulation'))
+      return Response.json({
+        mode: 'simulation',
+        send: false,
+        assign: false,
+        read: false,
+        realtime: false,
+        media: false,
+        assignees: [],
+        sends: [],
+      });
+    if (path.includes('/conversation-'))
+      return Response.json({
+        ...summary('Soporte'),
+        meta: { flowState: 'HUMAN_FLOW', version: 1 },
+        tickets: [],
+        assignments: [],
+      });
+    return Response.json(page('Soporte'));
+  }, true);
+  render(<SaasWorkbench />);
+  await selectCompany('company-a');
+  fireEvent.click(await screen.findByRole('button', { name: /Soporte/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Mensajes anteriores' }));
+  await screen.findByText(/Reintentos agotados/);
+  expect(screen.queryByText('Mensaje reciente')).toBeNull();
+});
+
+it('revalidates a pending visible dispatch until it resolves without a websocket hint', async () => {
+  let state = 'queued';
+  const calls = mockWorkspace((path) => {
+    if (path.endsWith('/messages')) {
+      const history = messages('Mensaje simulado');
+      return Response.json({
+        ...history,
+        items: history.items.map((message) => ({
+          ...message,
+          direction: 'outbound',
+          dispatchState: state,
+        })),
+      });
+    }
+    if (path.endsWith('/simulation'))
+      return Response.json({
+        mode: 'simulation',
+        send: false,
+        assign: false,
+        read: false,
+        realtime: false,
+        media: false,
+        assignees: [],
+      });
+    if (path.includes('/conversation-'))
+      return Response.json({
+        ...summary('Soporte'),
+        meta: { flowState: 'HUMAN_FLOW', version: 1 },
+        tickets: [],
+        assignments: [],
+      });
+    return Response.json(page('Soporte'));
+  }, true);
+  render(<SaasWorkbench />);
+  await selectCompany('company-a');
+  fireEvent.click(await screen.findByRole('button', { name: /Soporte/ }));
+  await screen.findByText(/En cola/);
+  state = 'unknown';
+  await screen.findByText(/Resultado desconocido/, undefined, { timeout: 4000 });
+  expect(calls.filter(({ path }) => path.endsWith('/messages'))).toHaveLength(2);
 });

@@ -1,11 +1,39 @@
 'use client';
 
-import { type FormEvent, useEffect, useId, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import type { SaasClient, TenantScope } from './client';
 
-type RequestContext = { api: SaasClient; scope: TenantScope };
-type Line = { id: string; name: string };
+type RequestContext = { api: SaasClient; scope: TenantScope; simulation?: boolean };
+type Simulation = {
+  mode: 'simulation';
+  send: boolean;
+  assign: boolean;
+  read: boolean;
+  realtime: boolean;
+  media: boolean;
+  assignees: { id: string; label: string }[];
+};
+const dispatchLabels: Record<string, string> = {
+  queued: 'En cola',
+  leased: 'En cola',
+  sending: 'Procesando',
+  retryable: 'Reintento pendiente',
+  accepted: 'Aceptado en simulación',
+  rejected: 'Rechazado',
+  retry_exhausted: 'Reintentos agotados',
+  unknown: 'Resultado desconocido',
+  cancelled: 'Cancelado',
+};
+const activeDispatchStates = new Set(['queued', 'leased', 'sending', 'retryable']);
+const receiptRank: Record<string, number> = { sent: 1, failed: 2, delivered: 3, read: 4 };
+const receiptLabels: Record<string, string> = {
+  sent: 'Enviado en simulación',
+  failed: 'Falló',
+  delivered: 'Entregado en simulación',
+  read: 'Leído en simulación',
+};
+type Line = { id: string; name: string; realtime?: boolean };
 type Contact = { id: string; name: string; phone: string };
 type Status = 'open' | 'in_progress' | 'resolved' | 'closed';
 type Summary = {
@@ -27,8 +55,15 @@ type Message = {
   type: string;
   direction: 'inbound' | 'outbound';
   createdAt: string;
+  dispatchState?: string;
   statuses: { id: string; status: string }[];
-  attachments: { id: string; fileName: string; mimeType: string; sizeBytes: string }[];
+  attachments: {
+    id: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: string;
+    downloadAvailable?: boolean;
+  }[];
 };
 type Page<T> = { items: T[]; total: string; nextCursor?: string };
 type Filters = { q?: string; status?: Status; scope?: 'canonical' | 'historical' };
@@ -37,6 +72,7 @@ type Reply<T> = {
   path: string;
   value?: T;
   failed?: boolean;
+  securityRevision?: number;
 };
 
 const linesPath = '/communications/lines';
@@ -48,25 +84,38 @@ const statusLabels: Record<Status, string> = {
 };
 const timeFormat = new Intl.DateTimeFormat('es-MX', { dateStyle: 'short', timeStyle: 'short' });
 
-function useReply<T>({ api, scope }: RequestContext, path: string) {
+function useReply<T>(
+  { api, scope }: RequestContext,
+  path: string,
+  revision = 0,
+  enabled = true,
+  securityRevision = 0,
+) {
   const [reply, setReply] = useState<Reply<T>>();
 
   useEffect(() => {
-    let discarded = false;
-    void api.request<T>(path, {}, scope).then(
+    if (!enabled) return;
+    const local = new AbortController();
+    void api.request<T>(path, { signal: local.signal }, scope).then(
       (value) => {
-        if (!discarded && !scope.signal.aborted) setReply({ scope, path, value });
+        if (!local.signal.aborted && !scope.signal.aborted)
+          setReply({ scope, path, value, securityRevision });
       },
       () => {
-        if (!discarded && !scope.signal.aborted) setReply({ scope, path, failed: true });
+        if (!local.signal.aborted && !scope.signal.aborted)
+          setReply({ scope, path, failed: true, securityRevision });
       },
     );
-    return () => {
-      discarded = true;
-    };
-  }, [api, scope, path]);
+    return () => local.abort();
+  }, [api, scope, path, revision, enabled, securityRevision]);
 
-  return reply?.path === path && reply.scope === scope && !scope.signal.aborted ? reply : undefined;
+  return enabled &&
+    reply?.path === path &&
+    reply.scope === scope &&
+    !scope.signal.aborted &&
+    reply.securityRevision === securityRevision
+    ? reply
+    : undefined;
 }
 
 function withQuery(path: string, entries: Readonly<Record<string, string | undefined>>) {
@@ -98,13 +147,141 @@ function Loading({ failure, label }: { failure?: boolean; label: string }) {
   );
 }
 
-function Thread({ context, path }: { context: RequestContext; path: string }) {
+function Thread({
+  context,
+  path,
+  lineRevision,
+  onChanged,
+}: {
+  context: RequestContext;
+  path: string;
+  lineRevision: number;
+  onChanged: () => void;
+}) {
+  const [revision, setRevision] = useState(0);
+  const [dispatchRevision, setDispatchRevision] = useState(0);
+  const [notice, setNotice] = useState('');
+  const [failure, setFailure] = useState('');
+  const [busy, setBusy] = useState(false);
+  const current = useRef<AbortController | undefined>(undefined);
+  const pending = useRef<{ body: string; key: string } | undefined>(undefined);
   const cursor = useCursor();
-  const detail = useReply<Detail>(context, path);
+  const totalRevision = revision + lineRevision;
+  const detail = useReply<Detail>(context, path, totalRevision);
   const messages = useReply<Page<Message>>(
     context,
     withQuery(path + '/messages', { cursor: cursor.value }),
+    totalRevision + dispatchRevision,
   );
+  const simulation = useReply<Simulation>(
+    context,
+    path + '/simulation',
+    totalRevision,
+    context.simulation === true,
+  );
+  const capabilities = simulation?.value;
+  const { api, scope } = context;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    current.current = controller;
+    return () => controller.abort();
+  }, [path, scope]);
+
+  useEffect(() => {
+    if (
+      !messages?.value?.items.some(({ dispatchState }) =>
+        activeDispatchStates.has(dispatchState ?? ''),
+      )
+    )
+      return;
+    // Reaping or cancelling a dispatch can avoid a conversation write. Follow
+    // the authoritative visible page until its pending jobs reach a terminal state.
+    const timer = setTimeout(() => setDispatchRevision((previous) => previous + 1), 2500);
+    return () => clearTimeout(timer);
+  }, [messages?.value]);
+
+  const changed = useCallback(() => {
+    setRevision((previous) => previous + 1);
+    onChanged();
+  }, [onChanged]);
+
+  async function mutate(
+    action: string,
+    method: string,
+    message: string,
+    content?: object,
+    key?: string,
+    onSuccess?: () => void,
+  ) {
+    const controller = current.current;
+    if (!controller || controller.signal.aborted || scope.signal.aborted || busy) return;
+    setFailure('');
+    setNotice('');
+    setBusy(true);
+    try {
+      await api.request(
+        path + '/simulation/' + action,
+        {
+          method,
+          signal: controller.signal,
+          headers: key ? { 'Idempotency-Key': key } : undefined,
+          body: content ? JSON.stringify(content) : undefined,
+        },
+        scope,
+      );
+      if (!controller.signal.aborted && !scope.signal.aborted) {
+        onSuccess?.();
+        setNotice(message);
+        changed();
+      }
+    } catch {
+      if (!controller.signal.aborted && !scope.signal.aborted)
+        setFailure('No se pudo completar la operación simulada.');
+    } finally {
+      if (!controller.signal.aborted && !scope.signal.aborted) setBusy(false);
+    }
+  }
+
+  function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const body = String(new FormData(form).get('body') ?? '').trim();
+    if (!capabilities?.send || !body) return;
+    const saved =
+      pending.current?.body === body ? pending.current : { body, key: crypto.randomUUID() };
+    pending.current = saved;
+    void mutate('messages', 'POST', 'Mensaje encolado en simulación.', { body }, saved.key, () => {
+      pending.current = undefined;
+      form.reset();
+    });
+  }
+
+  async function download(messageId: string, fileId: string, fileName: string) {
+    const controller = current.current;
+    if (!controller || !capabilities?.media) return;
+    setFailure('');
+    try {
+      const file = await api.simulatedAttachment(
+        path +
+          '/simulation/messages/' +
+          encodeURIComponent(messageId) +
+          '/attachments/' +
+          encodeURIComponent(fileId),
+        scope,
+        controller.signal,
+      );
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      if (!controller.signal.aborted && !scope.signal.aborted)
+        setFailure('No se pudo descargar el adjunto de simulación.');
+    }
+  }
   if (!detail?.value) return <Loading failure={detail?.failed} label="Cargando conversación…" />;
 
   const data = detail.value;
@@ -141,31 +318,59 @@ function Thread({ context, path }: { context: RequestContext; path: string }) {
         <>
           <p className="saas-muted">{messages.value.total} mensajes</p>
           <ol className="saas-history-rows" aria-label="Mensajes, más recientes primero">
-            {messages.value.items.map((message) => (
-              <li
-                key={message.id}
-                className="saas-history-message"
-                data-direction={message.direction}
-              >
-                <p className="saas-muted">
-                  {message.direction === 'inbound' ? 'Recibido' : 'Saliente'} ·{' '}
-                  <time dateTime={message.createdAt}>
-                    {timeFormat.format(new Date(message.createdAt))}
-                  </time>
-                  {message.statuses[0] ? ' · ' + message.statuses[0].status : undefined}
-                </p>
-                <p className="saas-history-body">{message.body || message.type}</p>
-                {message.attachments.length ? (
-                  <ul className="saas-history-files" aria-label="Adjuntos sin descarga">
-                    {message.attachments.map((file) => (
-                      <li key={file.id}>
-                        <strong>{file.fileName}</strong> · {file.sizeBytes} bytes
-                      </li>
-                    ))}
-                  </ul>
-                ) : undefined}
-              </li>
-            ))}
+            {messages.value.items.map((message) => {
+              const state = message.dispatchState;
+              const receipt = message.statuses.reduce<string | undefined>(
+                (best, item) =>
+                  (receiptRank[item.status] ?? 0) > (receiptRank[best ?? ''] ?? 0)
+                    ? item.status
+                    : best,
+                undefined,
+              );
+              return (
+                <li
+                  key={message.id}
+                  className="saas-history-message"
+                  data-direction={message.direction}
+                >
+                  <p className="saas-muted">
+                    {message.direction === 'inbound' ? 'Recibido' : 'Saliente'} ·{' '}
+                    <time dateTime={message.createdAt}>
+                      {timeFormat.format(new Date(message.createdAt))}
+                    </time>
+                    {state
+                      ? ' · ' +
+                        (receipt && receiptLabels[receipt]
+                          ? receiptLabels[receipt]
+                          : (dispatchLabels[state] ?? state))
+                      : message.statuses[0]
+                        ? ' · ' + message.statuses[0].status
+                        : undefined}
+                  </p>
+                  <p className="saas-history-body">{message.body || message.type}</p>
+                  {message.attachments.length ? (
+                    <ul
+                      className="saas-history-files"
+                      aria-label={capabilities?.media ? 'Adjuntos' : 'Adjuntos sin descarga'}
+                    >
+                      {message.attachments.map((file) => (
+                        <li key={file.id}>
+                          <strong>{file.fileName}</strong> · {file.sizeBytes} bytes
+                          {capabilities?.media && file.downloadAvailable ? (
+                            <button
+                              type="button"
+                              onClick={() => void download(message.id, file.id, file.fileName)}
+                            >
+                              Descargar adjunto
+                            </button>
+                          ) : undefined}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : undefined}
+                </li>
+              );
+            })}
           </ol>
           <div className="saas-history-pager">
             {cursor.canGoBack ? (
@@ -183,6 +388,67 @@ function Thread({ context, path }: { context: RequestContext; path: string }) {
       ) : (
         <Loading failure={messages?.failed} label="Cargando mensajes…" />
       )}
+      {context.simulation ? (
+        <section className="saas-history-actions" aria-label="Atención humana en simulación">
+          <h4>Atención humana · Simulación</h4>
+          <p className="saas-muted">Ninguna acción envía mensajes reales a Meta.</p>
+          {capabilities?.send ? (
+            <form onSubmit={send}>
+              <label>
+                Mensaje simulado
+                <textarea name="body" rows={3} maxLength={4096} required disabled={busy} />
+              </label>
+              <button type="submit" disabled={busy}>
+                Encolar simulación
+              </button>
+            </form>
+          ) : (
+            <p className="saas-muted">
+              El envío simulado no está disponible para esta conversación.
+            </p>
+          )}
+          {capabilities?.assign && capabilities.assignees.length ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const membershipId = String(new FormData(event.currentTarget).get('member') ?? '');
+                if (membershipId)
+                  void mutate('assignment', 'PUT', 'Asignación registrada.', { membershipId });
+              }}
+            >
+              <label>
+                Persona asignada
+                <select name="member" required disabled={busy}>
+                  <option value="">Seleccionar persona</option>
+                  {capabilities.assignees.map(({ id, label }) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit" disabled={busy}>
+                Asignar conversación
+              </button>
+            </form>
+          ) : undefined}
+          {capabilities?.read ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void mutate('read', 'POST', 'Conversación marcada como leída.')}
+            >
+              Marcar como leída
+            </button>
+          ) : undefined}
+          {notice ? <p role="status">{notice}</p> : undefined}
+          {failure ? (
+            <p className="saas-error" role="alert">
+              {failure}
+            </p>
+          ) : undefined}
+        </section>
+      ) : undefined}
     </article>
   );
 }
@@ -191,16 +457,21 @@ function Results({
   context,
   base,
   filters,
+  lineRevision,
 }: {
   context: RequestContext;
   base: string;
   filters: Filters;
+  lineRevision: number;
 }) {
   const [selected, setSelected] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((current) => current + 1), []);
   const cursor = useCursor();
   const page = useReply<Page<Summary>>(
     context,
     withQuery(base, { ...filters, cursor: cursor.value }),
+    revision + lineRevision,
   );
   const picked = page?.value?.items.find(({ id }) => id === selected);
   if (!page?.value) return <Loading failure={page?.failed} label="Cargando conversaciones…" />;
@@ -259,6 +530,8 @@ function Results({
         <Thread
           key={picked.id}
           context={context}
+          lineRevision={lineRevision}
+          onChanged={refresh}
           path={base + '/' + encodeURIComponent(picked.id)}
         />
       ) : (
@@ -268,7 +541,15 @@ function Results({
   );
 }
 
-function LineHistory({ context, lineId }: { context: RequestContext; lineId: string }) {
+function LineHistory({
+  context,
+  lineId,
+  lineRevision,
+}: {
+  context: RequestContext;
+  lineId: string;
+  lineRevision: number;
+}) {
   const [filters, setFilters] = useState<Filters>({});
   const base = linesPath + '/' + encodeURIComponent(lineId) + '/conversations';
 
@@ -313,7 +594,13 @@ function LineHistory({ context, lineId }: { context: RequestContext; lineId: str
         </label>
         <button type="submit">Aplicar filtros</button>
       </form>
-      <Results key={withQuery(base, filters)} context={context} base={base} filters={filters} />
+      <Results
+        key={withQuery(base, filters)}
+        context={context}
+        base={base}
+        filters={filters}
+        lineRevision={lineRevision}
+      />
     </>
   );
 }
@@ -321,9 +608,57 @@ function LineHistory({ context, lineId }: { context: RequestContext; lineId: str
 export function ConversationHistory({ api, scope }: RequestContext) {
   const title = useId();
   const [selected, setSelected] = useState<string>();
+  const [securityRevision, setSecurityRevision] = useState(0);
+  const [lineRevision, setLineRevision] = useState(0);
+  const retry = useRef<{ scope: TenantScope; lineId: string; delay: number } | undefined>(
+    undefined,
+  );
   const context = { api, scope };
-  const lines = useReply<{ items: Line[] }>(context, linesPath);
+  const lines = useReply<{ items: Line[]; mode?: 'simulation' }>(
+    context,
+    linesPath,
+    0,
+    true,
+    securityRevision,
+  );
+  const simulation = lines?.value?.mode === 'simulation';
   const active = lines?.value?.items.find(({ id }) => id === selected) ?? lines?.value?.items[0];
+  const activeLineId = active?.id;
+  const realtime = active?.realtime === true && simulation;
+
+  useEffect(() => {
+    if (!activeLineId || !realtime) return;
+    let current = true;
+    let stop: (() => void) | undefined;
+    const previous = retry.current;
+    const delay =
+      previous?.scope === scope && previous.lineId === activeLineId ? previous.delay : 0;
+    const start = () => {
+      stop = api.watchSimulatedLine(scope, activeLineId, (revoked) => {
+        if (!current || scope.signal.aborted) return;
+        if (!revoked) {
+          retry.current = undefined;
+          setLineRevision((revision) => revision + 1);
+          return;
+        }
+        retry.current = {
+          scope,
+          lineId: activeLineId,
+          delay: Math.min(Math.max(delay * 2, 1000), 30_000),
+        };
+        // This removes both the old lines and their descendant history while
+        // HTTP checks the grant again. Any stale reply belongs to an old revision.
+        setSecurityRevision((revision) => revision + 1);
+      });
+    };
+    const timer = delay ? setTimeout(start, delay) : undefined;
+    if (timer === undefined) start();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+      stop?.();
+    };
+  }, [activeLineId, realtime, api, scope, securityRevision]);
 
   return (
     <section className="saas-sheet saas-history" aria-labelledby={title}>
@@ -332,10 +667,14 @@ export function ConversationHistory({ api, scope }: RequestContext) {
           <p className="saas-kicker">Consulta por línea</p>
           <h2 id={title}>Historial de conversaciones</h2>
         </div>
-        <span className="saas-history-badge">Mensajería no disponible</span>
+        <span className="saas-history-badge">
+          {simulation ? 'Simulación' : 'Mensajería no disponible'}
+        </span>
       </div>
       <p className="saas-muted">
-        Solo consulta. No se pueden enviar mensajes ni descargar adjuntos.
+        {simulation
+          ? 'Las operaciones simuladas dependen de la autorización y la disponibilidad de la línea.'
+          : 'Solo consulta. No se pueden enviar mensajes ni descargar adjuntos.'}
       </p>
       {!lines?.value ? (
         <Loading failure={lines?.failed} label="Cargando líneas autorizadas…" />
@@ -355,7 +694,12 @@ export function ConversationHistory({ api, scope }: RequestContext) {
               ))}
             </select>
           </label>
-          <LineHistory key={scope.epoch + ':' + active.id} context={context} lineId={active.id} />
+          <LineHistory
+            key={scope.epoch + ':' + active.id}
+            context={{ ...context, simulation }}
+            lineId={active.id}
+            lineRevision={lineRevision}
+          />
         </>
       ) : undefined}
     </section>

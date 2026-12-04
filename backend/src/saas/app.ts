@@ -27,6 +27,16 @@ import { handleSaasError, SaasError } from './errors';
 import { createIdentity, hashToken, newToken } from './identity';
 import { whatsapp } from './whatsapp-admin';
 import { createWhatsappCredentialSealer } from './whatsapp-credentials';
+import {
+  mountSimulatedWhatsAppIngress,
+  type SimulatedWhatsAppIngress,
+} from './whatsapp-events/ingress';
+import { queueSimulatedWhatsAppText } from './whatsapp-events/send';
+import { simulatedWhatsAppAttention } from './whatsapp-events/attention';
+import {
+  readSimulatedWhatsAppAttachment,
+  simulationMediaReadPermission,
+} from './whatsapp-events/media';
 
 const uuid = z.uuid();
 const email = z.string().trim().toLowerCase().pipe(z.email().max(320));
@@ -47,6 +57,8 @@ interface AppOptions {
   webOrigin: string;
   secureCookies: boolean;
   whatsappCredentialKey?: Buffer;
+  simulatedWhatsAppIngress?: SimulatedWhatsAppIngress;
+  simulatedWhatsAppActions?: true;
 }
 
 const route =
@@ -93,6 +105,8 @@ export function createSaasApp({
   webOrigin,
   secureCookies,
   whatsappCredentialKey,
+  simulatedWhatsAppIngress,
+  simulatedWhatsAppActions,
 }: AppOptions): Express {
   const identity = createIdentity(prisma, jwtSecret, secureCookies);
   const sealWhatsappCredential = createWhatsappCredentialSealer(whatsappCredentialKey);
@@ -108,6 +122,7 @@ export function createSaasApp({
     next();
   });
   app.use(cors({ origin: webOrigin, credentials: true }));
+  if (simulatedWhatsAppIngress) mountSimulatedWhatsAppIngress(app, simulatedWhatsAppIngress);
   app.use(express.json({ limit: '24kb' }));
   const api = express.Router();
   app.use('/api/saas', api);
@@ -583,7 +598,25 @@ export function createSaasApp({
   });
   api.get(
     historyLines,
-    scoped(historyPermission, (tx, ctx) => conversationHistory.lines(tx, ctx.tenantId)),
+    scoped(historyPermission, async (tx, ctx) => {
+      const data = await conversationHistory.lines(tx, ctx.tenantId);
+      if (!simulatedWhatsAppActions) return data;
+      const enabled = await tx.$queryRaw<{ id: string }[]>`
+        SELECT candidate.id FROM jsonb_array_elements_text(
+          ${JSON.stringify(data.items.map(({ id }) => id))}::jsonb
+        ) candidate(id)
+        WHERE saas.simulated_whatsapp_line_realtime_enabled(${ctx.tenantId}::uuid, candidate.id::uuid)
+      `;
+      const realtime = new Set(enabled.map(({ id }) => id));
+      return {
+        ...data,
+        mode: 'simulation',
+        items: data.items.map((line) => ({
+          ...line,
+          realtime: realtime.has(line.id) || undefined,
+        })),
+      };
+    }),
   );
   api.get(
     conversations,
@@ -599,13 +632,49 @@ export function createSaasApp({
   );
   api.get(
     conversation + '/messages',
-    scoped(historyPermission, (tx, ctx, req) =>
-      conversationHistory.messages(
-        tx,
-        conversationScope(ctx, req),
-        historyPageQuery.parse(req.query),
-      ),
-    ),
+    scoped(historyPermission, async (tx, ctx, req) => {
+      const scope = conversationScope(ctx, req);
+      const data = await conversationHistory.messages(tx, scope, historyPageQuery.parse(req.query));
+      if (!simulatedWhatsAppActions) return data;
+      const pairs = data.items.flatMap((message) =>
+        message.attachments.map((attachment) => ({
+          message_id: message.id,
+          attachment_id: attachment.id,
+        })),
+      );
+      const available = pairs.length
+        ? await tx.$queryRaw<{ id: string }[]>`
+            SELECT a.attachment_id AS id FROM
+              jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) a(message_id uuid, attachment_id uuid)
+            WHERE saas.simulated_whatsapp_attachment_available(${scope.tenantId}::uuid,
+              ${scope.lineId}::uuid, ${scope.conversationId}::uuid, a.message_id, a.attachment_id)
+          `
+        : [];
+      const outbound = data.items
+        .filter(({ direction }) => direction === 'outbound')
+        .map(({ id }) => id);
+      const states = outbound.length
+        ? await tx.$queryRaw<{ message_id: string; state: string }[]>`
+            SELECT message_id, state FROM saas.simulated_whatsapp_page_dispatch(
+              ${scope.tenantId}::uuid, ${scope.lineId}::uuid, ${scope.conversationId}::uuid,
+              ARRAY(SELECT id::uuid FROM jsonb_array_elements_text(${JSON.stringify(outbound)}::jsonb) item(id))
+            )
+          `
+        : [];
+      const ids = new Set(available.map(({ id }) => id));
+      const dispatch = new Map(states.map(({ message_id, state }) => [message_id, state]));
+      return {
+        ...data,
+        items: data.items.map((message) => ({
+          ...message,
+          dispatchState: dispatch.get(message.id),
+          attachments: message.attachments.map((item) => ({
+            ...item,
+            downloadAvailable: ids.has(item.id),
+          })),
+        })),
+      };
+    }),
   );
   api.get(
     conversation + '/attachments/:attachmentId',
@@ -617,6 +686,72 @@ export function createSaasApp({
       ),
     ),
   );
+
+  if (simulatedWhatsAppActions) {
+    api.get(
+      conversation + '/simulation/messages/:messageId/attachments/:attachmentId',
+      route(async (req, res) => {
+        const principal = await identity.authenticate(req);
+        const asset = await runInTenant(
+          prisma,
+          principal,
+          req.get('x-tenant-id'),
+          randomUUID(),
+          simulationMediaReadPermission,
+          (tx, ctx) =>
+            readSimulatedWhatsAppAttachment(
+              tx,
+              ctx,
+              uuid.parse(req.params.lineId),
+              uuid.parse(req.params.conversationId),
+              uuid.parse(req.params.messageId),
+              uuid.parse(req.params.attachmentId),
+            ),
+        );
+        res
+          .attachment(asset.fileName)
+          .type(asset.mimeType)
+          .set('X-Content-Type-Options', 'nosniff')
+          .send(asset.bytes);
+      }),
+    );
+    api.get(
+      conversation + '/simulation',
+      scoped(historyPermission, (tx, ctx, req) =>
+        simulatedWhatsAppAttention.thread(tx, conversationScope(ctx, req)),
+      ),
+    );
+    api.put(
+      conversation + '/simulation/assignment',
+      scoped('communications.simulation.assign', (tx, ctx, req) =>
+        simulatedWhatsAppAttention.assign(tx, conversationScope(ctx, req), req.body),
+      ),
+    );
+    api.post(
+      conversation + '/simulation/read',
+      scoped(
+        historyPermission,
+        (tx, ctx, req) => simulatedWhatsAppAttention.markRead(tx, conversationScope(ctx, req)),
+        204,
+      ),
+    );
+    api.post(
+      conversation + '/simulation/messages',
+      scoped(
+        'communications.simulation.send',
+        (tx, ctx, req) =>
+          queueSimulatedWhatsAppText(
+            tx,
+            ctx,
+            uuid.parse(req.params.lineId),
+            uuid.parse(req.params.conversationId),
+            req.get('idempotency-key'),
+            req.body,
+          ),
+        202,
+      ),
+    );
+  }
 
   app.use((_req, res) => res.status(404).json({ error: 'not_found' }));
   app.use(handleSaasError);

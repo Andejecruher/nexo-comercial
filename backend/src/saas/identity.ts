@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import type { Request, Response } from 'express';
@@ -25,6 +25,10 @@ const logoutGracePeriod = 24 * 60 * 60 * 1000;
 export interface Principal {
   readonly userId: string;
   readonly sessionId: string;
+}
+
+export interface SignedSaasAccess extends Principal {
+  readonly expiresAt: number;
 }
 
 export type SessionRecord = { session_id: string; user_id: string };
@@ -55,14 +59,13 @@ export function createIdentity(prisma: PrismaClient, secret: string, secureCooki
     path: cookiePath,
   };
 
-  function signedPrincipal(request: Request, allowExpired = false): Principal {
-    const authentication = request.get('authorization');
-    if (!authentication?.startsWith('Bearer ') || authentication.length > 2048) {
+  function verifyAccessToken(token: unknown, allowExpired = false): SignedSaasAccess {
+    if (typeof token !== 'string' || token.length > 2041) {
       throw new SaasError(401, 'session_required');
     }
     let payload: unknown;
     try {
-      payload = jwt.verify(authentication.slice(7), secret, {
+      payload = jwt.verify(token, secret, {
         ...jwtScope,
         algorithms: ['HS256'],
         ignoreExpiration: allowExpired,
@@ -72,7 +75,28 @@ export function createIdentity(prisma: PrismaClient, secret: string, secureCooki
     }
     const claims = accessClaims.safeParse(payload);
     if (!claims.success) throw new SaasError(401, 'invalid_session');
-    return { userId: claims.data.sub, sessionId: claims.data.sid };
+    return {
+      userId: claims.data.sub,
+      sessionId: claims.data.sid,
+      expiresAt: claims.data.exp * 1000,
+    };
+  }
+
+  function signedPrincipal(request: Request, allowExpired = false): Principal {
+    const authentication = request.get('authorization');
+    if (!authentication?.startsWith('Bearer ')) throw new SaasError(401, 'session_required');
+    const { userId, sessionId } = verifyAccessToken(authentication.slice(7), allowExpired);
+    return { userId, sessionId };
+  }
+
+  async function isSessionActive(
+    { userId, sessionId }: Principal,
+    db: Pick<Prisma.TransactionClient, '$queryRaw'> = prisma,
+  ): Promise<boolean> {
+    const [session] = await db.$queryRaw<{ active: boolean }[]>`
+      SELECT saas.active_session(${userId}::uuid, ${sessionId}::uuid) AS active
+    `;
+    return session?.active === true;
   }
 
   function issue(response: Response, row: SessionRecord, refresh: string, expiresAt: Date) {
@@ -105,6 +129,9 @@ export function createIdentity(prisma: PrismaClient, secret: string, secureCooki
   }
 
   return {
+    verifyAccessToken: (token: unknown) => verifyAccessToken(token),
+    isSessionActive,
+
     async login(email: string, password: string, response: Response) {
       const refresh = newToken();
       const expiresAt = new Date(Date.now() + refreshLifetime);
@@ -137,10 +164,7 @@ export function createIdentity(prisma: PrismaClient, secret: string, secureCooki
 
     async authenticate(request: Request): Promise<Principal> {
       const principal = signedPrincipal(request);
-      const [session] = await prisma.$queryRaw<{ active: boolean }[]>`
-        SELECT saas.active_session(${principal.userId}::uuid, ${principal.sessionId}::uuid) AS active
-      `;
-      if (!session?.active) throw new SaasError(401, 'invalid_session');
+      if (!(await isSessionActive(principal))) throw new SaasError(401, 'invalid_session');
       return principal;
     },
 

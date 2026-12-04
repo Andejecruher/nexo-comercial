@@ -169,6 +169,7 @@ export class SaasClient {
   }
 
   async #send(path: string, init: RequestInit, scope?: TenantScope, bearer?: string) {
+    init.signal?.throwIfAborted();
     if (scope) this.gate.assertCurrent(scope);
     const headers = new Headers(init.headers);
     if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
@@ -181,7 +182,10 @@ export class SaasClient {
       headers,
       credentials: path.startsWith('/auth/') ? 'include' : 'omit',
       cache: 'no-store',
-      signal: scope?.signal ?? init.signal,
+      signal:
+        scope && init.signal
+          ? AbortSignal.any([scope.signal, init.signal])
+          : (scope?.signal ?? init.signal),
     });
     if (scope) this.gate.assertCurrent(scope);
     return response;
@@ -306,6 +310,7 @@ export class SaasClient {
     const originalToken = this.#session?.accessToken;
     let response = await this.#send(path, init, scope, originalToken);
     if (response.status === 401) {
+      init.signal?.throwIfAborted();
       this.#requireNoPendingLogout();
       this.#assertAuthVersion(authVersion);
       if (!this.#session || this.#session.accessToken === originalToken) await this.#refresh();
@@ -314,10 +319,145 @@ export class SaasClient {
       response = await this.#send(path, init, scope, this.#session?.accessToken);
     }
     const value = response.status === 204 ? undefined : await this.#unwrap<T>(response);
+    init.signal?.throwIfAborted();
     this.#requireNoPendingLogout();
     if (scope) this.gate.assertCurrent(scope);
     this.#assertAuthVersion(authVersion);
     return value as T;
+  }
+
+  watchSimulatedConversation(
+    scope: TenantScope,
+    lineId: string,
+    conversationId: string,
+    changed: (revoked: boolean) => void,
+  ) {
+    return this.#watchSimulatedScope(scope, lineId, conversationId, changed);
+  }
+
+  watchSimulatedLine(scope: TenantScope, lineId: string, changed: (revoked: boolean) => void) {
+    return this.#watchSimulatedScope(scope, lineId, undefined, changed);
+  }
+
+  #watchSimulatedScope(
+    scope: TenantScope,
+    lineId: string,
+    conversationId: string | undefined,
+    changed: (revoked: boolean) => void,
+  ) {
+    let closed = false;
+    let disconnect: (() => void) | undefined;
+    const stop = () => {
+      closed = true;
+      scope.signal.removeEventListener('abort', stop);
+      disconnect?.();
+    };
+    const current = () => {
+      if (closed || scope.signal.aborted || this.observeLogout()) return false;
+      try {
+        this.gate.assertCurrent(scope);
+      } catch {
+        return false;
+      }
+      return this.#session !== undefined;
+    };
+    scope.signal.addEventListener('abort', stop, { once: true });
+    void import('socket.io-client')
+      .then(({ io }) => {
+        if (!current()) return;
+        const selection = {
+          tenantId: scope.tenantId.toLowerCase(),
+          lineId: lineId.toLowerCase(),
+          ...(conversationId ? { conversationId: conversationId.toLowerCase() } : {}),
+        };
+        const socket = io(origin || undefined, {
+          autoConnect: false,
+          path: '/api/saas/whatsapp/realtime',
+          transports: ['websocket'],
+          auth: (done) => done({ accessToken: current() ? this.#session?.accessToken : undefined }),
+        });
+        disconnect = () => socket.disconnect();
+        let recovering = false;
+        let recovered = false;
+        async function recover(client: SaasClient) {
+          if (!current() || recovering) return;
+          if (recovered) {
+            changed(true);
+            stop();
+            return;
+          }
+          recovered = true;
+          recovering = true;
+          try {
+            await client.#refresh();
+            if (current()) socket.connect();
+          } catch {
+            if (current()) changed(true);
+            stop();
+          } finally {
+            recovering = false;
+          }
+        }
+        socket.on('connect', () => {
+          if (!current()) return stop();
+          recovered = false;
+          const subscribe =
+            conversationId === undefined ? 'whatsapp:subscribe-line' : 'whatsapp:subscribe';
+          socket
+            .timeout(2500)
+            .emit(subscribe, selection, (error: unknown, result?: { ok: boolean }) => {
+              if (!current()) return;
+              const denied = Boolean(error || !result?.ok);
+              changed(denied);
+              if (denied && conversationId === undefined) stop();
+            });
+        });
+        const signal = conversationId === undefined ? 'whatsapp:line-changed' : 'whatsapp:changed';
+        socket.on(signal, (event: typeof selection) => {
+          if (
+            current() &&
+            event?.tenantId === selection.tenantId &&
+            event.lineId === selection.lineId &&
+            event.conversationId === selection.conversationId
+          )
+            changed(false);
+        });
+        socket.on('whatsapp:subscription-ended', () => {
+          if (current()) changed(true);
+          stop();
+        });
+        socket.on('connect_error', () => {
+          void recover(this);
+        });
+        socket.on('disconnect', (reason) => {
+          if (!current()) return;
+          if (conversationId === undefined) {
+            changed(true);
+            stop();
+          } else if (reason === 'io server disconnect') {
+            void recover(this);
+          }
+        });
+        socket.connect();
+      })
+      .catch(() => {
+        if (current()) changed(true);
+        stop();
+      });
+    return stop;
+  }
+
+  async simulatedAttachment(path: string, scope: TenantScope, signal: AbortSignal) {
+    this.#requireNoPendingLogout();
+    const authVersion = this.#authVersion;
+    const response = await this.#send(path, { signal }, scope, this.#session?.accessToken);
+    if (!response.ok) throw new SaasRequestError(response.status, 'attachment_unavailable');
+    const file = await response.blob();
+    this.#requireNoPendingLogout();
+    this.gate.assertCurrent(scope);
+    this.#assertAuthVersion(authVersion);
+    signal.throwIfAborted();
+    return file;
   }
 
   async asset(kind: string, scope: TenantScope) {
