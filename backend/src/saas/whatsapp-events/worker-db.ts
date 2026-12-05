@@ -1,10 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
 
 /** Each worker operation owns only a short transaction, never a provider or fixture wait. */
-export function createSimulatedWhatsAppWorkerQuery(worker: PrismaClient) {
+export function createSimulatedWhatsAppWorkerQuery(worker: PrismaClient, onCheckout?: () => void) {
   return <T>(sql: TemplateStringsArray, ...values: unknown[]): Promise<T> =>
     worker.$transaction(
       async (tx) => {
+        onCheckout?.();
         // PostgreSQL, not just the caller, cancels a blocked or slow statement.
         // Transaction-local settings keep a reused connection's defaults intact.
         await tx.$queryRaw`

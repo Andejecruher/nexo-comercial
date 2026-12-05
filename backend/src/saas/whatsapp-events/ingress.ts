@@ -1,9 +1,11 @@
 import express, { type Express } from 'express';
+import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 
 import { normalizePhoneForStorage } from '../../utils/phone-normalizer';
 import { SaasError } from '../errors';
 import { resolveWhatsAppWebhook, type WebhookDirectory } from '../whatsapp-webhook';
+import { recordPilotAdmission, type PilotTelemetry } from './pilot-telemetry';
 
 const externalId = z.string().trim().min(1).max(255);
 const timestamp = z
@@ -82,6 +84,10 @@ export interface SimulatedWhatsAppIngress {
   persist(events: readonly InboundEvent[]): Promise<void>;
   /** An optional post-commit hint. PostgreSQL remains the recovery mechanism. */
   wake?(): Promise<void>;
+  /** An HTTP response budget; the store owns effective PostgreSQL cancellation. */
+  admissionTimeoutMs?: number;
+  /** Records HTTP rejections separately from persistence outcomes. */
+  telemetry?: Pick<PilotTelemetry, 'recordAdmission'>;
 }
 
 function toMessage(raw: unknown) {
@@ -165,29 +171,72 @@ export function mountSimulatedWhatsAppIngress(
   app: Express,
   config: SimulatedWhatsAppIngress,
 ): void {
-  app.post(
-    '/api/saas/simulation/webhooks/whatsapp/:callbackId',
-    express.raw({ type: 'application/json', limit: '256kb', inflate: false }),
-    (req, res, next) => {
-      void (async () => {
+  const timeout = config.admissionTimeoutMs ?? 5_000;
+  if (!Number.isSafeInteger(timeout) || timeout < 50 || timeout > 30_000) {
+    throw new RangeError('Invalid simulated admission timeout');
+  }
+  const parseBody = express.raw({ type: 'application/json', limit: '256kb', inflate: false });
+  app.post('/api/saas/simulation/webhooks/whatsapp/:callbackId', (req, res, next) => {
+    const deadline = performance.now() + timeout;
+    let bodyComplete = false;
+    const closed = () => res.writableEnded || res.destroyed;
+    const expire = () => {
+      if (closed()) return;
+      recordPilotAdmission(config.telemetry, bodyComplete ? 'failure' : 'body_timeout');
+      if (!bodyComplete) res.set('Connection', 'close');
+      res.status(bodyComplete ? 503 : 408).json({
+        error: bodyComplete ? 'inbox_unavailable' : 'request_timeout',
+      });
+    };
+    const timer = setTimeout(expire, timeout);
+    const stopTimer = () => clearTimeout(timer);
+    res.once('finish', stopTimer);
+    res.once('close', stopTimer);
+
+    const stillAdmitting = () => {
+      if (!closed() && performance.now() >= deadline) expire();
+      return !closed();
+    };
+    const admit = async () => {
+      let events: InboundEvent[];
+      try {
         const body: unknown = req.body;
         if (!Buffer.isBuffer(body)) throw new SaasError(400, 'invalid_request');
-        const events = decode(config, req.params.callbackId, body, req.get('x-hub-signature-256'));
-        if (events.length > 0) {
-          try {
-            await config.persist(events);
-          } catch (error) {
-            if (error instanceof SaasError) throw error;
-            throw new SaasError(503, 'inbox_unavailable');
-          }
-          // Never let a blocked or failed broker prevent acknowledgement of committed data.
-          if (config.wake)
-            void Promise.resolve()
-              .then(() => config.wake?.())
-              .catch(() => undefined);
+        events = decode(config, req.params.callbackId, body, req.get('x-hub-signature-256'));
+      } catch (error) {
+        recordPilotAdmission(
+          config.telemetry,
+          error instanceof SaasError && error.status >= 500 ? 'failure' : 'denied',
+        );
+        throw error;
+      }
+      if (!stillAdmitting()) return;
+      if (events.length > 0) {
+        try {
+          await config.persist(events);
+        } catch (error) {
+          if (error instanceof SaasError) throw error;
+          throw new SaasError(503, 'inbox_unavailable');
         }
-        res.status(204).end();
-      })().catch(next);
-    },
-  );
+        // Never let a blocked or failed broker prevent acknowledgement of committed data.
+        if (config.wake)
+          void Promise.resolve()
+            .then(() => config.wake?.())
+            .catch(() => undefined);
+      }
+      if (stillAdmitting()) res.status(204).end();
+    };
+    parseBody(req, res, (error?: unknown) => {
+      if (!stillAdmitting()) return;
+      if (error !== undefined) {
+        recordPilotAdmission(config.telemetry, 'denied');
+        next(error);
+        return;
+      }
+      bodyComplete = true;
+      void admit().catch((failure: unknown) => {
+        if (stillAdmitting()) next(failure);
+      });
+    });
+  });
 }

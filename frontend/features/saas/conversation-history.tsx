@@ -2,7 +2,7 @@
 
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import type { SaasClient, TenantScope } from './client';
+import { SaasRequestError, type SaasClient, type TenantScope } from './client';
 
 type RequestContext = { api: SaasClient; scope: TenantScope; simulation?: boolean };
 type Simulation = {
@@ -73,9 +73,15 @@ type Reply<T> = {
   value?: T;
   failed?: boolean;
   securityRevision?: number;
+  revision: number;
+  reload: number;
+  retrying?: boolean;
+  canRetry?: boolean;
 };
 
 const linesPath = '/communications/lines';
+const readRetryDelaysMs = [500, 1_500, 3_500];
+const readDeadlineMs = 8_000;
 const statusLabels: Record<Status, string> = {
   open: 'Abierta',
   in_progress: 'En curso',
@@ -84,37 +90,76 @@ const statusLabels: Record<Status, string> = {
 };
 const timeFormat = new Intl.DateTimeFormat('es-MX', { dateStyle: 'short', timeStyle: 'short' });
 
+function isTransientReadFailure(error: unknown) {
+  if (error instanceof SaasRequestError) return [408, 500, 502, 503, 504].includes(error.status);
+  return (
+    error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')
+  );
+}
+
 function useReply<T>(
   { api, scope }: RequestContext,
   path: string,
   revision = 0,
   enabled = true,
   securityRevision = 0,
+  recover = false,
 ) {
   const [reply, setReply] = useState<Reply<T>>();
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!enabled) return;
     const local = new AbortController();
-    void api.request<T>(path, { signal: local.signal }, scope).then(
-      (value) => {
-        if (!local.signal.aborted && !scope.signal.aborted)
-          setReply({ scope, path, value, securityRevision });
-      },
-      () => {
-        if (!local.signal.aborted && !scope.signal.aborted)
-          setReply({ scope, path, failed: true, securityRevision });
-      },
-    );
-    return () => local.abort();
-  }, [api, scope, path, revision, enabled, securityRevision]);
+    const token = { scope, path, revision, securityRevision, reload };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const current = () => !local.signal.aborted && !scope.signal.aborted;
+    const read = (attempt: number) => {
+      if (!current()) return;
+      const signal = recover
+        ? AbortSignal.any([local.signal, AbortSignal.timeout(readDeadlineMs)])
+        : local.signal;
+      let settled = false;
+      // A read can also be waiting on the client's shared session refresh rather
+      // than fetch itself. The timeout retires that read's authority either way.
+      const onAbort = () => fail(signal.reason);
+      const settle = () => {
+        if (settled) return false;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        return current();
+      };
+      function fail(error: unknown) {
+        if (!settle()) return;
+        const transient = recover && isTransientReadFailure(error);
+        const delay = transient ? readRetryDelaysMs[attempt] : undefined;
+        const retrying = delay !== undefined;
+        setReply({ ...token, failed: true, retrying, canRetry: transient && !retrying });
+        if (retrying) timer = setTimeout(() => read(attempt + 1), delay);
+      }
+      if (recover) signal.addEventListener('abort', onAbort, { once: true });
+      void api.request<T>(path, { signal }, scope).then((value) => {
+        if (signal.aborted) fail(signal.reason);
+        else if (settle()) setReply({ ...token, value });
+      }, fail);
+    };
+    read(0);
+    return () => {
+      local.abort();
+      clearTimeout(timer);
+    };
+  }, [api, scope, path, revision, enabled, securityRevision, recover, reload]);
 
   return enabled &&
     reply?.path === path &&
     reply.scope === scope &&
     !scope.signal.aborted &&
-    reply.securityRevision === securityRevision
-    ? reply
+    reply.securityRevision === securityRevision &&
+    (!recover || (reply.revision === revision && reply.reload === reload))
+    ? {
+        ...reply,
+        retry: reply.canRetry ? () => setReload((previous) => previous + 1) : undefined,
+      }
     : undefined;
 }
 
@@ -135,11 +180,30 @@ function useCursor() {
   };
 }
 
-function Loading({ failure, label }: { failure?: boolean; label: string }) {
+function Loading({
+  failure,
+  retrying,
+  retry,
+  label,
+}: {
+  failure?: boolean;
+  retrying?: boolean;
+  retry?: () => void;
+  label: string;
+}) {
   return failure ? (
-    <p className="saas-error" role="alert">
-      No se pudieron consultar los datos. Verifica que aún tengas acceso a la línea.
-    </p>
+    <div>
+      <p className="saas-error" role="alert">
+        {retrying
+          ? 'Consulta interrumpida. Se volverá a verificar el acceso y el estado.'
+          : 'No se pudieron consultar los datos. Verifica que aún tengas acceso a la línea.'}
+      </p>
+      {retry ? (
+        <button type="button" onClick={retry}>
+          Volver a consultar
+        </button>
+      ) : undefined}
+    </div>
   ) : (
     <p className="saas-muted" role="status">
       {label}
@@ -164,6 +228,7 @@ function Thread({
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
   const current = useRef<AbortController | undefined>(undefined);
+  const mutating = useRef(false);
   const pending = useRef<{ body: string; key: string } | undefined>(undefined);
   const cursor = useCursor();
   const totalRevision = revision + lineRevision;
@@ -172,6 +237,9 @@ function Thread({
     context,
     withQuery(path + '/messages', { cursor: cursor.value }),
     totalRevision + dispatchRevision,
+    true,
+    0,
+    context.simulation === true,
   );
   const simulation = useReply<Simulation>(
     context,
@@ -180,6 +248,15 @@ function Thread({
     context.simulation === true,
   );
   const capabilities = simulation?.value;
+  const dispatchPending = messages?.value?.items.some(({ dispatchState }) =>
+    activeDispatchStates.has(dispatchState ?? ''),
+  );
+  const dispatchUnknown = messages?.value?.items.some(
+    ({ dispatchState }) => dispatchState === 'unknown',
+  );
+  // Do not decide that a resend is safe from stale history, an older page or a receipt hint.
+  const sendPaused =
+    !messages?.value || cursor.value !== undefined || dispatchPending || dispatchUnknown;
   const { api, scope } = context;
 
   useEffect(() => {
@@ -189,17 +266,12 @@ function Thread({
   }, [path, scope]);
 
   useEffect(() => {
-    if (
-      !messages?.value?.items.some(({ dispatchState }) =>
-        activeDispatchStates.has(dispatchState ?? ''),
-      )
-    )
-      return;
+    if (!dispatchPending) return;
     // Reaping or cancelling a dispatch can avoid a conversation write. Follow
     // the authoritative visible page until its pending jobs reach a terminal state.
     const timer = setTimeout(() => setDispatchRevision((previous) => previous + 1), 2500);
     return () => clearTimeout(timer);
-  }, [messages?.value]);
+  }, [dispatchPending, messages?.value]);
 
   const changed = useCallback(() => {
     setRevision((previous) => previous + 1);
@@ -215,7 +287,9 @@ function Thread({
     onSuccess?: () => void,
   ) {
     const controller = current.current;
-    if (!controller || controller.signal.aborted || scope.signal.aborted || busy) return;
+    if (!controller || controller.signal.aborted || scope.signal.aborted || mutating.current)
+      return;
+    mutating.current = true;
     setFailure('');
     setNotice('');
     setBusy(true);
@@ -239,7 +313,10 @@ function Thread({
       if (!controller.signal.aborted && !scope.signal.aborted)
         setFailure('No se pudo completar la operación simulada.');
     } finally {
-      if (!controller.signal.aborted && !scope.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted && !scope.signal.aborted) {
+        mutating.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -247,7 +324,7 @@ function Thread({
     event.preventDefault();
     const form = event.currentTarget;
     const body = String(new FormData(form).get('body') ?? '').trim();
-    if (!capabilities?.send || !body) return;
+    if (!capabilities?.send || !body || sendPaused || mutating.current) return;
     const saved =
       pending.current?.body === body ? pending.current : { body, key: crypto.randomUUID() };
     pending.current = saved;
@@ -340,7 +417,7 @@ function Thread({
                     </time>
                     {state
                       ? ' · ' +
-                        (receipt && receiptLabels[receipt]
+                        (state !== 'unknown' && receipt && receiptLabels[receipt]
                           ? receiptLabels[receipt]
                           : (dispatchLabels[state] ?? state))
                       : message.statuses[0]
@@ -386,7 +463,12 @@ function Thread({
           </div>
         </>
       ) : (
-        <Loading failure={messages?.failed} label="Cargando mensajes…" />
+        <Loading
+          failure={messages?.failed}
+          retrying={messages?.retrying}
+          retry={messages?.retry}
+          label="Cargando mensajes…"
+        />
       )}
       {context.simulation ? (
         <section className="saas-history-actions" aria-label="Atención humana en simulación">
@@ -396,11 +478,22 @@ function Thread({
             <form onSubmit={send}>
               <label>
                 Mensaje simulado
-                <textarea name="body" rows={3} maxLength={4096} required disabled={busy} />
+                <textarea
+                  name="body"
+                  rows={3}
+                  maxLength={4096}
+                  required
+                  disabled={busy || sendPaused}
+                />
               </label>
-              <button type="submit" disabled={busy}>
+              <button type="submit" disabled={busy || sendPaused}>
                 Encolar simulación
               </button>
+              {sendPaused ? (
+                <p className="saas-muted" role="status">
+                  Envío pausado. Consulta los mensajes recientes y verifica el estado del despacho.
+                </p>
+              ) : undefined}
             </form>
           ) : (
             <p className="saas-muted">
@@ -620,6 +713,7 @@ export function ConversationHistory({ api, scope }: RequestContext) {
     0,
     true,
     securityRevision,
+    true,
   );
   const simulation = lines?.value?.mode === 'simulation';
   const active = lines?.value?.items.find(({ id }) => id === selected) ?? lines?.value?.items[0];
@@ -677,7 +771,12 @@ export function ConversationHistory({ api, scope }: RequestContext) {
           : 'Solo consulta. No se pueden enviar mensajes ni descargar adjuntos.'}
       </p>
       {!lines?.value ? (
-        <Loading failure={lines?.failed} label="Cargando líneas autorizadas…" />
+        <Loading
+          failure={lines?.failed}
+          retrying={lines?.retrying}
+          retry={lines?.retry}
+          label="Cargando líneas autorizadas…"
+        />
       ) : undefined}
       {lines?.value && !active ? (
         <p>No tienes acceso a ninguna línea activa para consulta.</p>

@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { createEmulatedWhatsAppWakeups } from '../../saas/whatsapp-events/emulated-wakeups';
+import { createPilotTelemetry } from '../../saas/whatsapp-events/pilot-telemetry';
 import { createSimulatedWhatsAppProfile } from '../../saas/whatsapp-events/simulation';
 import {
   createSimulatedWhatsAppSendRunner,
@@ -610,6 +611,7 @@ it('recovers a signed multi-line delivery, dispatch and receipt by polling after
   }
   const relay = await createEmulatedWhatsAppWakeups('e2e-' + randomUUID());
   const publishFailure = jest.fn();
+  const meter = createPilotTelemetry();
   let relayClosed = false;
   const sent: SimulatedWhatsAppSend[] = [];
   const signing = 'simulation-only-e2e-signature';
@@ -625,6 +627,7 @@ it('recovers a signed multi-line delivery, dispatch and receipt by polling after
   const profile = await createSimulatedWhatsAppProfile({
     runtime,
     worker,
+    telemetry: meter,
     jwtSecret: 'local-e2e-simulation-token-signing-key',
     webOrigin: 'http://127.0.0.1:3000',
     wakeups: {
@@ -801,6 +804,12 @@ it('recovers a signed multi-line delivery, dispatch and receipt by polling after
     expect(history.items).toHaveLength(2);
     expect(sent.filter((item) => item.jobId === job.jobId)).toHaveLength(1);
     expect(workerFailures).toEqual([]);
+    const metrics = meter.snapshot();
+    expect(metrics.admission).toEqual({ committed: 2 });
+    expect(metrics.stages['dispatch:accepted']).toBeGreaterThanOrEqual(1);
+    expect(metrics.stages['receipts:applied']).toBeGreaterThanOrEqual(1);
+    expect(metrics.progressFromPoll.batches).toBeGreaterThanOrEqual(2);
+    expect(metrics.progressFromPoll.receipts).toBeGreaterThanOrEqual(1);
   } finally {
     await stopWorkers?.();
     await profile.io.close();

@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 
 import type { TenantContext } from '../context';
@@ -9,6 +10,9 @@ const simulationSend = z.object({ body: z.string().trim().min(1).max(4096) }).st
 const requestKey = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 // Leave time to record the outcome under the database's 30-second lease.
 const PROVIDER_TIMEOUT_MS = 5_000;
+// Do not hand a very late claim result to even the fake transport. Start the
+// local clock before checkout, well before the database's 30-second lease.
+const HANDOFF_BUDGET_MS = 10_000;
 
 export async function queueSimulatedWhatsAppText(
   tx: Prisma.TransactionClient,
@@ -71,6 +75,7 @@ export function createSimulatedWhatsAppSendRunner(
   if (provider.mode !== 'simulation') throw new Error('Only simulation dispatch is available');
   const query = createSimulatedWhatsAppWorkerQuery(worker);
   async function tick(hint?: string) {
+    const started = performance.now();
     const [claim] = await query<SendClaim[]>`
       SELECT * FROM saas.claim_simulated_whatsapp_send(NULLIF(${hint ?? ''}, '')::uuid)
     `;
@@ -81,33 +86,35 @@ export function createSimulatedWhatsAppSendRunner(
     if (!job) return 'blocked';
     const controller = new AbortController();
     let deadline: ReturnType<typeof setTimeout> | undefined;
-    let outcome: SimulatedSendOutcome;
-    try {
-      const timeout = new Promise<SimulatedSendOutcome>((resolve) => {
-        deadline = setTimeout(() => {
-          // Settle before notifying the fixture: a result produced on abort is still late.
-          resolve({ kind: 'unknown' });
-          controller.abort();
-        }, PROVIDER_TIMEOUT_MS);
-      });
-      outcome = await Promise.race([
-        timeout,
-        provider.send(
-          {
-            jobId: claim.job_id,
-            lineId: job.line_id,
-            integrationId: job.integration_id,
-            phoneNumberId: job.phone_number_id,
-            normalizedPhone: job.normalized_phone,
-            body: job.body,
-          },
-          controller.signal,
-        ),
-      ]);
-    } catch {
-      outcome = { kind: 'unknown' };
-    } finally {
-      clearTimeout(deadline);
+    let outcome: SimulatedSendOutcome = { kind: 'unknown' };
+    if (performance.now() - started < HANDOFF_BUDGET_MS) {
+      try {
+        const timeout = new Promise<SimulatedSendOutcome>((resolve) => {
+          deadline = setTimeout(() => {
+            // Settle before notifying the fixture: a result produced on abort is still late.
+            resolve({ kind: 'unknown' });
+            controller.abort();
+          }, PROVIDER_TIMEOUT_MS);
+        });
+        outcome = await Promise.race([
+          timeout,
+          provider.send(
+            {
+              jobId: claim.job_id,
+              lineId: job.line_id,
+              integrationId: job.integration_id,
+              phoneNumberId: job.phone_number_id,
+              normalizedPhone: job.normalized_phone,
+              body: job.body,
+            },
+            controller.signal,
+          ),
+        ]);
+      } catch {
+        outcome = { kind: 'unknown' };
+      } finally {
+        clearTimeout(deadline);
+      }
     }
     if (outcome.kind === 'accepted' && !/^sim-[A-Za-z0-9_-]{1,200}$/.test(outcome.externalId)) {
       outcome = { kind: 'unknown' };

@@ -57,7 +57,7 @@ const messages = (label: string) => ({
 function mockWorkspace(
   history: (path: string, tenant: string) => Response | Promise<Response>,
   simulation = false,
-  lines?: () => { id: string; name: string; realtime?: boolean }[],
+  lines?: (tenant: string) => { id: string; name: string; realtime?: boolean }[] | Response,
 ) {
   const calls: { path: string; tenant: string; method: string }[] = [];
   vi.stubGlobal(
@@ -73,12 +73,15 @@ function mockWorkspace(
           permissions: ['communications.history.read'],
           modules,
         });
-      if (path === '/communications/lines')
+      if (path === '/communications/lines') {
+        calls.push({ path, tenant, method: init?.method ?? 'GET' });
+        const selected = lines?.(tenant);
+        if (selected instanceof Response) return selected;
         return Response.json({
           operational: false,
           ...(simulation ? { mode: 'simulation' } : {}),
           items:
-            lines?.() ??
+            selected ??
             (tenant === 'company-a'
               ? [
                   { id: 'line-a1', name: 'Atención A1' },
@@ -86,6 +89,7 @@ function mockWorkspace(
                 ]
               : [{ id: 'line-b1', name: 'Atención B1' }]),
         });
+      }
       calls.push({ path, tenant, method: init?.method ?? 'GET' });
       return history(path, tenant);
     }),
@@ -95,6 +99,7 @@ function mockWorkspace(
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   localStorage.clear();
   sessionStorage.clear();
   vi.restoreAllMocks();
@@ -348,4 +353,166 @@ it('revalidates a pending visible dispatch until it resolves without a websocket
   state = 'unknown';
   await screen.findByText(/Resultado desconocido/, undefined, { timeout: 4000 });
   expect(calls.filter(({ path }) => path.endsWith('/messages'))).toHaveLength(2);
+});
+
+it('recovers AV-01 after a transient lines GET without exposing the old list', async () => {
+  let watcher: ((revoked: boolean) => void) | undefined;
+  vi.spyOn(SaasClient.prototype, 'watchSimulatedLine').mockImplementation(
+    (_scope, _line, callback) => {
+      watcher = callback;
+      return () => undefined;
+    },
+  );
+  let listed = 'Resumen anterior';
+  let failure = false;
+  const calls = mockWorkspace(
+    () => Response.json(page(listed)),
+    true,
+    () => {
+      if (failure) {
+        failure = false;
+        return Response.json({ error: 'unavailable' }, { status: 503 });
+      }
+      return [{ id: 'line-a1', name: 'Atención A1', realtime: true }];
+    },
+  );
+  render(<SaasWorkbench />);
+  await selectCompany('company-a');
+  await screen.findByRole('button', { name: /Resumen anterior/ });
+  expect(watcher).toBeDefined();
+  listed = 'Resumen recuperado';
+  failure = true;
+  await act(async () => watcher?.(true));
+  expect(screen.queryByText('Resumen anterior')).toBeNull();
+  await screen.findByRole('alert');
+  await screen.findByRole('button', { name: /Resumen recuperado/ });
+  expect(calls.filter(({ path }) => path === '/communications/lines')).toHaveLength(3);
+});
+
+it('does not treat authorization failure after AV-01 as a transient error', async () => {
+  let watcher: ((revoked: boolean) => void) | undefined;
+  vi.spyOn(SaasClient.prototype, 'watchSimulatedLine').mockImplementation(
+    (_scope, _line, callback) => {
+      watcher = callback;
+      return () => undefined;
+    },
+  );
+  let denied = false;
+  const calls = mockWorkspace(
+    () => Response.json(page('Resumen privado')),
+    true,
+    () =>
+      denied
+        ? Response.json({ error: 'forbidden' }, { status: 403 })
+        : [{ id: 'line-a1', name: 'Atención A1', realtime: true }],
+  );
+  render(<SaasWorkbench />);
+  await selectCompany('company-a');
+  await screen.findByRole('button', { name: /Resumen privado/ });
+  denied = true;
+  await act(async () => watcher?.(true));
+  await screen.findByRole('alert');
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 650)));
+  expect(screen.queryByText('Resumen privado')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Volver a consultar' })).toBeNull();
+  expect(calls.filter(({ path }) => path === '/communications/lines')).toHaveLength(2);
+});
+
+it('stops AV-01 retries and requires a fresh read when the operator asks to recover', async () => {
+  let watcher: ((revoked: boolean) => void) | undefined;
+  vi.spyOn(SaasClient.prototype, 'watchSimulatedLine').mockImplementation(
+    (_scope, _line, callback) => {
+      watcher = callback;
+      return () => undefined;
+    },
+  );
+  let down = false;
+  let label = 'Resumen previo';
+  const calls = mockWorkspace(
+    () => Response.json(page(label)),
+    true,
+    () =>
+      down
+        ? Response.json({ error: 'unavailable' }, { status: 503 })
+        : [{ id: 'line-a1', name: 'Atención A1', realtime: true }],
+  );
+  render(<SaasWorkbench />);
+  await selectCompany('company-a');
+  await screen.findByRole('button', { name: /Resumen previo/ });
+  const reads = () => calls.filter(({ path }) => path === '/communications/lines').length;
+  vi.useFakeTimers();
+  down = true;
+  label = 'Resumen autorizado';
+  await act(async () => watcher?.(true));
+  for (const delay of [500, 1500, 3500, 30_000])
+    await act(async () => vi.advanceTimersByTimeAsync(delay));
+  expect(reads()).toBe(5); // original load plus four attempts, then no more
+  expect(screen.queryByText('Resumen previo')).toBeNull();
+  down = false;
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a consultar' })),
+  );
+  expect(reads()).toBe(6);
+  expect(screen.getByRole('button', { name: /Resumen autorizado/ })).toBeDefined();
+});
+
+it('recovers AV-02 from a transient messages GET and cannot send while status is unavailable or unknown', async () => {
+  let reads = 0;
+  const calls = mockWorkspace((path) => {
+    if (path.endsWith('/messages')) {
+      reads++;
+      if (reads === 2) return Response.json({ error: 'unavailable' }, { status: 503 });
+      const history = messages('Despacho a conciliar');
+      return Response.json({
+        ...history,
+        items: history.items.map((message) => ({
+          ...message,
+          direction: 'outbound',
+          dispatchState: reads === 1 ? 'queued' : 'unknown',
+        })),
+      });
+    }
+    if (path.endsWith('/simulation'))
+      return Response.json({
+        mode: 'simulation',
+        send: true,
+        assign: false,
+        read: false,
+        realtime: false,
+        media: false,
+        assignees: [],
+      });
+    if (path.includes('/conversation-'))
+      return Response.json({
+        ...summary('Soporte'),
+        meta: { flowState: 'HUMAN_FLOW', version: 1 },
+        tickets: [],
+        assignments: [],
+      });
+    return Response.json(page('Soporte'));
+  }, true);
+  render(<SaasWorkbench />);
+  await selectCompany('company-a');
+  fireEvent.click(await screen.findByRole('button', { name: /Soporte/ }));
+  await screen.findByText(/En cola/);
+  await screen.findByRole('alert', undefined, { timeout: 4000 });
+  expect(screen.queryByText(/En cola/)).toBeNull();
+  const button = screen.getByRole('button', { name: 'Encolar simulación' });
+  const form = button.closest('form')!;
+  const directSubmit = () => {
+    // Supply a payload despite the disabled textarea to exercise the handler guard.
+    const input = document.createElement('input');
+    input.name = 'body';
+    input.value = 'No reenviar';
+    form.appendChild(input);
+    fireEvent.submit(form);
+    input.remove();
+  };
+  expect(button).toHaveProperty('disabled', true);
+  directSubmit();
+  await screen.findByText(/Resultado desconocido/, undefined, { timeout: 3000 });
+  expect(button).toHaveProperty('disabled', true);
+  directSubmit();
+  expect(reads).toBe(3);
+  expect(calls.every(({ method }) => method === 'GET')).toBe(true);
 });

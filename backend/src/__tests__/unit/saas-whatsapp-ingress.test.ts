@@ -1,4 +1,6 @@
 import { createHmac } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { once } from 'node:events';
 import { describe, expect, it, jest } from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
@@ -50,6 +52,7 @@ function delivery(...lines: number[]) {
 function app(
   persist: (events: readonly InboundEvent[]) => Promise<void>,
   wake?: () => Promise<void>,
+  admissionTimeoutMs?: number,
 ) {
   const server = express();
   mountSimulatedWhatsAppIngress(server, {
@@ -72,6 +75,7 @@ function app(
     },
     persist,
     wake,
+    admissionTimeoutMs,
   });
   server.use(handleSaasError);
   return server;
@@ -139,5 +143,57 @@ describe('signed simulated WhatsApp ingress', () => {
     const wake = jest.fn(async () => undefined);
     await send(app(persist, wake), delivery(1)).expect(503);
     expect(wake).not.toHaveBeenCalled();
+  });
+
+  it('rejects a body that does not finish inside the local admission budget', async () => {
+    const persist = jest.fn(async () => undefined);
+    const listener = app(persist, undefined, 100).listen(0, '127.0.0.1');
+    try {
+      await once(listener, 'listening');
+      const address = listener.address();
+      if (!address || typeof address === 'string') throw new Error('Missing test listener');
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        const client = httpRequest(
+          {
+            host: '127.0.0.1',
+            port: address.port,
+            path,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' },
+          },
+          (response) => {
+            response.resume();
+            response.once('end', () => resolve(response.statusCode));
+            response.once('error', reject);
+          },
+        );
+        client.once('error', reject);
+        client.setTimeout(1_000, () => client.destroy(new Error('Admission did not reply')));
+        client.write('{');
+      });
+      expect(status).toBe(408);
+      expect(persist).not.toHaveBeenCalled();
+    } finally {
+      listener.closeAllConnections();
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+    }
+  });
+
+  it('does not turn a late durable completion into an HTTP success or early wake', async () => {
+    let complete!: () => void;
+    const persist = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve;
+        }),
+    );
+    const wake = jest.fn(async () => undefined);
+    await send(app(persist, wake, 100), delivery(1)).expect(503);
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(wake).not.toHaveBeenCalled();
+    complete();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(wake).toHaveBeenCalledTimes(1);
   });
 });

@@ -6,6 +6,7 @@ import { createIdentity } from '../identity';
 import { createSimulatedWhatsAppBatchRunner } from './batches';
 import { createSimulatedWhatsAppInbox } from './inbox';
 import type { WebhookDirectory } from '../whatsapp-webhook';
+import type { PilotTelemetry } from './pilot-telemetry';
 import {
   createSimulatedWhatsAppMediaRunner,
   createSimulatedWhatsAppMediaSource,
@@ -33,6 +34,8 @@ interface SimulationOptions {
   wakeups?: SimulationWakeups;
   mediaFixtures?: readonly MediaFixture[];
   provider?: SimulatedWhatsAppProvider;
+  telemetry?: PilotTelemetry;
+  admissionTimeoutMs?: number;
 }
 
 interface SimulatedWhatsAppProfile {
@@ -44,6 +47,7 @@ interface SimulatedWhatsAppProfile {
 }
 
 interface SimulationStage {
+  name: 'batches' | 'dispatch' | 'receipts' | 'media';
   tick(): Promise<string>;
   active?: Promise<string>;
 }
@@ -61,7 +65,7 @@ export async function createSimulatedWhatsAppProfile(
   ) {
     throw new Error('WhatsApp simulation requires a loopback web origin');
   }
-  const persist = await createSimulatedWhatsAppInbox(options.worker);
+  const persist = await createSimulatedWhatsAppInbox(options.worker, options.telemetry);
   const wakeups = options.wakeups;
   const app = createSaasApp({
     prisma: options.runtime,
@@ -72,6 +76,8 @@ export async function createSimulatedWhatsAppProfile(
       directory: options.directory,
       persist,
       wake: wakeups ? () => wakeups.publish() : undefined,
+      telemetry: options.telemetry,
+      admissionTimeoutMs: options.admissionTimeoutMs,
     },
     simulatedWhatsAppActions: true,
   });
@@ -91,20 +97,49 @@ export async function createSimulatedWhatsAppProfile(
     options.worker,
     createSimulatedWhatsAppMediaSource(options.mediaFixtures),
   );
-  const stages: SimulationStage[] = [batches, sends, receipts, media];
+  const stages: SimulationStage[] = [
+    { name: 'batches', tick: () => batches.tick() },
+    { name: 'dispatch', tick: () => sends.tick() },
+    { name: 'receipts', tick: () => receipts.tick() },
+    { name: 'media', tick: () => media.tick() },
+  ];
   let activePump: Promise<void> | undefined;
 
-  function runStage(stage: SimulationStage): Promise<string> {
-    stage.active ??= stage.tick().finally(() => {
-      stage.active = undefined;
-    });
+  function record(
+    stage: SimulationStage,
+    result: string,
+    source: 'manual' | 'poll' | 'broker',
+  ): void {
+    try {
+      options.telemetry?.recordStage(stage.name, result, source);
+    } catch {
+      // Telemetry is not authority and cannot fail committed processing.
+    }
+  }
+
+  function runStage(stage: SimulationStage, source: 'manual' | 'poll' | 'broker'): Promise<string> {
+    stage.active ??= stage
+      .tick()
+      .then(
+        (result) => {
+          record(stage, result, source);
+          return result;
+        },
+        (error: unknown) => {
+          record(stage, 'failure', source);
+          throw error;
+        },
+      )
+      .finally(() => {
+        stage.active = undefined;
+      });
     return stage.active;
   }
 
   function pump(): Promise<void> {
     // Explicit manual passes still run in order so each stage sees earlier writes.
     activePump ??= (async () => {
-      for (const stage of stages) await runStage(stage);
+      for (const stage of stages) await runStage(stage, 'manual');
     })().finally(() => {
       activePump = undefined;
     });
@@ -115,17 +150,17 @@ export async function createSimulatedWhatsAppProfile(
     let draining: Promise<void> | undefined;
     // Pub/Sub is a wake signal only. It does not select authority or contain a business payload.
     // Polling recovers committed work even when the broker never receives a hint.
-    const wake = () => {
+    const wake = (source: 'poll' | 'broker') => {
       if (draining) return;
       // One active tick per stage; observe failures only when starting a new tick.
       for (const stage of stages) {
-        if (!stage.active) void runStage(stage).catch(onFailure);
+        if (!stage.active) void runStage(stage, source).catch(onFailure);
       }
     };
-    const stopListening = options.wakeups?.listen(wake);
-    const timer = setInterval(wake, 250);
+    const stopListening = options.wakeups?.listen(() => wake('broker'));
+    const timer = setInterval(() => wake('poll'), 250);
     timer.unref();
-    wake();
+    wake('poll');
     return async () => {
       if (!draining) {
         clearInterval(timer);

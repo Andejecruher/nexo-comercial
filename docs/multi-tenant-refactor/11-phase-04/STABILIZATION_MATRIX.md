@@ -16,3 +16,19 @@
 | S9 | HIGH | Verificado; revisión independiente aprobada | El recorrido previo no aislaba la caída del aviso ni probaba cola de envío contra revocación en curso. | S1–S8 | Un emulador real emitió el aviso; tras borrar tópico y suscripción, PostgreSQL recuperó el flujo firmado, de dos líneas, despacho y recibo mediante sondeo (8/8 en el conjunto dirigido sobre Fase 04). | Carrera, regresión SaaS y migraciones verificadas; revisión adversarial aprobada sin HIGH ni CRITICAL. | Locks reales antes del rechazo; cero trabajos creados después de revocación; pruebas integrales y revisión sin hallazgos graves sin resolver. |
 
 **Límites fuera de la fase:** conciliación contra proveedor real, pruebas de carga, activación productiva y telemetría operativa. Véase [riesgos residuales](REMAINING_RISKS.md). Los resultados nuevos no sustituyen el historial de [JD-01](SECURITY_VALIDATION.md).
+
+## Extensión de preparación · Fase 04.3
+
+| ID | Estado |
+| --- | --- |
+| AV-01 / AV-02 | Recuperaciones acotadas verificadas en simulación; se descartan lecturas obsoletas y no se repite una escritura. |
+| AV-03 | Cancelación SQL y durabilidad del ACK verificadas con PostgreSQL local; no hay webhook externo. |
+| P43-R01 / R02 / R03 | Preparación del piloto en NO-GO: instantáneas de cuota y designación de ámbito, más recuperación de autoridad del operador. [Evidencia y criterios](pilot/PILOT_HARDENING_REPORT.md). |
+
+## Remediación · Fase 04.3.1
+
+| ID | Resultado |
+| --- | --- |
+| P43-R01 | Reproducido y corregido: dos autorizaciones antes; una sola reserva y 40001 después. |
+| P43-R02 | Reproducidas las carreras en ambos sentidos; fuera de ámbito 42501/40001 sin persistencia e inicialización con instantánea fija rechazada. |
+| P43-R03 | Suspensión independiente del epoch con control vigente, sin rearmado implícito y sin duplicar la auditoría de transición. |

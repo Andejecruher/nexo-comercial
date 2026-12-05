@@ -2,11 +2,26 @@ import type { PrismaClient } from '@prisma/client';
 
 import { SaasError } from '../errors';
 import type { SimulatedWhatsAppIngress } from './ingress';
+import { recordPilotAdmission, type PilotTelemetry } from './pilot-telemetry';
+import { createSimulatedWhatsAppWorkerQuery } from './worker-db';
+
+function prismaFailure(error: unknown) {
+  if (!(error instanceof Error)) return {};
+  return {
+    code: 'code' in error ? error.code : undefined,
+    sqlstate:
+      'meta' in error && typeof error.meta === 'object' && error.meta && 'code' in error.meta
+        ? error.meta.code
+        : undefined,
+  };
+}
 
 export async function createSimulatedWhatsAppInbox(
   worker: PrismaClient,
+  telemetry?: Pick<PilotTelemetry, 'recordAdmission'>,
 ): Promise<SimulatedWhatsAppIngress['persist']> {
-  const [role] = await worker.$queryRaw<{ safe: boolean }[]>`
+  const query = createSimulatedWhatsAppWorkerQuery(worker);
+  const [role] = await query<{ safe: boolean }[]>`
     SELECT current_user = 'nexo_worker'
       AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication)
       AND NOT pg_has_role(current_user, 'nexo_migrator', 'MEMBER')
@@ -20,22 +35,33 @@ export async function createSimulatedWhatsAppInbox(
   if (!role?.safe) throw new Error('SaaS WhatsApp worker database identity rejected');
 
   return async (events) => {
+    let acquired = false;
+    const admit = createSimulatedWhatsAppWorkerQuery(worker, () => {
+      acquired = true;
+    });
     try {
-      await worker.$queryRaw`
+      await admit`
         SELECT saas.accept_simulated_whatsapp_delivery(${JSON.stringify(events)}::jsonb)
       `;
     } catch (error) {
-      if (
-        error instanceof Error &&
-        'meta' in error &&
-        typeof error.meta === 'object' &&
-        error.meta &&
-        'code' in error.meta &&
-        error.meta.code === '42501'
-      ) {
+      const { code, sqlstate } = prismaFailure(error);
+      if (sqlstate === '42501') {
+        recordPilotAdmission(telemetry, 'denied');
         throw new SaasError(403, 'whatsapp_simulation_unavailable');
       }
+      recordPilotAdmission(
+        telemetry,
+        sqlstate === '55P03'
+          ? 'lock_timeout'
+          : sqlstate === '57014'
+            ? 'statement_timeout'
+            : code === 'P2024' || (!acquired && code === 'P2028')
+              ? 'checkout_timeout'
+              : 'failure',
+      );
       throw error;
     }
+    // Interactive transaction resolves only after commit; errors never become ACKs.
+    recordPilotAdmission(telemetry, 'committed');
   };
 }

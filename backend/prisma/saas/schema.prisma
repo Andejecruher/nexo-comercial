@@ -386,6 +386,7 @@ model TenantSettings {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model Tenant {
+  whatsapp_pilot_control WhatsappPilotControl?
   id                    String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   slug                  String                @unique @db.VarChar(63)
   legal_name            String                @db.VarChar(255)
@@ -457,6 +458,7 @@ model WhatsappAssetClaim {
 
 /// SaaS configuration only; SQL migrations own all CHECK constraints and RLS.
 model WhatsappIntegration {
+  whatsapp_pilot_controls WhatsappPilotControl[]
   id                        String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                 String                    @db.Uuid
   meta_app_id               String                    @unique @db.VarChar(32)
@@ -480,6 +482,7 @@ model WhatsappIntegration {
 
 /// The compound parent and claim constraints enforce the provisioned Meta app.
 model WhatsappBusinessAccount {
+  whatsapp_pilot_controls WhatsappPilotControl[]
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id         String              @db.Uuid
   integration_id    String              @db.Uuid
@@ -499,6 +502,7 @@ model WhatsappBusinessAccount {
 
 /// SQL migrations own RLS, CHECK constraints and the active/default partial indexes.
 model WhatsappLine {
+  whatsapp_pilot_controls WhatsappPilotControl[]
   id                             String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                      String                        @db.Uuid
   account_id                     String                        @db.Uuid
@@ -892,6 +896,8 @@ model WhatsappLineRealtimeVersion {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model WhatsappSend {
+  pilot_epoch BigInt?
+  whatsapp_pilot_attempt WhatsappPilotAttempt?
   id                    String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id             String              @db.Uuid
   line_id               String              @db.Uuid
@@ -936,4 +942,52 @@ model WhatsappSimulationGate {
 
   @@id([tenant_id, integration_id])
   @@map("whatsapp_simulation_gates")
+}
+
+/// Pilot policy and RLS are defined by the additive SQL migration.
+model WhatsappPilotControl {
+  id               Int                       @id
+  tenant_id        String                    @unique @db.Uuid
+  integration_id   String                    @db.Uuid
+  account_id       String                    @db.Uuid
+  line_id          String                    @db.Uuid
+  recipients       String[]                  @default([])
+  epoch            BigInt                    @default(0)
+  armed_until      DateTime?                 @db.Timestamptz(6)
+  suspended_reason String                    @default("not_armed")
+  tenant           Tenant                    @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  integration      WhatsappIntegration       @relation(fields: [integration_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  account          WhatsappBusinessAccount   @relation(fields: [account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  line             WhatsappLine              @relation(fields: [line_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  attempts         WhatsappPilotAttempt[]
+  audit            WhatsappPilotAudit[]
+
+  @@map("whatsapp_pilot_controls")
+}
+
+/// The SQL-only partial unique index permits at most one unresolved active attempt.
+model WhatsappPilotAttempt {
+  job_id        String               @id @db.Uuid
+  control_id    Int
+  reserved_at   DateTime             @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  outcome       String               @default("in_flight")
+  closed_at     DateTime?            @db.Timestamptz(6)
+  reconciled_at DateTime?            @db.Timestamptz(6)
+  send          WhatsappSend         @relation(fields: [job_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  control       WhatsappPilotControl @relation(fields: [control_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([control_id, reserved_at], map: "whatsapp_pilot_attempt_time_idx")
+  @@index([control_id, closed_at], map: "whatsapp_pilot_attempt_closed_idx")
+  @@map("whatsapp_pilot_attempts")
+}
+
+model WhatsappPilotAudit {
+  id          BigInt               @id @default(autoincrement())
+  control_id  Int
+  occurred_at DateTime             @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  event       String
+  actor_id    String?              @db.Uuid
+  control     WhatsappPilotControl @relation(fields: [control_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("whatsapp_pilot_audit")
 }
