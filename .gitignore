@@ -71,3 +71,6 @@ backend/storage/whatsapp/
 .pnpm-store/
 # Generated Prisma client for the isolated SaaS schema
 /backend/generated/saas/
+
+# .atl cache
+.atl/

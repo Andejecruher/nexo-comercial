@@ -1725,11 +1725,11 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
     // natural key first and never move an external identifier between rows.
     const lineByExternalIdentifier = externalIdentifier
       ? await prisma.communicationLine.findUnique({
-          where: {
-            channel_externalIdentifier: { channel, externalIdentifier },
-          },
-          select: { id: true },
-        })
+        where: {
+          channel_externalIdentifier: { channel, externalIdentifier },
+        },
+        select: { id: true },
+      })
       : null;
 
     if (lineByExternalIdentifier) {
