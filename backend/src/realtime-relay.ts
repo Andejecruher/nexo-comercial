@@ -1,3 +1,4 @@
+import './saas/legacy-only';
 import express from 'express';
 import { env } from './config/env.config';
 import { PrismaService } from './services/prisma.service';

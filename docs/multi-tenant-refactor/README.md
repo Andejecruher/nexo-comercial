@@ -2,6 +2,8 @@
 
 Auditoría y diseño sobre el commit `147edece2dcd7f7b22e9b62979e4434436ef9d9e` de la rama `work`. El estado actual se deriva del esquema, las migraciones activas y los puntos de entrada ejecutables. Las pruebas de Fase 00 y las de la consolidación histórica se identifican por separado. [Resumen ejecutivo](AUDIT_REPORT.md) · [Historial de migraciones activo](../../backend/prisma/docs/MIGRATION_HISTORY.md)
 
+**Roadmap vigente de WhatsApp SaaS:** [Fases 02–04 y puertas de avance](10-phase-03/ROADMAP_PHASE_03.md).
+
 | Dominio | Documentos |
 |---|---|
 | Arquitectura | [Decisiones](00-architecture/ARCHITECTURE_DECISIONS.md) · [Actual](00-architecture/CURRENT_ARCHITECTURE.md) · [Objetivo](00-architecture/TARGET_ARCHITECTURE.md) · [Dependencias y transformación comercial](00-architecture/MODULE_DEPENDENCIES.md) |

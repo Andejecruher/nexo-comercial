@@ -69,3 +69,8 @@ backend/storage/whatsapp/
 .atl/.skill-registry.cache.json
 .atl/.skill-registry.md
 .pnpm-store/
+# Generated Prisma client for the isolated SaaS schema
+/backend/generated/saas/
+
+# .atl cache
+.atl/

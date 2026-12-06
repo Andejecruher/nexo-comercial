@@ -1,0 +1,7 @@
+# Canonicalización, metadatos y versiones
+
+El [repositorio legacy](../../../backend/src/repositories/conversation.repository.ts) prefiere un ciclo vivo, reusa la canónica y, si no existe, promueve el historial más reciente. Las migraciones legacy [42](../../../backend/prisma/migrations/00000000000042_create_conversations/migration.sql) y [59](../../../backend/prisma/migrations/00000000000059_add_shared_constraints/migration.sql) distinguen las unicidades canónica/activa y sincronizan la línea proyectada desde meta. Eso no convierte la escritura directa a legacy en una autoridad SaaS.
+
+En SaaS, la FK compuesta de meta impide divergencias; un trigger lo crea al iniciar y la FK inversa diferida impide confirmar una conversación sin meta. Los índices parciales conservan los dos invariantes por `(tenant_id,line_id,citizen_id,channel)`. `ensure_canonical_conversation` serializa esa identidad lógica y reabre el mismo UUID, cierra tickets y asignaciones activos del ciclo anterior y deja el historial. No reactiva el bot. `version` optimista de meta y `realtime_version` de conversación son distintos; al reabrir se incrementan una vez y se limpian los locks y leases del ciclo anterior.
+
+Los campos retienen el vocabulario de [la FSM legacy](../../../backend/src/config/conversation-states.ts), handoff, bloqueo humano y lease FSM por token. El perfil SaaS no ejecuta transiciones operativas, renovación de leases, despacho de eventos ni handoff; éstos conservan su implementación legacy.

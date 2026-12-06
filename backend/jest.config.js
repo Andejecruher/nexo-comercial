@@ -3,7 +3,7 @@ module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/src/__tests__'],
   testMatch: ['**/*.test.ts'],
-  testPathIgnorePatterns: ['<rootDir>/src/__tests__/postgres/'],
+  testPathIgnorePatterns: ['<rootDir>/src/__tests__/postgres/', '<rootDir>/src/__tests__/saas/'],
   // isolatedModules lives in tsconfig.test.json (ts-jest v30 drops the option here).
   // Typecheck stays in `pnpm typecheck`; Jest only transpiles.
   transform: {

@@ -125,6 +125,11 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
       target: prod
+      # NEXT_PUBLIC_* se inlinean en build time; el env_file es runtime-only
+      # y no afecta el bundle ya compilado. Vacío = URLs relativas (mismo origen).
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+        NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-}
     env_file: *frontend-env-file
     depends_on:
       api:
@@ -139,6 +144,10 @@ services:
   caddy:
     image: caddy:2.10-alpine
     restart: unless-stopped
+    # El Caddyfile resuelve {$CADDY_DOMAIN} desde el entorno del contenedor;
+    # compose NO inyecta el .env raíz sin este mapeo explícito.
+    environment:
+      CADDY_DOMAIN: ${CADDY_DOMAIN:-localhost}
     depends_on:
       frontend:
         condition: service_healthy

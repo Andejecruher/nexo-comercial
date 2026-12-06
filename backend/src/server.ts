@@ -1,3 +1,4 @@
+import './saas/legacy-only';
 /**
  * Entry point de la aplicación Express — Nexo Comercial API.
  *
