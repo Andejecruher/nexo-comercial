@@ -1,4 +1,4 @@
-name: nexo-saas-local
+name: nexo-saas-qa-persistente
 
 x-backend: &backend
   image: nexo-saas-local-backend:dev
@@ -170,4 +170,4 @@ networks:
 
 volumes:
   postgres_data:
-    name: ${NEXO_LOCAL_PG_VOLUME:-nexo-saas-local-postgres16}
+    name: ${NEXO_LOCAL_PG_VOLUME:?Set the name of a dedicated local PostgreSQL volume}

@@ -1,35 +1,41 @@
 # Nexo Comercial SaaS: pruebas locales con Docker
 
-Abrí **http://127.0.0.1:13000/saas**. Este entorno usa una base nueva y un proveedor WhatsApp simulado. No es un despliegue, no valida Meta real y no inicia la Fase 05.
+Abrí **http://127.0.0.1:13000/saas**. Este entorno usa una base nueva en un volumen propio e identificable y un proveedor WhatsApp simulado. No es un despliegue, no valida Meta real y no inicia la Fase 05. No se creó todavía la etiqueta `saas-local-integration-validated` y no se realizó push.
+
+Proyecto Compose explícito: `nexo-saas-qa-persistente` (pasado con `-p`). Volumen PostgreSQL: `nexo-saas-qa-persistente-postgres16`. El nombre interno de la base sigue siendo `nexo_phase01_saas_dev`; es una base nueva porque nace de un volumen vacío, no porque se renombre la base.
 
 ## Arranque
 
 Requiere Docker local con Compose **2.17 o posterior** y un builder BuildKit capaz de resolver la imagen base frontend etiquetada localmente, Node 20.6+ para el smoke, `openssl`, y los puertos `13000`, `18001` y `18002` libres en loopback. Ejecutá todo desde la raíz del worktree. No uses los archivos `.env` de legacy, QA o producción.
 
-La primera vez, creá un archivo de credenciales exclusivo y privado, fuera del repositorio. Preferí un directorio persistente bajo tu directorio de usuario (`0700`, archivo `0600`) en vez de `/tmp`. **Conservalo mientras uses el volumen:** volver a generar contraseñas no rota las de una base ya inicializada. Si una base de QA ya existía y no encontrás el volumen o el archivo, verificá el contexto Docker y la copia de seguridad antes de arrancar: una base nueva no recupera los datos de esa sesión.
+La primera vez, creá un archivo privado fuera de Git (`0700` para el directorio, `0600` para el archivo). **Conservalo mientras uses el volumen:** regenerarlo no rota las contraseñas de una base ya inicializada. Los datos originales de QA no pudieron recuperarse ni verificarse; esta base nueva no es una restauración.
 
 ```sh
 umask 077
-mkdir -p "$HOME/.nexo-saas-local"
-export NEXO_LOCAL_CREDENTIALS="$HOME/.nexo-saas-local/development.credentials"
-sh deploy/saas-local/new-credentials.sh "$NEXO_LOCAL_CREDENTIALS"
+mkdir -p -m 700 "$HOME/.config/nexo-comercial/saas-local"
+export NEXO_LOCAL_CREDENTIALS="$HOME/.config/nexo-comercial/saas-local/credentials.env"
+# Solo para el primer arranque: verificá antes que el volumen elegido no exista.
+sh deploy/saas-local/new-credentials.sh "$NEXO_LOCAL_CREDENTIALS" &&
+  printf 'NEXO_LOCAL_PG_VOLUME=nexo-saas-qa-persistente-postgres16\n' >> "$NEXO_LOCAL_CREDENTIALS"
 ```
 
-En cada sesión, ajustá `NEXO_LOCAL_CREDENTIALS` a la ruta del archivo ya creado. Prepará los bind mounts de solo lectura (también son necesarios en checkouts hechos con `umask 077`):
+Si ya lo aprovisionaste, solo exportá la ruta. Para consultar las contraseñas en tu equipo, abrí `less "$NEXO_LOCAL_CREDENTIALS"` en una terminal privada; no pegues su contenido en un informe. No ejecutes `docker compose config` sin `--quiet`, porque expande valores privados.
+
+Prepará los bind mounts de solo lectura (también son necesarios en checkouts hechos con `umask 077`):
 
 ```sh
 chmod a+r deploy/saas-local/bootstrap-postgres.sh deploy/saas-local/seed-*.sql deploy/saas-local/edge.cjs
 chmod a+r backend/prisma/saas/roles.sql backend/prisma/saas/seed-catalog.sql
 
 docker build --target dev -f frontend/Dockerfile -t nexo-saas-local-frontend:dev .
-c() { env -i PATH="$PATH" HOME="$HOME" docker compose --env-file "$NEXO_LOCAL_CREDENTIALS" -f docker-compose.saas-local.yml "$@"; }
+c() { env -i PATH="$PATH" HOME="$HOME" docker compose -p nexo-saas-qa-persistente --env-file "$NEXO_LOCAL_CREDENTIALS" -f docker-compose.saas-local.yml "$@"; }
 c config --quiet
 c build
 c up -d --wait --wait-timeout 150
 c ps -a
 ```
 
-La descarga de paquetes e imágenes corresponde solo al build. En operación la red de las aplicaciones y PostgreSQL es interna. Únicamente un relay TCP de destinos fijos publica puertos locales:
+El `-p nexo-saas-qa-persistente` fija el nombre de proyecto con el que se etiquetan contenedores, redes y el volumen, por encima del `name:` del archivo Compose. La descarga de paquetes e imágenes corresponde solo al build. En operación la red de las aplicaciones y PostgreSQL es interna. Únicamente un relay TCP de destinos fijos publica puertos locales:
 
 | URL | Uso |
 |---|---|
@@ -47,9 +53,11 @@ PostgreSQL 16 y Pub/Sub no tienen puertos publicados. El emulador escucha en `12
 | `NEXO_LOCAL_{MIGRATOR,RUNTIME,WORKER,PLATFORM}_PASSWORD` | Cuatro logins separados, sin contraseña compartida |
 | `NEXO_LOCAL_JWT_SECRET` | Firma local de sesión, compartida por las dos API locales |
 | `NEXO_LOCAL_FIXTURE_{PLATFORM,OWNER_A,OWNER_B,SHARED,RESTRICTED}_PASSWORD` | Contraseña distinta para cada cuenta `.test` |
-| `NEXO_LOCAL_PG_VOLUME` (opcional) | Nombre del volumen; default `nexo-saas-local-postgres16` |
+| `NEXO_LOCAL_PG_VOLUME` | Nombre del volumen; este runbook lo fija en `nexo-saas-qa-persistente-postgres16` |
 
-Compose arma las URLs `SAAS_RUNTIME_DATABASE_URL`, `SAAS_PLATFORM_DATABASE_URL`, `SAAS_WORKER_DATABASE_URL` y `SAAS_DATABASE_URL` según el servicio. Fija el origen de navegador, el modo `development` y el broker de loopback. Las cookies HTTP solo se usan en este origen local. No cargues ADC, tokens de Meta, claves externas, configuración de agentes, ni credenciales de producción. La firma sintética de webhook es fija y solo sirve para este simulador cerrado.
+Compose exige un nombre de volumen explícito; no reutilices `nexo-saas-local-postgres16`, que identifica al QA perdido. El nombre interno del clúster PostgreSQL sigue siendo `nexo-saas-local`, condición que comprueban los seeders.
+
+Compose arma las URLs `SAAS_RUNTIME_DATABASE_URL`, `SAAS_PLATFORM_DATABASE_URL`, `SAAS_WORKER_DATABASE_URL` y `SAAS_DATABASE_URL` según el servicio. La base interna se llama `nexo_phase01_saas_dev` en todas ellas. Fija el origen de navegador, el modo `development` y el broker de loopback. Las cookies HTTP solo se usan en este origen local. No cargues ADC, tokens de Meta, claves externas, configuración de agentes, ni credenciales de producción. La firma sintética de webhook es fija y solo sirve para este simulador cerrado.
 
 El **simulador** usa `nexo_worker` y un proveedor sin I/O. Al iniciar, carga únicamente las líneas activas del directorio: admite cualquier subconjunto, incluso vacío. Las líneas ausentes no se pueden resolver ni usar para enrutar eventos. El gateway **receive-only no se ejecuta**: `nexo_receive` permanece `NOLOGIN`, no se configuran callbacks ni medios reales. No actives ambos perfiles sobre esta base o cola. El registro público, las campañas y los agentes SaaS siguen bloqueados.
 
@@ -65,22 +73,113 @@ El **simulador** usa `nexo_worker` y un proveedor sin I/O. Al iniciar, carga ún
 | `restricted@example.test` | Member en A, sin grants de línea |
 | `platform@example.test` | Plataforma, operaciones administrativas en la API base |
 
-Las dos empresas tienen branding distinto, la etiqueta `Sample` y el contacto ficticio `529611112233` con IDs distintos. El humo crea conversaciones y mensajes de prueba visibles desde la cuenta dueña. La revocación y la desactivación son pruebas de estado: probalas en una base nueva si necesitás repetir el escenario inicial.
+Las dos empresas tienen branding distinto, la etiqueta `Sample` y el contacto ficticio `529611112233` con IDs distintos. Ese contacto etiquetado es el **dato ficticio identificable**; el humo además crea conversaciones y mensajes de prueba con un marcador fresco por ejecución, visibles desde la cuenta dueña. La revocación y la desactivación son pruebas de estado: probalas en una base nueva si necesitás repetir el escenario inicial.
+
+Comprobá que el dato ficticio sigue presente después de cada operación (reinicio, respaldo, restauración de prueba):
 
 ```sh
-sh deploy/saas-local/run-smoke.sh "$NEXO_LOCAL_CREDENTIALS"
-c logs --tail=120 postgres migrate seed api simulation simulation-broker frontend
-c restart postgres api simulation frontend
-c up -d --wait --wait-timeout 150
-c stop                # conserva contenedores y datos
-# c down              # elimina solo los contenedores y redes de este Compose, conserva el volumen
+c exec -T postgres sh -ec '
+  PGPASSWORD=$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+    -U nexo_migrator -d nexo_phase01_saas_dev \
+    -c "SELECT count(*) FROM saas.citizens WHERE phone = '\''529611112233'\''"
+'
 ```
 
-**Base nueva sin borrar nada:** detené el stack, generá otro archivo privado con `new-credentials.sh` y añadile `NEXO_LOCAL_PG_VOLUME=nexo-saas-local-postgres16-otro` con un nombre de volumen que no exista. Apuntá `NEXO_LOCAL_CREDENTIALS` al nuevo archivo y ejecutá `c up -d --wait --wait-timeout 150`. Guardá el archivo original para volver a su volumen. No uses `down -v`, `prisma migrate reset` ni `docker volume prune`.
+El conteo inicial es `2`. Para demostrar persistencia y no solo que el seed volvió a ejecutarse, usá el `Simulation fixture marker` único del humo y corroborá que el mismo mensaje sigue en la conversación luego de detener, levantar y recrear contenedores. Ejecutá el humo con entorno limpio:
+
+```sh
+env -i PATH="$PATH" HOME="$HOME" sh deploy/saas-local/run-smoke.sh "$NEXO_LOCAL_CREDENTIALS"
+```
+
+`run-smoke.sh` usa el `name:` fijo de Compose, que coincide con `-p`. La URL del humo es fija en loopback; no lo ejecutes contra otro entorno.
+
+```sh
+c ps -a
+c stop
+c up --no-build -d --wait --wait-timeout 150
+# Comprobá el marcador antes y después de recrear.
+c up --no-build --force-recreate -d --wait --wait-timeout 150
+```
+
+## Respaldo y restauración de prueba
+
+Guardá el respaldo fuera del repositorio, en un directorio privado, y nunca sobrescribas un respaldo existente. Toda DDL administrativa se ejecuta con `c exec`, es decir dentro del proyecto `-p nexo-saas-qa-persistente`; nunca en otro clúster ni con `docker exec` a otro contenedor.
+
+```sh
+BACKUP_DIR="$HOME/.config/nexo-comercial/saas-local/backups"
+umask 077
+mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
+BACKUP="$BACKUP_DIR/nexo-saas-qa-persistente-$(date -u +%Y%m%dT%H%M%SZ).dump"
+set -C
+c exec -T postgres sh -ec '
+  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD pg_dump -h 127.0.0.1 -U nexo_local_admin \
+    -d nexo_phase01_saas_dev -Fc
+' > "$BACKUP"
+chmod 600 "$BACKUP"
+```
+
+`pg_dump -Fc` genera un volcado lógico en formato custom. No usa `--no-owner` ni `--no-acl`: conserva propietarios y ACL tal como están registrados. Los roles (`nexo_migrator`, `nexo_runtime`, `nexo_worker`, `nexo_platform`, `nexo_receive`) viven en el clúster, no en una base: se reutilizan porque la restauración de prueba se hace en el **mismo clúster**.
+
+Restauración de prueba en una base distinta, `nexo_saas_qa_restore`, en el mismo clúster. Nunca limpies ni borres la original; no uses `--clean`, `DROP DATABASE`, `down -v` ni `docker volume prune`.
+
+```sh
+c exec -T postgres sh -ec '
+  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+    -U nexo_local_admin -d postgres \
+    -c "CREATE DATABASE nexo_saas_qa_restore" \
+    -c "REVOKE CONNECT, CREATE, TEMP ON DATABASE nexo_saas_qa_restore FROM PUBLIC"
+'
+c exec -T postgres sh -ec '
+  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD pg_restore -h 127.0.0.1 -U nexo_local_admin \
+    -d nexo_saas_qa_restore -Fc --exit-on-error
+' < "$BACKUP"
+```
+
+`pg_restore --exit-on-error` se detiene ante el primer error y no usa `--clean` ni `--no-owner`/`--no-acl`. Los propietarios y ACL de objetos (esquema `saas`, tablas, funciones, políticas RLS) se reaplican desde el volcado. Los permisos a nivel de base no se copian al restaurar sin `--create`. La restaurada queda deliberadamente reservada al administrador: la API y los roles de aplicación siguen usando solo la original. Verificá que la original quedó intacta y que la restaurada es distinta y correcta:
+
+```sh
+# Original: debe seguir devolviendo el dato ficticio.
+c exec -T postgres sh -ec '
+  PGPASSWORD=$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+    -U nexo_migrator -d nexo_phase01_saas_dev \
+    -c "SELECT count(*) FROM saas.citizens WHERE phone = '\''529611112233'\''"
+'
+# Restaurada: mismo resultado, en una base separada.
+c exec -T postgres sh -ec '
+  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+    -U nexo_local_admin -d nexo_saas_qa_restore \
+    -c "SELECT count(*) FROM saas.citizens WHERE phone = '\''529611112233'\''"
+'
+# Propietario del esquema saas en la restaurada (debe ser nexo_migrator).
+c exec -T postgres sh -ec '
+  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+    -U nexo_local_admin -d nexo_saas_qa_restore \
+    -c "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = '\''saas'\''"
+'
+```
+
+## Límites
+
+Este entorno es solo desarrollo local. No crees la etiqueta `saas-local-integration-validated`, no muevas etiquetas existentes y no hagas push. No accedas a producción, no conectes con Meta real, no registres callbacks ni medios reales, no actives campañas SaaS ni agentes IA SaaS, y no inicies la Fase 05. No modifiques migraciones ya validadas, no elimines datos ni volúmenes existentes, y no sobrescribas cambios locales ambiguos. En JavaScript y TypeScript usá `undefined` para los valores no definidos.
+
+## Base nueva sin borrar nada
+
+**Base nueva sin borrar nada:** detené el stack, generá otro archivo privado con `new-credentials.sh` y añadile `NEXO_LOCAL_PG_VOLUME=nexo-saas-qa-persistente-postgres16-otro` (cualquier nombre que no exista y que no sea el del volumen perdido). Apuntá `NEXO_LOCAL_CREDENTIALS` al nuevo archivo y ejecutá `c up -d --wait --wait-timeout 150`. Guardá el archivo original para volver a su volumen. No uses `down -v`, `prisma migrate reset` ni `docker volume prune`.
 
 Si el bootstrap falla antes de terminar, revisá el log de `postgres`; no vuelvas a usar el volumen parcialmente inicializado. Verificá accesos de lectura de los archivos montados y elegí un volumen nuevo. Si el navegador no abre, usá `127.0.0.1` en vez de `localhost`, verificá los puertos y comprobá `c ps -a` y `c logs edge`. Para volver a empaquetar fuentes del frontend después de editarlas, `c build frontend && c up -d --wait frontend edge`.
 
 ## Checklist manual
+
+No registres como aprobada ninguna prueba manual que el usuario todavía no haya ejecutado.
+
+Entorno y provisionamiento:
+
+- [ ] `c config --quiet` no falla y `c ps -a` muestra el proyecto `nexo-saas-qa-persistente` y el volumen `nexo-saas-qa-persistente-postgres16`. La base interna es `nexo_phase01_saas_dev`.
+- [ ] El archivo de credenciales es `$HOME/.config/nexo-comercial/saas-local/credentials.env` con `0600` y su directorio `0700`. No aparece ningún secreto en logs, informes ni salidas.
+- [ ] Se aplicaron las 21 migraciones SaaS (`c logs migrate`) y no se aplicaron las 60 legacy. `migrate status` termina limpio.
+- [ ] Los roles `nexo_migrator`, `nexo_runtime`, `nexo_worker` y `nexo_platform` no son superusuarios, no tienen `BYPASSRLS` y no heredan de grupos privilegiados; `nexo_receive` sigue `NOLOGIN`. RLS y aislamiento por tenant se cumplen.
+
+Flujo funcional:
 
 - [ ] Entrá como `shared`, elegí A, pasá a B y volvé a A. Verificá branding, plan, límites, miembros, contacto y etiqueta. El mismo teléfono no debe mostrar datos de la otra empresa.
 - [ ] Probá recarga/refresco y cierre de sesión. Confirmá que `restricted` no administra miembros ni cambia a B. Probá revocación desde una cuenta owner y confirmá que se respeta en un contexto ya abierto.
@@ -88,3 +187,10 @@ Si el bootstrap falla antes de terminar, revisá el log de `postgres`; no vuelva
 - [ ] Ejecutá el humo y abrí la bandeja como `owner-a`. Verificá mensaje entrante, respuesta simulada e historial. Probá no leídos, tickets, asignación, reapertura y actualización en tiempo real donde estén disponibles.
 - [ ] Probá desactivación de una línea ficticia o retiro de un grant. Confirmá que dejan de estar disponibles las operaciones que dependían de ese acceso. No cargues credenciales, números ni callbacks reales.
 - [ ] Reiniciá servicios, volvé a autenticarte y comprobá que conservás la conversación y sus estados. Anotá por separado qué no ofrece el perfil o no se verificó.
+
+Persistencia y restauración de prueba:
+
+- [ ] El dato ficticio identificable (`529611112233` con etiqueta `Sample`) sigue presente después del reinicio, del respaldo y de la restauración de prueba.
+- [ ] Ejecutá el `pg_dump -Fc` documentado y guardá el respaldo privado (`0600`) sin sobrescribir uno anterior.
+- [ ] Ejecutá el `pg_restore --exit-on-error` en `nexo_saas_qa_restore`, en el mismo clúster, sin `--clean` ni `DROP`. La original queda intacta, con el dato ficticio, y la restaurada conserva propietarios y ACL.
+- [ ] No se ejecutó `down -v`, `prisma migrate reset` ni `docker volume prune`, y no se creó la etiqueta `saas-local-integration-validated`.
