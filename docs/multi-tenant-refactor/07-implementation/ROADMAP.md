@@ -1,5 +1,7 @@
 # Hoja de ruta
 
+**Pruebas funcionales locales:** el [entorno Docker SaaS](../../saas-local.md) ejecuta el checkpoint de la Fase 04 con datos ficticios, Pub/Sub emulado y WhatsApp simulado. No constituye validación real de Meta, no cierra los casos reales pendientes y no habilita la Fase 05 ni un despliegue.
+
 | Fase | Resultado esperado y orden | Puerta de salida |
 |---|---|---|
 | 00 · Auditoría | Evidencia actual, inventario, contratos por dominio y pruebas planificadas. | Documentación validada. Fase 01 requiere aprobación explícita. |
