@@ -1,3 +1,59 @@
+# Adenda de cierre — consolidación SaaS final (T7, S11–S16)
+
+> El informe original se conserva debajo como **checkpoint histórico**. Esta adenda registra la aceptación técnica del delta posterior a `b42ae1994fb20482806ac306bbf28a3d4d1cafaa` y las comprobaciones pendientes.
+
+## Decisión vigente (prevalece para la lectura)
+
+- **Base de este cierre:** `b42ae1994fb20482806ac306bbf28a3d4d1cafaa` en `integration/saas-final-consolidation`. El delta de aceptación solo agrega evidencia documental; no modifica código, configuración ni migraciones, reaplica commits del PR ni crea otra rama de consolidación (S11).
+- **`main`: sigue NO-GO.** No se avanza `main`, no se hace `push`, no se crean etiquetas ni `saas-local-integration-validated` y no se inicia Fase 05 (S12, S16). R3-qa-public-urls y el QA manual siguen sin aprobación del propietario.
+- **Limitación histórica del manifiesto (S13):** recomendación explícita de **aceptar la ausencia del manifiesto de 14 rutas como limitación de evidencia**, no como prueba de preservación byte por byte. Para el alcance funcional no se identificó ningún delta de producto pendiente; esta aceptación **no exime R3 ni autoriza `main`**.
+
+## 1. R3-qa-public-urls — sigue abierto, intervención del propietario (S12)
+
+- El worktree de origen muestra la plantilla `.env.example` como ` M`; el estado Git genérico prueba la modificación pero **no** su contenido. El harness denegó el conteo numstat por ruta; no se intentó eludirlo.
+- El propietario debe inspeccionar localmente el diff de `saas-local` contra su `HEAD`, verificar que el único delta de la plantilla sean `NEXT_PUBLIC_API_URL=` y `NEXT_PUBLIC_WS_URL=` y comprobar por separado que ni archivos reales de entorno ni credenciales cambiaron. Después debe aplicar únicamente esas dos asignaciones vacías a la plantilla homóloga de `saas-final-consolidation`, sin copiar el archivo completo. Para dar R3 por cerrado todavía hace falta identificar ese delta en el candidato y comprobar el Compose efectivo con salida sanitizada. No se declara R3 resuelto.
+- Verificación sintética: `docker compose -f docker-compose.qa.yml config --no-env-resolution --format json` en `env -i` con `COMPOSE_DISABLE_ENV_FILE=1` y parámetros de base de datos sintéticos; `jq -e` imprime solo booleanos. No se cargó el archivo privado de credenciales. Las claves quedan explícitamente vacías cuando la entrada está ausente/vacía; con loopback sintético `http://127.0.0.1:18001` ambas se propagan. Vacías, las claves significan mismo origen en el frontend (`??`, no `||`); Caddy enruta `/api/*` y `/socket.io*` a `api:8000`. No se arrancó QA legacy.
+- Compose SaaS local separado confirmó `NEXT_PUBLIC_SAAS_API_ORIGIN=http://127.0.0.1:18002`, red interna por defecto, edge en loopback, volumen nombrado y namespace del broker. Ninguno de los dos archivos declara `profiles` de servicio. La interpolación sintética **no cierra R3**; solo confirma que la plantilla vacía se resuelve según el contrato.
+
+## 2. Manifiesto histórico y clasificación individual (S13)
+
+- Última búsqueda acotada de los antiguos `/tmp/nexo-integration.1BhWME` y su contraparte en `/var/tmp`: ausentes. Se revisaron metadatos privados del respaldo y los registros citados de tareas/informes previos; **no se recuperó el manifiesto histórico y no se afirma 14/14**.
+- Las 22 referencias del bundle coinciden exactamente con las del respaldo y el bundle está verificado; 10/10 hashes originales de worktree+snapshot, 4 hashes de índice y cuatro coincidencias de archivos locales del candidato.
+- Los seis archivos no incorporados se clasifican individualmente en la [matriz](CHANGE_PRESERVATION_MATRIX.md) (sección 2b): dos artefactos generados, un script de mantenimiento local/privado y tres registros documentales. Ninguno contiene un cambio funcional legítimo pendiente.
+
+## 3. Build frío de imágenes (S14)
+
+Ambos builders terminaron con código 0. Desde el worktree candidato, las invocaciones fueron:
+
+```bash
+set -o pipefail
+git archive b42ae19 | timeout 360s docker buildx build --builder default --no-cache --progress plain --target builder --file backend/Dockerfile --output type=cacheonly -
+git archive b42ae19 | timeout 360s docker buildx build --builder default --no-cache --progress plain --target builder --file frontend/Dockerfile --output type=cacheonly -
+```
+- Lock v9 existente con `pnpm install --frozen-lockfile` contra el registro oficial; 0 paquetes reutilizados y 855 (backend) / 637 (frontend) descargados de nuevo; advertencias de rendimiento de red pero sin timeout. Generó Prisma, `tsc` y el build de Next.
+- Solo etapas `builder`: no se cargó ni publicó imagen de runtime. La etiqueta base `node:20-alpine` y `pnpm@10` flotan, por lo que **no se afirma reproducibilidad byte a byte**. Se distingue build frío (esta pasada), build con caché (evidencia previa) y reutilización de imagen (entorno QA, abajo).
+
+## 4. Entorno QA — identidad e integridad (S15)
+
+- Al iniciar este cierre, los contenedores ya estaban detenidos. Se reactivaron únicamente los seis de runtime (mismos IDs) tras verificar montajes, namespace, huellas de respaldo y equivalencia de los archivos de configuración y binds cotejados. `seed`/`migrate` conservan timestamps; se reutilizó el mismo volumen y el marcador sintético sigue presente.
+- Los tres endpoints solicitados responden HTTP 200; `/api/saas/tenants` sin autenticar devuelve 401 en ambas APIs; el login de base de datos en runtime dentro del PostgreSQL fijado confirmó 0 filas de tenants y contactos sin contexto (solo lectura). No se reclama QA manual aprobado.
+- 18 comprobaciones Node nuevas (14 de simulación/recuperación + 4 estructurales) pasaron; el contrato de bootstrap también. Los dos árboles de migraciones (21 SaaS y 60 legacy) no cambiaron. Lint y las suites generales del corte original se reutilizan por identidad de las fuentes, no se ejecutaron de nuevo.
+- **Identidad del runtime:** no existe etiqueta de revisión Git en OCI. IDs de imagen observados: backend/api/sim/edge `sha256:8fae46c1dbf5e055bd48790a948b452dfbafc826cff90f5505ca9125b39598e7`; frontend `sha256:bdb29323d0e2fbf013e506a7b168876346ef0072e275b8ab129a01fda9b3980b`. No es posible reconstruir un SHA Git exacto desde esta evidencia; **no se etiqueta el runtime actual como `b42ae19` ni `14bc479`**. El entorno usa imágenes existentes reutilizadas, no un redeploy.
+
+## 5. Procedencia y deriva residual (S16)
+
+- Backend: primera pasada 719/720, pasada acotada 698/699. La única ruta divergente en los conjuntos backend medidos es `backend/prisma/seed/dev/ai-module.seed.ts`: su blob de imagen coincide con `34cf91e`, `96505dd`, `f5793e4`, no con `f8a8003`/`14bc479`; no se invoca en el stack en ejecución. Frontend: 420/420 entradas acotadas coinciden.
+- No se modificaron migraciones validadas; no se eliminaron datos, volúmenes, ramas ni worktrees. Los logs del trabajo de aceptación quedan hasheados de forma privada en `.git/nexo-consolidation-backup.zvnZAear/acceptance/`.
+
+## 6. Dictamen independiente y siguiente paso
+
+- **Revisión independiente del árbol preparado `06345d21b8736cfc37506e102836fa368164bffb`: NO-GO para `main`.** No encontró pérdida de contenido ni nuevos HIGH o CRITICAL en el delta. Confirmó el alcance documental, la identidad de migraciones y los límites de atribución del QA activo. Sus observaciones de documentación se corrigieron sin tocar código. No es aprobación nativa ni QA manual.
+- **Sigue pendiente:** verificar e incorporar R3; obtener aceptación manual del propietario; y, si se exige atribución exacta del QA a un commit, desplegar más adelante imágenes etiquetadas con su revisión Git, con respaldo verificado y sin reprovisionar la base. No se hizo ese despliegue durante este cierre.
+
+---
+
+<!-- ===== Checkpoint histórico: informe original del candidato, sin cambios ===== -->
+
 # Candidato de consolidación SaaS — NO-GO para actualizar `main`
 
 La rama local `integration/saas-final-consolidation`, en `.git-worktrees/saas-final-consolidation`, parte de `14bc4793b97a5ae726cbe3b095fdf15980e9e522` (`qa/saas-persistente`). Solo agrega los cuatro informes de esta auditoría; el código, las migraciones y la configuración ejecutable son idénticos a la base. No se actualizó `main`, no se publicó nada y no se inició Fase 05.

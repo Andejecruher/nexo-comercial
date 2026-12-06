@@ -36,8 +36,25 @@ Para cualquier fila con commit, `git show --format= --name-status <commit>` enum
 | `docs/saas-local-integration.md`, `docs/saas-local-qa.md` | `??` en `saas-local` | `cmp` byte por byte con QA: iguales | Presente e idéntico; no copiar |
 | `odd/tasks/nexo-saas-local-docker.md`, `odd/tasks/nexo-saas-qa-close.md`, `odd/tasks/nexo-saas-qa-persistente.md` | `??` en `saas-local` | Tres registros de tareas previas, inventariados con SHA-256 | Preservar íntegros en privado; usar evidencia corroborable en los informes, no copiar registros completos |
 | `frontend/next-env.d.ts`, `frontend/tsconfig.tsbuildinfo` | ` M` en `main` | Tipos generados por Next (cambia ruta `.next/dev`) y caché de TypeScript | Artefactos generados; preservar bytes originales, no incorporar |
-| `docker_nuke.sh` | `??` en `main` | Script local no evaluado; preservado con su hash | Pendiente de clasificación por el propietario; no ejecutar, versionar ni sobrescribir |
+| `docker_nuke.sh` | `??` en `main` | Snapshot preservado con su hash; clasificación en §2b | No ejecutar, versionar ni sobrescribir |
 | Credenciales y archivos privados ignorados | Fuera del inventario de cambios versionables | No se abrió ni copió su contenido | Configuración privada; se conserva en su ubicación original |
+
+## 2b. Clasificación individual de los seis archivos no incorporados al candidato (S13, cierre T7)
+
+Los seis archivos del inventario local que no se incorporaron al candidato se clasifican individualmente. Ninguno contiene un cambio funcional legítimo pendiente; se preservan en su ubicación original o en el respaldo privado, sin sobrescribirlos, versionarlos ni ejecutarlos.
+
+| Archivo | Estado/procedencia | Clasificación | Contenido | Decisión |
+|---|---|---|---|---|
+| `frontend/next-env.d.ts` | ` M` en `main` | Artefacto generado | Tipos generados por Next; solo cambia la ruta de desarrollo `.next/dev` | No incorporar; se regenera con cada build |
+| `frontend/tsconfig.tsbuildinfo` | ` M` en `main` | Artefacto generado | Caché incremental JSON de TypeScript | No incorporar; se regenera |
+| `docker_nuke.sh` | `??` en `main` | Configuración privada / script local de mantenimiento | Marcadores estáticos de prune global, volúmenes y borrado de contenedores; no se ejecutó durante esta auditoría y no es código de producto | Preservar en privado; no ejecutar, versionar ni sobrescribir |
+| `odd/tasks/nexo-saas-local-docker.md` | `??` en `saas-local` | Documentación / evidencia de decisión | Rastro de decisión inicial de integración/Docker/bootstrap | Preservar íntegro; usar evidencia corroborable en informes, no copiar registro completo |
+| `odd/tasks/nexo-saas-qa-close.md` | `??` en `saas-local` | Documentación / evidencia | Cierre y validación histórica de QA | Preservar íntegro; usar evidencia corroborable en informes, no copiar registro completo |
+| `odd/tasks/nexo-saas-qa-persistente.md` | `??` en `saas-local` | Documentación / evidencia | QA persistente previo y evidencia de restauración | Preservar íntegro; usar evidencia corroborable en informes, no copiar registro completo |
+
+Tres logs asociados se preservan en privado como evidencia y no son fuente de ejecución. Los hashes SHA-256 de las diez rutas observadas y los cuatro hashes de índice constan en el inventario privado; no se copian valores privados a esta matriz.
+
+**Recomendación S13:** aceptar la ausencia del manifiesto histórico de 14 rutas como limitación de evidencia documentada (no como prueba de preservación byte por byte) para el alcance funcional, dado que no se identificó ningún delta de producto pendiente en estos seis archivos. Esta aceptación no exime R3 ni autoriza `main`.
 
 ## 3. Comparaciones de contenido (comandos reproducibles)
 
@@ -89,5 +106,5 @@ No se modificaron migraciones validadas; no se aplicaron migraciones legacy sobr
 ## 7. Hallazgos abiertos y decisiones pendientes
 
 - **R3-qa-public-urls (S6):** pendiente. La edición manual (vaciar `NEXT_PUBLIC_API_URL=` y `NEXT_PUBLIC_WS_URL=` en `.git-worktrees/saas-local/.env.example`) todavía no se verificó como realizada. No se declara resuelto por sustitución de plantilla.
-- No apareció ningún parche de producto adicional entre los cambios locales inventariados; el histórico 14/14 no se atribuye a una verificación nueva porque falta su manifiesto. El SHA-256 de las diez rutas observadas está en el inventario privado.
+- No apareció ningún parche de producto adicional entre los cambios locales inventariados; el histórico 14/14 no se atribuye a una verificación nueva porque falta su manifiesto. Última búsqueda acotada (T7): los antiguos `/tmp/nexo-integration.1BhWME` y su contraparte en `/var/tmp` están ausentes; las 22 referencias del bundle coinciden con el respaldo, 10/10 hashes originales, 4 hashes de índice y cuatro coincidencias de archivos locales. Los seis archivos restantes quedan clasificados individualmente en la sección 2b. El SHA-256 de las diez rutas observadas está en el inventario privado.
 - El [informe del candidato](CONSOLIDATED_CANDIDATE_REPORT.md) detalla qué quedó verificado y los bloqueantes de `main`.
