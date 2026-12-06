@@ -41,3 +41,17 @@ Las migraciones de Fase 04.3 ejercitan controles en simulación; no incorporan u
 ## Actualización de Fase 04.3.1
 
 Se conservaron las restricciones RLS. La lectura mínima de estado exige rol de plataforma, operador y sesión vigentes. No devuelve la lista de destinatarios y no habilita un endpoint externo. Véase el [informe de concurrencia](PILOT_CONCURRENCY_REMEDIATION_REPORT.md).
+
+## Actualización de Fase 04.4-B
+
+La modalidad de solo recepción añade los siguientes controles. La evidencia en seco y las brechas abiertas se distinguen en [INBOUND_GATEWAY_TEST_RESULTS.md](INBOUND_GATEWAY_TEST_RESULTS.md):
+
+- **Desafío**: comparación en tiempo constante del verify token; nunca se devuelve ni registra; el GET no autoriza POST ni habilita despacho. `hub.verify_token` en query string exige redacción en el borde de red y ausencia en logs de aplicación (véase [WEBHOOK_CHALLENGE_VALIDATION.md](WEBHOOK_CHALLENGE_VALIDATION.md)).
+- **Firma**: reutiliza el resolver existente sobre bytes originales con un único App Secret por integración; sin bucle de múltiples secretos y sin confianza en `tenant_id` del cuerpo.
+- **Cero despachos**: múltiples capas (sin ruta/worker/adaptador, trigger SQL de denegación, control desarmado persistente) y rechazo de remitentes no autorizados antes de persistir, sin ACK (véase [ZERO_DISPATCH_GUARANTEES.md](ZERO_DISPATCH_GUARANTEES.md)).
+- **Rechazo sin ACK**: un payload firmado que resuelve pero no decodifica a ningún evento persistible se rechaza sin éxito.
+- La revisión adversarial de solo lectura y la evidencia de cero llamadas externas quedan pendientes en [INBOUND_GATEWAY_SECURITY_REVIEW.md](INBOUND_GATEWAY_SECURITY_REVIEW.md) y [INBOUND_GATEWAY_TEST_RESULTS.md](INBOUND_GATEWAY_TEST_RESULTS.md).
+
+## Evidencia de Fase 04.4-B.1
+
+Además de `nexo_receive` acotado, la futura solicitud requiere evidencias del host elegido: egreso denegado salvo destinos explícitos de base/broker, proxy con ruta exacta y preservación de bytes, certificado confiable y trazas que excluyan queries sensibles. Véanse [rol](RECEIVE_ONLY_ROLE_SECURITY.md), [red](INBOUND_NETWORK_ISOLATION.md) y [redacción](VERIFY_TOKEN_REDACTION.md) para los límites de los resultados locales.

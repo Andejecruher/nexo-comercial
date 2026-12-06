@@ -7,6 +7,11 @@ type StopResult =
   | { status: 'suspended'; epoch: bigint }
   | { status: 'unconfirmed'; reason: 'denied' | 'serialization' | 'database_unavailable' };
 type ControlState = { epoch: bigint; suspended: boolean; reason: string };
+type ReceiveControlState = ControlState & { inbound_senders: string[] };
+export type ReceiveOnlyPilotAction = 'suspend' | 'resume' | 'senders';
+type ReceiveControlResult =
+  | { status: 'changed'; epoch: bigint }
+  | { status: 'unconfirmed'; reason: 'denied' | 'serialization' | 'database_unavailable' };
 
 function disposition(error: unknown): 'denied' | 'serialization' | 'database_unavailable' {
   if (error instanceof Error) {
@@ -44,6 +49,48 @@ export async function suspendDryPilot(
     }
   }
   return { status: 'unconfirmed', reason: 'database_unavailable' };
+}
+
+export async function changeReceiveOnlyPilot(
+  platform: PrismaClient,
+  actor: Operator,
+  action: ReceiveOnlyPilotAction,
+  epoch: bigint,
+  senders: readonly string[] = [],
+): Promise<ReceiveControlResult> {
+  const query = createSimulatedWhatsAppWorkerQuery(platform);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const [row] = await query<{ epoch: bigint }[]>`
+        SELECT saas.change_receive_only_whatsapp_pilot(
+          ${actor.userId}::uuid, ${actor.sessionId}::uuid,
+          ${action === 'suspend' ? null : epoch}::bigint, ${action}, ${[...senders]}::text[]
+        ) AS epoch
+      `;
+      if (!row) break;
+      return { status: 'changed', epoch: row.epoch };
+    } catch (error) {
+      const reason = disposition(error);
+      if (reason !== 'serialization' || action === 'suspend' || attempt === 2) {
+        return { status: 'unconfirmed', reason };
+      }
+    }
+  }
+  return { status: 'unconfirmed', reason: 'database_unavailable' };
+}
+
+export async function readReceiveOnlyPilotOperatorState(
+  platform: PrismaClient,
+  actor: Operator,
+): Promise<ReceiveControlState | undefined> {
+  const query = createSimulatedWhatsAppWorkerQuery(platform);
+  const [row] = await query<ReceiveControlState[]>`
+    SELECT epoch, suspended, reason, inbound_senders
+    FROM saas.read_receive_only_whatsapp_pilot_operator_state(
+      ${actor.userId}::uuid, ${actor.sessionId}::uuid
+    )
+  `;
+  return row;
 }
 
 export async function readDryPilotOperatorState(

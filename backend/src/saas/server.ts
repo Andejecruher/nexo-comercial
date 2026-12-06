@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { createSaasApp } from './app';
 import { parseWhatsappCredentialKey } from './whatsapp-credentials';
+import { createReceiveOnlyWhatsAppProfile } from './whatsapp-events/receive-only';
 
 const postgresUrl = z
   .url()
@@ -10,6 +11,8 @@ const postgresUrl = z
 const settings = z.object({
   SAAS_RUNTIME_DATABASE_URL: postgresUrl,
   SAAS_PLATFORM_DATABASE_URL: postgresUrl.optional(),
+  SAAS_RECEIVE_DATABASE_URL: z.string().optional(),
+  SAAS_WHATSAPP_RECEIVE_ONLY_ENABLED: z.enum(['true', 'false']).default('false'),
   SAAS_JWT_SECRET: z.string().min(32),
   SAAS_WHATSAPP_CREDENTIALS_KEY: z.string().optional(),
   SAAS_WEB_ORIGIN: z.url(),
@@ -34,6 +37,7 @@ async function start() {
   }
   const prisma = new PrismaClient({ datasources: { db: { url: env.SAAS_RUNTIME_DATABASE_URL } } });
   let platform: PrismaClient | undefined;
+  let worker: PrismaClient | undefined;
   try {
     const [runtime] = await prisma.$queryRaw<{ safe: boolean }[]>`
       SELECT to_regclass('saas.tenants') IS NOT NULL
@@ -62,7 +66,28 @@ async function start() {
       if (!admin?.safe) throw new Error('SaaS platform database identity rejected');
     }
 
-    const app = createSaasApp({
+    let receiveOnly: Awaited<ReturnType<typeof createReceiveOnlyWhatsAppProfile>> | undefined;
+    if (env.SAAS_WHATSAPP_RECEIVE_ONLY_ENABLED === 'true') {
+      if (!env.SAAS_RECEIVE_DATABASE_URL || !whatsappCredentialKey) {
+        throw new Error('Receive-only WhatsApp requires an isolated receive database and credential settings');
+      }
+      const runtimeUrl = new URL(env.SAAS_RUNTIME_DATABASE_URL);
+      const receiveUrl = new URL(postgresUrl.parse(env.SAAS_RECEIVE_DATABASE_URL));
+      if (runtimeUrl.host !== receiveUrl.host || runtimeUrl.pathname !== receiveUrl.pathname) {
+        throw new Error('Receive-only database does not match runtime database');
+      }
+      worker = new PrismaClient({ datasources: { db: { url: receiveUrl.toString() } } });
+      receiveOnly = await createReceiveOnlyWhatsAppProfile({
+        runtime: prisma,
+        worker,
+        platform,
+        credentialKey: whatsappCredentialKey,
+        webOrigin: web.origin,
+        jwtSecret: env.SAAS_JWT_SECRET,
+        secureCookies: !insecure,
+      });
+    }
+    const app = receiveOnly?.app ?? createSaasApp({
       prisma,
       platform,
       webOrigin: web.origin,
@@ -70,16 +95,27 @@ async function start() {
       secureCookies: !insecure,
       whatsappCredentialKey,
     });
-    const server = app.listen(env.SAAS_PORT, env.SAAS_HOST);
+    const server = receiveOnly?.server ?? app.listen(env.SAAS_PORT, env.SAAS_HOST);
+    if (receiveOnly) server.listen(env.SAAS_PORT, env.SAAS_HOST);
+    const stopWorkers = receiveOnly?.startWorkers(() => {
+      console.error('SaaS receive-only batch worker failed');
+    });
     let stopping = false;
     const shutdown = () => {
       if (stopping) return;
       stopping = true;
-      server.close(() => {
-        void Promise.all([prisma.$disconnect(), platform?.$disconnect()]).catch(() => {
+      void Promise.resolve(stopWorkers?.())
+        .finally(() => {
+          void receiveOnly?.io.close();
+          server.close(() => {
+            void Promise.all([prisma.$disconnect(), platform?.$disconnect(), worker?.$disconnect()]).catch(() => {
+              process.exitCode = 1;
+            });
+          });
+        })
+        .catch(() => {
           process.exitCode = 1;
         });
-      });
     };
     server.on('error', () => {
       console.error('SaaS HTTP listener failed');
@@ -89,7 +125,7 @@ async function start() {
     process.once('SIGTERM', shutdown);
     process.once('SIGINT', shutdown);
   } catch (error) {
-    await Promise.allSettled([prisma.$disconnect(), platform?.$disconnect()]);
+    await Promise.allSettled([prisma.$disconnect(), platform?.$disconnect(), worker?.$disconnect()]);
     throw error;
   }
 }

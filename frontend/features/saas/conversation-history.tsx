@@ -4,7 +4,12 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 
 import { SaasRequestError, type SaasClient, type TenantScope } from './client';
 
-type RequestContext = { api: SaasClient; scope: TenantScope; simulation?: boolean };
+type RequestContext = {
+  api: SaasClient;
+  scope: TenantScope;
+  simulation?: boolean;
+  receiveOnly?: boolean;
+};
 type Simulation = {
   mode: 'simulation';
   send: boolean;
@@ -541,6 +546,24 @@ function Thread({
             </p>
           ) : undefined}
         </section>
+      ) : context.receiveOnly ? (
+        <section className="saas-history-actions" aria-label="Recepción de mensajes">
+          <h4>Solo recepción</h4>
+          <p className="saas-muted">Ninguna acción envía mensajes reales a Meta.</p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void mutate('read', 'POST', 'Conversación marcada como leída.')}
+          >
+            Marcar como leída
+          </button>
+          {notice ? <p role="status">{notice}</p> : undefined}
+          {failure ? (
+            <p className="saas-error" role="alert">
+              {failure}
+            </p>
+          ) : undefined}
+        </section>
       ) : undefined}
     </article>
   );
@@ -707,7 +730,7 @@ export function ConversationHistory({ api, scope }: RequestContext) {
     undefined,
   );
   const context = { api, scope };
-  const lines = useReply<{ items: Line[]; mode?: 'simulation' }>(
+  const lines = useReply<{ items: Line[]; mode?: 'simulation' | 'receive-only' }>(
     context,
     linesPath,
     0,
@@ -716,9 +739,10 @@ export function ConversationHistory({ api, scope }: RequestContext) {
     true,
   );
   const simulation = lines?.value?.mode === 'simulation';
+  const receiveOnly = lines?.value?.mode === 'receive-only';
   const active = lines?.value?.items.find(({ id }) => id === selected) ?? lines?.value?.items[0];
   const activeLineId = active?.id;
-  const realtime = active?.realtime === true && simulation;
+  const realtime = active?.realtime === true && (simulation || receiveOnly);
 
   useEffect(() => {
     if (!activeLineId || !realtime) return;
@@ -762,13 +786,15 @@ export function ConversationHistory({ api, scope }: RequestContext) {
           <h2 id={title}>Historial de conversaciones</h2>
         </div>
         <span className="saas-history-badge">
-          {simulation ? 'Simulación' : 'Mensajería no disponible'}
+          {simulation ? 'Simulación' : receiveOnly ? 'Solo recepción' : 'Mensajería no disponible'}
         </span>
       </div>
       <p className="saas-muted">
         {simulation
           ? 'Las operaciones simuladas dependen de la autorización y la disponibilidad de la línea.'
-          : 'Solo consulta. No se pueden enviar mensajes ni descargar adjuntos.'}
+          : receiveOnly
+            ? 'Solo recepción. No se pueden enviar mensajes ni descargar adjuntos.'
+            : 'Solo consulta. No se pueden enviar mensajes ni descargar adjuntos.'}
       </p>
       {!lines?.value ? (
         <Loading
@@ -795,7 +821,7 @@ export function ConversationHistory({ api, scope }: RequestContext) {
           </label>
           <LineHistory
             key={scope.epoch + ':' + active.id}
-            context={{ ...context, simulation }}
+            context={{ ...context, simulation, receiveOnly }}
             lineId={active.id}
             lineRevision={lineRevision}
           />

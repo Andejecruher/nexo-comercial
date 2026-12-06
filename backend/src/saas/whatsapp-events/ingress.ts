@@ -107,13 +107,13 @@ function toMessage(raw: unknown) {
   };
 }
 
-function decode(
-  config: SimulatedWhatsAppIngress,
+export function decodeWhatsAppIngress(
+  directory: WebhookDirectory,
   callbackId: string,
   body: Buffer,
   signature?: string,
-) {
-  const resolved = resolveWhatsAppWebhook(config.directory, {
+): InboundEvent[] {
+  const resolved = resolveWhatsAppWebhook(directory, {
     callbackId,
     rawBody: body,
     signature,
@@ -166,17 +166,26 @@ function decode(
   return events;
 }
 
-/** Mounted only in a server composition that injects a simulated directory and worker store. */
-export function mountSimulatedWhatsAppIngress(
+interface PreparedWhatsAppIngress {
+  directory: WebhookDirectory;
+  authorize?(events: readonly InboundEvent[]): void;
+}
+
+type IngressTransport = Omit<SimulatedWhatsAppIngress, 'directory'>;
+
+/** Shared raw-body, deadline, persistence and post-commit wake transport. */
+export function mountPreparedWhatsAppIngress(
   app: Express,
-  config: SimulatedWhatsAppIngress,
+  route: string,
+  config: IngressTransport,
+  prepare: (callbackId: string) => Promise<PreparedWhatsAppIngress>,
 ): void {
   const timeout = config.admissionTimeoutMs ?? 5_000;
   if (!Number.isSafeInteger(timeout) || timeout < 50 || timeout > 30_000) {
-    throw new RangeError('Invalid simulated admission timeout');
+    throw new RangeError('Invalid WhatsApp admission timeout');
   }
   const parseBody = express.raw({ type: 'application/json', limit: '256kb', inflate: false });
-  app.post('/api/saas/simulation/webhooks/whatsapp/:callbackId', (req, res, next) => {
+  app.post(route, (req, res, next) => {
     const deadline = performance.now() + timeout;
     let bodyComplete = false;
     const closed = () => res.writableEnded || res.destroyed;
@@ -202,7 +211,14 @@ export function mountSimulatedWhatsAppIngress(
       try {
         const body: unknown = req.body;
         if (!Buffer.isBuffer(body)) throw new SaasError(400, 'invalid_request');
-        events = decode(config, req.params.callbackId, body, req.get('x-hub-signature-256'));
+        const prepared = await prepare(req.params.callbackId);
+        events = decodeWhatsAppIngress(
+          prepared.directory,
+          req.params.callbackId,
+          body,
+          req.get('x-hub-signature-256'),
+        );
+        prepared.authorize?.(events);
       } catch (error) {
         recordPilotAdmission(
           config.telemetry,
@@ -239,4 +255,17 @@ export function mountSimulatedWhatsAppIngress(
       });
     });
   });
+}
+
+/** Mounted only in a server composition that injects a simulated directory and worker store. */
+export function mountSimulatedWhatsAppIngress(
+  app: Express,
+  config: SimulatedWhatsAppIngress,
+): void {
+  mountPreparedWhatsAppIngress(
+    app,
+    '/api/saas/simulation/webhooks/whatsapp/:callbackId',
+    config,
+    () => Promise.resolve({ directory: config.directory }),
+  );
 }

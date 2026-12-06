@@ -53,3 +53,11 @@ La tabla siguiente clasifica los mismos 24 IDs, no registra otra ejecución. **0
 | Controles operativos | 19, 20, 21, 24 | Evidencia negativa previa en seco. Desactivación, rotación y uso del kill-switch en un entorno real solo en la ventana expresamente autorizada; no rearmar para probar el corte durante recepción. |
 | Fallo y recuperación | 05, 12, 13, 22, 23 | Inyecciones de fallos solo en el harness local. El 05 puede observar la persistencia normal de una recepción autorizada, sin provocar fallos en el proveedor. |
 | Varias líneas, WABA o tenants | 03 (variantes), 18 | La variante de aislamiento de línea necesita L2; la de WABA, W2; el contraste de dos tenants requiere dos ámbitos SaaS aislados con activos y credenciales autorizados independientemente. Ninguno cabe en un piloto real de una línea; L1 solo cubre la resolución positiva de 03. |
+
+## Actualización de Fase 04.4-B
+
+Los **24 casos reales permanecen sin ejecutar** y no heredan autorización de esta fase. Los casos adicionales ejecutados en simulación para el gateway de solo recepción (GET de desafío, POST autenticado, inicialización sin send, cero despachos, aislamiento y regresiones) se documentan **por separado** en [INBOUND_GATEWAY_TEST_RESULTS.md](INBOUND_GATEWAY_TEST_RESULTS.md), sin mezclarlos con la matriz real. La clasificación operativa de 04.4-A se mantiene; la fase B no reordena ni promueve ningún caso a ejecutado.
+
+## Evidencia de Fase 04.4-B.1
+
+Los 24 casos de este documento conservan estado **NOT RUN (0/24)**. Los 50 casos de la [matriz de aceptación 04.4-B.1](INBOUND_ACCEPTANCE_MATRIX.md) son de simulación y no cambian el estado de ninguna fila real.

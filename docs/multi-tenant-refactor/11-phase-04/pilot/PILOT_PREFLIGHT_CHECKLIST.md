@@ -97,3 +97,18 @@ ROLLBACK;
 Comprobación de 04.4-A: el bloque exacto, con seis UUID sintéticos sin designación, devolvió `f|f|t||t|t` en el orden de las columnas mostrado y ejecutó `ROLLBACK`. Con el rol `nexo_runtime` se detuvo en la guardia antes de efectuar la consulta. Esta evidencia comprueba el filtro local y el estado inicial cerrado sin acreditar activos externos.
 
 Repetir desde la raíz de `backend/` del archivo Git de pruebas, con sus variables **de fixture** y PostgreSQL/Pub/Sub ya aislados, el comando `npm run test:saas -- whatsapp-admission whatsapp-pilot-safety whatsapp-pilot-telemetry whatsapp-receipts-media`. Estos casos no deben crear recursos externos. Consultar [el runbook de ejecución](PILOT_EXECUTION_RUNBOOK.md) para los bloqueos entre esta validación y una futura solicitud de recepción.
+
+## Actualización de Fase 04.4-B
+
+El preflight real sigue **NO-GO**. El gateway aislado tiene evidencia local; esa evidencia no valida el proxy, los secretos ni la política efectiva de egreso del entorno futuro.
+
+- **GET de desafío**: validar modo, token y challenge conforme a [WEBHOOK_CHALLENGE_VALIDATION.md](WEBHOOK_CHALLENGE_VALIDATION.md); sin persistencia, sin secretos en logs y sin activación de send. Casos locales ejecutados; la redacción de logs del proxy no se verificó en un entorno real.
+- **Inicializador**: exigir `receive`+`batches` y negar `send`/`media` conforme a [RECEIVE_ONLY_INITIALIZATION.md](RECEIVE_ONLY_INITIALIZATION.md); verificar que el arranque no inicia workers de despacho ni exige credencial de mensajería saliente.
+- **Suspensión diferenciada**: distinguir suspensión de despacho, suspensión de nuevos ingresos, recibos anteriores, procesamiento persistido, consulta autorizada y desafío según [ZERO_DISPATCH_GUARANTEES.md](ZERO_DISPATCH_GUARANTEES.md).
+- **Entorno**: `SAAS_WHATSAPP_RECEIVE_ONLY_ENABLED` por defecto `'false'`; `SAAS_RECEIVE_DATABASE_URL` (rol `nexo_receive`) solo cuando se habilita explícitamente; `SAAS_WHATSAPP_CREDENTIALS_KEY` para abrir `app_secret`/`verify_token`.
+
+Mientras la evidencia esté pendiente, mantener el tráfico cerrado y el veredicto **NO-GO** para activación real.
+
+## Evidencia de Fase 04.4-B.1
+
+La [evidencia reproducible local](INBOUND_ACCEPTANCE_REPORT.md) no satisface el preflight de un host concreto. Antes de una futura solicitud: inventario de entorno/activo y responsables; prueba de aislamiento de egreso con excepciones mínimas; evidencia de DNS, TLS y rutas permitidas del proxy; ausencia del Verify Token en acceso, errores, trazas y cuerpos; ACL efectiva y procedimiento de suspensión verificado en el entorno autorizado. No ejecutar contra Meta durante esta ronda.

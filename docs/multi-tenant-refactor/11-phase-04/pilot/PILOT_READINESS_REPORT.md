@@ -28,3 +28,15 @@ La evidencia de Fase 04.3 se registra en el informe enlazado; no confiere autori
 La calificación de 04.3.1 y sus límites se registran en la evidencia de concurrencia. No se autoriza ejecutar el piloto real. Véase el [informe de concurrencia](PILOT_CONCURRENCY_REMEDIATION_REPORT.md).
 
 **Veredicto 04.3.1:** GO técnico para solicitar autorización, después de corregir y verificar P43-R01/02/03. El piloto real no está autorizado ni ejecutado. La siguiente autorización debe seguir identificando activos, ventana, operaciones y responsables; no se puede inferir de esta verificación seca.
+
+## Actualización de Fase 04.4-B
+
+La Fase 04.4-B implementó y probó en seco un gateway aislado de solo recepción, sin capacidad de despacho y sin requisito de `send`. El diseño, las rutas, el inicializador cerrado y las barreras de cero despachos se describen en [ISOLATED_INBOUND_GATEWAY_DESIGN.md](ISOLATED_INBOUND_GATEWAY_DESIGN.md), [WEBHOOK_CHALLENGE_VALIDATION.md](WEBHOOK_CHALLENGE_VALIDATION.md), [RECEIVE_ONLY_INITIALIZATION.md](RECEIVE_ONLY_INITIALIZATION.md) y [ZERO_DISPATCH_GUARANTEES.md](ZERO_DISPATCH_GUARANTEES.md).
+
+- Los 24 casos reales permanecen **sin ejecutar**; los casos adicionales ejecutados en simulación, si los hay, se documentarán por separado.
+- La evidencia de pruebas y la revisión adversarial de solo lectura están **PENDIENTES**; el veredicto GO/NO-GO para solicitar autorización de recepción real queda sujeto a [INBOUND_GATEWAY_TEST_RESULTS.md](INBOUND_GATEWAY_TEST_RESULTS.md), [INBOUND_GATEWAY_SECURITY_REVIEW.md](INBOUND_GATEWAY_SECURITY_REVIEW.md) y [RECEIVE_ONLY_READINESS_REPORT.md](RECEIVE_ONLY_READINESS_REPORT.md), aún por generar.
+- **No se recomienda activar Meta real** en esta fase. La condición de preparación de este informe no se considera satisfecha hasta que exista evidencia de cero despachos, cero llamadas externas y el inicializador funcione con send deshabilitado.
+
+## Evidencia de Fase 04.4-B.1
+
+Véase el [informe de aceptación 04.4-B.1](INBOUND_ACCEPTANCE_REPORT.md) para el estado actualizado y las dos decisiones separadas. Se mantiene **NO-GO para solicitar recepción real** y **0/24 casos reales ejecutados**. Los resultados locales no se trasladan al entorno futuro.

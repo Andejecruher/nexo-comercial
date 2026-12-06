@@ -31,6 +31,10 @@ import {
   mountSimulatedWhatsAppIngress,
   type SimulatedWhatsAppIngress,
 } from './whatsapp-events/ingress';
+import {
+  mountReceiveOnlyWhatsAppIngress,
+  type ReceiveOnlyWhatsAppIngress,
+} from './whatsapp-events/receive-only-ingress';
 import { queueSimulatedWhatsAppText } from './whatsapp-events/send';
 import { simulatedWhatsAppAttention } from './whatsapp-events/attention';
 import {
@@ -58,6 +62,7 @@ interface AppOptions {
   secureCookies: boolean;
   whatsappCredentialKey?: Buffer;
   simulatedWhatsAppIngress?: SimulatedWhatsAppIngress;
+  receiveOnlyWhatsAppIngress?: ReceiveOnlyWhatsAppIngress;
   simulatedWhatsAppActions?: true;
 }
 
@@ -106,6 +111,7 @@ export function createSaasApp({
   secureCookies,
   whatsappCredentialKey,
   simulatedWhatsAppIngress,
+  receiveOnlyWhatsAppIngress,
   simulatedWhatsAppActions,
 }: AppOptions): Express {
   const identity = createIdentity(prisma, jwtSecret, secureCookies);
@@ -123,6 +129,7 @@ export function createSaasApp({
   });
   app.use(cors({ origin: webOrigin, credentials: true }));
   if (simulatedWhatsAppIngress) mountSimulatedWhatsAppIngress(app, simulatedWhatsAppIngress);
+  if (receiveOnlyWhatsAppIngress) mountReceiveOnlyWhatsAppIngress(app, receiveOnlyWhatsAppIngress);
   app.use(express.json({ limit: '24kb' }));
   const api = express.Router();
   app.use('/api/saas', api);
@@ -600,7 +607,12 @@ export function createSaasApp({
     historyLines,
     scoped(historyPermission, async (tx, ctx) => {
       const data = await conversationHistory.lines(tx, ctx.tenantId);
-      if (!simulatedWhatsAppActions) return data;
+      const mode = simulatedWhatsAppActions
+        ? 'simulation'
+        : receiveOnlyWhatsAppIngress
+          ? 'receive-only'
+          : undefined;
+      if (!mode) return data;
       const enabled = await tx.$queryRaw<{ id: string }[]>`
         SELECT candidate.id FROM jsonb_array_elements_text(
           ${JSON.stringify(data.items.map(({ id }) => id))}::jsonb
@@ -610,7 +622,7 @@ export function createSaasApp({
       const realtime = new Set(enabled.map(({ id }) => id));
       return {
         ...data,
-        mode: 'simulation',
+        mode,
         items: data.items.map((line) => ({
           ...line,
           realtime: realtime.has(line.id) || undefined,
@@ -728,14 +740,6 @@ export function createSaasApp({
       ),
     );
     api.post(
-      conversation + '/simulation/read',
-      scoped(
-        historyPermission,
-        (tx, ctx, req) => simulatedWhatsAppAttention.markRead(tx, conversationScope(ctx, req)),
-        204,
-      ),
-    );
-    api.post(
       conversation + '/simulation/messages',
       scoped(
         'communications.simulation.send',
@@ -749,6 +753,20 @@ export function createSaasApp({
             req.body,
           ),
         202,
+      ),
+    );
+  }
+
+  // Marking a conversation as read is a read-adjacent operation that only depends
+  // on the existing batches gate and history permission. It is available in both
+  // the simulation and receive-only profiles and never enables send or dispatch.
+  if (simulatedWhatsAppActions || receiveOnlyWhatsAppIngress) {
+    api.post(
+      conversation + '/simulation/read',
+      scoped(
+        historyPermission,
+        (tx, ctx, req) => simulatedWhatsAppAttention.markRead(tx, conversationScope(ctx, req)),
+        204,
       ),
     );
   }

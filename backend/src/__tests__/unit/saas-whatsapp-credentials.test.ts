@@ -1,5 +1,6 @@
 import { createDecipheriv } from 'node:crypto';
 import {
+  createWhatsappCredentialOpener,
   createWhatsappCredentialSealer,
   parseWhatsappCredentialKey,
 } from '../../saas/whatsapp-credentials';
@@ -32,6 +33,24 @@ test('seals each credential with an independent nonce and authenticates its tena
   const modified = Buffer.from(first);
   modified[29] = (modified[29] ?? 0) ^ 1;
   expect(() => open(modified, tenant, integration, 'app_secret')).toThrow();
+});
+
+test('opens only the authenticated receive-only credential kinds without exposing access tokens', () => {
+  const key = Buffer.alloc(32, 37);
+  const tenant = 'a0000000-0000-4000-8000-000000000001';
+  const integration = 'b0000000-0000-4000-8000-000000000002';
+  const seal = createWhatsappCredentialSealer(key);
+  const open = createWhatsappCredentialOpener(key);
+  if (!seal || !open) throw new Error('Expected fixture credential codec');
+  const secret = seal(tenant, integration, 'app_secret', 'fixture-app-secret');
+  const verification = seal(tenant, integration, 'verify_token', 'fixture-verify-token');
+  const access = seal(tenant, integration, 'access_token', 'fixture-unused-access-token');
+  expect(open(tenant, integration, 'app_secret', secret)).toBe('fixture-app-secret');
+  expect(open(tenant, integration, 'verify_token', verification)).toBe('fixture-verify-token');
+  expect(() => open(tenant, integration, 'app_secret', verification)).toThrow();
+  expect(() => open(tenant, integration, 'verify_token', access)).toThrow();
+  expect(() => open(tenant, integration, 'app_secret', Buffer.alloc(29))).toThrow();
+  expect(createWhatsappCredentialOpener(undefined)).toBeUndefined();
 });
 
 test('requires canonical 32-byte key material and has no default key', () => {
