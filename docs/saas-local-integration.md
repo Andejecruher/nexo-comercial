@@ -41,6 +41,8 @@ Las pruebas amplias previas (backend 1.790 + fan-out 2/2, frontend 675, PostgreS
 | Persistencia | El marcador `saas-local-smoke-7aeb1f81-b031-4cf8-b030-711825bb221d` tiene entrada y respuesta con los mismos IDs tras `stop` → `up` y tras `up --force-recreate`. Cambió el ID del contenedor PostgreSQL, no el volumen `nexo-saas-qa-persistente-postgres16`. |
 | Respaldo y restauración | `pg_dump -Fc`: 452.775 bytes, modo `0600`, fuera de Git; `pg_restore --exit-on-error` en `nexo_saas_qa_restore`: PASS. Conservó los IDs, el propietario de `saas` y las 21 migraciones. Los roles de aplicación no pueden conectarse a la restaurada; la base principal conservó ambas filas. |
 
+La revisión independiente de `b0b1ee5` fue **NO-GO para integrar en `main` y GO para QA manual de navegador**. Detectó dos problemas en el runbook (variable de contraseña y continuación tras un fallo de respaldo o creación de destino), además del bloqueo nativo del merge. Se corrigió el runbook y se verificaron ambos fallos con pruebas RED/GREEN. Se ejecutaron los bloques corregidos literalmente: se creó un respaldo nuevo de 452.775 bytes y se restauró en `nexo_saas_qa_restore_20261206061136`; original y restaurada devolvieron `2` contactos y `saas` mantuvo el propietario `nexo_migrator`. El hallazgo nativo del merge sigue abierto.
+
 ## Límites pendientes
 
 - P44-B.1-R-REVIEW-01 y -02: revisión del catálogo de privilegios de infraestructura externa y coexistencia de roles de simulación/receive-only; este QA usa exclusivamente simulación y deja a `nexo_receive` sin login.

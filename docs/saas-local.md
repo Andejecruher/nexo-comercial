@@ -107,32 +107,45 @@ Guardá el respaldo fuera del repositorio, en un directorio privado, y nunca sob
 
 ```sh
 BACKUP_DIR="$HOME/.config/nexo-comercial/saas-local/backups"
-umask 077
-mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
 BACKUP="$BACKUP_DIR/nexo-saas-qa-persistente-$(date -u +%Y%m%dT%H%M%SZ).dump"
-set -C
-c exec -T postgres sh -ec '
-  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD pg_dump -h 127.0.0.1 -U nexo_local_admin \
-    -d nexo_phase01_saas_dev -Fc
-' > "$BACKUP"
-chmod 600 "$BACKUP"
+(
+  set -eu
+  umask 077
+  mkdir -p -m 700 "$BACKUP_DIR"
+  test ! -L "$BACKUP_DIR"
+  test "$(stat -c '%a:%u' "$BACKUP_DIR")" = "700:$(id -u)"
+  partial=$(mktemp "$BACKUP_DIR/.partial.XXXXXX")
+  trap 'rm -f -- "$partial"' EXIT
+  c exec -T postgres sh -ec '
+    PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U nexo_local_admin \
+      -d nexo_phase01_saas_dev -Fc
+  ' > "$partial"
+  test -s "$partial"
+  ln -T -- "$partial" "$BACKUP"  # publicación atómica; falla si el destino ya existe
+)
 ```
 
 `pg_dump -Fc` genera un volcado lógico en formato custom. No usa `--no-owner` ni `--no-acl`: conserva propietarios y ACL tal como están registrados. Los roles (`nexo_migrator`, `nexo_runtime`, `nexo_worker`, `nexo_platform`, `nexo_receive`) viven en el clúster, no en una base: se reutilizan porque la restauración de prueba se hace en el **mismo clúster**.
 
-Restauración de prueba en una base distinta, `nexo_saas_qa_restore`, en el mismo clúster. Nunca limpies ni borres la original; no uses `--clean`, `DROP DATABASE`, `down -v` ni `docker volume prune`.
+Restaurá solo desde un respaldo correcto y en una base nueva del mismo clúster. `nexo_saas_qa_restore` es la validación ya ejecutada: no la reutilices como destino. Generá un nombre distinto por ejecución. Nunca limpies ni borres la original; no uses `--clean`, `DROP DATABASE`, `down -v` ni `docker volume prune`.
 
 ```sh
-c exec -T postgres sh -ec '
-  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 \
-    -U nexo_local_admin -d postgres \
-    -c "CREATE DATABASE nexo_saas_qa_restore" \
-    -c "REVOKE CONNECT, CREATE, TEMP ON DATABASE nexo_saas_qa_restore FROM PUBLIC"
-'
-c exec -T postgres sh -ec '
-  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD pg_restore -h 127.0.0.1 -U nexo_local_admin \
-    -d nexo_saas_qa_restore -Fc --exit-on-error
-' < "$BACKUP"
+RESTORE_DB="nexo_saas_qa_restore_$(date -u +%Y%m%d%H%M%S)"
+(
+  set -eu
+  test -s "$BACKUP"
+  c exec -T postgres sh -ec '
+    PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+      -U nexo_local_admin -d postgres --set=restore_db="$1"
+  ' sh "$RESTORE_DB" <<'SQL'
+SELECT format('CREATE DATABASE %I', :'restore_db') \gexec
+SELECT format('REVOKE CONNECT, CREATE, TEMP ON DATABASE %I FROM PUBLIC', :'restore_db') \gexec
+SQL
+  c exec -T postgres sh -ec '
+    PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h 127.0.0.1 -U nexo_local_admin \
+      -d "$1" -Fc --exit-on-error
+  ' sh "$RESTORE_DB" < "$BACKUP"
+)
 ```
 
 `pg_restore --exit-on-error` se detiene ante el primer error y no usa `--clean` ni `--no-owner`/`--no-acl`. Los propietarios y ACL de objetos (esquema `saas`, tablas, funciones, políticas RLS) se reaplican desde el volcado. Los permisos a nivel de base no se copian al restaurar sin `--create`. La restaurada queda deliberadamente reservada al administrador: la API y los roles de aplicación siguen usando solo la original. Verificá que la original quedó intacta y que la restaurada es distinta y correcta:
@@ -146,16 +159,16 @@ c exec -T postgres sh -ec '
 '
 # Restaurada: mismo resultado, en una base separada.
 c exec -T postgres sh -ec '
-  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 \
-    -U nexo_local_admin -d nexo_saas_qa_restore \
+  PGPASSWORD="$POSTGRES_PASSWORD" psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+    -U nexo_local_admin -d "$1" \
     -c "SELECT count(*) FROM saas.citizens WHERE phone = '\''529611112233'\''"
-'
+' sh "$RESTORE_DB"
 # Propietario del esquema saas en la restaurada (debe ser nexo_migrator).
 c exec -T postgres sh -ec '
-  PGPASSWORD=$NEXO_LOCAL_ADMIN_PASSWORD psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 \
-    -U nexo_local_admin -d nexo_saas_qa_restore \
+  PGPASSWORD="$POSTGRES_PASSWORD" psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 \
+    -U nexo_local_admin -d "$1" \
     -c "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = '\''saas'\''"
-'
+' sh "$RESTORE_DB"
 ```
 
 ## Límites
@@ -192,5 +205,5 @@ Persistencia y restauración de prueba:
 
 - [ ] El dato ficticio identificable (`529611112233` con etiqueta `Sample`) sigue presente después del reinicio, del respaldo y de la restauración de prueba.
 - [ ] Ejecutá el `pg_dump -Fc` documentado y guardá el respaldo privado (`0600`) sin sobrescribir uno anterior.
-- [ ] Ejecutá el `pg_restore --exit-on-error` en `nexo_saas_qa_restore`, en el mismo clúster, sin `--clean` ni `DROP`. La original queda intacta, con el dato ficticio, y la restaurada conserva propietarios y ACL.
+- [ ] Si repetís la restauración, usá `pg_restore --exit-on-error` en una base nueva `nexo_saas_qa_restore_<fecha>`, en el mismo clúster, sin `--clean` ni `DROP`. Comprobá que la original queda intacta y la restaurada conserva el dato ficticio y los propietarios y ACL de objetos.
 - [ ] No se ejecutó `down -v`, `prisma migrate reset` ni `docker volume prune`, y no se creó la etiqueta `saas-local-integration-validated`.
