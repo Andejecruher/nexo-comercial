@@ -1,0 +1,173 @@
+name: nexo-saas-local
+
+x-backend: &backend
+  image: nexo-saas-local-backend:dev
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+    target: builder
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    command: [postgres, -c, cluster_name=nexo-saas-local]
+    environment:
+      POSTGRES_USER: nexo_local_admin
+      POSTGRES_DB: nexo_phase01_saas_dev
+      POSTGRES_PASSWORD: ${NEXO_LOCAL_ADMIN_PASSWORD:?Generate local credentials first}
+      NEXO_LOCAL_MIGRATOR_PASSWORD: ${NEXO_LOCAL_MIGRATOR_PASSWORD:?Required}
+      NEXO_LOCAL_RUNTIME_PASSWORD: ${NEXO_LOCAL_RUNTIME_PASSWORD:?Required}
+      NEXO_LOCAL_WORKER_PASSWORD: ${NEXO_LOCAL_WORKER_PASSWORD:?Required}
+      NEXO_LOCAL_PLATFORM_PASSWORD: ${NEXO_LOCAL_PLATFORM_PASSWORD:?Required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/saas-local/bootstrap-postgres.sh:/docker-entrypoint-initdb.d/10-nexo-bootstrap.sh:ro
+      - ./backend/prisma/saas/roles.sql:/docker-entrypoint-initdb.d/nexo/roles.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -Atq -h 127.0.0.1 -U nexo_migrator -d nexo_phase01_saas_dev -c "SELECT 1" | grep -qx 1']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *backend
+    environment:
+      SAAS_DATABASE_URL: postgresql://nexo_migrator:${NEXO_LOCAL_MIGRATOR_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+    command: [sh, -ec, 'pnpm exec prisma validate --schema prisma/saas/schema.prisma && pnpm exec prisma migrate deploy --schema prisma/saas/schema.prisma && pnpm exec prisma migrate status --schema prisma/saas/schema.prisma']
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  seed:
+    image: postgres:16-alpine
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_migrator -d nexo_phase01_saas_dev -f /seed/catalog.sql
+        PGPASSWORD=$$NEXO_LOCAL_ADMIN_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_local_admin -d nexo_phase01_saas_dev -f /seed/dev.sql
+        PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_migrator -d nexo_phase01_saas_dev -f /seed/contacts.sql
+        PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_migrator -d nexo_phase01_saas_dev -f /seed/simulation.sql
+    environment:
+      NEXO_LOCAL_ADMIN_PASSWORD: ${NEXO_LOCAL_ADMIN_PASSWORD:?Required}
+      NEXO_LOCAL_MIGRATOR_PASSWORD: ${NEXO_LOCAL_MIGRATOR_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_PLATFORM_PASSWORD: ${NEXO_LOCAL_FIXTURE_PLATFORM_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_OWNER_A_PASSWORD: ${NEXO_LOCAL_FIXTURE_OWNER_A_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_OWNER_B_PASSWORD: ${NEXO_LOCAL_FIXTURE_OWNER_B_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_SHARED_PASSWORD: ${NEXO_LOCAL_FIXTURE_SHARED_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_RESTRICTED_PASSWORD: ${NEXO_LOCAL_FIXTURE_RESTRICTED_PASSWORD:?Required}
+    volumes:
+      - ./backend/prisma/saas/seed-catalog.sql:/seed/catalog.sql:ro
+      - ./deploy/saas-local/seed-dev.sql:/seed/dev.sql:ro
+      - ./deploy/saas-local/seed-contacts.sql:/seed/contacts.sql:ro
+      - ./deploy/saas-local/seed-simulation.sql:/seed/simulation.sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *backend
+    init: true
+    command: [node, dist/saas/server.js]
+    environment:
+      NODE_ENV: development
+      SAAS_HOST: 0.0.0.0
+      SAAS_PORT: '8001'
+      SAAS_RUNTIME_DATABASE_URL: postgresql://nexo_runtime:${NEXO_LOCAL_RUNTIME_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+      SAAS_PLATFORM_DATABASE_URL: postgresql://nexo_platform:${NEXO_LOCAL_PLATFORM_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+      SAAS_JWT_SECRET: ${NEXO_LOCAL_JWT_SECRET:?Required}
+      SAAS_WEB_ORIGIN: http://127.0.0.1:13000
+      SAAS_LOCAL_INSECURE_COOKIES: 'true'
+      SAAS_WHATSAPP_RECEIVE_ONLY_ENABLED: 'false'
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8001/api/saas/health']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  frontend:
+    image: nexo-saas-local-frontend:app
+    build:
+      context: frontend
+      dockerfile: Dockerfile.saas-local
+      additional_contexts:
+        frontend-dev: docker-image://nexo-saas-local-frontend:dev
+    init: true
+    entrypoint: []
+    command: [pnpm, exec, next, dev, --hostname, 0.0.0.0, --port, '3000']
+    environment:
+      NEXT_PUBLIC_SAAS_API_ORIGIN: http://127.0.0.1:18002
+    depends_on:
+      simulation:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:3000/saas']
+      interval: 5s
+      timeout: 10s
+      start_period: 45s
+      retries: 20
+
+  simulation-broker:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    command: [gcloud, beta, emulators, pubsub, start, '--host-port=127.0.0.1:8680']
+    healthcheck:
+      test: [CMD, bash, -ec, 'exec 3<>/dev/tcp/127.0.0.1/8680']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  simulation:
+    <<: *backend
+    init: true
+    network_mode: service:simulation-broker
+    command: [node, saas-local/simulation.cjs]
+    environment:
+      NODE_ENV: development
+      PUBSUB_EMULATOR_HOST: 127.0.0.1:8680
+      SAAS_RUNTIME_DATABASE_URL: postgresql://nexo_runtime:${NEXO_LOCAL_RUNTIME_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+      SAAS_WORKER_DATABASE_URL: postgresql://nexo_worker:${NEXO_LOCAL_WORKER_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+      SAAS_JWT_SECRET: ${NEXO_LOCAL_JWT_SECRET:?Required}
+    volumes:
+      - ./deploy/saas-local/simulation.cjs:/workspace/backend/saas-local/simulation.cjs:ro
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      simulation-broker:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8001/api/saas/health']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  edge:
+    image: nexo-saas-local-backend:dev
+    init: true
+    user: node
+    command: [node, /relay/edge.cjs]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./deploy/saas-local/edge.cjs:/relay/edge.cjs:ro
+    networks: [default, browser]
+    ports:
+      - '127.0.0.1:13000:3000'
+      - '127.0.0.1:18001:8001'
+      - '127.0.0.1:18002:8002'
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+networks:
+  default:
+    internal: true
+  browser:
+
+volumes:
+  postgres_data:
+    name: ${NEXO_LOCAL_PG_VOLUME:-nexo-saas-local-postgres16}
