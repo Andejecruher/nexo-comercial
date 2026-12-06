@@ -84,9 +84,8 @@ function createFixtureDirectory(rows) {
     tenants.set(tenant_slug, entry);
   }
 
-  for (const [slug, { phones }] of Object.entries(fixtures)) {
-    if (!tenants.get(slug)?.lines.has(phones[0])) reject();
-  }
+  // The database directory only returns active lines. Deactivation must not
+  // prevent the remaining tenants, or the core API with no lines, from starting.
   const entries = [...tenants.values()];
   if (['tenantId', 'integrationId', 'wabaId'].some((key) =>
     new Set(entries.map(({ waba }) => waba[key])).size !== entries.length)) reject();

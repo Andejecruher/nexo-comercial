@@ -4,9 +4,9 @@ Abrí **http://127.0.0.1:13000/saas**. Este entorno usa una base nueva y un prov
 
 ## Arranque
 
-Requiere Docker local con Compose v2 o posterior y BuildKit, Node 20.6+ para el smoke, `openssl`, y los puertos `13000`, `18001` y `18002` libres en loopback. Ejecutá todo desde la raíz del worktree. No uses los archivos `.env` de legacy, QA o producción.
+Requiere Docker local con Compose **2.17 o posterior** y un builder BuildKit capaz de resolver la imagen base frontend etiquetada localmente, Node 20.6+ para el smoke, `openssl`, y los puertos `13000`, `18001` y `18002` libres en loopback. Ejecutá todo desde la raíz del worktree. No uses los archivos `.env` de legacy, QA o producción.
 
-La primera vez, creá un archivo de credenciales exclusivo y privado, fuera del repositorio. **Conservalo mientras uses el volumen:** volver a generar contraseñas no rota las de una base ya inicializada.
+La primera vez, creá un archivo de credenciales exclusivo y privado, fuera del repositorio. Preferí un directorio persistente bajo tu directorio de usuario (`0700`, archivo `0600`) en vez de `/tmp`. **Conservalo mientras uses el volumen:** volver a generar contraseñas no rota las de una base ya inicializada. Si una base de QA ya existía y no encontrás el volumen o el archivo, verificá el contexto Docker y la copia de seguridad antes de arrancar: una base nueva no recupera los datos de esa sesión.
 
 ```sh
 umask 077
@@ -51,7 +51,7 @@ PostgreSQL 16 y Pub/Sub no tienen puertos publicados. El emulador escucha en `12
 
 Compose arma las URLs `SAAS_RUNTIME_DATABASE_URL`, `SAAS_PLATFORM_DATABASE_URL`, `SAAS_WORKER_DATABASE_URL` y `SAAS_DATABASE_URL` según el servicio. Fija el origen de navegador, el modo `development` y el broker de loopback. Las cookies HTTP solo se usan en este origen local. No cargues ADC, tokens de Meta, claves externas, configuración de agentes, ni credenciales de producción. La firma sintética de webhook es fija y solo sirve para este simulador cerrado.
 
-El **simulador** usa `nexo_worker` y un proveedor sin I/O. El gateway **receive-only no se ejecuta**: `nexo_receive` permanece `NOLOGIN`, no se configuran callbacks ni medios reales. No actives ambos perfiles sobre esta base o cola. El registro público, las campañas y los agentes SaaS siguen bloqueados.
+El **simulador** usa `nexo_worker` y un proveedor sin I/O. Al iniciar, carga únicamente las líneas activas del directorio: admite cualquier subconjunto, incluso vacío. Las líneas ausentes no se pueden resolver ni usar para enrutar eventos. El gateway **receive-only no se ejecuta**: `nexo_receive` permanece `NOLOGIN`, no se configuran callbacks ni medios reales. No actives ambos perfiles sobre esta base o cola. El registro público, las campañas y los agentes SaaS siguen bloqueados.
 
 ## Datos y operaciones
 

@@ -50,42 +50,52 @@ const pro = {
 };
 const proSecond = { ...pro, line_id: id(9), phone_number_id: '99000204' };
 
-test('routes only fixed callback, account and line scopes with either one or two Pro lines', () => {
+test('routes only fixed callback, account and line scopes for every active fixture subset', async (t) => {
   const { createFixtureDirectory } = require(launcher);
-  for (const proLines of [[pro], [pro, proSecond]]) {
-    const directory = createFixtureDirectory([starter, ...proLines]);
-    assert.deepEqual(directory.findAuthorities('unknown'), []);
-    for (const [slug, rows] of [['company-a', [starter]], ['company-b', proLines]]) {
-      const [{ tenant_id, integration_id, meta_app_id, meta_waba_id, account_id }] = rows;
-      const owner = { tenantId: tenant_id, integrationId: integration_id, metaAppId: meta_app_id };
-      const waba = { ...owner, metaWabaId: meta_waba_id };
-      const callbackId = `local-sim-${slug}`;
-      assert.deepEqual(directory.findAuthorities(callbackId), [{
-        ...owner, callbackId, tenantStatus: 'active', integrationStatus: 'active',
-        appSecret: `nexo-local-fixture-only-${slug}`,
-      }]);
-      assert.deepEqual(directory.findWabas(waba), [{ ...waba, wabaId: account_id, status: 'active' }]);
-      assert.deepEqual(directory.findWabas({ ...waba, tenantId: id(0) }), []);
-      for (const row of rows) {
-        const line = { ...waba, wabaId: account_id, phoneNumberId: row.phone_number_id };
-        assert.deepEqual(directory.findLines(line), [{
-          ...owner, wabaId: account_id, lineId: row.line_id, phoneNumberId: row.phone_number_id, status: 'active',
-        }]);
-        assert.deepEqual(directory.findLines({ ...line, metaWabaId: '99000000' }), []);
-        assert.deepEqual(directory.findLines({ ...line, wabaId: id(0) }), []);
+  const subsets = [[starter, pro, proSecond], [starter, pro], [starter, proSecond],
+    [pro, proSecond], [starter], [pro], [proSecond], []];
+  for (const activeRows of subsets) {
+    const phones = activeRows.map(({ phone_number_id }) => phone_number_id).join(', ');
+    await t.test(phones || 'no active lines', () => {
+      const directory = createFixtureDirectory(activeRows);
+      assert.deepEqual(directory.findAuthorities('unknown'), []);
+      for (const rows of [[starter], [pro, proSecond]]) {
+        const [{ tenant_slug, tenant_id, integration_id, meta_app_id, meta_waba_id, account_id }] = rows;
+        const owner = { tenantId: tenant_id, integrationId: integration_id, metaAppId: meta_app_id };
+        const waba = { ...owner, metaWabaId: meta_waba_id };
+        const callbackId = `local-sim-${tenant_slug}`;
+        const active = rows.some((row) => activeRows.includes(row));
+        assert.deepEqual(directory.findAuthorities(callbackId), active ? [{
+          ...owner, callbackId, tenantStatus: 'active', integrationStatus: 'active',
+          appSecret: `nexo-local-fixture-only-${tenant_slug}`,
+        }] : []);
+        assert.deepEqual(directory.findWabas(waba), active ? [{ ...waba, wabaId: account_id, status: 'active' }] : []);
+        assert.deepEqual(directory.findWabas({ ...waba, tenantId: id(0) }), []);
+        for (const row of rows) {
+          const line = { ...waba, wabaId: account_id, phoneNumberId: row.phone_number_id };
+          assert.deepEqual(directory.findLines(line), activeRows.includes(row) ? [{
+            ...owner, wabaId: account_id, lineId: row.line_id, phoneNumberId: row.phone_number_id, status: 'active',
+          }] : []);
+          assert.deepEqual(directory.findLines({ ...line, metaWabaId: '99000000' }), []);
+          assert.deepEqual(directory.findLines({ ...line, wabaId: id(0) }), []);
+        }
+        assert.deepEqual(directory.findLines({ ...waba, wabaId: account_id, phoneNumberId: '99000000' }), []);
       }
-      assert.deepEqual(directory.findLines({ ...waba, wabaId: account_id, phoneNumberId: '99000000' }), []);
-    }
+    });
   }
 });
 
-test('rejects missing, ambiguous or non-fixture directory rows before serving', () => {
+test('rejects ambiguous or non-fixture directory rows before serving, including sparse data', () => {
   const { createFixtureDirectory } = require(launcher);
-  for (const rows of [[starter], [starter, pro, pro], [starter, proSecond],
-    [starter, pro, { ...proSecond, account_id: id(0) }], [starter, { ...pro, tenant_id: starter.tenant_id }],
-    [starter, pro, { ...starter, line_id: id(0), phone_number_id: '99000104' }],
-    [starter, { ...pro, meta_app_id: '42' }], [starter, { ...pro, line_id: 'not-a-uuid' }],
-    [starter, pro, { ...pro, tenant_slug: 'another-company' }]]) {
+  for (const rows of [[starter, pro, pro], [proSecond, { ...proSecond, line_id: id(0) }],
+    [starter, pro, { ...proSecond, account_id: id(0) }],
+    [starter, { ...proSecond, tenant_id: starter.tenant_id }],
+    [starter, { ...proSecond, integration_id: starter.integration_id }],
+    [starter, { ...proSecond, account_id: starter.account_id }],
+    [starter, { ...proSecond, line_id: starter.line_id }],
+    [{ ...starter, phone_number_id: proSecond.phone_number_id }],
+    [{ ...pro, meta_app_id: '42' }], [{ ...pro, meta_waba_id: starter.meta_waba_id }],
+    [{ ...pro, line_id: 'not-a-uuid' }], [{ ...pro, tenant_slug: 'another-company' }]]) {
     assert.throws(() => createFixtureDirectory(rows), { message: 'Local simulation fixture directory rejected' });
   }
 });
