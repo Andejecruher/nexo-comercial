@@ -1,4 +1,18 @@
-# Adenda de cierre — consolidación SaaS final (T7, S11–S16)
+# Cierre de R3 — consolidación SaaS final
+
+**R3 cerrado para `c0588e646a1fd5a586dbc561bacc261aad89e025`. NO-GO para actualizar `main` local hasta la aceptación manual del candidato.** Los informes y la adenda que siguen son checkpoints históricos; este cierre reemplaza su estado de R3.
+
+| Control | Evidencia de cierre |
+|---|---|
+| Incorporación | `c0588e646a1fd5a586dbc561bacc261aad89e025` es hijo directo de `19b7b971c15a59108f0218032909a696ffa7a202`. Los metadatos Git muestran una sola ruta, `.env.example`, con dos adiciones y dos eliminaciones. |
+| Exactitud y secretos | El propietario aportó la salida de una comparación byte por byte previa al commit: solo se vaciaron `NEXT_PUBLIC_API_URL=` y `NEXT_PUBLIC_WS_URL=`. Confirmó que no modificó archivos `.env` reales ni credenciales privadas. Ni el coordinador ni el verificador abrieron archivos protegidos; la exactitud del contenido se apoya en esa evidencia sanitizada. |
+| Compose QA | El sondeo con entradas sintéticas dio los dos argumentos vacíos cuando se omiten o se vacían explícitamente, y propagó loopback cuando se suministra. El verificador corroboró loopback de manera independiente con `config --no-env-resolution`; no inició QA legacy ni producción. El sondeo comprueba interpolación, no comportamiento de navegador en vivo. |
+| Preservación | No hay delta de código ejecutable, Compose, despliegue, lockfile ni migraciones (21 SaaS y 60 legacy). Se conservan las siete etiquetas. El propietario aceptó las seis exclusiones y la falta del manifiesto histórico como limitación documental, no como evidencia de preservación byte por byte. No se repitieron auditoría, búsqueda, builds ni suites. |
+| Dictamen independiente | Cierre R3 favorable dentro del alcance autorizado; sin nuevos HIGH o CRITICAL. La evaluación nativa clasificó el cambio como configuración de riesgo medio, bajo presupuesto y no sujeto a revisión nativa. No hay recibo ni aprobación nativa. |
+
+**Qué validar manualmente.** La revisión de comportamiento es `c0588e6`; cualquier commit posterior de este cierre solo agrega evidencia a los informes. El QA persistente actual sigue disponible: HTTP 200 en los tres endpoints y mismo volumen `nexo-saas-qa-persistente-postgres16`. No se reinició ni redesplegó el stack en este cierre. Sus imágenes preexistentes no registran un SHA Git exacto y la disponibilidad no prueba que ejecuten `c0588e6`. Validá manualmente la revisión del candidato en un entorno con procedencia comprobable, sin reprovisionar la base ni reemplazar el respaldo; registrá esa aceptación antes de reevaluar un avance de `main`. `main` (`96505dd`) y `origin/main` (`9cc3557`) siguen sin cambios. No se autorizó avanzar `main`, publicar, crear etiquetas ni iniciar Fase 05.
+
+## Checkpoint anterior — aceptación SaaS (T7, S11–S16)
 
 > El informe original se conserva debajo como **checkpoint histórico**. Esta adenda registra la aceptación técnica del delta posterior a `b42ae1994fb20482806ac306bbf28a3d4d1cafaa` y las comprobaciones pendientes.
 
