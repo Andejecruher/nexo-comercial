@@ -1,5 +1,7 @@
 # Hoja de ruta
 
+**Estado de Fase 01: incompleta; NO-GO para la Fase 02.** La [remediación](../08-phase-01/SECURITY_REMEDIATION_REPORT.md) contiene el alta no verificada y corrige el control de carreras y la separación de identidades. Falta recuperar desde el cliente una revocación cuyo primer logout falló. Consultar el [informe](../08-phase-01/PHASE_01_REPORT.md) y [pruebas](../08-phase-01/TEST_RESULTS.md).
+
 **Pruebas funcionales locales:** el [entorno Docker SaaS](../../saas-local.md) ejecuta el checkpoint de la Fase 04 con datos ficticios, Pub/Sub emulado y WhatsApp simulado. No constituye validación real de Meta, no cierra los casos reales pendientes y no habilita la Fase 05 ni un despliegue.
 
 | Fase | Resultado esperado y orden | Puerta de salida |

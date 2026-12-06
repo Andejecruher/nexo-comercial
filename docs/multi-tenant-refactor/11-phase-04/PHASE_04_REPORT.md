@@ -46,3 +46,5 @@ Se reprodujeron y corrigieron P43-R01, P43-R02 y P43-R03 en PostgreSQL desechabl
 ## Fase 04.4-A · checkpoint de preparación
 
 La etiqueta de preparación se documenta en [el informe del checkpoint](pilot/PILOT_CHECKPOINT_REPORT.md). La validación del candidato de simulación no verifica credenciales, activos de Meta ni el alta de un callback. Los [controles de recepción por etapas](pilot/PILOT_EXECUTION_RUNBOOK.md) mantienen cerrada cualquier operación externa hasta verificar un perfil de solo recepción.
+
+Commit y etiqueta de Fase 04.4-A validados: `23747b93cedb18585495b20d84c5bacd2fe17c3d` · `saas-phase-04-pilot-ready`. No se autoriza recepción real con el artefacto actual.
