@@ -41,9 +41,9 @@ Esto permite que el Dockerfile ejecute `pnpm install --frozen-lockfile --filter 
 
 ## Desarrollo con Compose
 
-- `api` y `worker` comparten volúmenes nombrados para `node_modules` (`backend` + raíz del workspace), de modo que vean el **mismo** árbol de dependencias.
-- Un **entrypoint** sincroniza dependencias cuando cambia el hash de `pnpm-lock.yaml` (montado read-only en el contenedor).
-- Si algo queda inconsistente: `make docker-reset-dev-volumes` y vuelve a levantar el stack.
+`make dev-up-first` construye las imágenes SaaS con el lockfile en modo congelado. `make dev-watch` reconstruye cuando cambia un manifiesto, el lockfile o el Dockerfile. Los bind mounts del código permiten recargar las fuentes durante el desarrollo.
+
+Las imágenes de aplicación de desarrollo se construyen localmente. Los comandos de estado de esquema y seed requieren esas imágenes antes de iniciar sus jobs. Para revisar una copia existente, conserva el volumen y usa `make dev-status`.
 
 ## Producción
 

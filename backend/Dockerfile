@@ -6,13 +6,22 @@
 FROM node:20-alpine AS base
 
 WORKDIR /workspace
+ARG NEXO_INCLUDE_FFMPEG=true
 
-RUN apk add --no-cache ffmpeg openssl wget
+RUN --mount=type=secret,id=nexo_build_ca \
+    if [ -s /run/secrets/nexo_build_ca ]; then \
+      export SSL_CERT_FILE=/run/secrets/nexo_build_ca NODE_EXTRA_CA_CERTS=/run/secrets/nexo_build_ca; \
+    fi; set -- openssl wget; \
+    if [ "$NEXO_INCLUDE_FFMPEG" = true ]; then set -- "$@" ffmpeg; fi; \
+    apk add --no-cache "$@"
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 
-RUN corepack enable && corepack prepare pnpm@10 --activate
+RUN --mount=type=secret,id=nexo_build_ca \
+    if [ -s /run/secrets/nexo_build_ca ]; then \
+      export SSL_CERT_FILE=/run/secrets/nexo_build_ca NODE_EXTRA_CA_CERTS=/run/secrets/nexo_build_ca; \
+    fi; corepack enable && corepack prepare pnpm@10 --activate
 
 # ── Dependencias workspace (backend + lockfile monorepo) ───────────────────
 FROM base AS deps
@@ -27,7 +36,14 @@ COPY frontend/package.json ./frontend/
 # "Could not find Prisma Schema".
 COPY backend/prisma ./backend/prisma
 
-RUN pnpm install --frozen-lockfile --filter nexo-comercial-api...
+RUN --mount=type=secret,id=nexo_build_ca \
+    if [ -s /run/secrets/nexo_build_ca ]; then \
+      export SSL_CERT_FILE=/run/secrets/nexo_build_ca NODE_EXTRA_CA_CERTS=/run/secrets/nexo_build_ca; \
+    fi; pnpm install --frozen-lockfile --filter nexo-comercial-api...
+
+# Desarrollo SaaS monta las fuentes y usa el cliente generado en postinstall.
+FROM deps AS saas-dev
+WORKDIR /workspace/backend
 
 # ── Desarrollo: fuentes + Prisma client (sin entrypoint; migrator / tests) ─
 FROM deps AS dev-shell
@@ -40,7 +56,10 @@ COPY backend/jest.postgres.config.js ./backend/
 
 WORKDIR /workspace/backend
 
-RUN pnpm exec prisma generate --schema=./prisma/schema.prisma
+RUN --mount=type=secret,id=nexo_build_ca \
+    if [ -s /run/secrets/nexo_build_ca ]; then \
+      export SSL_CERT_FILE=/run/secrets/nexo_build_ca NODE_EXTRA_CA_CERTS=/run/secrets/nexo_build_ca; \
+    fi; pnpm exec prisma generate --schema=./prisma/schema.prisma
 
 # ── Desarrollo: api/worker con sync de dependencias al cambiar lockfile ─────
 FROM dev-shell AS dev-runtime

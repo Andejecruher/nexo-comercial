@@ -58,7 +58,8 @@ ON CONFLICT (plan_id, module_slug) DO NOTHING;
 WITH quota(plan_code, limit_key, value) AS (VALUES
   ('starter', 'whatsapp_lines', 1), ('starter', 'users', 3), ('starter', 'contacts', 1000), ('starter', 'ai_agents', 0),
   ('business', 'whatsapp_lines', 5), ('business', 'users', 15), ('business', 'contacts', 10000), ('business', 'ai_agents', 0),
-  ('pro', 'whatsapp_lines', 20), ('pro', 'users', 50), ('pro', 'contacts', 50000), ('pro', 'ai_agents', 10)
+  ('pro', 'whatsapp_lines', 20), ('pro', 'users', 50), ('pro', 'contacts', 50000), ('pro', 'ai_agents', 10),
+  ('business', 'campaign_recipients_daily', 2000), ('pro', 'campaign_recipients_daily', 2000)
 )
 INSERT INTO saas.plan_limits (plan_id, limit_key, value)
 SELECT p.id, q.limit_key, q.value FROM saas.plans p JOIN quota q ON q.plan_code = p.code WHERE p.version = 1

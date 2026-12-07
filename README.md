@@ -6,11 +6,11 @@ Plataforma de atención, canales y operación comercial, con canal principal por
 
 - Monorepo con pnpm workspaces: backend y frontend.
 - Backend productivo con Express, Prisma, PostgreSQL y workers para eventos inbox/outbox.
-- Frontend activo en Next.js App Router (sitio publico + seccion admin).
+- El candidato de desarrollo abre el espacio SaaS de Next.js y funciona con integraciones simuladas. La [matriz de aceptación](docs/saas-infrastructure/FINAL_IMPLEMENTATION_REPORT.md) registra los flujos verificados y la paridad pendiente.
 
 ## Documentacion por audiencia
 
-- Onboarding en 5 minutos: [docs/onboarding-5-min.md](docs/onboarding-5-min.md)
+- Instalación y traslado offline para desarrollo SaaS. [Runbook](docs/saas-infrastructure/MIGRATION_RUNBOOK.md)
 - Guia tecnica completa: [docs/technical-guide.md](docs/technical-guide.md)
 - Infra Docker dev/prod: [docs/infrastructure-containers.md](docs/infrastructure-containers.md)
 - Conexiones, escalado e infraestructura (Cloud SQL + Cloud Run): [docs/CLOUD_SQL_CONNECTION.md](docs/CLOUD_SQL_CONNECTION.md)
@@ -46,7 +46,7 @@ nexo-comercial/
 │   └── package.json
 ├── postman/                   # Colecciones para pruebas manuales API
 ├── deploy/Caddyfile           # Reverse proxy y TLS para produccion
-├── docker-compose.dev.yml     # Stack local (API + Worker + Migrator + Frontend + Pub/Sub emulator)
+├── docker-compose.dev.yml     # Desarrollo SaaS (API, PostgreSQL, frontend y simulación)
 ├── docker-compose.qa.yml      # Stack QA (production-like, con Caddy)
 ├── docker-compose.prod.yml    # Stack produccion con Caddy
 ├── Makefile                   # Comandos operativos (dev/prod/validaciones)
@@ -159,114 +159,32 @@ For a bounded large-export smoke test, mock 20,000 cursor-ordered rows in
 `XlsxExportWriter`, consume its `PassThrough` output, and assert the resulting
 workbook count without buffering it in the test process.
 
-## Requisitos
+## Desarrollo SaaS
 
-- Node.js 20 o superior
-- pnpm 10 o superior
-- Docker y Docker Compose
+Requiere Docker con Compose v2, Make y OpenSSL. Desde la raíz del repositorio:
 
-## Inicio rapido
-
-### 1) Instalar dependencias del monorepo
-
-```bash
-pnpm install
+```sh
+make dev-config
+make dev-up-first
 ```
 
-Politica de lockfile, pnpm y Docker (obligatorio para contribuciones que toquen dependencias): [docs/dependency-policy.md](docs/dependency-policy.md).
+Abre [http://127.0.0.1:3000](http://127.0.0.1:3000). El proyecto usa una base PostgreSQL 16 con el esquema `saas`. La interfaz, la API y el simulador usan el mismo origen. PostgreSQL y Pub/Sub están en la red interna.
 
-### 2) Configurar variables de entorno
+`dev-config` crea el archivo local `.env.saas-dev` con credenciales ficticias distintas. Conserva ese archivo con el volumen. Las cuentas de prueba y el procedimiento de reversión están en la [checklist de aceptación](docs/saas-infrastructure/MANUAL_ACCEPTANCE_CHECKLIST.md).
 
-Copia los ejemplos y ajusta valores:
+| Comando | Operación |
+|---|---|
+| `make dev-up-first` | Construye, migra, siembra y arranca el candidato. |
+| `make dev-up` | Comprueba la versión del esquema y arranca una instalación existente. |
+| `make dev-down` | Detiene el proyecto y conserva la base. |
+| `make dev-db-seed` | Aplica las muestras y catálogos SaaS en un esquema al día. |
+| `make dev-db-migrate` | Aplica las migraciones SaaS pendientes. |
+| `make dev-logs` | Muestra los logs. Usa `LOG_ARGS=--follow` para seguirlos. |
+| `make dev-status` | Muestra el estado de los servicios. |
 
-```bash
-cp .env.example .env
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
-```
+Configura `FRONTEND_PUBLIC_PORT` en `.env.saas-dev` para cambiar el puerto de la interfaz e indica el mismo puerto al abrirla. El puerto de API, `API_PUBLIC_PORT`, usa 8000 por defecto. Los dos puertos se publican en loopback.
 
-Variables minimas de backend:
-
-```dotenv
-NODE_ENV=development
-PORT=8000
-CORS_ORIGIN=*
-WS_ENABLED=true
-WS_CORS_ORIGIN=
-WS_PATH=/socket.io
-
-DATABASE_URL=postgresql://nexo:secret@postgres:5432/nexocomercial
-
-# Pool de Prisma por contenedor. En Cloud Run el workflow lo fija (5 api/worker,
-# 2 relay); nunca lo subas sin escalar antes el tier de Cloud SQL.
-PRISMA_CONNECTION_LIMIT=5
-
-# Workers/queues (opcionales, con defaults seguros)
-WORKERS_ENABLED=true
-BACKGROUND_EXECUTION_BACKEND=polling
-INBOX_POLL_INTERVAL_MS=2000
-OUTBOX_POLL_INTERVAL_MS=1000
-QUEUE_RETRY_PROMOTION_INTERVAL_MS=5000
-
-JWT_SECRET=change-me
-JWT_REFRESH_SECRET=change-me-too
-
-WHATSAPP_VERIFY_TOKEN=change-me
-WHATSAPP_APP_ID=change-me
-WHATSAPP_APP_SECRET=change-me
-WHATSAPP_ACCESS_TOKEN=change-me
-WHATSAPP_PHONE_NUMBER_ID=change-me
-WHATSAPP_BUSINESS_ACCOUNT_ID=change-me
-```
-
-Para frontend, opcionalmente puedes definir:
-
-```dotenv
-NEXT_PUBLIC_BASE_URL=https://tu-dominio.com
-NEXT_PUBLIC_API_URL=https://tu-backend.railway.app
-NEXT_PUBLIC_WS_URL=https://tu-backend.railway.app
-NEXT_PUBLIC_WS_PATH=/socket.io
-NEXT_PUBLIC_WS_ENABLED=true
-```
-
-### Credenciales Google
-
-Document AI usa ADC y las integraciones de Google Drive usan OAuth 2.0. Consulta las variables requeridas en [`backend/.env.example`](backend/.env.example); no guardes credenciales en archivos versionados.
-
-### 3) Levantar stack de desarrollo completo con Docker
-
-```bash
-make stack-dev-up
-```
-
-Para apagar:
-
-```bash
-make stack-dev-down
-```
-
-Incluye: postgres + migrator + api + worker + frontend.
-
-En desarrollo, `make dev-up` (alias de `make stack-dev-up`) ejecuta `up --build`, por lo que incorpora automaticamente:
-
-- cambios en `pnpm-lock.yaml`, `package.json` y Dockerfiles (reconstruye capas afectadas con cache),
-- migraciones agregadas o eliminadas: el servicio `migrator` monta `backend/` (bind mount) y siempre ve el arbol actual, sin quedar atado a una copia vieja dentro de la imagen.
-
-Variantes utiles:
-
-- `make dev-up-fast`: levanta sin reconstruir (mas rapido cuando no cambio nada estructural).
-- `make dev-watch`: reconstruye/reinicia ante cambios en `pnpm-lock.yaml`, `package.json` o Dockerfiles mientras el stack esta activo (Compose Watch).
-- `make dev-migrate`: reaplica migraciones (`migrate deploy`) con el arbol actual.
-
-> Diferencia clave: reconstruir una imagen elimina una migracion del contenedor, pero NO deshace una migracion ya aplicada en Postgres. Para que una migracion eliminada desaparezca de una base de desarrollo, reinicia el volumen: `make docker-reset-dev-volumes` (o `make dev-db-reset-seed`, destructivo). Esto solo es valido en desarrollo y antes de compartir la migracion; en QA/produccion las migraciones son forward-only (ver seccion de migraciones).
-
-Si `node_modules` dentro de Docker queda inconsistente: `make docker-reset-dev-volumes` y volve a levantar el stack.
-
-Build manual de imagen backend desde la raiz del repo:
-
-```bash
-docker build -f backend/Dockerfile --target runner .
-```
+Los cambios de fuentes se recargan en desarrollo. `make dev-watch` reconstruye ante cambios de manifiestos, lockfile o Dockerfiles. Para pruebas y herramientas del monorepo se usa Node.js 20 o superior y pnpm. [Política de dependencias](docs/dependency-policy.md)
 
 ## Scripts utiles
 
@@ -283,71 +201,15 @@ pnpm typecheck
 pnpm test
 ```
 
-### Backend (scripts)
+### Backend y bases de datos
 
-```bash
-pnpm --dir backend dev
+```sh
 pnpm --dir backend test
-pnpm --dir backend lint
-pnpm --dir backend format:check
-pnpm --dir backend prisma:generate
-pnpm --dir backend prisma:migrate
-pnpm --dir backend prisma:migrate:prod
-pnpm --dir backend prisma:seed
+make dev-db-migrate
+make dev-db-seed
 ```
 
-### Database seeds
-
-The Prisma seed orchestrator lives at `backend/prisma/seed/index.ts`. Individual domain seeders are under `backend/prisma/seed/core/`, `backend/prisma/seed/dev/`, and `backend/prisma/seed/test/`.
-
-> **Do not run the generic seed command with `NODE_ENV=production`.** `index.ts` throws. En GCP use los Cloud Run Jobs `nexo-seeder-core` y `nexo-seeder-dev` con `NODE_ENV=staging` y `--command=pnpm` (la imagen `nexo-tools` entra por defecto al migrador forward-only). Procedimiento: [docs/DEPLOYMENT_GCP.md](docs/DEPLOYMENT_GCP.md) sección 11.
-
-The default command (`pnpm run prisma:seed` and `prisma db seed`) runs **core** seeds only, so it is safe to run in fresh environments without extra credentials:
-
-```bash
-pnpm --dir backend prisma:seed        # core only (roles, departments, neighborhoods)
-pnpm --dir backend prisma:seed:core   # core only (explicit)
-```
-
-Dev seeds require `SUPERADMIN_PASSWORD` and are run explicitly:
-
-```bash
-pnpm --dir backend prisma:seed:dev    # dev only (superadmin + AI module)
-pnpm --dir backend prisma:seed:ai     # alias for dev-only AI seed
-```
-
-`all` runs core + dev. It also requires `SUPERADMIN_PASSWORD`:
-
-```bash
-pnpm --dir backend prisma:seed:all    # core + dev
-```
-
-Docker Compose execution:
-
-> The `migrator` service applies migrations (`migrate deploy`) but does **not** run seed automatically.
-
-```bash
-# Dev core seed (safe default)
-docker compose -f docker-compose.dev.yml run --rm migrator
-docker compose -f docker-compose.dev.yml run --rm migrator pnpm run prisma:seed
-
-# Dev seed with superadmin + AI module (requires SUPERADMIN_PASSWORD)
-docker compose -f docker-compose.dev.yml run --rm migrator pnpm run prisma:seed:dev
-```
-
-Before running any seed that creates the superadmin, define in `backend/.env`:
-
-- `SUPERADMIN_EMAIL`
-- `SUPERADMIN_PASSWORD` (required — the seeder throws if missing)
-- `SUPERADMIN_FULL_NAME`
-
-`SUPERADMIN_PASSWORD` has no development default; it must be provided explicitly.
-
-### Database baseline
-
-The active Prisma migrations recreate the current schema from an **empty PostgreSQL 16 database**. They replace the historical migration chain and must not be deployed to a database that already records the old migrations in `_prisma_migrations`.
-
-For a new local database, set `DATABASE_URL`, then run `pnpm --dir backend migrate:deploy` and `pnpm --dir backend prisma:seed:core`. See [`docs/database-refactor/DATABASE_CHANGELOG.md`](docs/database-refactor/DATABASE_CHANGELOG.md) and [`docs/database-refactor/DATABASE_VALIDATION.md`](docs/database-refactor/DATABASE_VALIDATION.md) for the scope and checks.
+El historial de desarrollo activo vive en `backend/prisma/saas/migrations/` y escribe en el esquema `saas`. `backend/prisma/migrations/` conserva las 60 migraciones del origen legacy para regresiones y traslado de datos. Los comandos `prisma:seed:core`, `prisma:seed:dev` y `migrate:deploy` del paquete backend pertenecen al baseline legacy. [Runbook de datos](docs/saas-infrastructure/MIGRATION_RUNBOOK.md)
 
 ### Frontend (scripts)
 
@@ -396,30 +258,13 @@ Modulos principales expuestos en /api/v1:
 
 Tabla ampliada con endpoints por modulo: [docs/backend-modules-map.md](docs/backend-modules-map.md)
 
-## Docker Compose por entorno
+## Compose por entorno
 
-```bash
-# Desarrollo
-docker compose -f docker-compose.dev.yml up -d
+- `docker-compose.dev.yml` es el Compose de desarrollo SaaS. Usa los comandos `make dev-*`.
+- `docker-compose.legacy-dev.yml` conserva el baseline de regresión. Los comandos `make legacy-dev-up` y `make legacy-dev-down` seleccionan ese proyecto explícitamente.
+- QA persistente, QA de despliegue y producción conservan sus composiciones y procedimientos históricos.
 
-# Produccion (con Caddy)
-docker compose -f docker-compose.prod.yml up -d
-```
-
-## Tests en Docker
-
-```bash
-make test-docker
-make test-docker-fast
-```
-
-Si hay problemas por volumenes stale en node_modules:
-
-```bash
-make docker-reset-dev-volumes
-```
-
-En desarrollo, `api` y `worker` comparten volúmenes nombrados para `node_modules` del workspace pnpm; un entrypoint reinstala dependencias cuando cambia el hash de `pnpm-lock.yaml` (montado read-only). Ver [docs/dependency-policy.md](docs/dependency-policy.md).
+`make test-docker` ejecuta las pruebas backend en la imagen de desarrollo. La validación de extremo a extremo y la conciliación de datos se describen en el [runbook](docs/saas-infrastructure/MIGRATION_RUNBOOK.md).
 
 ## Deploy (backend en Railway)
 

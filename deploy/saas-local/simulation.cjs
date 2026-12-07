@@ -8,7 +8,7 @@
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 
-const webOrigin = 'http://127.0.0.1:13000';
+const historicalOrigin = 'http://127.0.0.1:13000';
 const database = 'nexo_phase01_saas_dev';
 const cluster = 'nexo-saas-local';
 const port = 8001;
@@ -35,6 +35,13 @@ function settings(env) {
   if (env.PUBSUB_EMULATOR_HOST !== '127.0.0.1:8680') {
     throw new Error('PUBSUB_EMULATOR_HOST must be 127.0.0.1:8680');
   }
+  const development = env.NEXO_DEV_ORIGIN !== undefined;
+  const origin = new URL(env.NEXO_DEV_ORIGIN ?? historicalOrigin);
+  if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || origin.pathname !== '/' ||
+      origin.username || origin.password || origin.search || origin.hash) {
+    throw new Error('The simulation requires an HTTP loopback origin');
+  }
+  const webOrigin = origin.origin;
   if (env.SAAS_WEB_ORIGIN !== undefined && env.SAAS_WEB_ORIGIN !== webOrigin) {
     throw new Error(`SAAS_WEB_ORIGIN must be ${webOrigin}`);
   }
@@ -43,6 +50,9 @@ function settings(env) {
   }
   return {
     jwtSecret: env.SAAS_JWT_SECRET,
+    development,
+    webOrigin,
+    platformUrl: development ? localDatabaseUrl(env, 'SAAS_PLATFORM_DATABASE_URL', 'nexo_platform') : undefined,
     runtimeUrl: localDatabaseUrl(env, 'SAAS_RUNTIME_DATABASE_URL', 'nexo_runtime'),
     workerUrl: localDatabaseUrl(env, 'SAAS_WORKER_DATABASE_URL', 'nexo_worker'),
   };
@@ -138,10 +148,11 @@ async function closeHttp(profile) {
   }
 }
 
-async function run({ runtimeUrl, workerUrl, jwtSecret }) {
+async function run({ runtimeUrl, workerUrl, platformUrl, jwtSecret, webOrigin, development }) {
   let phase = 'loading checkpoint modules';
   let runtime;
   let worker;
+  let platform;
   let relay;
   let profile;
   let stopWorkers;
@@ -156,10 +167,11 @@ async function run({ runtimeUrl, workerUrl, jwtSecret }) {
   process.on('SIGTERM', stop);
   try {
     const { PrismaClient } = require('@prisma/client');
-    const { createSimulatedWhatsAppProfile } = require('../dist/saas/whatsapp-events/simulation.js');
-    const { simulatedWhatsAppProvider } = require('../dist/saas/whatsapp-events/send.js');
-    const { createEmulatedWhatsAppWakeups } = require('../dist/saas/whatsapp-events/emulated-wakeups.js');
-    const { createSimulatedWhatsAppWorkerQuery } = require('../dist/saas/whatsapp-events/worker-db.js');
+    const modules = development ? '../src/saas/whatsapp-events' : '../dist/saas/whatsapp-events';
+    const { createSimulatedWhatsAppProfile } = require(modules + '/simulation');
+    const { simulatedWhatsAppProvider } = require(modules + '/send');
+    const { createEmulatedWhatsAppWakeups } = require(modules + '/emulated-wakeups');
+    const { createSimulatedWhatsAppWorkerQuery } = require(modules + '/worker-db');
     phase = 'checking local PostgreSQL 16 runtime identity';
     runtime = new PrismaClient({ datasources: { db: { url: runtimeUrl } } });
     const runtimeQuery = createSimulatedWhatsAppWorkerQuery(runtime);
@@ -168,6 +180,11 @@ async function run({ runtimeUrl, workerUrl, jwtSecret }) {
     phase = 'checking local PostgreSQL 16 worker identity';
     worker = new PrismaClient({ datasources: { db: { url: workerUrl } } });
     await assertLocalIdentity(createSimulatedWhatsAppWorkerQuery(worker), 'nexo_worker');
+    if (platformUrl) {
+      phase = 'checking local PostgreSQL 16 platform identity';
+      platform = new PrismaClient({ datasources: { db: { url: platformUrl } } });
+      await assertLocalIdentity(createSimulatedWhatsAppWorkerQuery(platform), 'nexo_platform');
+    }
     if (stopping) return;
     phase = 'reading saas.local_simulation_directory()';
     const directory = createFixtureDirectory(await runtimeQuery`
@@ -181,8 +198,9 @@ async function run({ runtimeUrl, workerUrl, jwtSecret }) {
     if (stopping) return;
     phase = 'creating the simulated WhatsApp profile';
     profile = await createSimulatedWhatsAppProfile({
-      runtime, worker, directory, jwtSecret, webOrigin, wakeups: relay.wakeups,
+      runtime, worker, platform, directory, jwtSecret, webOrigin, wakeups: relay.wakeups,
       provider: simulatedWhatsAppProvider,
+      campaigns: development ? true : undefined,
     });
     if (stopping) return;
     phase = 'opening HTTP port 8001';
@@ -224,6 +242,7 @@ async function run({ runtimeUrl, workerUrl, jwtSecret }) {
     await Promise.all([
       cleanup('runtime database', () => runtime?.$disconnect()),
       cleanup('worker database', () => worker?.$disconnect()),
+      cleanup('platform database', () => platform?.$disconnect()),
     ]);
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);

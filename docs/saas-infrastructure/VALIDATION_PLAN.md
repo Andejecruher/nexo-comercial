@@ -1,5 +1,7 @@
 # Plan de validación por compuertas: evidencia por caso y por candidato
 
+> Matriz histórica de compuertas. La evidencia del candidato registra las ejecuciones reales y las verificaciones abiertas. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Estado: plan, sin ejecución.** Cada caso V01–V16 demuestra un efecto observable y queda registrado por candidato con su evidencia; un resultado previo (smoke histórico, integración anterior, QA global viejo) no se traslada al candidato nuevo. Los asserts de rechazo deben verificar ausencia de cambio de estado; ningún skip de suite cuenta como aprobado. Nada aquí se ejecuta contra QA persistente o producción.
 
 Lectura previa: [auditoría](AUDIT_REPORT.md) · [arquitectura](TARGET_ARCHITECTURE.md) · [etapas](IMPLEMENTATION_PLAN.md) · [seeds](SEED_STRATEGY.md). Reversión de un fallo en [ROLLBACK_PLAN.md](ROLLBACK_PLAN.md).

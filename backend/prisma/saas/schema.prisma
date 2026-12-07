@@ -40,6 +40,8 @@ model Citizen {
   conversations              Conversation[]
   whatsapp_contact_creations WhatsappContactCreation[]
 
+  WhatsappCampaignRecipient WhatsappCampaignRecipient[]
+
   @@unique([tenant_id, id])
   @@unique([tenant_id, phone])
   @@map("citizens")
@@ -162,6 +164,8 @@ model RefreshSession {
   created_at     DateTime       @default(now()) @db.Timestamptz(6)
   users          User           @relation(fields: [user_id], references: [id], onUpdate: NoAction)
   whatsapp_sends WhatsappSend[]
+
+  WhatsappCampaign WhatsappCampaign[]
 
   @@index([user_id, expires_at])
   @@map("refresh_sessions")
@@ -363,6 +367,9 @@ model TenantMembership {
   conversation_reads             ConversationRead[]
   whatsapp_sends                 WhatsappSend[]
 
+  whatsapp_campaigns_whatsapp_campaigns_tenant_id_actor_member_idTotenant_memberships      WhatsappCampaign[] @relation("whatsapp_campaigns_tenant_id_actor_member_idTotenant_memberships")
+  whatsapp_campaigns_whatsapp_campaigns_tenant_id_created_by_member_idTotenant_memberships WhatsappCampaign[] @relation("whatsapp_campaigns_tenant_id_created_by_member_idTotenant_memberships")
+
   @@unique([tenant_id, id])
   @@unique([tenant_id, user_id])
   @@index([user_id, status, tenant_id])
@@ -387,25 +394,27 @@ model TenantSettings {
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model Tenant {
   whatsapp_pilot_control WhatsappPilotControl?
-  id                    String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  slug                  String                @unique @db.VarChar(63)
-  legal_name            String                @db.VarChar(255)
-  status                String                @default("provisioning") @db.VarChar(16)
-  ownership_revision    BigInt                @default(0)
-  created_at            DateTime              @default(now()) @db.Timestamptz(6)
-  updated_at            DateTime              @default(now()) @db.Timestamptz(6)
-  citizens              Citizen[]
-  platform_audit_events PlatformAuditEvent[]
-  roles                 Role[]
-  subscriptions         Subscription[]
-  tags                  Tag[]
-  tenant_audit_events   TenantAuditEvent[]
-  tenant_branding       TenantBranding?
-  tenant_invitations    TenantInvitation[]
-  tenant_memberships    TenantMembership[]
-  tenant_settings       TenantSettings?
-  whatsapp_asset_claims WhatsappAssetClaim[]
-  whatsapp_integrations WhatsappIntegration[]
+  id                     String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug                   String                @unique @db.VarChar(63)
+  legal_name             String                @db.VarChar(255)
+  status                 String                @default("provisioning") @db.VarChar(16)
+  ownership_revision     BigInt                @default(0)
+  created_at             DateTime              @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime              @default(now()) @db.Timestamptz(6)
+  citizens               Citizen[]
+  platform_audit_events  PlatformAuditEvent[]
+  roles                  Role[]
+  subscriptions          Subscription[]
+  tags                   Tag[]
+  tenant_audit_events    TenantAuditEvent[]
+  tenant_branding        TenantBranding?
+  tenant_invitations     TenantInvitation[]
+  tenant_memberships     TenantMembership[]
+  tenant_settings        TenantSettings?
+  whatsapp_asset_claims  WhatsappAssetClaim[]
+  whatsapp_integrations  WhatsappIntegration[]
+
+  OfflineTransferRecord OfflineTransferRecord[]
 
   @@index([status, id])
   @@map("tenants")
@@ -429,6 +438,8 @@ model User {
   tenant_invitations    TenantInvitation[]
   tenant_memberships    TenantMembership[]
   whatsapp_sends        WhatsappSend[]
+
+  WhatsappCampaign WhatsappCampaign[]
 
   @@map("users")
 }
@@ -458,7 +469,7 @@ model WhatsappAssetClaim {
 
 /// SaaS configuration only; SQL migrations own all CHECK constraints and RLS.
 model WhatsappIntegration {
-  whatsapp_pilot_controls WhatsappPilotControl[]
+  whatsapp_pilot_controls   WhatsappPilotControl[]
   id                        String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                 String                    @db.Uuid
   meta_app_id               String                    @unique @db.VarChar(32)
@@ -475,6 +486,8 @@ model WhatsappIntegration {
   whatsapp_sends            WhatsappSend[]
   whatsapp_simulation_gates WhatsappSimulationGate?
 
+  WhatsappCampaign WhatsappCampaign[]
+
   @@unique([tenant_id, id])
   @@unique([tenant_id, id, meta_app_id])
   @@map("whatsapp_integrations")
@@ -483,18 +496,23 @@ model WhatsappIntegration {
 /// The compound parent and claim constraints enforce the provisioned Meta app.
 model WhatsappBusinessAccount {
   whatsapp_pilot_controls WhatsappPilotControl[]
-  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id         String              @db.Uuid
-  integration_id    String              @db.Uuid
-  meta_app_id       String              @db.VarChar(32)
-  waba_id           String              @unique @db.VarChar(32)
-  claim_kind        String              @default("waba")
-  parent_claim_kind String              @default("app")
-  created_at        DateTime            @default(now()) @db.Timestamptz(6)
-  integration       WhatsappIntegration @relation(fields: [tenant_id, integration_id, meta_app_id], references: [tenant_id, id, meta_app_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_account_integration_fkey")
-  claim             WhatsappAssetClaim  @relation(fields: [claim_kind, waba_id, tenant_id, parent_claim_kind, meta_app_id], references: [kind, external_id, tenant_id, parent_kind, parent_external_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_account_claim_fkey")
-  lines             WhatsappLine[]
+  id                      String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id               String                 @db.Uuid
+  integration_id          String                 @db.Uuid
+  meta_app_id             String                 @db.VarChar(32)
+  waba_id                 String                 @unique @db.VarChar(32)
+  claim_kind              String                 @default("waba")
+  parent_claim_kind       String                 @default("app")
+  created_at              DateTime               @default(now()) @db.Timestamptz(6)
+  integration             WhatsappIntegration    @relation(fields: [tenant_id, integration_id, meta_app_id], references: [tenant_id, id, meta_app_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_account_integration_fkey")
+  claim                   WhatsappAssetClaim     @relation(fields: [claim_kind, waba_id, tenant_id, parent_claim_kind, meta_app_id], references: [kind, external_id, tenant_id, parent_kind, parent_external_id], onDelete: Restrict, onUpdate: NoAction, map: "whatsapp_account_claim_fkey")
+  lines                   WhatsappLine[]
 
+  WhatsappTemplate   WhatsappTemplate[]
+  whatsapp_campaigns WhatsappCampaign[]
+
+  @@unique([tenant_id, id, integration_id])
+  @@unique([tenant_id, id])
   @@unique([tenant_id, id, waba_id])
   @@index([tenant_id, integration_id, meta_app_id], map: "whatsapp_account_integration_idx")
   @@map("whatsapp_business_accounts")
@@ -502,7 +520,7 @@ model WhatsappBusinessAccount {
 
 /// SQL migrations own RLS, CHECK constraints and the active/default partial indexes.
 model WhatsappLine {
-  whatsapp_pilot_controls WhatsappPilotControl[]
+  whatsapp_pilot_controls        WhatsappPilotControl[]
   id                             String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                      String                        @db.Uuid
   account_id                     String                        @db.Uuid
@@ -526,6 +544,9 @@ model WhatsappLine {
   whatsapp_inbox                 WhatsappInboxEvent[]
   whatsapp_line_realtime_version WhatsappLineRealtimeVersion?
 
+  WhatsappCampaign WhatsappCampaign[]
+
+  @@unique([tenant_id, id, account_id])
   @@unique([tenant_id, id])
   @@index([tenant_id, account_id, waba_id], map: "whatsapp_line_account_idx")
   @@map("whatsapp_lines")
@@ -623,15 +644,15 @@ model ConversationMeta {
 
 /// Phase 03: SQL owns CHECKs, security policies, triggers and nonstandard constraints.
 model ConversationRead {
-  tenant_id          String           @db.Uuid
-  line_id            String           @db.Uuid
-  conversation_id    String           @db.Uuid
-  membership_id      String           @db.Uuid
-  last_message_id    String           @db.Uuid
-  last_inbound_ordinal BigInt         @default(0)
-  updated_at         DateTime         @default(now()) @db.Timestamptz(6)
-  messages           Message          @relation(fields: [tenant_id, line_id, conversation_id, last_message_id], references: [tenant_id, line_id, conversation_id, id], onUpdate: NoAction)
-  tenant_memberships TenantMembership @relation(fields: [tenant_id, membership_id], references: [tenant_id, id], onUpdate: NoAction)
+  tenant_id            String           @db.Uuid
+  line_id              String           @db.Uuid
+  conversation_id      String           @db.Uuid
+  membership_id        String           @db.Uuid
+  last_message_id      String           @db.Uuid
+  last_inbound_ordinal BigInt           @default(0)
+  updated_at           DateTime         @default(now()) @db.Timestamptz(6)
+  messages             Message          @relation(fields: [tenant_id, line_id, conversation_id, last_message_id], references: [tenant_id, line_id, conversation_id, id], onUpdate: NoAction)
+  tenant_memberships   TenantMembership @relation(fields: [tenant_id, membership_id], references: [tenant_id, id], onUpdate: NoAction)
 
   @@id([tenant_id, line_id, conversation_id, membership_id])
   @@index([tenant_id, membership_id], map: "conversation_reads_membership_idx")
@@ -896,31 +917,34 @@ model WhatsappLineRealtimeVersion {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model WhatsappSend {
-  pilot_epoch BigInt?
+  pilot_epoch            BigInt?
   whatsapp_pilot_attempt WhatsappPilotAttempt?
-  id                    String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id             String              @db.Uuid
-  line_id               String              @db.Uuid
-  conversation_id       String              @db.Uuid
-  message_id            String              @db.Uuid
-  integration_id        String              @db.Uuid
-  actor_member_id       String              @db.Uuid
-  actor_user_id         String              @db.Uuid
-  actor_session_id      String              @db.Uuid
-  request_key           String              @db.VarChar(128)
-  dispatch_phone        String              @db.VarChar(15)
-  state                 String              @default("queued")
-  attempts              Int                 @default(0)
-  available_at          DateTime            @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  lease_token           String?             @db.Uuid
-  lease_until           DateTime?           @db.Timestamptz(6)
-  created_at            DateTime            @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
-  refresh_sessions      RefreshSession      @relation(fields: [actor_session_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  users                 User                @relation(fields: [actor_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  tenant_memberships    TenantMembership    @relation(fields: [tenant_id, actor_member_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
-  whatsapp_integrations WhatsappIntegration @relation(fields: [tenant_id, integration_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
-  messages              Message             @relation(fields: [tenant_id, line_id, conversation_id, message_id], references: [tenant_id, line_id, conversation_id, id], onDelete: NoAction, onUpdate: NoAction)
+  id                     String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String                @db.Uuid
+  line_id                String                @db.Uuid
+  conversation_id        String                @db.Uuid
+  message_id             String                @db.Uuid
+  integration_id         String                @db.Uuid
+  actor_member_id        String                @db.Uuid
+  actor_user_id          String                @db.Uuid
+  actor_session_id       String                @db.Uuid
+  request_key            String                @db.VarChar(128)
+  dispatch_phone         String                @db.VarChar(15)
+  state                  String                @default("queued")
+  attempts               Int                   @default(0)
+  available_at           DateTime              @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  lease_token            String?               @db.Uuid
+  lease_until            DateTime?             @db.Timestamptz(6)
+  created_at             DateTime              @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  refresh_sessions       RefreshSession        @relation(fields: [actor_session_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users                  User                  @relation(fields: [actor_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tenant_memberships     TenantMembership      @relation(fields: [tenant_id, actor_member_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
+  whatsapp_integrations  WhatsappIntegration   @relation(fields: [tenant_id, integration_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
+  messages               Message               @relation(fields: [tenant_id, line_id, conversation_id, message_id], references: [tenant_id, line_id, conversation_id, id], onDelete: NoAction, onUpdate: NoAction)
 
+  WhatsappCampaignRecipient WhatsappCampaignRecipient[]
+
+  @@unique([tenant_id, line_id, id])
   @@unique([tenant_id, line_id, actor_member_id, request_key])
   @@unique([tenant_id, line_id, conversation_id, message_id])
   @@map("whatsapp_sends")
@@ -946,24 +970,24 @@ model WhatsappSimulationGate {
 
 /// Pilot policy and RLS are defined by the additive SQL migration.
 model WhatsappPilotControl {
-  id               Int                       @id
-  tenant_id        String                    @unique @db.Uuid
-  integration_id   String                    @db.Uuid
-  account_id       String                    @db.Uuid
-  line_id          String                    @db.Uuid
-  recipients       String[]                  @default([])
-  epoch            BigInt                    @default(0)
-  armed_until      DateTime?                 @db.Timestamptz(6)
-  suspended_reason String                    @default("not_armed")
-  mode                      String                    @default("controlled_dispatch")
-  inbound_senders           String[]                  @default([])
-  inbound_suspended_reason  String                    @default("disabled")
-  tenant           Tenant                    @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  integration      WhatsappIntegration       @relation(fields: [integration_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  account          WhatsappBusinessAccount   @relation(fields: [account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  line             WhatsappLine              @relation(fields: [line_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  attempts         WhatsappPilotAttempt[]
-  audit            WhatsappPilotAudit[]
+  id                       Int                     @id
+  tenant_id                String                  @unique @db.Uuid
+  integration_id           String                  @db.Uuid
+  account_id               String                  @db.Uuid
+  line_id                  String                  @db.Uuid
+  recipients               String[]                @default([])
+  epoch                    BigInt                  @default(0)
+  armed_until              DateTime?               @db.Timestamptz(6)
+  suspended_reason         String                  @default("not_armed")
+  mode                     String                  @default("controlled_dispatch")
+  inbound_senders          String[]                @default([])
+  inbound_suspended_reason String                  @default("disabled")
+  tenant                   Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  integration              WhatsappIntegration     @relation(fields: [integration_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  account                  WhatsappBusinessAccount @relation(fields: [account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  line                     WhatsappLine            @relation(fields: [line_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  attempts                 WhatsappPilotAttempt[]
+  audit                    WhatsappPilotAudit[]
 
   @@map("whatsapp_pilot_controls")
 }
@@ -993,4 +1017,109 @@ model WhatsappPilotAudit {
   control     WhatsappPilotControl @relation(fields: [control_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@map("whatsapp_pilot_audit")
+}
+
+model WhatsappCampaign {
+  id                                                                                       String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                                                                                String                      @db.Uuid
+  line_id                                                                                  String                      @db.Uuid
+  account_id                                                                               String                      @db.Uuid
+  integration_id                                                                           String                      @db.Uuid
+  template_id                                                                              String                      @db.Uuid
+  template_version                                                                         Int
+  created_by_member_id                                                                     String                      @db.Uuid
+  actor_member_id                                                                          String                      @db.Uuid
+  actor_user_id                                                                            String                      @db.Uuid
+  actor_session_id                                                                         String?                     @db.Uuid
+  request_key                                                                              String                      @db.Uuid
+  request_hash                                                                             String
+  name                                                                                     String                      @db.VarChar(160)
+  purpose                                                                                  String                      @db.VarChar(1000)
+  state                                                                                    String                      @default("draft")
+  scheduled_at                                                                             DateTime?                   @db.Timestamptz(6)
+  quota_day                                                                                DateTime?                   @db.Date
+  created_at                                                                               DateTime                    @default(now()) @db.Timestamptz(6)
+  updated_at                                                                               DateTime                    @default(now()) @db.Timestamptz(6)
+  WhatsappCampaignMedia                                                                    WhatsappCampaignMedia?
+  WhatsappCampaignRecipient                                                                WhatsappCampaignRecipient[]
+  whatsapp_business_accounts                                                               WhatsappBusinessAccount     @relation(fields: [tenant_id, account_id, integration_id], references: [tenant_id, id, integration_id], onDelete: NoAction, onUpdate: NoAction, map: "whatsapp_campaigns_account_integration_fkey")
+  refresh_sessions                                                                         RefreshSession?             @relation(fields: [actor_session_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users                                                                                    User                        @relation(fields: [actor_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  WhatsappTemplate                                                                         WhatsappTemplate            @relation(fields: [tenant_id, account_id, template_id], references: [tenant_id, account_id, id], onDelete: NoAction, onUpdate: NoAction)
+  tenant_memberships_whatsapp_campaigns_tenant_id_actor_member_idTotenant_memberships      TenantMembership            @relation("whatsapp_campaigns_tenant_id_actor_member_idTotenant_memberships", fields: [tenant_id, actor_member_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
+  tenant_memberships_whatsapp_campaigns_tenant_id_created_by_member_idTotenant_memberships TenantMembership            @relation("whatsapp_campaigns_tenant_id_created_by_member_idTotenant_memberships", fields: [tenant_id, created_by_member_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
+  whatsapp_integrations                                                                    WhatsappIntegration         @relation(fields: [tenant_id, integration_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
+  whatsapp_lines                                                                           WhatsappLine                @relation(fields: [tenant_id, line_id, account_id], references: [tenant_id, id, account_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([tenant_id, created_by_member_id, request_key])
+  @@unique([tenant_id, line_id, id])
+  @@index([tenant_id, created_at(sort: Desc), id(sort: Desc)], map: "whatsapp_campaigns_tenant_page_idx")
+  @@map("whatsapp_campaigns")
+}
+
+model WhatsappCampaignRecipient {
+  id                String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String           @db.Uuid
+  line_id           String           @db.Uuid
+  campaign_id       String           @db.Uuid
+  contact_id        String           @db.Uuid
+  phone             String           @db.VarChar(15)
+  rendered_body     String           @db.VarChar(4096)
+  send_id           String?          @unique @db.Uuid
+  cancelled_at      DateTime?        @db.Timestamptz(6)
+  archived_dispatch String?
+  archived_receipt  String?
+  citizens          Citizen          @relation(fields: [tenant_id, contact_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
+  WhatsappCampaign  WhatsappCampaign @relation(fields: [tenant_id, line_id, campaign_id], references: [tenant_id, line_id, id], onDelete: NoAction, onUpdate: NoAction)
+  whatsapp_sends    WhatsappSend?    @relation(fields: [tenant_id, line_id, send_id], references: [tenant_id, line_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([tenant_id, line_id, campaign_id, phone])
+  @@index([tenant_id, contact_id], map: "whatsapp_campaign_recipients_contact_idx")
+  @@index([tenant_id, line_id, campaign_id, id], map: "whatsapp_campaign_recipients_page_idx")
+  @@map("whatsapp_campaign_recipients")
+}
+
+model WhatsappTemplate {
+  id                         String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String                  @db.Uuid
+  account_id                 String                  @db.Uuid
+  name                       String                  @db.VarChar(120)
+  language                   String                  @db.VarChar(16)
+  body                       String                  @db.VarChar(1024)
+  status                     String                  @default("draft")
+  version                    Int                     @default(1)
+  created_at                 DateTime                @default(now()) @db.Timestamptz(6)
+  WhatsappCampaign           WhatsappCampaign[]
+  whatsapp_business_accounts WhatsappBusinessAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([tenant_id, account_id, id])
+  @@unique([tenant_id, account_id, name, language])
+  @@map("whatsapp_templates")
+}
+
+model OfflineTransferRecord {
+  source         String
+  entity         String
+  source_id      String
+  tenant_id      String   @db.Uuid
+  target_id      String   @db.Uuid
+  fingerprint    String
+  transferred_at DateTime @default(now()) @db.Timestamptz(6)
+  tenants        Tenant   @relation(fields: [tenant_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([source, entity, source_id, tenant_id])
+  @@map("offline_transfer_records")
+}
+
+model WhatsappCampaignMedia {
+  tenant_id          String           @db.Uuid
+  line_id            String           @db.Uuid
+  campaign_id        String           @db.Uuid
+  file_name          String           @db.VarChar(255)
+  mime_type          String           @db.VarChar(127)
+  content            Bytes
+  whatsapp_campaigns WhatsappCampaign @relation(fields: [tenant_id, line_id, campaign_id], references: [tenant_id, line_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([tenant_id, line_id, campaign_id])
+  @@map("whatsapp_campaign_media")
 }

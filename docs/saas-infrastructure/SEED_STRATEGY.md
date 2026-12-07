@@ -1,5 +1,7 @@
 # Una cadena lógica de seeders SaaS, sin efectos reales
 
+> Estrategia histórica. El runbook del candidato describe la cadena concreta de catálogos, identidades, CRM, integración, campañas e ingreso simulado. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Estado: diseño, sin ejecución.** `make dev-db-seed` coordina una sola cadena lógica sobre la única base SaaS, aunque internamente use varios jobs especializados y credenciales separadas. Legacy no integra el camino oficial; es referencia para portar catálogos o fixtures necesarios. Cada job apunta al esquema `saas` con una credencial limitada a su trabajo; un rerun no restaura ni destruye filas editadas por un operador. No se habilitan envíos, webhooks, credenciales o egress reales.
 
 Lectura previa: [auditoría](AUDIT_REPORT.md) · [arquitectura](TARGET_ARCHITECTURE.md) · [etapas](IMPLEMENTATION_PLAN.md). Verificación de esta estrategia en [validación](VALIDATION_PLAN.md) (V03, V05, V10) y su reversión en [ROLLBACK_PLAN.md](ROLLBACK_PLAN.md).

@@ -1,5 +1,7 @@
 # Un SaaS, una base y un punto de entrada de desarrollo
 
+> Diseño histórico. La arquitectura implementada en la rama candidata y su validación se registran en el informe. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Decisión de diseño, sin implementar:** `docker-compose.dev.yml` será el Compose oficial. `/` abrirá el frontend SaaS en el puerto configurable `FRONTEND_PUBLIC_PORT` (default **3000**). Una instancia PostgreSQL 16 alojará una sola base de aplicación, con `saas` como esquema autoritativo. No habrá dependencia de una API, worker, frontend o base legacy para usar funcionalidades vigentes.
 
 ```text

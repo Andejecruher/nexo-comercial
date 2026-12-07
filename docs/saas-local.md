@@ -1,5 +1,7 @@
 # Nexo Comercial SaaS: pruebas locales con Docker
 
+El flujo vigente del candidato de desarrollo es `make dev-up-first` con [http://127.0.0.1:3000](http://127.0.0.1:3000). Las instrucciones de esta página corresponden al perfil histórico de QA persistente. [Runbook de desarrollo SaaS](saas-infrastructure/MIGRATION_RUNBOOK.md)
+
 Abrí **http://127.0.0.1:13000/saas**. Este entorno usa una base nueva en un volumen propio e identificable y un proveedor WhatsApp simulado. No es un despliegue, no valida Meta real y no inicia la Fase 05. No se creó todavía la etiqueta `saas-local-integration-validated` y no se realizó push.
 
 Proyecto Compose explícito: `nexo-saas-qa-persistente` (pasado con `-p`). Volumen PostgreSQL: `nexo-saas-qa-persistente-postgres16`. El nombre interno de la base sigue siendo `nexo_phase01_saas_dev`; es una base nueva porque nace de un volumen vacío, no porque se renombre la base.

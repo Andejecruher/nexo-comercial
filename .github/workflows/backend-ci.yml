@@ -158,7 +158,8 @@ jobs:
           POSTGRES_PASSWORD: ci
           DATABASE_URL: postgresql://nexo:ci@postgres:5432/nexocomercial
         run: |
-          docker compose -f docker-compose.dev.yml config -q
+          make dev-config
+          sh deploy/saas-dev/compose.sh compose config -q
           docker compose -f docker-compose.prod.yml config -q
           docker compose -f docker-compose.qa.yml config -q
 
@@ -178,6 +179,12 @@ jobs:
           set -e
           git fetch origin "${{ github.base_ref }}"
           base="origin/${{ github.base_ref }}"
+          saas_changed=$(git diff --diff-filter=DMR --name-only "$base"...HEAD -- 'backend/prisma/saas/migrations/*/migration.sql')
+          if [ -n "$saas_changed" ]; then
+            echo '::error::Conserva las migraciones SaaS publicadas y agrega una migración para los cambios.'
+            printf '%s\n' "$saas_changed"
+            exit 1
+          fi
           changed=$(git diff --diff-filter=DM --name-only "$base"...HEAD -- 'backend/prisma/migrations/*/migration.sql' || true)
           if [ "${{ github.head_ref }}" = 'refactor/database-baseline' ]; then
             deleted=$(git diff --diff-filter=D --name-only "$base"...HEAD -- 'backend/prisma/migrations/*/migration.sql' | wc -l)

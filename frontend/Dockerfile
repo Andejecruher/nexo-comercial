@@ -9,12 +9,18 @@ WORKDIR /workspace
 
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN apk add --no-cache wget
+RUN --mount=type=secret,id=nexo_build_ca \
+    if [ -s /run/secrets/nexo_build_ca ]; then \
+      export SSL_CERT_FILE=/run/secrets/nexo_build_ca NODE_EXTRA_CA_CERTS=/run/secrets/nexo_build_ca; \
+    fi; apk add --no-cache wget
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 
-RUN corepack enable && corepack prepare pnpm@10 --activate
+RUN --mount=type=secret,id=nexo_build_ca \
+    if [ -s /run/secrets/nexo_build_ca ]; then \
+      export SSL_CERT_FILE=/run/secrets/nexo_build_ca NODE_EXTRA_CA_CERTS=/run/secrets/nexo_build_ca; \
+    fi; corepack enable && corepack prepare pnpm@10 --activate
 
 # ── Dependencias workspace (frontend + lockfile monorepo) ──────────────────
 FROM base AS deps
@@ -23,7 +29,14 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY frontend/package.json ./frontend/
 COPY backend/package.json ./backend/
 
-RUN pnpm install --frozen-lockfile --filter my-project...
+RUN --mount=type=secret,id=nexo_build_ca \
+    if [ -s /run/secrets/nexo_build_ca ]; then \
+      export SSL_CERT_FILE=/run/secrets/nexo_build_ca NODE_EXTRA_CA_CERTS=/run/secrets/nexo_build_ca; \
+    fi; pnpm install --frozen-lockfile --filter my-project...
+
+FROM deps AS saas-dev
+ENV HOSTNAME=0.0.0.0 PORT=3000 CHOKIDAR_USEPOLLING=1 WATCHPACK_POLLING=true
+WORKDIR /workspace/frontend
 
 # ── Desarrollo: hot reload con sync de dependencias al cambiar lockfile ─────
 FROM deps AS dev

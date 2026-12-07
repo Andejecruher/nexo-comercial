@@ -1,0 +1,13 @@
+services:
+  api:
+    build:
+      secrets: [nexo_build_ca]
+  migrate:
+    build:
+      secrets: [nexo_build_ca]
+  frontend:
+    build:
+      secrets: [nexo_build_ca]
+secrets:
+  nexo_build_ca:
+    file: ${NEXO_DEV_BUILD_CA:?Set the trusted build CA file}

@@ -1,303 +1,199 @@
-name: nexo-comercial-dev
+name: nexo-comercial-saas-dev
 
-x-root-env-file: &root-env-file
-  - path: .env
-    required: false
-
-x-backend-env-file: &backend-env-file
-  - path: ./backend/.env
-    required: false
-
-x-frontend-env-file: &frontend-env-file
-  - path: ./frontend/.env
-    required: false
-
-x-backend-build: &backend-build
-  context: .
-  dockerfile: backend/Dockerfile
+x-backend: &backend
+  image: ${COMPOSE_PROJECT_NAME}-backend:dev
+  pull_policy: never
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+    target: saas-dev
+    args:
+      NEXO_INCLUDE_FFMPEG: "false"
 
 services:
   postgres:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    env_file: *root-env-file
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-nexo}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
-      POSTGRES_DB: ${POSTGRES_DB:-nexocomercial}
-    ports:
-      - '${POSTGRES_PORT:-5432}:5432'
-    volumes:
-      - postgres_data_dev:/var/lib/postgresql/data
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-nexo} -d ${POSTGRES_DB:-nexocomercial}']
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
-  migrator:
+    image: ${COMPOSE_PROJECT_NAME}-postgres:dev
+    pull_policy: never
     build:
-      <<: *backend-build
-      target: dev-runtime
-    env_file: *backend-env-file
+      context: .
+      dockerfile: deploy/saas-dev/Postgres.Dockerfile
+    command: [postgres, -c, cluster_name=nexo-saas-local]
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://nexo:secret@postgres:5432/nexocomercial}
-    command: ['pnpm', 'prisma', 'migrate', 'deploy']
-    working_dir: /workspace/backend
+      POSTGRES_USER: nexo_local_admin
+      POSTGRES_DB: nexo_phase01_saas_dev
+      POSTGRES_PASSWORD: ${NEXO_LOCAL_ADMIN_PASSWORD:?Generate local credentials first}
+      NEXO_LOCAL_MIGRATOR_PASSWORD: ${NEXO_LOCAL_MIGRATOR_PASSWORD:?Required}
+      NEXO_LOCAL_RUNTIME_PASSWORD: ${NEXO_LOCAL_RUNTIME_PASSWORD:?Required}
+      NEXO_LOCAL_WORKER_PASSWORD: ${NEXO_LOCAL_WORKER_PASSWORD:?Required}
+      NEXO_LOCAL_PLATFORM_PASSWORD: ${NEXO_LOCAL_PLATFORM_PASSWORD:?Required}
     volumes:
-      - ./backend:/workspace/backend
-      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
-      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
-      - ./package.json:/workspace/package.json:ro
-      - ./frontend/package.json:/workspace/frontend/package.json:ro
-      - backend_workspace_node_modules_dev:/workspace/node_modules
-      - backend_pkg_node_modules_dev:/workspace/backend/node_modules
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: 'no'
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -Atq -h 127.0.0.1 -U nexo_migrator -d nexo_phase01_saas_dev -c "SELECT 1" | grep -qx 1']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *backend
+    environment:
+      SAAS_DATABASE_URL: postgresql://nexo_migrator:${NEXO_LOCAL_MIGRATOR_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+    command: [sh, -ec, 'pnpm exec prisma validate --schema prisma/saas/schema.prisma && pnpm exec prisma migrate deploy --schema prisma/saas/schema.prisma && pnpm exec prisma migrate status --schema prisma/saas/schema.prisma']
+    volumes:
+      - ./backend/prisma/saas:/workspace/backend/prisma/saas:ro
+    profiles: [tools]
+
+  schema-status:
+    image: ${COMPOSE_PROJECT_NAME}-backend:dev
+    pull_policy: never
+    environment:
+      SAAS_DATABASE_URL: postgresql://nexo_migrator:${NEXO_LOCAL_MIGRATOR_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+    command: [pnpm, exec, prisma, migrate, status, --schema, prisma/saas/schema.prisma]
+    volumes:
+      - ./backend/prisma/saas:/workspace/backend/prisma/saas:ro
+    profiles: [tools]
+
+  seed:
+    image: ${COMPOSE_PROJECT_NAME}-postgres:dev
+    pull_policy: never
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_migrator -d nexo_phase01_saas_dev -f /seed/catalog.sql
+        PGPASSWORD=$$NEXO_LOCAL_ADMIN_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_local_admin -d nexo_phase01_saas_dev -f /seed/dev.sql
+        PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_migrator -d nexo_phase01_saas_dev -f /seed/contacts.sql
+        PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_migrator -d nexo_phase01_saas_dev -f /seed/simulation.sql
+        PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -q -v ON_ERROR_STOP=1 -h postgres -U nexo_migrator -d nexo_phase01_saas_dev -f /seed/campaigns.sql
+        NEXO_DEV_SEED_EVENTS=$$(PGPASSWORD=$$NEXO_LOCAL_MIGRATOR_PASSWORD psql -X -Atq -v ON_ERROR_STOP=1 -h postgres -U nexo_migrator -d nexo_phase01_saas_dev -f /seed/inbox-events.sql)
+        export NEXO_DEV_SEED_EVENTS
+        PGPASSWORD=$$NEXO_LOCAL_WORKER_PASSWORD psql -X -Atq -v ON_ERROR_STOP=1 -h postgres -U nexo_worker -d nexo_phase01_saas_dev -f /seed/admit-inbox.sql
+    environment:
+      NEXO_LOCAL_ADMIN_PASSWORD: ${NEXO_LOCAL_ADMIN_PASSWORD:?Required}
+      NEXO_LOCAL_MIGRATOR_PASSWORD: ${NEXO_LOCAL_MIGRATOR_PASSWORD:?Required}
+      NEXO_LOCAL_WORKER_PASSWORD: ${NEXO_LOCAL_WORKER_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_PLATFORM_PASSWORD: ${NEXO_LOCAL_FIXTURE_PLATFORM_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_OWNER_A_PASSWORD: ${NEXO_LOCAL_FIXTURE_OWNER_A_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_OWNER_B_PASSWORD: ${NEXO_LOCAL_FIXTURE_OWNER_B_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_SHARED_PASSWORD: ${NEXO_LOCAL_FIXTURE_SHARED_PASSWORD:?Required}
+      NEXO_LOCAL_FIXTURE_RESTRICTED_PASSWORD: ${NEXO_LOCAL_FIXTURE_RESTRICTED_PASSWORD:?Required}
+    profiles: [tools]
 
   api:
-    build:
-      <<: *backend-build
-      target: dev-runtime
-    env_file: *backend-env-file
+    <<: *backend
+    init: true
+    command: [node, --watch, -r, ts-node/register/transpile-only, saas-local/simulation.cjs]
     environment:
-      # Paridad durable por defecto (igual que producción): la API expone WS y
-      # recibe el push de Pub/Sub, pero NO corre loops (van al worker). El evento
-      # viaja outbox -> Pub/Sub -> push -> gateway.
-      # Override REALTIME_DURABLE_ENABLED=false para volver al camino legacy in-process.
-      WORKERS_ENABLED: 'false'
-      WS_ENABLED: 'true'
-      REALTIME_DURABLE_ENABLED: '${REALTIME_DURABLE_ENABLED:-true}'
-      # Fan-out entre réplicas API; con una sola instancia igual ejercita el adapter.
-      SOCKETIO_PUBSUB_ADAPTER_ENABLED: '${SOCKETIO_PUBSUB_ADAPTER_ENABLED:-true}'
-      INBOX_POLLING_ENABLED: 'false'
-      OUTBOX_POLLING_ENABLED: 'false'
-      CHOKIDAR_USEPOLLING: 'true'
-      CHOKIDAR_INTERVAL: '500'
-      DATABASE_URL: ${DATABASE_URL:-postgresql://nexo:secret@postgres:5432/nexocomercial}
-      GOOGLE_APPLICATION_CREDENTIALS: /tmp/gcp/application_default_credentials.json
-      # Emulador local por defecto: nada toca GCP real. GOOGLE_CLOUD_PROJECT es
-      # obligatorio con el emulador, el client no resuelve el proyecto por ADC.
-      PUBSUB_EMULATOR_HOST: '${PUBSUB_EMULATOR_HOST:-pubsub-emulator:8680}'
-      GOOGLE_CLOUD_PROJECT: '${GOOGLE_CLOUD_PROJECT:-nexo-comercial-dev}'
-      # backend/.env trae los PUBSUB_PUSH_* de PRODUCCIÓN, que activarían la
-      # verificación OIDC en dev. Vacío = verificación omitida fuera de production
-      # (pubsub-push-auth.middleware.ts:57).
-      PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL: ''
-      PUBSUB_PUSH_AUDIENCE: ''
-      # Paridad con producción: presupuesto de conexiones del deploy
-      # (docs/CLOUD_SQL_CONNECTION.md). Sobrescribible por .env.
-      PRISMA_CONNECTION_LIMIT: ${PRISMA_CONNECTION_LIMIT_API:-5}
-    command: ['pnpm', 'run', 'dev:api']
-    working_dir: /workspace/backend
-    ports:
-      - '${API_PUBLIC_PORT:-8000}:8000'
+      NODE_ENV: development
+      NEXO_DEV_ORIGIN: http://127.0.0.1:${FRONTEND_PUBLIC_PORT:-3000}
+      PUBSUB_EMULATOR_HOST: 127.0.0.1:8680
+      SAAS_RUNTIME_DATABASE_URL: postgresql://nexo_runtime:${NEXO_LOCAL_RUNTIME_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+      SAAS_WORKER_DATABASE_URL: postgresql://nexo_worker:${NEXO_LOCAL_WORKER_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+      SAAS_PLATFORM_DATABASE_URL: postgresql://nexo_platform:${NEXO_LOCAL_PLATFORM_PASSWORD:?Required}@postgres:5432/nexo_phase01_saas_dev?schema=saas
+      SAAS_JWT_SECRET: ${NEXO_LOCAL_JWT_SECRET:?Required}
+    network_mode: service:simulation-broker
     volumes:
-      - ./backend:/workspace/backend
-      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
-      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
-      - ./package.json:/workspace/package.json:ro
-      - ./frontend/package.json:/workspace/frontend/package.json:ro
-      - backend_workspace_node_modules_dev:/workspace/node_modules
-      - backend_pkg_node_modules_dev:/workspace/backend/node_modules
-      - ${HOME}/.config/gcloud/application_default_credentials.json:/tmp/gcp/application_default_credentials.json:ro
+      - ./backend/src:/workspace/backend/src:ro
+      - ./backend/tsconfig.json:/workspace/backend/tsconfig.json:ro
+      - ./backend/tsconfig.test.json:/workspace/backend/tsconfig.test.json:ro
+      - ./backend/jest.config.js:/workspace/backend/jest.config.js:ro
+      - ./deploy/saas-local/simulation.cjs:/workspace/backend/saas-local/simulation.cjs:ro
     depends_on:
       postgres:
         condition: service_healthy
-      migrator:
-        condition: service_completed_successfully
-      pubsub-init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8000/ready || exit 1']
-      interval: 30s
-      timeout: 5s
-      retries: 10
-      start_period: 40s
-      start_interval: 5s
-    develop:
-      watch:
-        - path: ./pnpm-lock.yaml
-          action: rebuild
-        - path: ./backend/package.json
-          action: rebuild
-        - path: ./backend/Dockerfile
-          action: rebuild
-
-  worker:
-    build:
-      <<: *backend-build
-      target: dev-runtime
-    env_file: *backend-env-file
-    environment:
-      # Paridad durable: el worker corre inbox + outbox + relay, como en producción.
-      WORKERS_ENABLED: 'true'
-      WS_ENABLED: 'false'
-      REALTIME_DURABLE_ENABLED: '${REALTIME_DURABLE_ENABLED:-true}'
-      INBOX_POLLING_ENABLED: 'true'
-      OUTBOX_POLLING_ENABLED: 'true'
-      CHOKIDAR_USEPOLLING: 'true'
-      CHOKIDAR_INTERVAL: '500'
-      DATABASE_URL: ${DATABASE_URL:-postgresql://nexo:secret@postgres:5432/nexocomercial}
-      GOOGLE_APPLICATION_CREDENTIALS: /tmp/gcp/application_default_credentials.json
-      # Emulador local por defecto: nada toca GCP real.
-      PUBSUB_EMULATOR_HOST: '${PUBSUB_EMULATOR_HOST:-pubsub-emulator:8680}'
-      GOOGLE_CLOUD_PROJECT: '${GOOGLE_CLOUD_PROJECT:-nexo-comercial-dev}'
-      PRISMA_CONNECTION_LIMIT: ${PRISMA_CONNECTION_LIMIT_WORKER:-2}
-    command: ['pnpm', 'run', 'dev:worker']
-    working_dir: /workspace/backend
-    volumes:
-      - ./backend:/workspace/backend
-      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
-      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
-      - ./package.json:/workspace/package.json:ro
-      - ./frontend/package.json:/workspace/frontend/package.json:ro
-      - backend_workspace_node_modules_dev:/workspace/node_modules
-      - backend_pkg_node_modules_dev:/workspace/backend/node_modules
-      - ${HOME}/.config/gcloud/application_default_credentials.json:/tmp/gcp/application_default_credentials.json:ro
-    depends_on:
-      postgres:
+      simulation-broker:
         condition: service_healthy
-      migrator:
-        condition: service_completed_successfully
-      pubsub-init:
-        condition: service_completed_successfully
     healthcheck:
-      test: ['CMD-SHELL', 'wget -q -O - http://127.0.0.1:8000/healthz > /dev/null || exit 1']
-      interval: 60s
-      timeout: 5s
-      retries: 8
-      start_period: 40s
-      start_interval: 5s
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8001/api/saas/health']
+      interval: 3s
+      timeout: 3s
+      retries: 30
     develop:
       watch:
-        - path: ./pnpm-lock.yaml
-          action: rebuild
-        - path: ./backend/package.json
-          action: rebuild
-        - path: ./backend/Dockerfile
-          action: rebuild
+        - action: rebuild
+          path: ./pnpm-lock.yaml
+        - action: rebuild
+          path: ./backend/package.json
+        - action: rebuild
+          path: ./backend/Dockerfile
 
   frontend:
+    image: ${COMPOSE_PROJECT_NAME}-frontend:dev
+    pull_policy: never
     build:
       context: .
       dockerfile: frontend/Dockerfile
-      target: dev
-    env_file: *frontend-env-file
-    command: ['pnpm', 'exec', 'next', 'dev', '--hostname', '0.0.0.0', '--port', '3000']
-    working_dir: /workspace/frontend
-    ports:
-      - '${FRONTEND_PUBLIC_PORT:-3000}:3000'
+      target: saas-dev
+    init: true
+    entrypoint: []
+    command: [pnpm, exec, next, dev, --hostname, 0.0.0.0, --port, '3000']
+    environment:
+      NEXO_SAAS_DEV_ENTRY: 'true'
+      NEXT_PUBLIC_SAAS_API_ORIGIN: ''
     volumes:
-      - ./frontend:/workspace/frontend
-      # Aísla la caché de Next del host: el bind mount de ./frontend expondría
-      # un .next host (root/propietario distinto) y artefactos de otra sesión.
-      - frontend_next_dev:/workspace/frontend/.next
-      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
-      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
-      - ./package.json:/workspace/package.json:ro
-      - ./backend/package.json:/workspace/backend/package.json:ro
-      - frontend_workspace_node_modules_dev:/workspace/node_modules
-      - frontend_pkg_node_modules_dev:/workspace/frontend/node_modules
+      - ./frontend/app:/workspace/frontend/app:ro
+      - ./frontend/components:/workspace/frontend/components:ro
+      - ./frontend/features:/workspace/frontend/features:ro
+      - ./frontend/hooks:/workspace/frontend/hooks:ro
+      - ./frontend/lib:/workspace/frontend/lib:ro
+      - ./frontend/public:/workspace/frontend/public:ro
+      - ./frontend/store:/workspace/frontend/store:ro
+      - ./frontend/styles:/workspace/frontend/styles:ro
+      - ./frontend/proxy.ts:/workspace/frontend/proxy.ts:ro
+      - ./frontend/next.config.mjs:/workspace/frontend/next.config.mjs:ro
+      - ./frontend/tsconfig.json:/workspace/frontend/tsconfig.json:ro
+      - ./frontend/postcss.config.mjs:/workspace/frontend/postcss.config.mjs:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:3000/saas']
+      interval: 5s
+      timeout: 10s
+      start_period: 45s
+      retries: 20
+    develop:
+      watch:
+        - action: rebuild
+          path: ./pnpm-lock.yaml
+        - action: rebuild
+          path: ./frontend/package.json
+        - action: rebuild
+          path: ./frontend/Dockerfile
+
+  simulation-broker:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    command: [gcloud, beta, emulators, pubsub, start, '--host-port=127.0.0.1:8680']
+    healthcheck:
+      test: [CMD, bash, -ec, 'exec 3<>/dev/tcp/127.0.0.1/8680']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  edge:
+    image: node:20-alpine
+    init: true
+    command: [node, /relay/edge.cjs]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./deploy/saas-dev/edge.cjs:/relay/edge.cjs:ro
+    networks: [default, browser]
+    ports:
+      - '127.0.0.1:${FRONTEND_PUBLIC_PORT:-3000}:3000'
+      - '127.0.0.1:${API_PUBLIC_PORT:-8000}:8000'
     depends_on:
       api:
         condition: service_healthy
-    develop:
-      watch:
-        - path: ./pnpm-lock.yaml
-          action: rebuild
-        - path: ./frontend/package.json
-          action: rebuild
-        - path: ./frontend/Dockerfile
-          action: rebuild
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:3000/api/saas/health']
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
-  # Emulador de Pub/Sub local (siempre activo): reemplaza a GCP Pub/Sub en dev y
-  # garantiza que ningún evento de desarrollo toque el proyecto real
-  # (docs/notifications-architecture.md §6 #11).
-  pubsub-emulator:
-    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
-    command:
-      [
-        'gcloud',
-        'beta',
-        'emulators',
-        'pubsub',
-        'start',
-        '--host-port=0.0.0.0:8680',
-      ]
-    ports:
-      - '${PUBSUB_EMULATOR_PUBLIC_PORT:-8680}:8680'
-
-  # Provisiona topics + la push subscription que entrega /pubsub/realtime a la API.
-  # One-shot idempotente: corre en cada `up` y termina (restart: 'no').
-  pubsub-init:
-    build:
-      <<: *backend-build
-      target: dev-runtime
-    command: ['node', 'scripts/local/pubsub-init.mjs']
-    working_dir: /workspace/backend
-    environment:
-      PUBSUB_EMULATOR_HOST: 'pubsub-emulator:8680'
-      GOOGLE_CLOUD_PROJECT: '${GOOGLE_CLOUD_PROJECT:-nexo-comercial-dev}'
-      REALTIME_TOPIC: 'realtime-events'
-      AI_STREAM_TOPIC: 'ai-stream'
-      REALTIME_SUBSCRIPTION: 'realtime-events-push'
-      PUSH_ENDPOINT: 'http://api:8000/pubsub/realtime'
-    volumes:
-      - ./backend:/workspace/backend
-      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
-      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
-      - ./package.json:/workspace/package.json:ro
-      - ./frontend/package.json:/workspace/frontend/package.json:ro
-      - backend_workspace_node_modules_dev:/workspace/node_modules
-      - backend_pkg_node_modules_dev:/workspace/backend/node_modules
-    depends_on:
-      migrator:
-        condition: service_completed_successfully
-      pubsub-emulator:
-        condition: service_started
-    restart: 'no'
-
-  # Runtime de recuperación dedicado: espeja el servicio realtime-relay de prod
-  # (docker-compose.prod.yml) corriendo sobre TS en dev.
-  realtime-relay:
-    build:
-      <<: *backend-build
-      target: dev-runtime
-    command: ['pnpm', 'run', 'dev:realtime-relay']
-    working_dir: /workspace/backend
-    environment:
-      WORKERS_ENABLED: 'true'
-      WS_ENABLED: 'false'
-      REALTIME_DURABLE_ENABLED: '${REALTIME_DURABLE_ENABLED:-true}'
-      REALTIME_RELAY_INTERVAL_MS: '250'
-      CHOKIDAR_USEPOLLING: 'true'
-      CHOKIDAR_INTERVAL: '500'
-      DATABASE_URL: ${DATABASE_URL:-postgresql://nexo:secret@postgres:5432/nexocomercial}
-      PUBSUB_EMULATOR_HOST: '${PUBSUB_EMULATOR_HOST:-pubsub-emulator:8680}'
-      GOOGLE_CLOUD_PROJECT: '${GOOGLE_CLOUD_PROJECT:-nexo-comercial-dev}'
-      PRISMA_CONNECTION_LIMIT: ${PRISMA_CONNECTION_LIMIT_RELAY:-2}
-    volumes:
-      - ./backend:/workspace/backend
-      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
-      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
-      - ./package.json:/workspace/package.json:ro
-      - ./frontend/package.json:/workspace/frontend/package.json:ro
-      - backend_workspace_node_modules_dev:/workspace/node_modules
-      - backend_pkg_node_modules_dev:/workspace/backend/node_modules
-    depends_on:
-      migrator:
-        condition: service_completed_successfully
-      pubsub-init:
-        condition: service_completed_successfully
-    restart: unless-stopped
+networks:
+  default:
+    internal: true
+  browser:
 
 volumes:
-  postgres_data_dev:
-  backend_workspace_node_modules_dev:
-  backend_pkg_node_modules_dev:
-  frontend_workspace_node_modules_dev:
-  frontend_pkg_node_modules_dev:
-  frontend_next_dev:
+  postgres_data:
