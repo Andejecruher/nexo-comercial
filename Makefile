@@ -1,4 +1,6 @@
-COMPOSE_DEV := docker compose -f docker-compose.dev.yml
+SAAS_DEV := sh deploy/saas-dev/compose.sh
+COMPOSE_DEV := $(SAAS_DEV) compose
+COMPOSE_LEGACY_DEV := docker compose -f docker-compose.legacy-dev.yml
 COMPOSE_PROD := docker compose -f docker-compose.prod.yml
 COMPOSE_QA := docker compose -f docker-compose.qa.yml
 
@@ -12,56 +14,38 @@ COMPOSE_QA := docker compose -f docker-compose.qa.yml
 	smoke validate \
 	lint typecheck test \
 	dev-up dev-up-fast dev-down dev-logs dev-migrate dev-watch \
-	dev-up-first prod-up-first \
+	dev-config dev-db-migrate dev-status dev-up-first prod-up-first \
 	prod-up prod-down prod-logs prod-migrate \
 	prod-build prod-deploy \
 	qa-up qa-down qa-logs qa-build qa-migrate qa-deploy \
-	test-docker test-docker-fast docker-reset-dev-volumes \
-	dev-backend-rebuild dev-db-seed dev-db-reset-seed
+	test-docker test-docker-fast legacy-dev-up legacy-dev-down \
+	dev-backend-rebuild dev-db-seed
 
 help: ## Muestra comandos disponibles
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  %-24s %s\n", $$1, $$2}'
 
-stack-dev-up: ## stack dev up/down: levanta stack dev (reconstruye imagenes con cache)
-	$(COMPOSE_DEV) up --build -d
-
-stack-dev-down: ## stack dev up/down: baja stack completo de desarrollo
-	$(COMPOSE_DEV) down
-
-infra-up: ## Levanta solo infraestructura (postgres)
-	$(COMPOSE_DEV) up -d postgres
-
-infra-down: ## Baja solo infraestructura (postgres)
-	$(COMPOSE_DEV) stop postgres
-
-api-up: ## Levanta solo API runtime
-	$(COMPOSE_DEV) up -d api
-
-worker-up: ## Levanta solo Worker runtime
-	$(COMPOSE_DEV) up -d worker
-
-frontend-up: ## Levanta solo Frontend runtime
-	$(COMPOSE_DEV) up -d frontend
-
-logs: ## Logs por servicio: make logs SERVICE=api
-	@if [ -z "$(SERVICE)" ]; then echo "Uso: make logs SERVICE=<servicio>"; exit 1; fi
-	$(COMPOSE_DEV) logs -f --tail=200 $(SERVICE)
-
+stack-dev-up: dev-up ## Alias de inicio SaaS
+stack-dev-down: dev-down ## Alias de parada SaaS
+infra-up: ## Inicia PostgreSQL y el emulador local
+	$(COMPOSE_DEV) up -d --wait postgres simulation-broker
+infra-down: ## Detiene PostgreSQL y el emulador local
+	$(COMPOSE_DEV) stop postgres simulation-broker
+api-up: ## Inicia la API y sus workers SaaS
+	$(COMPOSE_DEV) up -d --wait api
+worker-up: api-up ## Inicia los workers alojados en la API SaaS
+frontend-up: ## Inicia el frontend y su entrada HTTP
+	$(COMPOSE_DEV) up -d --wait edge
+logs: ## Logs por servicio (make logs SERVICE=api)
+	$(SAAS_DEV) logs --follow $(SERVICE)
 logs-api: ## Logs API
-	$(COMPOSE_DEV) logs -f --tail=200 api
-
-logs-worker: ## Logs Worker
-	$(COMPOSE_DEV) logs -f --tail=200 worker
-
-logs-frontend: ## Logs Frontend
-	$(COMPOSE_DEV) logs -f --tail=200 frontend
-
-logs-db: ## Logs Postgres
-	$(COMPOSE_DEV) logs -f --tail=200 postgres
-
-migrate-dev: ## Ejecuta prisma migrate deploy (dev)
-	$(COMPOSE_DEV) run --rm migrator
+	$(SAAS_DEV) logs --follow api
+logs-worker: logs-api ## Logs de los workers SaaS
+logs-frontend: ## Logs frontend
+	$(SAAS_DEV) logs --follow frontend
+logs-db: ## Logs PostgreSQL
+	$(SAAS_DEV) logs --follow postgres
+migrate-dev: dev-db-migrate ## Alias de migraciones SaaS
 
 migrate-prod: ## Ejecuta prisma migrate deploy (prod)
 	$(COMPOSE_PROD) run --rm migrator
@@ -75,16 +59,9 @@ typecheck: ## Ejecuta typecheck backend + frontend
 test: ## Ejecuta tests backend
 	pnpm test
 
-smoke-docker: ## Smoke docker: API/Worker/Frontend saludables
-	$(COMPOSE_DEV) up -d postgres migrator api worker frontend
-	$(COMPOSE_DEV) exec -T api wget -q -O - http://127.0.0.1:8000/ready
-	$(COMPOSE_DEV) exec -T worker wget -q -O - http://127.0.0.1:8000/healthz
-	@for i in 1 2 3 4 5 6 7 8 9 10 11 12; do \
-		$(COMPOSE_DEV) exec -T frontend wget -q -O /dev/null http://127.0.0.1:3000/ && break; \
-		echo "[smoke-docker] esperando frontend... ($$i/12)"; \
-		sleep 2; \
-		if [ $$i -eq 12 ]; then echo "[smoke-docker] frontend no respondio a tiempo"; exit 1; fi; \
-	done
+smoke-docker: dev-up ## Comprueba interfaz y API SaaS
+	$(COMPOSE_DEV) exec -T edge wget -q -O - http://127.0.0.1:3000/api/saas/health
+	$(COMPOSE_DEV) exec -T edge wget -q -O /dev/null http://127.0.0.1:3000/saas
 
 smoke: ## Smoke sin build: valida compose (dev/prod/qa) y Caddyfile
 	$(COMPOSE_DEV) config -q
@@ -94,18 +71,26 @@ smoke: ## Smoke sin build: valida compose (dev/prod/qa) y Caddyfile
 
 validate: lint typecheck test smoke ## Validaciones completas sin build
 
-# Alias para compatibilidad previa
-dev-up: stack-dev-up ## Alias (up --build: incorpora migraciones, lockfile y Dockerfiles)
-dev-up-fast: ## Levanta stack dev sin reconstruir imagenes (rapido)
-	$(COMPOSE_DEV) up -d
-dev-up-first: ## Levanta stack dev con build inicial
-	$(COMPOSE_DEV) up --build -d
-dev-watch: ## Levanta stack dev y reconstruye ante cambios estructurales (lockfile/Dockerfile/package.json)
-	$(COMPOSE_DEV) up --build --watch
-dev-down: stack-dev-down ## Alias
-dev-logs: ## Alias logs de todo el stack dev
-	$(COMPOSE_DEV) logs -f --tail=200
-dev-migrate: migrate-dev ## Alias
+dev-config: ## Genera credenciales ficticias exclusivas del volumen SaaS
+	$(SAAS_DEV) credentials
+dev-up: ## Inicia una instalación SaaS existente
+	$(SAAS_DEV) up
+dev-up-fast: dev-up ## Alias sin reconstrucción
+dev-up-first: dev-config ## Construye, migra, siembra e inicia SaaS
+	$(SAAS_DEV) first
+dev-watch: dev-up ## Reconstruye ante cambios de manifiesto, lockfile o Dockerfile
+	$(COMPOSE_DEV) watch --no-up api frontend
+dev-down: ## Detiene SaaS y conserva el volumen
+	$(SAAS_DEV) down
+dev-logs: ## Muestra logs SaaS (LOG_ARGS=--follow para seguirlos)
+	$(SAAS_DEV) logs $(LOG_ARGS) $(SERVICE)
+dev-status: ## Muestra servicios, estado y salud de SaaS
+	$(SAAS_DEV) status
+dev-migrate: dev-db-migrate ## Alias de migraciones SaaS
+dev-db-migrate: ## Aplica únicamente las migraciones SaaS pendientes
+	$(SAAS_DEV) migrate
+dev-db-seed: ## Carga el catálogo y las muestras locales en SaaS
+	$(SAAS_DEV) seed
 prod-up: ## Levanta stack prod (incluye Caddy)
 	$(COMPOSE_PROD) up -d
 prod-up-first: ## Levanta stack prod con build inicial
@@ -149,37 +134,14 @@ test-docker: ## Ejecuta tests backend en Docker
 test-docker-fast: ## Ejecuta tests backend en Docker sin rebuild manual
 	$(COMPOSE_DEV) run --rm api pnpm test
 
-docker-reset-dev-volumes: ## Elimina volumenes del stack dev
-	$(COMPOSE_DEV) down -v --remove-orphans
+dev-backend-rebuild: ## Reconstruye el backend y los comandos de herramientas
+	$(COMPOSE_DEV) --profile tools build api migrate
 
-dev-backend-rebuild: ## Rebuild de imagenes backend (api/worker/migrator) tras cambiar Dockerfile o lockfile
-	$(COMPOSE_DEV) build api worker migrator
+legacy-dev-up: ## Inicia el baseline legacy para regresiones aisladas
+	$(COMPOSE_LEGACY_DEV) up --build -d
 
-dev-db-seed: ## Ejecuta seeds de desarrollo (base + IA) sin resetear volumenes
-	@if [ "$$NODE_ENV" = "production" ]; then \
-		echo "[dev-db-seed] ERROR: comando bloqueado en produccion."; \
-		exit 1; \
-	fi
-	$(COMPOSE_DEV) up -d postgres
-	$(COMPOSE_DEV) run --rm migrator
-	$(COMPOSE_DEV) run --rm api pnpm run prisma:seed:all
-
-dev-db-reset-seed: ## Reset destructivo de DB dev + migraciones + seeds (base + IA)
-	@if [ "$$NODE_ENV" = "production" ]; then \
-		echo "[dev-db-reset-seed] ERROR: comando bloqueado en produccion."; \
-		exit 1; \
-	fi
-	@printf "Este comando eliminara los volumenes de DB de desarrollo. Escribi 'reset' para continuar: "; \
-	read -r confirm; \
-	if [ "$$confirm" != "reset" ]; then \
-		echo "[dev-db-reset-seed] Cancelado."; \
-		exit 1; \
-	fi
-	$(COMPOSE_DEV) down -v --remove-orphans
-	$(COMPOSE_DEV) up -d postgres
-	$(COMPOSE_DEV) run --rm migrator
-	$(COMPOSE_DEV) run --rm api pnpm run prisma:seed:all
-	@echo "[dev-db-reset-seed] OK: DB reiniciada y seeds aplicados."
+legacy-dev-down: ## Detiene el baseline legacy y conserva sus volúmenes
+	$(COMPOSE_LEGACY_DEV) down
 
 # ── GCP / Cloud Run ─────────────────────────────────────────────────────────
 # Deploy objetivo de la migracion Railway -> GCP. Ver docs/DEPLOYMENT_GCP.md.

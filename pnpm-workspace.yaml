@@ -11,3 +11,12 @@ allowBuilds:
   protobufjs: true
   sharp: false
   unrs-resolver: false
+
+# Keep fixes on the dependency major used by the existing callers.
+overrides:
+  'express@4>proxy-addr': '^2.0.8'
+  'express@4>body-parser': '^1.20.9'
+  'cross-spawn@7': '^7.1.1'
+  'engine.io@6': '^6.6.13'
+  'socket.io-parser@4': '^4.2.7'
+  'ws@8': '^8.23.0'

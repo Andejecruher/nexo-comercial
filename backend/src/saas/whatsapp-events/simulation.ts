@@ -14,6 +14,7 @@ import {
 } from './media';
 import { createSimulatedWhatsAppReceiptRunner } from './receipts';
 import { attachWhatsappRealtime } from './realtime';
+import { createSimulatedWhatsAppWorkerQuery } from './worker-db';
 import {
   createSimulatedWhatsAppSendRunner,
   simulatedWhatsAppProvider,
@@ -28,6 +29,8 @@ export interface SimulationWakeups {
 interface SimulationOptions {
   runtime: PrismaClient;
   worker: PrismaClient;
+  platform?: PrismaClient;
+  campaigns?: true;
   directory: WebhookDirectory;
   webOrigin: string;
   jwtSecret: string;
@@ -47,7 +50,7 @@ interface SimulatedWhatsAppProfile {
 }
 
 interface SimulationStage {
-  name: 'batches' | 'dispatch' | 'receipts' | 'media';
+  name: 'campaigns' | 'batches' | 'dispatch' | 'receipts' | 'media';
   tick(): Promise<string>;
   active?: Promise<string>;
 }
@@ -69,6 +72,7 @@ export async function createSimulatedWhatsAppProfile(
   const wakeups = options.wakeups;
   const app = createSaasApp({
     prisma: options.runtime,
+    platform: options.platform,
     webOrigin: origin.origin,
     jwtSecret: options.jwtSecret,
     secureCookies: origin.protocol === 'https:',
@@ -80,6 +84,7 @@ export async function createSimulatedWhatsAppProfile(
       admissionTimeoutMs: options.admissionTimeoutMs,
     },
     simulatedWhatsAppActions: true,
+    simulatedWhatsAppCampaigns: options.campaigns,
   });
   const server = createServer(app);
   const io = attachWhatsappRealtime(server, {
@@ -103,6 +108,18 @@ export async function createSimulatedWhatsAppProfile(
     { name: 'receipts', tick: () => receipts.tick() },
     { name: 'media', tick: () => media.tick() },
   ];
+  if (options.campaigns) {
+    const query = createSimulatedWhatsAppWorkerQuery(options.worker);
+    stages.unshift({
+      name: 'campaigns',
+      async tick() {
+        const [row] = await query<{ state: string }[]>`
+          SELECT saas.prepare_simulated_whatsapp_campaign() AS state
+        `;
+        return row?.state ?? 'idle';
+      },
+    });
+  }
   let activePump: Promise<void> | undefined;
 
   function record(
@@ -111,7 +128,7 @@ export async function createSimulatedWhatsAppProfile(
     source: 'manual' | 'poll' | 'broker',
   ): void {
     try {
-      options.telemetry?.recordStage(stage.name, result, source);
+      if (stage.name !== 'campaigns') options.telemetry?.recordStage(stage.name, result, source);
     } catch {
       // Telemetry is not authority and cannot fail committed processing.
     }

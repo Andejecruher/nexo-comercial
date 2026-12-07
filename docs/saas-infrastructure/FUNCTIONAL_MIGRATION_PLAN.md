@@ -1,5 +1,7 @@
 # Plan funcional por etapas: SaaS como entorno oficial de desarrollo
 
+> Plan histórico de paridad. La rama candidata implementa campañas simuladas y conserva las brechas funcionales del inventario para seguimiento. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Estado: diseño/planificación, sin autorización de implementación.** **Veredicto: NO-GO para implementar o cortar ahora; GO condicional únicamente para ensayos sintéticos 0–1 autorizados** (evidencia aislada y de diseño, no aceptación de runtime). El corte, tocar QA/prod, activar WhatsApp real o declarar aceptación manual requieren autorización explícita posterior. Evidencia estática en `main@3eea6266d5aa22b8cfbfdd1e860e09e2967941a4`.
 
 Lectura: [estrategia de BD](DATABASE_CONSOLIDATION_PLAN.md) · [matriz de tablas](TABLE_CONSOLIDATION_MATRIX.md) · [dependencias legacy](LEGACY_DEPENDENCY_MATRIX.md). Complementa [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), [TARGET_ARCHITECTURE.md](TARGET_ARCHITECTURE.md), [SEED_STRATEGY.md](SEED_STRATEGY.md), [VALIDATION_PLAN.md](VALIDATION_PLAN.md) y [ROLLBACK_PLAN.md](ROLLBACK_PLAN.md).

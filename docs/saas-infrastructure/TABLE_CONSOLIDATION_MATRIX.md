@@ -1,5 +1,7 @@
 # Matriz de consolidación de tablas: catálogo auditable de las 110 tablas de aplicación
 
+> Inventario congelado del baseline. El informe incorpora los modelos y tablas de la cola aditiva del candidato. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Estado: auditoría estática, sin ejecución.** Evidencia en `main@3eea6266d5aa22b8cfbfdd1e860e09e2967941a4`. Cada tabla de aplicación debe tener: migración que la crea, `@@map` de Prisma, ciclo de vida, y un consumidor real o “ninguno encontrado”. Conteos verificados estáticamente: **58 tablas legacy** (`public`, 60 SQL, [`backend/prisma/migrations/`](../../backend/prisma/migrations/)) y **52 tablas SaaS** (`saas`, 21 SQL, [`backend/prisma/saas/migrations/`](../../backend/prisma/saas/migrations/)). Las tablas de metadatos (`_prisma_migrations`) y objetos no-tabla (ENUM, funciones, triggers, políticas, vistas-como-funciones) se listan por separado al final.
 
 ## Clasificación (una por tabla + nota)

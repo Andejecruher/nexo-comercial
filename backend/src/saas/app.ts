@@ -15,6 +15,7 @@ import {
   versionInput,
   type BrandingRow,
 } from './branding';
+import { campaignAction, campaignInput, campaigns, templateInput } from './campaigns';
 import { runInTenant, type TenantContext } from './context';
 import {
   conversationHistory,
@@ -64,6 +65,7 @@ interface AppOptions {
   simulatedWhatsAppIngress?: SimulatedWhatsAppIngress;
   receiveOnlyWhatsAppIngress?: ReceiveOnlyWhatsAppIngress;
   simulatedWhatsAppActions?: true;
+  simulatedWhatsAppCampaigns?: true;
 }
 
 const route =
@@ -113,6 +115,7 @@ export function createSaasApp({
   simulatedWhatsAppIngress,
   receiveOnlyWhatsAppIngress,
   simulatedWhatsAppActions,
+  simulatedWhatsAppCampaigns,
 }: AppOptions): Express {
   const identity = createIdentity(prisma, jwtSecret, secureCookies);
   const sealWhatsappCredential = createWhatsappCredentialSealer(whatsappCredentialKey);
@@ -130,6 +133,9 @@ export function createSaasApp({
   app.use(cors({ origin: webOrigin, credentials: true }));
   if (simulatedWhatsAppIngress) mountSimulatedWhatsAppIngress(app, simulatedWhatsAppIngress);
   if (receiveOnlyWhatsAppIngress) mountReceiveOnlyWhatsAppIngress(app, receiveOnlyWhatsAppIngress);
+  if (simulatedWhatsAppCampaigns) {
+    app.use('/api/saas/whatsapp/campaigns', express.json({ limit: '2mb' }));
+  }
   app.use(express.json({ limit: '24kb' }));
   const api = express.Router();
   app.use('/api/saas', api);
@@ -152,6 +158,124 @@ export function createSaasApp({
       if (status === 204) return res.sendStatus(204);
       return res.status(status).json(data);
     });
+  }
+
+  if (simulatedWhatsAppCampaigns) {
+    api.get(
+      '/whatsapp/campaigns/lines',
+      scoped('campaigns.read', (tx, ctx) => campaigns.lines(tx, ctx.tenantId)),
+    );
+    api.get(
+      '/whatsapp/templates',
+      scoped('campaigns.read', (tx, ctx, req) =>
+        campaigns.templates(tx, ctx.tenantId, uuid.parse(req.query.lineId)),
+      ),
+    );
+    api.post(
+      '/whatsapp/templates',
+      scoped(
+        'campaigns.manage',
+        (tx, ctx, req) => campaigns.writeTemplate(tx, ctx.tenantId, templateInput.parse(req.body)),
+        201,
+      ),
+    );
+    api.put(
+      '/whatsapp/templates/:id',
+      scoped('campaigns.manage', (tx, ctx, req) =>
+        campaigns.writeTemplate(
+          tx,
+          ctx.tenantId,
+          templateInput.parse(req.body),
+          uuid.parse(req.params.id),
+        ),
+      ),
+    );
+    api.get(
+      '/whatsapp/campaigns',
+      scoped('campaigns.read', async (tx, ctx, req) =>
+        page(await campaigns.list(tx, ctx.tenantId, uuid.optional().parse(req.query.after))),
+      ),
+    );
+    api.post(
+      '/whatsapp/campaigns',
+      scoped(
+        'campaigns.manage',
+        (tx, ctx, req) =>
+          campaigns.save(
+            tx,
+            ctx,
+            campaignInput.parse(req.body),
+            uuid.parse(req.get('Idempotency-Key')),
+          ),
+        202,
+      ),
+    );
+    api.get(
+      '/whatsapp/campaigns/:id',
+      scoped('campaigns.read', (tx, ctx, req) =>
+        campaigns.detail(
+          tx,
+          ctx.tenantId,
+          uuid.parse(req.params.id),
+          uuid.optional().parse(req.query.after),
+        ),
+      ),
+    );
+    api.put(
+      '/whatsapp/campaigns/:id',
+      scoped('campaigns.manage', (tx, ctx, req) =>
+        campaigns.save(
+          tx,
+          ctx,
+          campaignInput.parse(req.body),
+          ctx.requestId,
+          uuid.parse(req.params.id),
+        ),
+      ),
+    );
+    api.put(
+      '/whatsapp/campaigns/:id/media',
+      express.raw({
+        type: ['image/png', 'image/jpeg', 'video/mp4', 'application/pdf'],
+        limit: '1mb',
+      }),
+      scoped(
+        'campaigns.manage',
+        (tx, ctx, req) => {
+          const name = z.string().trim().min(1).max(255).parse(req.get('X-File-Name'));
+          const mime = z
+            .enum(['image/png', 'image/jpeg', 'video/mp4', 'application/pdf'])
+            .parse(req.get('Content-Type'));
+          if (!Buffer.isBuffer(req.body) || !req.body.length)
+            throw new SaasError(400, 'invalid_attachment');
+          return campaigns.writeMedia(tx, ctx.tenantId, uuid.parse(req.params.id), {
+            name,
+            mime,
+            bytes: req.body,
+          });
+        },
+        204,
+      ),
+    );
+    api.delete(
+      '/whatsapp/campaigns/:id/media',
+      scoped(
+        'campaigns.manage',
+        (tx, ctx, req) => campaigns.writeMedia(tx, ctx.tenantId, uuid.parse(req.params.id)),
+        204,
+      ),
+    );
+    api.post(
+      '/whatsapp/campaigns/:id/transition',
+      scoped('campaigns.manage', (tx, ctx, req) =>
+        campaigns.transition(
+          tx,
+          ctx.tenantId,
+          uuid.parse(req.params.id),
+          campaignAction.parse(req.body),
+        ),
+      ),
+    );
   }
 
   api.get('/health', (_req, res) => res.json({ status: 'ok', profile: 'saas' }));

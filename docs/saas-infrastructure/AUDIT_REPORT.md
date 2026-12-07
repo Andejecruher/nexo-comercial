@@ -1,5 +1,7 @@
 # Auditoría de consolidación: el SaaS como entorno oficial de Nexo Comercial
 
+> Auditoría histórica del punto de partida. La autorización de las etapas 0–5 ya se aplicó a la rama candidata. Los resultados actuales se registran en el informe de implementación. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Corte:** `main@3eea6266d5aa22b8cfbfdd1e860e09e2967941a4`. **Veredicto: NO-GO para empezar cambios funcionales en esta ejecución.** La propuesta es un único Compose oficial, una instancia y una base PostgreSQL para el SaaS. Se conserva el historial SaaS y se portan las funciones vigentes; no se combinan los dos historiales ni se traslada una aprobación de QA. Esta auditoría fue estática: no se levantaron servicios, no se ejecutaron migraciones ni seeds, y no se inspeccionaron credenciales ni se hicieron conexiones a PostgreSQL o QA.
 
 Evidencia de datos y producto: [base única](DATABASE_CONSOLIDATION_PLAN.md) · [110 tablas y 81 migraciones](TABLE_CONSOLIDATION_MATRIX.md) · [dependencias legacy](LEGACY_DEPENDENCY_MATRIX.md) · [plan funcional](FUNCTIONAL_MIGRATION_PLAN.md).

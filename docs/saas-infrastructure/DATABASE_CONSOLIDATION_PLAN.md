@@ -1,5 +1,7 @@
 # Plan de consolidación de base de datos: una sola base, schema `saas` autoritativo
 
+> Plan histórico de consolidación. La cadena SaaS aditiva y el ensayo offline del candidato se registran en el runbook y en la evidencia. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Estado: diseño/auditoría estática, sin ejecución.** **Veredicto: NO-GO para implementar o cortar ahora; GO condicional únicamente para ensayos sintéticos 0–1 autorizados** (no es aceptación de runtime). No se levantó Docker/PostgreSQL, no se ejecutaron migraciones/seeds, no se inspeccionaron credenciales ni `.env`, y no se contactó QA/prod. Toda decisión se respalda con evidencia estática del repositorio en `main@3eea6266d5aa22b8cfbfdd1e860e09e2967941a4`.
 
 Lectura: [matriz de tablas](TABLE_CONSOLIDATION_MATRIX.md) → [dependencias legacy](LEGACY_DEPENDENCY_MATRIX.md) → [plan funcional por etapas](FUNCTIONAL_MIGRATION_PLAN.md). Complementa, no sustituye, a [arquitectura](TARGET_ARCHITECTURE.md), [etapas](IMPLEMENTATION_PLAN.md), [seeds](SEED_STRATEGY.md), [validación](VALIDATION_PLAN.md) y [reversión](ROLLBACK_PLAN.md).

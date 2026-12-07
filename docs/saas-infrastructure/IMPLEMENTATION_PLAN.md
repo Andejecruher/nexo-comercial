@@ -1,5 +1,7 @@
 # Implementación por compuertas: de candidato aislado al SaaS oficial
 
+> Plan histórico de las seis etapas. El informe registra la implementación efectiva, las compuertas abiertas y el estado de aceptación. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Estado: planificación, sin autorización de implementación.** Primero demostrar una base SaaS única y la paridad funcional sin alterar el default. El [plan de base](DATABASE_CONSOLIDATION_PLAN.md) elige las 21 migraciones SaaS intactas más una cola aditiva; la [matriz legacy](LEGACY_DEPENDENCY_MATRIX.md) define qué se debe portar y qué está pendiente de confirmación. El corte es un acto posterior explícito. Si alguna compuerta falla, no se promueve el candidato ni se reutiliza el entorno QA.
 
 ## Contrato propuesto del Makefile

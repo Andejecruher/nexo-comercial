@@ -1,5 +1,7 @@
 # Matriz de dependencias legacy: funcionalidades sin equivalente SaaS operativo
 
+> Inventario histórico de dependencias. Las campañas SaaS del candidato ya tienen API, UI y procesamiento simulado. La cobertura del contrato y los módulos pendientes figuran en el informe. [Informe](FINAL_IMPLEMENTATION_REPORT.md) · [Evidencia](TEST_EVIDENCE.md) · [Runbook](MIGRATION_RUNBOOK.md)
+
 **Estado: auditoría estática, sin ejecución.** Evidencia en `main@3eea6266d5aa22b8cfbfdd1e860e09e2967941a4`. Objetivo: inventariar las funcionalidades legacy que aún no tienen equivalente SaaS operativo, sus dependencias y su estrategia de migración, con atención especial a las **campañas de WhatsApp** y sin reintroducir **campaña electoral**. La confirmación de qué módulos siguen vigentes es **decisión de producto**; hasta tenerla, ningún módulo se elimina y ninguno se habilita en SaaS.
 
 Lectura: [matriz de tablas](TABLE_CONSOLIDATION_MATRIX.md) · [estrategia de BD](DATABASE_CONSOLIDATION_PLAN.md) · [plan funcional](FUNCTIONAL_MIGRATION_PLAN.md).
