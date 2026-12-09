@@ -1707,3 +1707,45 @@ model ConversationBulkItem {
   @@index([status, claimedAt])
   @@map("conversation_bulk_items")
 }
+
+// Phase 1 of the SaaS multi-tenant foundation. A Tenant is a company (empresa)
+// with commercial info and branding. Existing modules are NOT isolated by tenant yet.
+enum TenantStatus {
+  pending
+  active
+  inactive
+  suspended
+
+  @@map("tenant_status")
+}
+
+model Tenant {
+  id           String          @id @default(uuid()) @db.Uuid
+  name         String          @db.VarChar(150)
+  slug         String          @unique(map: "uq_tenants_slug") @db.VarChar(100)
+  contactEmail String          @map("contact_email") @db.VarChar(254)
+  contactPhone String?         @map("contact_phone") @db.VarChar(30)
+  timezone     String          @db.VarChar(64)
+  currency     String          @db.VarChar(3)
+  status       TenantStatus    @default(pending)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  branding     TenantBranding?
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("tenants")
+}
+
+model TenantBranding {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @unique(map: "uq_tenant_branding_tenant_id") @map("tenant_id") @db.Uuid
+  primaryColor   String   @map("primary_color") @db.VarChar(7)
+  secondaryColor String   @map("secondary_color") @db.VarChar(7)
+  logoStorageKey String?  @map("logo_storage_key") @db.VarChar(1024)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("tenant_branding")
+}
