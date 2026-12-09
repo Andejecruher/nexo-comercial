@@ -40,12 +40,12 @@ S16 — Docs under "docs/saas/tenant-management/": "README.md" "ARCHITECTURE.md"
 
 ## Tasks
 
-- T1 — S2, S3, S4: Prisma models `Tenant`, `TenantBranding`, enum `TenantStatus`; additive migration `00000000000060_*`; validated against a disposable database. Route: inline. Status: todo.
-- T2 — S9, S10, S14: `sharp` dependency (justified: no image library exists in backend), logo processing/validation, storage port + local/GCS adapters, env flags. Route: inline. Status: todo.
-- T3 — S2, S3, S9, S11: repositories + tenant/branding/logo services with unit tests. Route: inline. Status: todo.
-- T4 — S5, S6, S7, S8, S12, S13: validators, controllers, routes, wiring in `routes/index.ts`, audit actions, Swagger paths, route tests. Route: inline. Status: todo.
-- T5 — S4, S15: PostgreSQL integration tests (disposable DB), full validation run (prisma validate/generate, typecheck, lint, unit, postgres, build). Route: inline; long suites may use a fresh per-action worker. Status: todo.
-- T6 — S16: docs under `docs/saas/tenant-management/`, `.env.example`, `docs/backend-modules-map.md`. Route: inline. Status: todo.
+- T1 — S2–S4: migration and models, inline, `898ee96`; fresh PostgreSQL migration verified and tenant-related drift removed in working copy.
+- T2 — S9, S10, S14: storage/image and dependency, inline, `7cd32f0`; focused tests passed; dedicated bucket and controlled local serving added in working copy.
+- T3 — S2, S3, S9, S11: repositories and services, inline, `a0b824c`; focused tests passed; row serialization, cleanup and cursor filtering hardened in working copy.
+- T4 — S5–S8, S12, S13: routing, audit, authorization and OpenAPI, inline; implemented and functionally checked. Independent verification found no reproduced blocker in the checks it ran; independent PostgreSQL verification remains pending by user choice.
+- T5 — S4, S15: disposable PostgreSQL proof and complete backend checks, inline; 1,811 default tests passed (2 skipped), 77 PostgreSQL tests passed (1 skipped), Prisma validate/generate/migrate, both typechecks, lint and build passed.
+- T6 — S16: documentation complete in `docs/saas/tenant-management/`, `.env.example` and module map, inline.
 
 ## Log
 
@@ -77,3 +77,14 @@ S16 — Docs under "docs/saas/tenant-management/": "README.md" "ARCHITECTURE.md"
   - Reserved slugs: the nine names listed by the user plus `nexo`, `nexo-comercial`, `demo` (platform/product names, consistent with the frontend demo's reserved list).
   - Idempotency: no generic mechanism is appropriate for anonymous registration; the PostgreSQL unique constraint on `tenants.slug` is the definitive guard (409 on races).
   - `slug` is immutable through `PATCH /tenants/:id`; `status` changes only through `PATCH /tenants/:id/status`.
+
+- L5 — Resume instruction: “Retoma la tarea desde donde quedo  y terminala”. Corrected 500s caused by the flag input mismatch; routed with both independent window settings and socket-peer limiting. Replaced directory-wide static serving with a current-reference check; GCS now requires an explicit dedicated bucket, not the legacy default. Replaced read-before-write logo changes with a row-locked swap, and fixed combined filtering/pagination and actual ISO currency validation. Added exact public receipt projection and real JWT/PostgreSQL coverage. Baseline probes preserved the default multipart parser and existing IP middleware output. All required backend commands passed on the functional candidate; legacy migration drift still exists outside the tenant tables. No frontend edits, publishing or production changes.
+- L6 — Independent verification: no reproduced blocker. Scratch checks covered authorization, multipart, availability, safe DTOs, compensation and legacy behavior. Independent PostgreSQL migration/rollback/concurrency commands were unavailable; the parent's fresh-container proof is recorded separately, not an independent pass. Added nonduplicate verifier probes (unknown ISO code, literal wildcard combined with filters, retaining a live logo on ambiguous commit acknowledgement); focused service suite 39 passed and scoped ESLint passed. Work remains local; final work-unit staging/commit and native review have not run.
+- L7 — User decision: “Dejamos la entrega local con eso marcado”. Preserve the local branch and worktree as delivered; independent PostgreSQL verification stays explicitly pending. No additional staging, commit, native review, publication or deployment was performed after this decision.
+- L8 (2026-12-09) — Owner onboarding extension delivered locally and uncommitted:
+  - `Tenant.ownerId` + `User.ownedTenants` + additive migration `00000000000061_add_tenant_owner` (nullable, index, FK `ON DELETE SET NULL`).
+  - `TenantProvisioningService` is the only creation path (public + admin); creates tenant, branding, inactive Owner (`isSuperuser=false`, no roles) and a single-use hashed invitation in one transaction; stores logo before commit; sends the owner-specific email after commit and records real delivery state.
+  - Public receipt adds `onboarding` (`accountStatus`, `invitationStatus`, `ownerEmail`); `GET /owner/tenant` resolves by session user; public resend is generic `202`; all `authMiddleware`/`jwtMiddleware`-only routers and the realtime admin namespace now use `requirePanelRole()` (Owner default deny).
+  - Frontend wizard uses the real multipart HTTP client with `ownerFullName`, debounced slug check, real receipt, distinct delivery copy; Owner login routes to `/onboarding/welcome`; `/admin` is closed to Owners; dynamic `--tenant-*` branding is shared via `TenantBrandingProvider`.
+  - Docs completed: `README`, `ARCHITECTURE`, `DATABASE_SCHEMA`, `API_CONTRACT`, `BRANDING_STORAGE`, `OWNER_PROVISIONING`, `ACCOUNT_ACTIVATION`, `FRONTEND_INTEGRATION`, `SECURITY_BOUNDARIES`, `TESTING`; OpenAPI extended.
+  - Verification: disposable PostgreSQL 16 (62 migrations, full `test:postgres` 77 passed/1 skipped), backend 1803 passed/2 skipped, typechecks, lint and build; frontend 650 tests, typecheck, lint and build. Browser E2E unavailable. Public registration remains disabled by default; no production DB/email/bucket contacted; independent PostgreSQL proof stays pending.

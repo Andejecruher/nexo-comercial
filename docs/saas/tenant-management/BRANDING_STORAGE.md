@@ -1,0 +1,56 @@
+# Logo storage, branding and recovery
+
+PostgreSQL stores only a server-generated key `tenants/{tenantId}/branding/{assetId}.webp`. Uploads
+must declare PNG, JPEG or WebP and match the detected format and a successful decode. The file limit
+is 2 MiB; multipart has 16 KiB additional overhead. Images must be single-frame, no side may exceed
+4096 px, and the longest side cannot exceed five times the shortest. Output is proportional WebP, at
+most 1024 px per side, without upscaling and with transparency preserved. A new key is generated for
+each replacement.
+
+| Variable | Default / meaning |
+|---|---|
+| `TENANT_LOGO_STORAGE_DRIVER` | `local` for development; use `gcs` for a configured production bucket |
+| `TENANT_LOGO_LOCAL_DIR` | `storage/tenants`; restrict filesystem access to the service account and do not share this directory with other modules |
+| `TENANT_LOGO_PUBLIC_ORIGIN` | `http://localhost:<PORT>`; set the actual API origin for client access outside localhost |
+| `TENANT_LOGO_GCS_BUCKET` | Required with `gcs`; dedicated bucket for publicly readable branding assets only |
+
+Local delivery serves only the WebP matching the current database reference, not the storage
+directory. GCS uses the existing provider and a dedicated bucket whose object-read policy must be
+configured before use. Do not grant anonymous writes, deletes or listing, and do not use this bucket
+for private media. The API's runtime identity needs object create/delete permissions. Credentials
+and signed URLs are not persisted. Bucket provisioning and live verification are outside this local
+change.
+
+## Replacement and failure handling
+
+Replacement validates and stores the new object, locks only the branding row for the reference swap,
+commits, then deletes the previous object. Removal clears the reference before deleting. A confirmed
+failing database write triggers cleanup of the new object. When the outcome cannot be verified, the
+code retains the object rather than risk deleting a live reference. Object deletion failures are
+logged with an opaque generated key for reconciliation.
+
+PostgreSQL and object storage do not share a transaction. A crash or a failed cleanup can leave an
+unreferenced object. Before removing one manually, verify that it is no longer referenced, no write is
+in flight, and sufficient time has elapsed since upload. For GCS, an old URL may remain fetchable
+until cleanup succeeds and intermediary caches expire. No background cleanup job is introduced in
+this phase.
+
+During registration the logo is uploaded **before** the tenant transaction and compensated if the
+transaction fails, so a rejected registration does not leave an authorized-looking asset. See
+[OWNER_PROVISIONING.md](OWNER_PROVISIONING.md).
+
+## Tenant branding contract (frontend)
+
+The wizard and the Owner welcome screen consume the same stable variables. The shared
+`TenantBrandingProvider` sets them on a scoped wrapper; components never write global theme values.
+
+| Variable | Source |
+|---|---|
+| `--tenant-primary` | `branding.primaryColor` (validated `#RRGGBB`) |
+| `--tenant-primary-foreground` | Contrast-safe black/white computed from primary |
+| `--tenant-secondary` | `branding.secondaryColor` |
+| `--tenant-secondary-foreground` | Contrast-safe black/white computed from secondary |
+
+When the values are missing or malformed, the provider falls back to Nexo defaults (`#2563EB` /
+`#0F172A`) so a broken tenant record cannot break the page. These variables must not override the
+global admin identity. Do not accept arbitrary tenant HTML, CSS or remote font URLs.

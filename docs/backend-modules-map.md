@@ -22,6 +22,7 @@ El registro de modulos ocurre en backend/src/routes/index.ts.
 | Messages             | /api/v1/messages            | backend/src/routes/messages.routes.ts      | MessagesController      | MessageService, OutboxProcessorService                                       |
 | Handover             | /api/v1/handover            | backend/src/routes/handover.routes.ts      | HandoverController      | ConversationStateMachine, ConversationRepository                             |
 | System observability | /api/v1/system              | backend/src/routes/system.routes.ts        | SystemController        | SystemService                                                                |
+| Tenant registry and branding | `/api/v1/tenants`, `/api/v1/public/tenants` | `backend/src/routes/tenants.routes.ts` | `TenantsController` | `TenantService`, `TenantBrandingService`, `TenantLogoService` ([contract](saas/tenant-management/API_CONTRACT.md)) |
 
 ## Endpoints clave por modulo
 
