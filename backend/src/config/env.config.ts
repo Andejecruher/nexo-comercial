@@ -301,6 +301,21 @@ export const envSchema = z.object({
   PUBLIC_BARRIOS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(60),
   PUBLIC_BARRIOS_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
 
+  // ── Tenants (Phase 1): registro público de empresas ───────────────────────
+  /** Habilita POST /api/v1/public/tenants y check-slug. Deshabilitado por defecto. */
+  PUBLIC_TENANT_REGISTRATION_ENABLED: envBoolean(false),
+  /** POST /api/v1/public/tenants por IP */
+  PUBLIC_TENANT_REGISTRATION_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(5),
+  PUBLIC_TENANT_REGISTRATION_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(900),
+  /** GET /api/v1/public/tenants/check-slug por IP */
+  PUBLIC_TENANT_SLUG_CHECK_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+  PUBLIC_TENANT_SLUG_CHECK_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
+
+  /** Almacenamiento de logotipos: `local` (desarrollo) o `gcs` (bucket público). */
+  TENANT_LOGO_STORAGE_DRIVER: z.enum(['local', 'gcs']).default('local'),
+  /** Directorio raíz del almacenamiento local de logotipos. */
+  TENANT_LOGO_LOCAL_DIR: z.string().trim().min(1).default('storage/tenants'),
+
   /** POST /api/v1/public/newsletter/subscribe (y rutas hermanas newsletter) por IP */
   PUBLIC_NEWSLETTER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
   PUBLIC_NEWSLETTER_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(900),
