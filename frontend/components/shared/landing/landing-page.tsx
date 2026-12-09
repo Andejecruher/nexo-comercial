@@ -24,16 +24,11 @@ import {
   Sparkles,
   TrendingUp,
   Users,
-  Workflow,
   X,
   Zap,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import {
-  BRAND_BUBBLE_PATH,
-  BRAND_FIGURE_PATH,
-  BRAND_VIEW_BOX,
-} from '@/components/shared/brand/logo-paths.generated';
+import { BrandLogo } from '@/components/shared/brand/brand-logo';
 
 type FeaturePreviewKind = 'pipeline' | 'campaign' | 'inventory' | 'analytics';
 
@@ -43,22 +38,6 @@ type Feature = {
   Icon: LucideIcon;
   preview: FeaturePreviewKind;
 };
-
-function NexoMark({ size = 32 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox={BRAND_VIEW_BOX}
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path fill="var(--lc-emerald)" d={BRAND_BUBBLE_PATH} />
-      <path fill="#080C0E" d={BRAND_FIGURE_PATH} />
-    </svg>
-  );
-}
 
 const productLinks = [
   { label: 'Producto', href: '#producto' },
@@ -246,7 +225,7 @@ function LandingNavigation() {
     <header className="lc-nav-shell">
       <nav className="lc-nav lc-shell" aria-label="Navegación principal">
         <Link className="lc-brand" href="/" onClick={closeMenu} aria-label="Nexo Comercial, inicio">
-          <NexoMark size={40} />
+          <BrandLogo size="lg" label="" />
           <span className="lc-brand-name">Nexo Comercial</span>
         </Link>
 
@@ -260,7 +239,7 @@ function LandingNavigation() {
             <Link className="lc-button lc-button--quiet" href="/login" onClick={closeMenu}>
               Iniciar sesión
             </Link>
-            <Link className="lc-button lc-button--primary" href="/registro" onClick={closeMenu}>
+            <Link className="lc-button lc-button--primary" href="/register" onClick={closeMenu}>
               Crear mi espacio de trabajo
               <ArrowUpRight aria-hidden="true" />
             </Link>
@@ -271,7 +250,7 @@ function LandingNavigation() {
           <Link className="lc-login-link" href="/login">
             Iniciar sesión
           </Link>
-          <Link className="lc-button lc-button--primary lc-button--nav" href="/registro">
+          <Link className="lc-button lc-button--primary lc-button--nav" href="/register">
             Crear mi espacio de trabajo
             <ArrowUpRight aria-hidden="true" />
           </Link>
@@ -320,7 +299,7 @@ function NetworkDiagram() {
       ))}
       <div className="lc-network-core">
         <span className="lc-core-logo">
-          <NexoMark size={48} />
+          <BrandLogo size="xl" label="" className="size-12" />
         </span>
         <span className="lc-core-caption">NEXO</span>
       </div>
@@ -346,7 +325,7 @@ function HeroSection() {
           y personalizado con la identidad de tu empresa.
         </p>
         <div className="lc-hero-actions">
-          <Link className="lc-button lc-button--primary lc-button--large" href="/registro">
+          <Link className="lc-button lc-button--primary lc-button--large" href="/register">
             Crear mi espacio de trabajo
             <ArrowRight aria-hidden="true" />
           </Link>
@@ -402,39 +381,192 @@ function MetricCard({
   );
 }
 
+function DemoBadge({ className = '' }: { className?: string }) {
+  return (
+    <span className={`lc-demo-pill lc-demo-pill--interactive ${className}`.trim()}>
+      <span aria-hidden="true" /> Demo interactiva — Haz clic para probar
+    </span>
+  );
+}
+
 function ProductDashboard() {
-  const bars = [40, 56, 44, 72, 58, 82, 66, 95, 69, 76, 58, 88, 63, 100, 72, 84];
-  const conversations = [
+  const [view, setView] = useState<'resumen' | 'conversaciones' | 'clientes' | 'campanas'>(
+    'resumen',
+  );
+  const [period, setPeriod] = useState<'hoy' | '7d' | 'mes'>('7d');
+  const [query, setQuery] = useState('');
+  const [stage, setStage] = useState<'todos' | 'nuevo' | 'negociacion' | 'cerrado'>('todos');
+  const [activeChat, setActiveChat] = useState(0);
+  const [draft, setDraft] = useState('');
+  const [campaigns, setCampaigns] = useState([
+    { name: 'Lanzamiento temporada', channel: 'WhatsApp', sent: 1240, rate: '42%', active: true },
+    {
+      name: 'Recuperación de carrito',
+      channel: 'WhatsApp + Email',
+      sent: 860,
+      rate: '38%',
+      active: true,
+    },
+    { name: 'Seguimiento postventa', channel: 'WhatsApp', sent: 420, rate: '51%', active: false },
+  ]);
+  const [chatState, setChatState] = useState([
     {
       initials: 'MC',
       name: 'María Cárdenas',
-      message: '¿Tienen disponibilidad para esta semana?',
+      channel: 'WhatsApp',
       status: 'Nuevo lead',
-      tone: 'green',
+      tone: 'green' as const,
       time: '10:42',
+      messages: [
+        {
+          from: 'client' as const,
+          text: '¿Tienen disponibilidad para esta semana?',
+          time: '10:41',
+        },
+        {
+          from: 'agent' as const,
+          text: 'Hola María, sí tenemos disponibilidad. ¿Qué día te funciona?',
+          time: '10:42',
+        },
+      ],
     },
     {
       initials: 'JR',
       name: 'Julián Ríos',
-      message: 'Te comparto la cotización actualizada.',
-      status: 'Cotización enviada',
-      tone: 'blue',
+      channel: 'WhatsApp',
+      status: 'Cotización',
+      tone: 'blue' as const,
       time: '10:18',
+      messages: [
+        { from: 'agent' as const, text: 'Te comparto la cotización actualizada.', time: '10:16' },
+        { from: 'client' as const, text: 'Perfecto, la reviso y te confirmo.', time: '10:18' },
+      ],
     },
     {
       initials: 'LV',
       name: 'Lucía Vega',
-      message: 'Perfecto, confirmamos el pedido.',
+      channel: 'WhatsApp',
       status: 'Cerrado',
-      tone: 'amber',
+      tone: 'amber' as const,
       time: '09:56',
+      messages: [
+        { from: 'client' as const, text: 'Perfecto, confirmamos el pedido.', time: '09:55' },
+        {
+          from: 'agent' as const,
+          text: '¡Listo! Queda registrado. Gracias por confirmar.',
+          time: '09:56',
+        },
+      ],
     },
+  ]);
+
+  const periodData = {
+    hoy: {
+      label: 'Hoy',
+      conv: 48,
+      leads: 12,
+      sales: 5,
+      convDelta: '+8% vs ayer',
+      leadsDelta: '+3 hoy',
+      salesDelta: '+2 hoy',
+      bars: [24, 38, 30, 52, 40, 60, 48, 72, 55, 62, 46, 70, 52, 78, 58, 66],
+    },
+    '7d': {
+      label: 'Últimos 7 días',
+      conv: 248,
+      leads: 128,
+      sales: 34,
+      convDelta: '+12% esta semana',
+      leadsDelta: '+18% esta semana',
+      salesDelta: '+6% esta semana',
+      bars: [40, 56, 44, 72, 58, 82, 66, 95, 69, 76, 58, 88, 63, 100, 72, 84],
+    },
+    mes: {
+      label: 'Este mes',
+      conv: 1042,
+      leads: 486,
+      sales: 132,
+      convDelta: '+21% este mes',
+      leadsDelta: '+15% este mes',
+      salesDelta: '+11% este mes',
+      bars: [30, 42, 55, 48, 66, 72, 60, 84, 90, 76, 88, 94, 80, 98, 92, 100],
+    },
+  } as const;
+  const current = periodData[period];
+  const maxBar = Math.max(...current.bars);
+
+  const crmRows = [
+    {
+      name: 'María Cárdenas',
+      company: 'Taller Norte',
+      stageKey: 'nuevo' as const,
+      stage: 'Nuevo lead',
+      value: '$1,200',
+    },
+    {
+      name: 'Julián Ríos',
+      company: 'Grupo Alba',
+      stageKey: 'negociacion' as const,
+      stage: 'En negociación',
+      value: '$3,800',
+    },
+    {
+      name: 'Lucía Vega',
+      company: 'Estudio Prisma',
+      stageKey: 'cerrado' as const,
+      stage: 'Cerrado',
+      value: '$2,150',
+    },
+    {
+      name: 'Andrés Mora',
+      company: 'Taller Norte',
+      stageKey: 'nuevo' as const,
+      stage: 'Nuevo lead',
+      value: '$940',
+    },
+    {
+      name: 'Sofía León',
+      company: 'Grupo Alba',
+      stageKey: 'negociacion' as const,
+      stage: 'En negociación',
+      value: '$5,200',
+    },
+  ];
+  const filteredRows = crmRows.filter(
+    (r) =>
+      (stage === 'todos' || r.stageKey === stage) &&
+      (r.name + ' ' + r.company).toLowerCase().includes(query.toLowerCase()),
+  );
+
+  const active = chatState[activeChat];
+  function sendMessage() {
+    const text = draft.trim();
+    if (!text) return;
+    setChatState((prev) =>
+      prev.map((c, i) =>
+        i === activeChat
+          ? {
+              ...c,
+              time: 'Ahora',
+              messages: [...c.messages, { from: 'agent' as const, text, time: 'Ahora' }],
+            }
+          : c,
+      ),
+    );
+    setDraft('');
+  }
+
+  const nav = [
+    { id: 'resumen' as const, label: 'Resumen', Icon: LayoutDashboard },
+    { id: 'conversaciones' as const, label: 'Conversaciones', Icon: MessageCircle },
+    { id: 'clientes' as const, label: 'Clientes', Icon: Users },
+    { id: 'campanas' as const, label: 'Campañas', Icon: Megaphone },
   ];
 
   return (
     <div
       className="lc-dashboard-window"
-      aria-label="Vista demostrativa del panel comercial de Nexo Comercial"
+      aria-label="Demo interactiva del panel comercial de Nexo Comercial"
     >
       <div className="lc-window-chrome">
         <div className="lc-window-dots" aria-hidden="true">
@@ -442,33 +574,27 @@ function ProductDashboard() {
           <i />
           <i />
         </div>
-        <span>app.nexocomercial.com / resumen</span>
-        <span className="lc-demo-pill">
-          <span aria-hidden="true" /> Vista de demostración
-        </span>
+        <span>app.nexocomercial.com / {nav.find((n) => n.id === view)?.label.toLowerCase()}</span>
+        <DemoBadge />
       </div>
       <div className="lc-dashboard">
-        <aside className="lc-dashboard-sidebar" aria-label="Menú de ejemplo del producto">
+        <aside className="lc-dashboard-sidebar" aria-label="Menú del demo interactivo">
           <div className="lc-dashboard-brand">
-            <NexoMark size={32} />
+            <BrandLogo size="md" label="" />
             <span>Nexo</span>
           </div>
           <span className="lc-sidebar-label">ESPACIO DE TRABAJO</span>
-          <a className="lc-sidebar-item is-active" href="#producto" aria-current="page">
-            <LayoutDashboard aria-hidden="true" /> Resumen
-          </a>
-          <a className="lc-sidebar-item" href="#funcionalidades">
-            <MessageCircle aria-hidden="true" /> Conversaciones
-          </a>
-          <a className="lc-sidebar-item" href="#funcionalidades">
-            <Users aria-hidden="true" /> Clientes
-          </a>
-          <a className="lc-sidebar-item" href="#funcionalidades">
-            <Workflow aria-hidden="true" /> Automatizaciones
-          </a>
-          <a className="lc-sidebar-item" href="#funcionalidades">
-            <BarChart3 aria-hidden="true" /> Analítica
-          </a>
+          {nav.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`lc-sidebar-item lc-sidebar-item-btn ${view === item.id ? 'is-active' : ''}`}
+              onClick={() => setView(item.id)}
+              aria-pressed={view === item.id}
+            >
+              <item.Icon aria-hidden="true" /> {item.label}
+            </button>
+          ))}
           <div className="lc-sidebar-profile">
             <span className="lc-avatar lc-avatar--profile">LC</span>
             <span>
@@ -481,122 +607,369 @@ function ProductDashboard() {
         <div className="lc-dashboard-main">
           <div className="lc-dashboard-toolbar">
             <span>
-              Operación comercial <ChevronRight aria-hidden="true" /> Resumen
+              Operación comercial <ChevronRight aria-hidden="true" />{' '}
+              {nav.find((n) => n.id === view)?.label}
             </span>
             <span className="lc-toolbar-date">
-              <span aria-hidden="true" /> Actividad de hoy
+              <span aria-hidden="true" /> Datos de ejemplo
             </span>
           </div>
-          <div className="lc-dashboard-heading">
-            <div>
-              <span>VISTA GENERAL</span>
-              <h3>Resumen de hoy</h3>
-              <p>Revisa la actividad de tu equipo y las oportunidades abiertas.</p>
-            </div>
-            <button
-              className="lc-period-select"
-              type="button"
-              aria-label="Periodo seleccionado: últimos 7 días"
-            >
-              Últimos 7 días <ChevronRight aria-hidden="true" />
-            </button>
-          </div>
-          <div className="lc-metric-grid">
-            <MetricCard
-              label="Conversaciones activas"
-              value="248"
-              delta="12% esta semana"
-              Icon={MessageCircle}
-            />
-            <MetricCard
-              label="Leads calificados"
-              value="1.284"
-              delta="18% esta semana"
-              Icon={Users}
-            />
-            <MetricCard label="Tasa de cierre" value="+34%" delta="6% este mes" Icon={TrendingUp} />
-          </div>
-          <div className="lc-dashboard-panels">
-            <section className="lc-chart-card" aria-labelledby="lc-chart-title">
-              <div className="lc-panel-heading">
+
+          {view === 'resumen' && (
+            <div className="lc-demo-view">
+              <div className="lc-dashboard-heading">
                 <div>
-                  <h4 id="lc-chart-title">Actividad comercial</h4>
-                  <p>Conversaciones y oportunidades</p>
+                  <span>VISTA GENERAL</span>
+                  <h3>Resumen de rendimiento</h3>
+                  <p>Revisa la actividad de tu equipo y las oportunidades abiertas.</p>
                 </div>
-                <span className="lc-chart-period">
-                  Últimos 7 días <ChevronRight aria-hidden="true" />
-                </span>
+                <label className="lc-period-select-wrap">
+                  <span className="sr-only">Seleccionar periodo</span>
+                  <select
+                    className="lc-period-select lc-period-select-input"
+                    value={period}
+                    onChange={(e) => setPeriod(e.target.value as 'hoy' | '7d' | 'mes')}
+                  >
+                    <option value="hoy">Hoy</option>
+                    <option value="7d">Últimos 7 días</option>
+                    <option value="mes">Este mes</option>
+                  </select>
+                </label>
               </div>
-              <div className="lc-chart-legend">
-                <span>
-                  <i className="lc-legend-dot" /> Conversaciones
-                </span>
-                <span>
-                  <i className="lc-legend-dot lc-legend-dot--muted" /> Oportunidades
-                </span>
+              <div className="lc-metric-grid">
+                <MetricCard
+                  label="Conversaciones"
+                  value={String(current.conv)}
+                  delta={current.convDelta}
+                  Icon={MessageCircle}
+                />
+                <MetricCard
+                  label="Leads calificados"
+                  value={String(current.leads)}
+                  delta={current.leadsDelta}
+                  Icon={Users}
+                />
+                <MetricCard
+                  label="Ventas cerradas"
+                  value={String(current.sales)}
+                  delta={current.salesDelta}
+                  Icon={TrendingUp}
+                />
               </div>
-              <div
-                className="lc-chart-area"
-                role="img"
-                aria-label="Gráfico de actividad comercial con tendencia al alza en los últimos siete días"
-              >
-                <div className="lc-chart-y-axis">
-                  <span>120</span>
-                  <span>80</span>
-                  <span>40</span>
-                  <span>0</span>
+              <div className="lc-dashboard-panels">
+                <section className="lc-chart-card" aria-labelledby="lc-chart-title">
+                  <div className="lc-panel-heading">
+                    <div>
+                      <h4 id="lc-chart-title">Actividad comercial</h4>
+                      <p>Conversaciones y oportunidades</p>
+                    </div>
+                    <span className="lc-chart-period">{current.label}</span>
+                  </div>
+                  <div className="lc-chart-legend">
+                    <span>
+                      <i className="lc-legend-dot" /> Conversaciones
+                    </span>
+                    <span>
+                      <i className="lc-legend-dot lc-legend-dot--muted" /> Oportunidades
+                    </span>
+                  </div>
+                  <div
+                    className="lc-chart-area lc-chart-area--interactive"
+                    role="img"
+                    aria-label={`Gráfico de actividad comercial para ${current.label}`}
+                  >
+                    <div className="lc-chart-y-axis">
+                      <span>100</span>
+                      <span>75</span>
+                      <span>50</span>
+                      <span>25</span>
+                    </div>
+                    <div className="lc-chart-bars">
+                      {current.bars.map((height, index) => (
+                        <button
+                          key={`${period}-${index}`}
+                          type="button"
+                          className="lc-chart-bar-btn"
+                          style={{ height: `${(height / maxBar) * 100}%` }}
+                          aria-label={`Punto ${index + 1}: ${height} interacciones`}
+                        >
+                          <span className="lc-chart-tooltip">{height}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="lc-chart-x-axis">
+                    {[
+                      'Lun',
+                      'Mar',
+                      'Mié',
+                      'Jue',
+                      'Vie',
+                      'Sáb',
+                      'Dom',
+                      'Lun',
+                      'Mar',
+                      'Mié',
+                      'Jue',
+                      'Vie',
+                      'Sáb',
+                      'Dom',
+                      'Lun',
+                      'Mar',
+                    ]
+                      .slice(0, current.bars.length)
+                      .map((d, i) => (
+                        <span key={i}>{d}</span>
+                      ))}
+                  </div>
+                </section>
+                <section className="lc-conversation-card" aria-labelledby="lc-conversation-title">
+                  <div className="lc-panel-heading">
+                    <div>
+                      <h4 id="lc-conversation-title">Actividad reciente</h4>
+                      <p>Lo último de tu equipo</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="lc-icon-btn"
+                      onClick={() => setView('conversaciones')}
+                      aria-label="Ver conversaciones"
+                    >
+                      <ArrowUpRight aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className="lc-conversation-list">
+                    {chatState.map((conversation, i) => (
+                      <button
+                        type="button"
+                        className="lc-conversation-row lc-conversation-row-btn"
+                        key={conversation.initials}
+                        onClick={() => {
+                          setActiveChat(i);
+                          setView('conversaciones');
+                        }}
+                      >
+                        <span className={`lc-avatar lc-avatar--${conversation.tone}`}>
+                          {conversation.initials}
+                        </span>
+                        <div className="lc-conversation-copy">
+                          <div className="lc-conversation-name">
+                            <strong>{conversation.name}</strong>
+                            <time>{conversation.time}</time>
+                          </div>
+                          <p>{conversation.messages[conversation.messages.length - 1]?.text}</p>
+                          <span className={`lc-status lc-status--${conversation.tone}`}>
+                            <i aria-hidden="true" />
+                            {conversation.status}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {view === 'conversaciones' && (
+            <div className="lc-demo-view">
+              <div className="lc-dashboard-heading">
+                <div>
+                  <span>BANDEJA</span>
+                  <h3>Conversaciones</h3>
+                  <p>Selecciona un chat y envía un mensaje de prueba.</p>
                 </div>
-                <div className="lc-chart-bars">
-                  {bars.map((height, index) => (
-                    <span key={index} style={{ height: `${height}%` }} />
+              </div>
+              <div className="lc-chat-sim">
+                <div className="lc-chat-sim-list">
+                  {chatState.map((c, i) => (
+                    <button
+                      key={c.initials}
+                      type="button"
+                      className={`lc-chat-sim-item ${activeChat === i ? 'is-active' : ''}`}
+                      onClick={() => setActiveChat(i)}
+                    >
+                      <span className={`lc-avatar lc-avatar--${c.tone}`}>{c.initials}</span>
+                      <span className="lc-chat-sim-meta">
+                        <strong>{c.name}</strong>
+                        <small>{c.messages[c.messages.length - 1]?.text}</small>
+                      </span>
+                      <time>{c.time}</time>
+                    </button>
+                  ))}
+                </div>
+                <div className="lc-chat-sim-thread">
+                  <div className="lc-chat-demo-header">
+                    <span className={`lc-avatar lc-avatar--${active.tone}`}>{active.initials}</span>
+                    <span>
+                      <strong>{active.name}</strong>
+                      <small>
+                        {active.channel} · {active.status}
+                      </small>
+                    </span>
+                  </div>
+                  <div className="lc-chat-sim-messages">
+                    {active.messages.map((m, idx) => (
+                      <div
+                        key={idx}
+                        className={`lc-chat-message ${m.from === 'agent' ? 'lc-chat-message--outgoing' : 'lc-chat-message--incoming'}`}
+                      >
+                        {m.text}
+                        <time>{m.time}</time>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="lc-chat-compose">
+                    <input
+                      className="lc-chat-input"
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          sendMessage();
+                        }
+                      }}
+                      placeholder="Escribe un mensaje de prueba..."
+                      aria-label="Mensaje de prueba"
+                    />
+                    <button type="button" className="lc-send-btn" onClick={sendMessage}>
+                      Enviar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {view === 'clientes' && (
+            <div className="lc-demo-view">
+              <div className="lc-dashboard-heading">
+                <div>
+                  <span>CRM</span>
+                  <h3>Clientes y oportunidades</h3>
+                  <p>Busca y filtra por etapa del embudo.</p>
+                </div>
+              </div>
+              <div className="lc-crm-controls">
+                <input
+                  className="lc-chat-input lc-crm-search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Buscar cliente o empresa..."
+                  aria-label="Buscar cliente"
+                />
+                <div className="lc-filter-pills" role="group" aria-label="Filtrar por etapa">
+                  {(
+                    [
+                      ['todos', 'Todos'],
+                      ['nuevo', 'Nuevo lead'],
+                      ['negociacion', 'En negociación'],
+                      ['cerrado', 'Cerrado'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`lc-pill ${stage === id ? 'is-active' : ''}`}
+                      onClick={() => setStage(id)}
+                    >
+                      {label}
+                    </button>
                   ))}
                 </div>
               </div>
-              <div className="lc-chart-x-axis">
-                <span>Lun</span>
-                <span>Mar</span>
-                <span>Mié</span>
-                <span>Jue</span>
-                <span>Vie</span>
-                <span>Sáb</span>
-                <span>Dom</span>
+              <div className="lc-crm-table-wrap">
+                <table className="lc-crm-table">
+                  <thead>
+                    <tr>
+                      <th>Cliente</th>
+                      <th>Empresa</th>
+                      <th>Etapa</th>
+                      <th>Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRows.map((r) => (
+                      <tr key={r.name}>
+                        <td>
+                          <strong>{r.name}</strong>
+                        </td>
+                        <td>{r.company}</td>
+                        <td>
+                          <span className={`lc-stage lc-stage--${r.stageKey}`}>{r.stage}</span>
+                        </td>
+                        <td>{r.value}</td>
+                      </tr>
+                    ))}
+                    {filteredRows.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="lc-empty">
+                          No hay resultados para este filtro.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
-            </section>
-            <section className="lc-conversation-card" aria-labelledby="lc-conversation-title">
-              <div className="lc-panel-heading">
+            </div>
+          )}
+
+          {view === 'campanas' && (
+            <div className="lc-demo-view">
+              <div className="lc-dashboard-heading">
                 <div>
-                  <h4 id="lc-conversation-title">Conversaciones recientes</h4>
-                  <p>Actividad de WhatsApp</p>
+                  <span>MARKETING</span>
+                  <h3>Campañas</h3>
+                  <p>Activa o pausa campañas y revisa su rendimiento.</p>
                 </div>
-                <a href="#funcionalidades" aria-label="Ver funcionalidades de conversaciones">
-                  <ArrowUpRight aria-hidden="true" />
-                </a>
               </div>
-              <div className="lc-conversation-list">
-                {conversations.map((conversation) => (
-                  <article className="lc-conversation-row" key={conversation.initials}>
-                    <span className={`lc-avatar lc-avatar--${conversation.tone}`}>
-                      {conversation.initials}
-                    </span>
-                    <div className="lc-conversation-copy">
-                      <div className="lc-conversation-name">
-                        <strong>{conversation.name}</strong>
-                        <time>{conversation.time}</time>
-                      </div>
-                      <p>{conversation.message}</p>
-                      <span className={`lc-status lc-status--${conversation.tone}`}>
-                        <i aria-hidden="true" />
-                        {conversation.status}
+              <div className="lc-campaign-grid">
+                {campaigns.map((c, i) => (
+                  <article
+                    key={c.name}
+                    className={`lc-campaign-card ${c.active ? 'is-active' : ''}`}
+                  >
+                    <div className="lc-campaign-top">
+                      <span className={`lc-campaign-badge ${c.active ? 'is-on' : ''}`}>
+                        {c.active ? 'Activa' : 'Pausada'}
+                      </span>
+                      <button
+                        type="button"
+                        className={`lc-switch ${c.active ? 'is-on' : ''}`}
+                        role="switch"
+                        aria-checked={c.active}
+                        aria-label={`Cambiar estado de ${c.name}`}
+                        onClick={() =>
+                          setCampaigns((prev) =>
+                            prev.map((x, idx) => (idx === i ? { ...x, active: !x.active } : x)),
+                          )
+                        }
+                      >
+                        <span className="lc-switch-thumb" />
+                      </button>
+                    </div>
+                    <h4>{c.name}</h4>
+                    <p>{c.channel}</p>
+                    <div className="lc-campaign-stats">
+                      <span>
+                        <strong>{c.sent.toLocaleString('es-MX')}</strong>
+                        <small>Enviados</small>
+                      </span>
+                      <span>
+                        <strong>{c.rate}</strong>
+                        <small>Respuesta</small>
+                      </span>
+                      <span>
+                        <strong>{c.active ? 'En curso' : 'En pausa'}</strong>
+                        <small>Estado</small>
                       </span>
                     </div>
                   </article>
                 ))}
               </div>
-              <a className="lc-all-conversations" href="#funcionalidades">
-                Ver actividad del equipo <ArrowRight aria-hidden="true" />
-              </a>
-            </section>
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -738,8 +1111,36 @@ function FeatureCard({ feature, wide = false }: { feature: Feature; wide?: boole
 }
 
 function WhatsAppFeatureVisual() {
+  const [agent, setAgent] = useState('Ana R.');
+  const [tags, setTags] = useState<string[]>(['Nuevo lead']);
+  const agents = ['Ana R.', 'Carlos M.', 'Bot IA'];
+  const quickTags = ['Urgente', 'Cotización', 'VIP'];
+  function toggleTag(tag: string) {
+    setTags((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
+  }
   return (
-    <div className="lc-chat-demo" aria-label="Ejemplo visual de conversación asignada a una agente">
+    <div
+      className="lc-chat-demo lc-interactive-card"
+      aria-label="Simulación interactiva de conversación"
+    >
+      <div className="lc-demo-mini-head">
+        <span className="lc-demo-mini-label">● Prueba en vivo</span>
+        <label className="lc-inline-select-wrap">
+          <span className="sr-only">Asignar agente</span>
+          <select
+            className="lc-inline-select"
+            value={agent}
+            onChange={(e) => setAgent(e.target.value)}
+            aria-label="Cambiar agente asignado"
+          >
+            {agents.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       <div className="lc-chat-demo-header">
         <span className="lc-avatar lc-avatar--green">MC</span>
         <span>
@@ -754,14 +1155,30 @@ function WhatsAppFeatureVisual() {
         Hola, quisiera conocer las opciones disponibles.<time>10:32</time>
       </div>
       <div className="lc-chat-message lc-chat-message--outgoing">
-        ¡Hola, María! Claro, te comparto el catálogo para que puedas revisarlo.<time>10:33</time>
+        {agent === 'Bot IA'
+          ? '¡Hola, María! Soy el asistente de Nexo. Puedo enviarte el catálogo y agendar una llamada.'
+          : `¡Hola, María! Soy ${agent.split(' ')[0]}, te comparto el catálogo para que puedas revisarlo.`}
+        <time>10:33</time>
+      </div>
+      <div className="lc-tag-row">
+        {quickTags.map((tag) => (
+          <button
+            key={tag}
+            type="button"
+            className={`lc-tag-btn ${tags.includes(tag) ? 'is-active' : ''}`}
+            onClick={() => toggleTag(tag)}
+            aria-pressed={tags.includes(tag)}
+          >
+            {tag}
+          </button>
+        ))}
       </div>
       <div className="lc-chat-demo-footer">
         <span>
-          <CircleUserRound aria-hidden="true" /> Asignada a <strong>Valentina R.</strong>
+          <CircleUserRound aria-hidden="true" /> Asignada a <strong>{agent}</strong>
         </span>
         <span className="lc-status lc-status--green">
-          <i aria-hidden="true" /> Nuevo lead
+          <i aria-hidden="true" /> {tags[tags.length - 1] ?? 'Sin etiqueta'}
         </span>
       </div>
     </div>
@@ -769,42 +1186,111 @@ function WhatsAppFeatureVisual() {
 }
 
 function AutomationFeatureVisual() {
+  const [step, setStep] = useState(-1);
+  const [running, setRunning] = useState(false);
+  const steps = [
+    {
+      icon: MessageCircle,
+      title: 'Nuevo mensaje',
+      detail: '“Quiero una cotización”',
+      status: 'Recibido',
+    },
+    {
+      icon: Sparkles,
+      title: 'IA detecta intención',
+      detail: 'Intención de compra detectada',
+      status: 'Analizado',
+    },
+    {
+      icon: ClipboardList,
+      title: 'Acción automática',
+      detail: 'Envía catálogo y agenda cita',
+      status: 'Ejecutado',
+    },
+  ];
+  function run() {
+    if (running) return;
+    setRunning(true);
+    setStep(0);
+    setTimeout(() => setStep(1), 800);
+    setTimeout(() => setStep(2), 1600);
+    setTimeout(() => setRunning(false), 2200);
+  }
+  return (
+    <div className="lc-flow-demo lc-interactive-card" aria-label="Simulación de automatización">
+      <div className="lc-demo-mini-head">
+        <span className="lc-demo-mini-label">● Prueba en vivo</span>
+        <button type="button" className="lc-mini-action" onClick={run} disabled={running}>
+          {running ? 'Simulando…' : 'Simular mensaje de cliente'}
+        </button>
+      </div>
+      {steps.map((s, i) => {
+        const Icon = s.icon;
+        const active = step === i;
+        const done = step > i;
+        return (
+          <div key={s.title}>
+            <div className={`lc-flow-step ${active ? 'is-live' : ''} ${done ? 'is-done' : ''}`}>
+              <span
+                className={`lc-flow-icon ${i === 1 ? 'lc-flow-icon--spark' : ''} ${i === 2 ? 'lc-flow-icon--task' : ''}`}
+              >
+                <Icon aria-hidden="true" />
+              </span>
+              <span>
+                <strong>{s.title}</strong>
+                <small>{s.detail}</small>
+              </span>
+              <span className={`lc-flow-status ${active || done ? 'lc-flow-status--active' : ''}`}>
+                {done ? 'Listo' : active ? s.status : 'En espera'}
+              </span>
+            </div>
+            {i < steps.length - 1 && (
+              <span
+                className={`lc-flow-connector ${step > i ? 'is-live' : ''}`}
+                aria-hidden="true"
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function InventoryFeatureVisual() {
+  const [stock, setStock] = useState(12);
+  const [orders, setOrders] = useState(0);
+  function order() {
+    if (stock <= 0) return;
+    setStock((s) => s - 1);
+    setOrders((o) => o + 1);
+  }
+  function restock() {
+    setStock(12);
+    setOrders(0);
+  }
   return (
     <div
-      className="lc-flow-demo"
-      aria-label="Ejemplo de flujo de automatización para calificar prospectos"
+      className="lc-feature-mini lc-mini-inventory lc-inventory-live"
+      aria-label="Simulación de inventario"
     >
-      <div className="lc-flow-step">
-        <span className="lc-flow-icon">
-          <MessageCircle aria-hidden="true" />
-        </span>
+      <div className="lc-inventory-row">
+        <span className="lc-mini-product-mark">NC</span>
         <span>
-          <strong>Nuevo mensaje</strong>
-          <small>Canal · WhatsApp</small>
+          <strong>Kit corporativo</strong>
+          <small>
+            {stock} disponibles · {orders} pedidos simulados
+          </small>
         </span>
-        <span className="lc-flow-status">Recibido</span>
+        <b className={stock > 0 ? '' : 'is-out'}>{stock > 0 ? 'En stock' : 'Agotado'}</b>
       </div>
-      <span className="lc-flow-connector" aria-hidden="true" />
-      <div className="lc-flow-step">
-        <span className="lc-flow-icon lc-flow-icon--spark">
-          <Sparkles aria-hidden="true" />
-        </span>
-        <span>
-          <strong>Asistente IA</strong>
-          <small>Responde y califica el lead</small>
-        </span>
-        <span className="lc-flow-status lc-flow-status--active">Activo</span>
-      </div>
-      <span className="lc-flow-connector" aria-hidden="true" />
-      <div className="lc-flow-step">
-        <span className="lc-flow-icon lc-flow-icon--task">
-          <ClipboardList aria-hidden="true" />
-        </span>
-        <span>
-          <strong>Seguimiento asignado</strong>
-          <small>Agente comercial · Próximo paso</small>
-        </span>
-        <span className="lc-flow-status">Listo</span>
+      <div className="lc-inventory-actions">
+        <button type="button" className="lc-mini-action" onClick={order} disabled={stock <= 0}>
+          Simular pedido
+        </button>
+        <button type="button" className="lc-mini-action lc-mini-action--ghost" onClick={restock}>
+          Reponer
+        </button>
       </div>
     </div>
   );
@@ -817,16 +1303,19 @@ function FeaturesSection() {
       id="funcionalidades"
       aria-labelledby="lc-features-title"
     >
-      <div className="lc-section-heading">
-        <span className="lc-eyebrow">
-          <span className="lc-eyebrow-dot" aria-hidden="true" /> Funcionalidades conectadas
-        </span>
-        <h2 id="lc-features-title">
-          Todo trabaja mejor <span>cuando trabaja unido.</span>
-        </h2>
-        <p>
-          Herramientas para coordinar conversaciones, equipos y ventas en un solo flujo comercial.
-        </p>
+      <div className="lc-section-heading lc-section-heading--row">
+        <div>
+          <span className="lc-eyebrow">
+            <span className="lc-eyebrow-dot" aria-hidden="true" /> Funcionalidades conectadas
+          </span>
+          <h2 id="lc-features-title">
+            Todo trabaja mejor <span>cuando trabaja unido.</span>
+          </h2>
+          <p>
+            Herramientas para coordinar conversaciones, equipos y ventas en un solo flujo comercial.
+          </p>
+        </div>
+        <DemoBadge className="lc-demo-pill--section" />
       </div>
       <div className="lc-feature-grid">
         <article className="lc-feature-card lc-feature-card--wide lc-feature-card--showcase">
@@ -852,41 +1341,62 @@ function FeaturesSection() {
           </p>
           <AutomationFeatureVisual />
         </article>
-        {features.map((feature) => (
-          <FeatureCard feature={feature} key={feature.title} />
-        ))}
+        {features.map((feature) =>
+          feature.preview === 'inventory' ? (
+            <article className={`lc-feature-card`} key={feature.title}>
+              <span className="lc-feature-icon">
+                <feature.Icon aria-hidden="true" />
+              </span>
+              <h3>{feature.title}</h3>
+              <p>{feature.description}</p>
+              <InventoryFeatureVisual />
+            </article>
+          ) : (
+            <FeatureCard feature={feature} key={feature.title} />
+          ),
+        )}
       </div>
     </section>
   );
 }
 
-function TenantWorkspacePreview({ tenantIndex }: { tenantIndex: number }) {
-  const tenant = tenants[tenantIndex];
-  const style = {
-    '--tenant-accent': tenant.color,
-    '--tenant-tint': tenant.tint,
-  } as CSSProperties;
-
+function TenantWorkspacePreview({
+  name,
+  initials,
+  domain,
+  color,
+  tint,
+  description,
+}: {
+  name: string;
+  initials: string;
+  domain: string;
+  color: string;
+  tint: string;
+  description: string;
+}) {
+  const style = { '--tenant-accent': color, '--tenant-tint': tint } as CSSProperties;
+  const bars = [35, 56, 43, 72, 61, 88, 68];
   return (
     <div
       className="lc-tenant-preview"
       id="tenant-demo-panel"
       role="tabpanel"
-      aria-labelledby={`tenant-tab-${tenant.id}`}
+      aria-label={`Vista previa de ${name}`}
       style={style}
     >
       <div className="lc-tenant-window-top">
         <span className="lc-tenant-domain">
           <span aria-hidden="true" />
-          {tenant.domain}
+          {domain}
         </span>
         <span className="lc-tenant-demo-label">Vista de ejemplo</span>
       </div>
       <div className="lc-tenant-app">
-        <aside className="lc-tenant-sidebar" aria-label={`Menú de ejemplo de ${tenant.name}`}>
+        <aside className="lc-tenant-sidebar" aria-label={`Menú de ejemplo de ${name}`}>
           <div className="lc-tenant-brand">
-            <span className="lc-tenant-monogram">{tenant.initials}</span>
-            <strong>{tenant.name}</strong>
+            <span className="lc-tenant-monogram">{initials}</span>
+            <strong>{name}</strong>
           </div>
           <span className="lc-tenant-nav-active">
             <LayoutDashboard aria-hidden="true" /> Resumen
@@ -901,9 +1411,9 @@ function TenantWorkspacePreview({ tenantIndex }: { tenantIndex: number }) {
             <BarChart3 aria-hidden="true" /> Reportes
           </span>
           <div className="lc-tenant-sidebar-foot">
-            <span className="lc-tenant-avatar">{tenant.initials}</span>
+            <span className="lc-tenant-avatar">{initials}</span>
             <span>
-              <strong>Equipo {tenant.name.split(' ')[0]}</strong>
+              <strong>Equipo {name.split(' ')[0]}</strong>
               <small>Espacio de trabajo</small>
             </span>
           </div>
@@ -911,8 +1421,8 @@ function TenantWorkspacePreview({ tenantIndex }: { tenantIndex: number }) {
         <div className="lc-tenant-main">
           <div className="lc-tenant-heading">
             <div>
-              <span>{tenant.description}</span>
-              <h3>Hola, equipo</h3>
+              <span>{description}</span>
+              <h3>Hola, equipo {name.split(' ')[0]}</h3>
               <p>Este es el resumen de tu operación.</p>
             </div>
             <button type="button" aria-label="Crear una nueva oportunidad">
@@ -921,8 +1431,8 @@ function TenantWorkspacePreview({ tenantIndex }: { tenantIndex: number }) {
           </div>
           <div className="lc-tenant-metric">
             <span>
-              <small>{tenant.metricLabel}</small>
-              <strong>{tenant.metric}</strong>
+              <small>conversaciones activas</small>
+              <strong>38</strong>
               <em>
                 <TrendingUp aria-hidden="true" /> Actividad de esta semana
               </em>
@@ -930,9 +1440,9 @@ function TenantWorkspacePreview({ tenantIndex }: { tenantIndex: number }) {
             <div
               className="lc-tenant-chart"
               role="img"
-              aria-label={`Actividad de ejemplo para ${tenant.name}`}
+              aria-label={`Actividad de ejemplo para ${name}`}
             >
-              {tenant.chart.map((height, index) => (
+              {bars.map((height, index) => (
                 <i key={index} style={{ height: `${height}%` }} />
               ))}
             </div>
@@ -951,6 +1461,32 @@ function TenantWorkspacePreview({ tenantIndex }: { tenantIndex: number }) {
 
 function TenantDemo() {
   const [activeTenant, setActiveTenant] = useState(0);
+  const [customName, setCustomName] = useState('');
+  const [brandColor, setBrandColor] = useState('#10B981');
+  const palette = [
+    { name: 'Esmeralda', color: '#10B981', tint: 'rgba(16,185,129,.14)' },
+    { name: 'Azul Cobalto', color: '#528BFF', tint: 'rgba(82,139,255,.15)' },
+    { name: 'Ámbar', color: '#F4B544', tint: 'rgba(244,181,68,.15)' },
+    { name: 'Violeta', color: '#A78BFA', tint: 'rgba(167,139,250,.15)' },
+  ];
+  const base = tenants[activeTenant];
+  const name = customName.trim() || base.name;
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? '')
+      .join('') || 'NC';
+  const slug =
+    (customName.trim() || base.name)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '')
+      .slice(0, 24) || 'tuempresa';
+  const selectedColor = palette.find((p) => p.color === brandColor) ?? palette[0];
+  const tint = selectedColor.tint;
 
   function handleTenantKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
@@ -958,6 +1494,7 @@ function TenantDemo() {
     const direction = event.key === 'ArrowRight' ? 1 : -1;
     const nextIndex = (activeTenant + direction + tenants.length) % tenants.length;
     setActiveTenant(nextIndex);
+    setCustomName('');
     document.getElementById(`tenant-tab-${tenants[nextIndex].id}`)?.focus();
   }
 
@@ -975,8 +1512,43 @@ function TenantDemo() {
             Cada organización cuenta con un espacio propio, una identidad visual y un contexto de
             trabajo independiente.
           </p>
+          <div className="lc-demo-center">
+            <DemoBadge />
+          </div>
         </div>
         <div className="lc-tenant-demo">
+          <div className="lc-tenant-config">
+            <div className="lc-tenant-config-field">
+              <label htmlFor="tenant-name-input" className="lc-config-label">
+                Nombre de tu empresa
+              </label>
+              <input
+                id="tenant-name-input"
+                className="lc-chat-input lc-tenant-name-input"
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                placeholder={base.name}
+                maxLength={28}
+              />
+            </div>
+            <div className="lc-tenant-config-field">
+              <span className="lc-config-label">Color de marca</span>
+              <div className="lc-color-picks" role="radiogroup" aria-label="Color de marca">
+                {palette.map((p) => (
+                  <button
+                    key={p.color}
+                    type="button"
+                    role="radio"
+                    aria-checked={brandColor === p.color}
+                    aria-label={p.name}
+                    className={`lc-color-pick ${brandColor === p.color ? 'is-active' : ''}`}
+                    style={{ '--pick': p.color } as CSSProperties}
+                    onClick={() => setBrandColor(p.color)}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
           <div
             className="lc-tenant-selector"
             role="tablist"
@@ -989,7 +1561,10 @@ function TenantDemo() {
                 className="lc-tenant-tab"
                 id={`tenant-tab-${tenant.id}`}
                 key={tenant.id}
-                onClick={() => setActiveTenant(index)}
+                onClick={() => {
+                  setActiveTenant(index);
+                  setCustomName('');
+                }}
                 onKeyDown={handleTenantKeyDown}
                 role="tab"
                 tabIndex={activeTenant === index ? 0 : -1}
@@ -1007,7 +1582,14 @@ function TenantDemo() {
               </button>
             ))}
           </div>
-          <TenantWorkspacePreview tenantIndex={activeTenant} />
+          <TenantWorkspacePreview
+            name={name}
+            initials={initials}
+            domain={`${slug}.nexocomercial.com`}
+            color={brandColor}
+            tint={tint}
+            description={base.description}
+          />
           <p className="lc-example-note">
             <ShieldCheck aria-hidden="true" /> Vista ilustrativa. Los nombres, dominios y datos
             mostrados son ejemplos.
@@ -1061,6 +1643,225 @@ function HowItWorks() {
   );
 }
 
+function PymesCaseSim() {
+  const [step, setStep] = useState(0);
+  const steps = [
+    'Lead entra por WhatsApp',
+    'Se asigna vendedor',
+    'Se agenda seguimiento',
+    'Venta cerrada',
+  ];
+  return (
+    <div className="lc-case-sim">
+      <div className="lc-case-sim-head">
+        <span className="lc-demo-mini-label">● Flujo comercial</span>
+        <button
+          type="button"
+          className="lc-mini-action"
+          onClick={() => setStep((s) => (s + 1) % (steps.length + 1))}
+        >
+          {step >= steps.length ? 'Reiniciar' : 'Avanzar paso'}
+        </button>
+      </div>
+      <div className="lc-case-steps">
+        {steps.map((s, i) => (
+          <div
+            key={s}
+            className={`lc-case-step ${i < step ? 'is-done' : ''} ${i === step ? 'is-live' : ''}`}
+          >
+            <span className="lc-case-step-dot">{i < step ? '✓' : i + 1}</span>
+            <span>{s}</span>
+          </div>
+        ))}
+      </div>
+      <div className="lc-case-result">
+        {step >= steps.length
+          ? '✅ Oportunidad cerrada y registrada.'
+          : `Siguiente: ${steps[step] ?? steps[0]}`}
+      </div>
+    </div>
+  );
+}
+
+function RetailCaseSim() {
+  const [stock, setStock] = useState(8);
+  const [status, setStatus] = useState('Carrito pendiente');
+  return (
+    <div className="lc-case-sim">
+      <div className="lc-case-sim-head">
+        <span className="lc-demo-mini-label">● Recuperación por WhatsApp</span>
+        <span className="lc-campaign-badge is-on">En vivo</span>
+      </div>
+      <div className="lc-case-cart">
+        <div className="lc-case-cart-row">
+          <span>🛍️ Pedido #1842</span>
+          <strong>{status}</strong>
+        </div>
+        <p className="lc-case-cart-msg">
+          “Hola, vimos que dejaste productos en tu carrito. ¿Te ayudo a completar tu compra?”
+        </p>
+        <div className="lc-case-cart-actions">
+          <button
+            type="button"
+            className="lc-mini-action"
+            disabled={stock <= 0}
+            onClick={() => {
+              setStock((s) => Math.max(0, s - 1));
+              setStatus('Compra recuperada');
+            }}
+          >
+            Simular compra
+          </button>
+          <button
+            type="button"
+            className="lc-mini-action lc-mini-action--ghost"
+            onClick={() => {
+              setStock(8);
+              setStatus('Carrito pendiente');
+            }}
+          >
+            Reiniciar
+          </button>
+        </div>
+        <div className="lc-case-cart-meta">
+          <span>
+            Stock: <strong>{stock}</strong>
+          </span>
+          <span>
+            Estado: <strong>{status}</strong>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AgenciasCaseSim() {
+  const [client, setClient] = useState('Marca Nova');
+  const data: Record<string, { leads: number; resp: string; camp: string }> = {
+    'Marca Nova': { leads: 34, resp: '92%', camp: 'Lanzamiento' },
+    'Café Luma': { leads: 18, resp: '88%', camp: 'Promo mensual' },
+    FitClub: { leads: 52, resp: '95%', camp: 'Reto 30 días' },
+  };
+  const d = data[client];
+  return (
+    <div className="lc-case-sim">
+      <div className="lc-case-sim-head">
+        <span className="lc-demo-mini-label">● Cuentas de clientes</span>
+        <select
+          className="lc-inline-select"
+          value={client}
+          onChange={(e) => setClient(e.target.value)}
+          aria-label="Seleccionar cliente"
+        >
+          {Object.keys(data).map((k) => (
+            <option key={k} value={k}>
+              {k}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="lc-case-metrics">
+        <span>
+          <strong>{d.leads}</strong>
+          <small>Leads</small>
+        </span>
+        <span>
+          <strong>{d.resp}</strong>
+          <small>Respuesta</small>
+        </span>
+        <span>
+          <strong>{d.camp}</strong>
+          <small>Campaña activa</small>
+        </span>
+      </div>
+      <p className="lc-case-note">Cada marca opera en su propio espacio aislado.</p>
+    </div>
+  );
+}
+
+function VentasCaseSim() {
+  const [won, setWon] = useState(12);
+  const goal = 20;
+  const pct = Math.min(100, Math.round((won / goal) * 100));
+  return (
+    <div className="lc-case-sim">
+      <div className="lc-case-sim-head">
+        <span className="lc-demo-mini-label">● Embudo de cierre</span>
+        <button
+          type="button"
+          className="lc-mini-action"
+          onClick={() => setWon((w) => Math.min(goal, w + 1))}
+          disabled={won >= goal}
+        >
+          + Cerrar venta
+        </button>
+      </div>
+      <div className="lc-case-funnel">
+        <div className="lc-case-funnel-row">
+          <span>Meta mensual</span>
+          <strong>
+            {won}/{goal}
+          </strong>
+        </div>
+        <div className="lc-case-progress">
+          <i style={{ width: `${pct}%` }} />
+        </div>
+        <div className="lc-case-funnel-stages">
+          <span>Prospectos 48</span>
+          <span>Negociación 9</span>
+          <span className="is-won">Ganadas {won}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ServiciosCaseSim() {
+  const [tickets, setTickets] = useState([
+    { id: 'T-21', t: 'Instalación', s: 'Abierto' },
+    { id: 'T-22', t: 'Soporte técnico', s: 'En curso' },
+    { id: 'T-23', t: 'Garantía', s: 'Abierto' },
+  ]);
+  function resolve(i: number) {
+    setTickets((p) => p.map((x, idx) => (idx === i ? { ...x, s: 'Resuelto' } : x)));
+  }
+  return (
+    <div className="lc-case-sim">
+      <div className="lc-case-sim-head">
+        <span className="lc-demo-mini-label">● Solicitudes de servicio</span>
+        <span className="lc-case-cart-meta">
+          <strong>{tickets.filter((tk) => tk.s !== 'Resuelto').length}</strong> pendientes
+        </span>
+      </div>
+      <div className="lc-case-tickets">
+        {tickets.map((tk, i) => (
+          <div key={tk.id} className="lc-case-ticket">
+            <span>
+              <strong>{tk.id}</strong> {tk.t}
+            </span>
+            <button
+              type="button"
+              className={`lc-pill ${tk.s === 'Resuelto' ? 'is-active' : ''}`}
+              onClick={() => resolve(i)}
+            >
+              {tk.s}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function UseCaseSimulation({ id }: { id: string }) {
+  if (id === 'pymes') return <PymesCaseSim />;
+  if (id === 'retail') return <RetailCaseSim />;
+  if (id === 'agencias') return <AgenciasCaseSim />;
+  if (id === 'ventas') return <VentasCaseSim />;
+  return <ServiciosCaseSim />;
+}
+
 function UseCases() {
   const [activeCase, setActiveCase] = useState(0);
   const selectedCase = useCases[activeCase];
@@ -1078,16 +1879,20 @@ function UseCases() {
   return (
     <section className="lc-usecase-section" id="casos-de-uso" aria-labelledby="lc-usecase-title">
       <div className="lc-shell">
-        <div className="lc-section-heading">
-          <span className="lc-eyebrow">
-            <span className="lc-eyebrow-dot" aria-hidden="true" /> Una plataforma, distintos equipos
-          </span>
-          <h2 id="lc-usecase-title">
-            Hecha para la forma <span>en que vendes.</span>
-          </h2>
-          <p>
-            Selecciona tu tipo de operación para explorar cómo Nexo puede acompañar a tu equipo.
-          </p>
+        <div className="lc-section-heading lc-section-heading--row">
+          <div>
+            <span className="lc-eyebrow">
+              <span className="lc-eyebrow-dot" aria-hidden="true" /> Una plataforma, distintos
+              equipos
+            </span>
+            <h2 id="lc-usecase-title">
+              Hecha para la forma <span>en que vendes.</span>
+            </h2>
+            <p>
+              Selecciona tu tipo de operación para explorar cómo Nexo puede acompañar a tu equipo.
+            </p>
+          </div>
+          <DemoBadge className="lc-demo-pill--section" />
         </div>
         <div
           className="lc-usecase-tabs"
@@ -1132,6 +1937,7 @@ function UseCases() {
                 </li>
               ))}
             </ul>
+            <UseCaseSimulation id={selectedCase.id} />
           </div>
           <aside className="lc-impact-card" aria-label={`Impacto para ${selectedCase.label}`}>
             <span className="lc-impact-icon">
@@ -1161,7 +1967,7 @@ function FAQSection() {
           Preguntas <span>frecuentes.</span>
         </h2>
         <p>Lo esencial para entender cómo funciona Nexo Comercial y qué necesita tu equipo.</p>
-        <Link className="lc-text-link" href="/registro">
+        <Link className="lc-text-link" href="/register">
           Explorar el registro <ArrowRight aria-hidden="true" />
         </Link>
       </div>
@@ -1196,7 +2002,7 @@ function FinalCTA() {
         <p>Conoce el flujo de registro y prepara el espacio de trabajo de tu empresa.</p>
         <Link
           className="lc-button lc-button--primary lc-button--large lc-button--final"
-          href="/registro"
+          href="/register"
         >
           Crear mi espacio de trabajo <ArrowRight aria-hidden="true" />
         </Link>
@@ -1216,7 +2022,7 @@ function LandingFooter() {
     <footer className="lc-footer">
       <div className="lc-footer-inner lc-shell">
         <Link className="lc-brand" href="/" aria-label="Nexo Comercial, inicio">
-          <NexoMark size={32} />
+          <BrandLogo size="md" label="" />
           <span className="lc-brand-name">Nexo Comercial</span>
         </Link>
         <p>Conversaciones, clientes y operación comercial en un solo espacio.</p>
