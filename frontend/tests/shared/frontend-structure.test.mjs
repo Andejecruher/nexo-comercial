@@ -66,11 +66,10 @@ test('legacy routes, helpers, assets and landing anchors are removed', () => {
   }
 });
 
-test('root redirects into the existing guarded platform flow', () => {
+test('root presents the public landing without redirecting to administration', () => {
   const source = readFileSync(path.join(root, 'app/page.tsx'), 'utf8');
-  assert.match(source, /import\s*\{\s*redirect\s*\}\s*from\s*['"]next\/navigation['"]/);
-  assert.match(source, /redirect\(['"]\/admin['"]\)/);
-  assert.doesNotMatch(source, /components\/public|LandingPage|HeroSection/);
+  assert.match(source, /HeroSection/);
+  assert.doesNotMatch(source, /redirect\(['"]\/admin['"]\)/);
 });
 
 test('layer groups match literal app sections without empty or legacy folders', () => {

@@ -32,9 +32,12 @@ describe('platform entry routing', () => {
     mocks.status = 'loading';
   });
 
-  it('redirects the root to the existing admin entry point', () => {
-    expect(() => HomePage()).toThrow('NEXT_REDIRECT');
-    expect(mocks.redirect).toHaveBeenCalledWith('/admin');
+  it('shows the public landing at the root', () => {
+    render(<HomePage />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Todo tu negocio, conectado en un solo lugar.',
+    );
+    expect(mocks.redirect).not.toHaveBeenCalled();
   });
 
   it('keeps admin normalization and unrelated routes unchanged', () => {
