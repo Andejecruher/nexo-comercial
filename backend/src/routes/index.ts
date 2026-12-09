@@ -29,8 +29,24 @@ import {
   NewsletterRepository,
   SystemRepository,
   TagRepository,
+  TenantBrandingRepository,
+  TenantRepository,
   UserRepository,
 } from '../repositories';
+import { TenantBrandingService } from '../services/tenants/tenant-branding.service';
+import { TenantLogoService } from '../services/tenants/tenant-logo.service';
+import {
+  createTenantLogoStorageFromEnv,
+  TENANT_LOGO_PUBLIC_ROUTE,
+} from '../services/tenants/tenant-logo.storage';
+import { TenantService } from '../services/tenants/tenant.service';
+import { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
+import {
+  createOwnerTenantsRouter,
+  createPublicTenantsRouter,
+  createTenantLogoPublicRouter,
+  createTenantsRouter,
+} from './tenants.routes';
 import { AuthorizationRepository } from '../repositories/authorization.repository';
 import { ConversationRepository } from '../repositories/conversation.repository';
 import { MessageRepository } from '../repositories/message.repository';
@@ -120,7 +136,33 @@ export function registerRoutes(
   const lockoutService = new LockoutService(deps.prisma);
   const auditRepository = new AuditRepository(deps.prisma);
   const auditService = new AuditService(auditRepository);
+  const tenantBranding = new TenantBrandingRepository(deps.prisma);
+  const tenantLogoStorage = createTenantLogoStorageFromEnv();
+  const tenantLogo = new TenantLogoService(tenantLogoStorage, tenantBranding);
+  const emailProvider =
+    env.MAIL_PROVIDER === 'fake' ? new FakeEmailProvider() : new MailtrapEmailProvider();
+  const emailService = new EmailService(emailProvider);
   const userRepository = new UserRepository(deps.prisma);
+  const tenantProvisioning = new TenantProvisioningService(
+    new TenantRepository(deps.prisma),
+    userRepository,
+    tenantLogo,
+    emailService,
+  );
+  const tenantModule = {
+    tenantService: new TenantService(new TenantRepository(deps.prisma), tenantLogo),
+    provisioningService: tenantProvisioning,
+    brandingService: new TenantBrandingService(tenantBranding, tenantLogo),
+    logoService: tenantLogo,
+    audit: auditService,
+  };
+  apiRouter.use('/tenants', createTenantsRouter(tenantModule));
+  apiRouter.use('/public/tenants', createPublicTenantsRouter({ ...tenantModule, rateLimiter }));
+  apiRouter.use('/owner', createOwnerTenantsRouter(tenantModule));
+  app.use(
+    TENANT_LOGO_PUBLIC_ROUTE,
+    createTenantLogoPublicRouter(tenantLogoStorage, tenantModule.brandingService),
+  );
   const attendanceRepository = new AttendanceRepository(deps.prisma);
   const analyticsRepository = new AnalyticsRepository(deps.prisma);
   const citizenRepository = new CitizenRepository(deps.prisma);
@@ -134,9 +176,6 @@ export function registerRoutes(
   const authorizationService = new AuthorizationService(deps.prisma);
   const scopeService = new ScopeService(deps.prisma);
   const rolesPermissionsService = new RolesPermissionsService(authorizationRepository);
-  const emailProvider =
-    env.MAIL_PROVIDER === 'fake' ? new FakeEmailProvider() : new MailtrapEmailProvider();
-  const emailService = new EmailService(emailProvider);
   const emailDiagnosticsService = new EmailDiagnosticsService(emailService, rateLimiter);
   const userService = new UserService(userRepository, emailService);
   const passwordResetService = new PasswordResetService(userRepository, emailService);

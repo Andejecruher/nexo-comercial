@@ -32,6 +32,10 @@ export { TagRepository } from './tag.repository';
 export type { TagRecord } from './tag.repository';
 export { TaggingRepository } from './tagging.repository';
 export { TicketRepository } from './ticket.repository';
+export { TenantBrandingRepository } from './tenant-branding.repository';
+export type { TenantBrandingRecord } from './tenant-branding.repository';
+export { TenantRepository } from './tenant.repository';
+export type { TenantTx, TenantWithBranding } from './tenant.repository';
 export { UserNotificationPreferencesRepository } from './user-notification-preferences.repository';
 export { UserRepository } from './user.repository';
 export type {

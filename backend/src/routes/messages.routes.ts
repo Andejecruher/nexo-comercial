@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { MessagesController } from '../controllers/messages.controller';
 import { jwtMiddleware } from '../middlewares/jwt.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import type { PrismaService } from '../services/prisma.service';
 
@@ -14,7 +15,7 @@ export function createMessagesRouter(
 ): Router {
   const router = Router();
 
-  router.use(jwtMiddleware);
+  router.use(jwtMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

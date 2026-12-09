@@ -26,6 +26,11 @@ import {
   passwordResetSubject,
 } from './password-reset';
 import {
+  TenantOwnerInvitationEmail,
+  type TenantOwnerInvitationProps,
+  tenantOwnerInvitationSubject,
+} from './tenant-owner-invitation';
+import {
   UserInvitationEmail,
   type UserInvitationProps,
   userInvitationSubject,
@@ -49,6 +54,11 @@ export const emailTemplates = {
     component: UserInvitationEmail,
     subject: userInvitationSubject,
     category: 'user-invitation',
+  }),
+  'tenant-owner-invitation': define<TenantOwnerInvitationProps>({
+    component: TenantOwnerInvitationEmail,
+    subject: tenantOwnerInvitationSubject,
+    category: 'tenant-owner-invitation',
   }),
   'account-activated': define<AccountActivatedProps>({
     component: AccountActivatedEmail,

@@ -11,6 +11,7 @@
  */
 import { Router } from 'express';
 import { jwtMiddleware } from '../middlewares/jwt.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import {
   logRealtimeBoundary,
   noopRealtimeMetrics,
@@ -36,7 +37,7 @@ export function createRealtimeTelemetryRouter(deps: RealtimeTelemetryDeps = {}):
   const metrics = deps.metrics ?? noopRealtimeMetrics;
   const router = Router();
 
-  router.use(jwtMiddleware);
+  router.use(jwtMiddleware, requirePanelRole());
 
   router.post('/telemetry', (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;

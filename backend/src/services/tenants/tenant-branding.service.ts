@@ -1,11 +1,8 @@
 import { NotFoundError } from '../../utils/app-error';
 import type { TenantBrandingRepository } from '../../repositories/tenant-branding.repository';
 import type { TenantLogoService } from './tenant-logo.service';
-import {
-  UpdateTenantBrandingSchema,
-  type TenantBrandingDto,
-  type UpdateTenantBrandingInput,
-} from './tenant.contract';
+import { TENANT_LOGO_KEY_PATTERN } from './tenant-logo.storage';
+import { UpdateTenantBrandingSchema, type TenantBrandingDto } from './tenant.contract';
 
 export function toTenantBrandingDto(
   branding: {
@@ -32,13 +29,18 @@ export class TenantBrandingService {
     private readonly logo: Pick<TenantLogoService, 'publicUrl'>,
   ) {}
 
+  async hasLogo(tenantId: string, key: string): Promise<boolean> {
+    if (!TENANT_LOGO_KEY_PATTERN.test(key)) return false;
+    return (await this.branding.findByTenantId(tenantId))?.logoStorageKey === key;
+  }
+
   async getByTenantId(tenantId: string): Promise<TenantBrandingDto> {
     const record = await this.branding.findByTenantId(tenantId);
     if (record === null) throw new NotFoundError('Tenant not found');
     return toTenantBrandingDto(record, this.logo);
   }
 
-  async update(tenantId: string, input: UpdateTenantBrandingInput): Promise<TenantBrandingDto> {
+  async update(tenantId: string, input: unknown): Promise<TenantBrandingDto> {
     const data = UpdateTenantBrandingSchema.parse(input);
     const record = await this.branding.findByTenantId(tenantId);
     if (record === null) throw new NotFoundError('Tenant not found');

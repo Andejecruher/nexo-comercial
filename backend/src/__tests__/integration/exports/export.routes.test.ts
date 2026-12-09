@@ -26,7 +26,7 @@ jest.mock('../../../middlewares/auth.middleware', () => ({
       res.status(401).json({ error: 'Missing or invalid Authorization header' });
       return;
     }
-    req.user = { id: 'u-1', email: 'admin@test', fullName: 'Admin', roles: ['ADMIN'] };
+    req.user = { id: 'u-1', email: 'admin@test', fullName: 'Admin', roles: ['SUPER_ADMIN'] };
     next();
   },
 }));

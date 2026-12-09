@@ -102,7 +102,7 @@ export async function processTenantLogo(file: MultipartFilePart): Promise<Proces
   if (DECLARED_MIME_BY_FORMAT[metadata.format ?? ''] !== file.mimeType) {
     throw unsupportedType();
   }
-  if (!hasValidDimensions(metadata.width, metadata.height)) {
+  if (!hasValidDimensions(metadata.width, metadata.height) || (metadata.pages ?? 1) > 1) {
     throw new AppError(
       `Dimensiones de imagen no admitidas (máximo ${TENANT_LOGO_INPUT_MAX_DIMENSION}px por lado y proporción hasta ${TENANT_LOGO_MAX_ASPECT_RATIO}:1).`,
       400,

@@ -15,6 +15,8 @@
  *  - swagger-jsdoc ya no es necesaria como dependencia.
  */
 
+import { tenantPaths, tenantSchemas } from './tenant-openapi';
+
 // Tipos mínimos de OpenAPI 3.0 definidos localmente para no depender de openapi-types.
 // Suficiente para tipar la spec completa con seguridad en TypeScript.
 type SchemaObject = Record<string, unknown>;
@@ -42,6 +44,7 @@ export type SwaggerSpecParams = {
 // ─── Schemas reutilizables ────────────────────────────────────────────────────
 
 const schemas: Record<string, SchemaObject> = {
+  ...tenantSchemas,
   ErrorResponse: {
     type: 'object',
     required: ['error'],
@@ -1573,6 +1576,7 @@ const securitySchemes: Record<string, SecuritySchemeObject> = {
 // ─── Paths ────────────────────────────────────────────────────────────────────
 
 const paths: PathsObject = {
+  ...tenantPaths,
   '/api/v1/admin/email-test/configuration': {
     get: {
       tags: ['Diagnóstico de correo'],
@@ -5748,6 +5752,7 @@ export const createSwaggerSpec = ({ port, base_url }: SwaggerSpecParams): OpenAP
     { url: base_url, description: 'Producción' },
   ],
   tags: [
+    { name: 'Tenants', description: 'Company registration and platform-only management' },
     { name: 'Auth', description: 'Autenticación y gestión de sesiones del panel admin' },
     {
       name: 'Admin',

@@ -33,29 +33,21 @@ const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 const PHONE_PATTERN = /^\+?[0-9][0-9 ()-]{5,28}$/;
 
-const verifiedTimezones = new Set<string>();
-
-/** `Intl.DateTimeFormat` only accepts valid IANA identifiers and throws otherwise. */
 function isIanaTimeZone(value: string): boolean {
-  if (verifiedTimezones.has(value)) return true;
+  if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(value)) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: value });
-    verifiedTimezones.add(value);
     return true;
   } catch {
     return false;
   }
 }
 
-function isIso4217Currency(code: string): boolean {
-  try {
-    // Intl only accepts ISO 4217 codes here; anything else raises RangeError.
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: code });
-    return true;
-  } catch {
-    return false;
-  }
-}
+const supportedCurrencies = new Set(
+  (Intl as typeof Intl & { supportedValuesOf(key: 'currency'): string[] }).supportedValuesOf(
+    'currency',
+  ),
+);
 
 /** Lowercases, strips diacritics and turns every separator into a single hyphen. */
 export function normalizeTenantSlug(value: string): string {
@@ -90,11 +82,18 @@ export const TenantEmailSchema = z
   .transform((value) => value.toLowerCase())
   .pipe(z.email('Escribe un correo válido.').max(254));
 
+/** Owner display name. Mirrors `users.full_name` (VarChar 255). */
+export const TenantOwnerNameSchema = z
+  .string()
+  .transform((value) => value.replace(/\s+/g, ' ').trim())
+  .pipe(z.string().min(1, 'El nombre del propietario es obligatorio.').max(255));
+
 export const TenantPhoneSchema = z.string().trim().max(30).regex(PHONE_PATTERN);
 
 export const TenantTimezoneSchema = z
   .string()
   .trim()
+  .max(64)
   .refine(isIanaTimeZone, 'Usa un identificador IANA, p. ej. America/Mexico_City.');
 
 export const TenantCurrencySchema = z
@@ -105,7 +104,7 @@ export const TenantCurrencySchema = z
     z
       .string()
       .regex(/^[A-Z]{3}$/)
-      .refine(isIso4217Currency, 'Usa un código ISO 4217, p. ej. MXN.'),
+      .refine((code) => supportedCurrencies.has(code), 'Use a supported ISO 4217 code, e.g. MXN.'),
   );
 
 export const TenantHexColorSchema = z
@@ -119,7 +118,9 @@ export const TenantStatusSchema = z.enum(TenantStatus);
 export const CreateTenantSchema = z.strictObject({
   name: TenantNameSchema,
   slug: TenantSlugSchema,
+  /** Owner email. There is no separate second email field. */
   contactEmail: TenantEmailSchema,
+  ownerFullName: TenantOwnerNameSchema,
   contactPhone: TenantPhoneSchema.optional(),
   timezone: TenantTimezoneSchema.default(TENANT_DEFAULT_TIMEZONE),
   currency: TenantCurrencySchema.default(TENANT_DEFAULT_CURRENCY),
@@ -177,8 +178,8 @@ export interface TenantLogoUpload {
   buffer: Buffer;
 }
 
-/** Receipt returned by the public registration endpoint. */
-export interface TenantRegistrationReceipt {
+/** Safe, public projection shared by every tenant response. */
+export interface TenantBaseDto {
   id: string;
   name: string;
   slug: string;
@@ -191,14 +192,55 @@ export interface TenantRegistrationReceipt {
   createdAt: Date;
 }
 
+/** Delivery state of the owner invitation, separate from the tenant status. */
+export const TENANT_INVITATION_STATUSES = ['sent', 'pending', 'failed'] as const;
+export type TenantInvitationStatus = (typeof TENANT_INVITATION_STATUSES)[number];
+
+export interface TenantOnboardingSummary {
+  accountStatus: 'pending_activation' | 'active';
+  invitationStatus: TenantInvitationStatus;
+  ownerEmail: string;
+}
+
+/** Receipt returned by the public registration endpoint. */
+export interface TenantRegistrationReceipt extends TenantBaseDto {
+  onboarding: TenantOnboardingSummary;
+}
+
 /** Full representation for platform administrators. */
-export interface TenantDto extends TenantRegistrationReceipt {
+export interface TenantDto extends TenantBaseDto {
   contactEmail: string;
+  ownerId?: string;
   contactPhone?: string;
   timezone: string;
   currency: string;
   updatedAt: Date;
 }
+
+/** Owner-facing projection for the welcome screen. */
+export interface OwnerTenantContextDto {
+  tenant: {
+    id: string;
+    name: string;
+    slug: string;
+    status: TenantStatus;
+    createdAt: Date;
+  };
+  branding: {
+    primaryColor: string;
+    secondaryColor: string;
+    logoUrl?: string;
+  };
+  owner: {
+    fullName: string;
+    email: string;
+  };
+  accountStatus: 'pending_activation' | 'active';
+}
+
+export const ResendOwnerInvitationSchema = z.strictObject({
+  email: TenantEmailSchema,
+});
 
 export interface TenantBrandingDto {
   primaryColor: string;

@@ -3,6 +3,7 @@ import { createAdapter } from '@socket.io/gcp-pubsub-adapter';
 import { Server as HttpServer } from 'http';
 import { Socket, Server as SocketIOServer } from 'socket.io';
 import { verifyAccessToken } from '../../utils/token.util';
+import { hasPanelAccess } from '../../middlewares/panel-role.middleware';
 import {
   ConversationHandoverEvent,
   ConversationTypingEvent,
@@ -80,6 +81,12 @@ function socketAuthMiddleware(socket: Socket, next: (err?: Error) => void): void
     const decoded = verifyAccessToken(token);
     if (decoded.type !== 'access') {
       next(new Error('Invalid token type'));
+      return;
+    }
+
+    // Tenant Owners authenticate with the same JWT but have no panel roles.
+    if (!hasPanelAccess(decoded.roles)) {
+      next(new Error('Panel access required'));
       return;
     }
 

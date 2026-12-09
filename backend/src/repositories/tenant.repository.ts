@@ -17,12 +17,38 @@ export interface CreateTenantWithBrandingData {
   contactPhone?: string;
   timezone: string;
   currency: string;
+  ownerId?: string;
   branding: {
     primaryColor: string;
     secondaryColor: string;
     logoStorageKey?: string;
   };
 }
+
+export interface ProvisionTenantOwnerData {
+  email: string;
+  fullName: string;
+  hashedPassword: string;
+}
+
+export interface ProvisionTenantData extends CreateTenantWithBrandingData {
+  owner: ProvisionTenantOwnerData;
+  invitation: {
+    tokenHash: string;
+    expiresAt: Date;
+    createdById?: string;
+  };
+}
+
+export interface ProvisionedTenant {
+  tenant: TenantWithBranding;
+  owner: { id: string; email: string; fullName: string | null };
+  invitationId: string;
+}
+
+export type TenantWithOwner = TenantWithBranding & {
+  owner: { id: string; email: string; fullName: string | null; isActive: boolean } | null;
+};
 
 export interface ListTenantsParams {
   where: Prisma.TenantWhereInput;
@@ -58,8 +84,69 @@ export class TenantRepository {
     return created;
   }
 
+  /**
+   * Atomically creates the owner user, the tenant, its branding and the
+   * activation invitation. Email delivery happens after commit and never
+   * inside this transaction.
+   */
+  async createProvisionedTenant(data: ProvisionTenantData): Promise<ProvisionedTenant> {
+    return this.prisma.$transaction(async (tx) => {
+      const { branding, invitation, owner: ownerData, ...tenant } = data;
+      const owner = await tx.user.create({
+        data: {
+          email: ownerData.email,
+          hashedPassword: ownerData.hashedPassword,
+          fullName: ownerData.fullName,
+          isActive: false,
+          isSuperuser: false,
+        },
+        select: { id: true, email: true, fullName: true },
+      });
+
+      await tx.tenant.create({
+        data: { ...tenant, ownerId: owner.id, status: TenantStatus.pending },
+      });
+      await tx.tenantBranding.create({
+        data: { tenantId: data.id, ...branding },
+      });
+      const createdInvitation = await tx.userInvitation.create({
+        data: {
+          userId: owner.id,
+          tokenHash: invitation.tokenHash,
+          expiresAt: invitation.expiresAt,
+          createdById: invitation.createdById,
+        },
+        select: { id: true },
+      });
+
+      const created = await tx.tenant.findUnique({
+        where: { id: data.id },
+        include: tenantInclude,
+      });
+      if (created === null) throw new Error('TENANT_CREATE_INCOMPLETE');
+
+      return {
+        tenant: created,
+        owner,
+        invitationId: createdInvitation.id,
+      };
+    });
+  }
+
   async findById(id: string): Promise<TenantWithBranding | null> {
     return this.prisma.tenant.findUnique({ where: { id }, include: tenantInclude });
+  }
+
+  /** Most recent tenant owned by the user (owner context for the welcome screen). */
+  async findByOwnerId(ownerId: string): Promise<TenantWithOwner | null> {
+    return this.prisma.tenant.findFirst({
+      where: { ownerId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        ...tenantInclude,
+        owner: { select: { id: true, email: true, fullName: true, isActive: true } },
+      },
+    });
   }
 
   async slugExists(slug: string): Promise<boolean> {
@@ -69,7 +156,7 @@ export class TenantRepository {
   async list(params: ListTenantsParams): Promise<TenantWithBranding[]> {
     return this.prisma.tenant.findMany({
       where: params.where,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: { id: 'asc' },
       take: params.limit + 1,
       include: tenantInclude,
     });

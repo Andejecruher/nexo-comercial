@@ -1,0 +1,282 @@
+import { randomUUID } from 'crypto';
+import { mkdtemp, readdir, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import path from 'path';
+import sharp from 'sharp';
+import request from 'supertest';
+import { TenantBrandingRepository, TenantRepository, UserRepository } from '../../repositories';
+import {
+  createOwnerTenantsRouter,
+  createPublicTenantsRouter,
+  createTenantLogoPublicRouter,
+  createTenantsRouter,
+} from '../../routes/tenants.routes';
+import { AuditService } from '../../services/audit.service';
+import { PostgresRateLimiter } from '../../services/postgres-rate-limiter.service';
+import { PrismaService } from '../../services/prisma.service';
+import { TenantBrandingService } from '../../services/tenants/tenant-branding.service';
+import { TenantLogoService } from '../../services/tenants/tenant-logo.service';
+import { LocalTenantLogoStorage } from '../../services/tenants/tenant-logo.storage';
+import { TenantProvisioningService } from '../../services/tenants/tenant-provisioning.service';
+import { TenantService } from '../../services/tenants/tenant.service';
+import { signAccessToken } from '../../utils/token.util';
+import { createTestApp } from '../setup/test-app';
+
+const prisma = new PrismaService();
+const prefix = `tenant-proof-${randomUUID()}`;
+const repository = new TenantRepository(prisma);
+const brandingRepo = new TenantBrandingRepository(prisma);
+const adminId = randomUUID();
+const adminEmail = `${prefix}-admin@example.test`;
+const admin = `Bearer ${signAccessToken({
+  id: adminId,
+  email: adminEmail,
+  fullName: 'Test Admin',
+  roles: ['SUPER_ADMIN'],
+})}`;
+const audit = new AuditService(prisma);
+const logoPath = (id: string) => `/api/v1/tenants/${id}/branding/logo`;
+let root: string;
+let storage: LocalTenantLogoStorage;
+let logo: TenantLogoService;
+let tenantService: TenantService;
+let provisioning: TenantProvisioningService;
+let app: ReturnType<typeof createTestApp>;
+let png: Buffer;
+
+const input = (slug: string) => ({
+  slug,
+  name: 'Acme Registration',
+  contactEmail: `${slug}@example.test`,
+  ownerFullName: 'Ana Pérez',
+});
+
+beforeAll(async () => {
+  // Audit rows carry an actor FK; the admin must exist for audit logging to record.
+  await prisma.user.create({
+    data: {
+      id: adminId,
+      email: adminEmail,
+      hashedPassword: 'unused-test-hash',
+      fullName: 'Test Admin',
+      isActive: true,
+    },
+  });
+  root = await mkdtemp(path.join(tmpdir(), 'tenant-management-postgres-'));
+  storage = new LocalTenantLogoStorage(root, 'http://api.test');
+  logo = new TenantLogoService(storage, brandingRepo);
+  tenantService = new TenantService(repository, logo);
+  provisioning = new TenantProvisioningService(repository, new UserRepository(prisma), logo);
+  const brandingService = new TenantBrandingService(brandingRepo, logo);
+  const options = {
+    tenantService,
+    provisioningService: provisioning,
+    brandingService,
+    logoService: logo,
+    audit,
+  };
+  app = createTestApp((_app, router) => {
+    router.use('/api/v1/tenants', createTenantsRouter(options));
+    router.use('/api/v1/owner', createOwnerTenantsRouter(options));
+    router.use(
+      '/api/v1/public/tenants',
+      createPublicTenantsRouter({
+        ...options,
+        rateLimiter: new PostgresRateLimiter(prisma),
+        registrationEnabled: true,
+        rateLimits: {
+          registerMax: 100,
+          slugCheckMax: 100,
+          registerWindowSeconds: 900,
+          slugCheckWindowSeconds: 60,
+        },
+      }),
+    );
+    router.use(
+      '/api/v1/public/tenant-logos',
+      createTenantLogoPublicRouter(storage, brandingService),
+    );
+  });
+  png = await sharp({ create: { width: 48, height: 24, channels: 4, background: '#FF000080' } })
+    .png()
+    .toBuffer();
+});
+
+afterAll(async () => {
+  try {
+    const tenants = await prisma.tenant.findMany({
+      where: { slug: { startsWith: prefix } },
+      select: { id: true },
+    });
+    const ids = tenants.map(({ id }) => id);
+    await prisma.auditLog.deleteMany({
+      where: { targetId: { in: ids }, targetType: { in: ['Tenant', 'TenantBranding'] } },
+    });
+    await prisma.userInvitation.deleteMany({
+      where: { user: { is: { email: { startsWith: prefix } } } },
+    });
+    await prisma.tenantBranding.deleteMany({ where: { tenantId: { in: ids } } });
+    await prisma.tenant.deleteMany({ where: { id: { in: ids } } });
+    await prisma.user.deleteMany({ where: { email: { startsWith: prefix } } });
+    await prisma.user.deleteMany({ where: { id: adminId } });
+  } finally {
+    await prisma.$disconnect();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('concurrent multipart registrations create one pending tenant, its Owner and one invitation', async () => {
+  const slug = `${prefix}-race`;
+  const email = `${slug}@example.test`;
+  const register = () =>
+    request(app)
+      .post('/api/v1/public/tenants')
+      .field('name', '  Acme   Registration  ')
+      .field('slug', slug.toUpperCase())
+      .field('contactEmail', email.toUpperCase())
+      .field('ownerFullName', '  Ana   Pérez  ')
+      .attach('logo', png, { filename: 'logo.png', contentType: 'image/png' });
+  const result = await Promise.all([register(), register()]);
+  expect(result.map(({ status }) => status).sort()).toEqual([201, 409]);
+  // Identical concurrent payloads can lose on either unique constraint. Both are
+  // controlled 409s; the loser must not leave a partial tenant, user or invitation.
+  expect(['TENANT_SLUG_TAKEN', 'OWNER_EMAIL_IN_USE']).toContain(
+    result.find(({ status }) => status === 409)?.body.code,
+  );
+  const tenant = await prisma.tenant.findUniqueOrThrow({
+    where: { slug },
+    include: { branding: true, owner: true },
+  });
+  expect(tenant).toMatchObject({
+    name: 'Acme Registration',
+    status: 'pending',
+    contactEmail: email,
+    timezone: 'America/Mexico_City',
+    currency: 'MXN',
+    branding: { primaryColor: '#2563EB', secondaryColor: '#0F172A' },
+    owner: { email, fullName: 'Ana Pérez', isActive: false },
+  });
+  expect(tenant.ownerId).toBe(tenant.owner?.id);
+  expect(await prisma.user.count({ where: { email } })).toBe(1);
+  expect(await prisma.userInvitation.count({ where: { userId: tenant.ownerId ?? '' } })).toBe(1);
+  expect(await prisma.refreshSession.count({ where: { userId: tenant.ownerId ?? '' } })).toBe(0);
+
+  const receipt = result.find(({ status }) => status === 201);
+  expect(receipt?.body).toEqual({
+    id: tenant.id,
+    name: tenant.name,
+    slug,
+    status: 'pending',
+    createdAt: tenant.createdAt.toISOString(),
+    branding: { primaryColor: '#2563EB', secondaryColor: '#0F172A', logoUrl: expect.any(String) },
+    onboarding: {
+      accountStatus: 'pending_activation',
+      invitationStatus: 'pending',
+      ownerEmail: email,
+    },
+  });
+  expect(receipt?.headers['set-cookie']).toBeUndefined();
+  expect(JSON.stringify(receipt?.body)).not.toContain('hashedPassword');
+  expect(await prisma.tenantBranding.count({ where: { tenantId: tenant.id } })).toBe(1);
+  const files = await readdir(root, { recursive: true });
+  expect(files.filter((file) => file.endsWith('.webp'))).toHaveLength(1);
+});
+
+test('a failure during provisioning leaves no tenant, owner or stored object', async () => {
+  const slug = `${prefix}-rollback`;
+  const before = (await readdir(root, { recursive: true })).filter((file) =>
+    file.endsWith('.webp'),
+  );
+  const fault = jest
+    .spyOn(repository, 'createProvisionedTenant')
+    .mockRejectedValueOnce(new Error('Injected transaction failure'));
+  try {
+    await expect(
+      provisioning.provision(input(slug), {
+        filename: 'logo.png',
+        mimeType: 'image/png',
+        buffer: png,
+      }),
+    ).rejects.toThrow('Injected transaction failure');
+  } finally {
+    fault.mockRestore();
+  }
+  expect(await prisma.tenant.findUnique({ where: { slug } })).toBeNull();
+  expect(await prisma.user.findUnique({ where: { email: `${slug}@example.test` } })).toBeNull();
+  expect(
+    (await readdir(root, { recursive: true })).filter((file) => file.endsWith('.webp')),
+  ).toEqual(before);
+});
+
+test('admin filters across pages, edits details/colors/status and serializes concurrent logo replacements', async () => {
+  const [a, b] = await Promise.all(
+    ['a', 'b'].map(async (suffix) => {
+      const result = await provisioning.provision(input(`${prefix}-page-${suffix}`));
+      return result.tenant;
+    }),
+  );
+  const first = await request(app)
+    .get('/api/v1/tenants')
+    .query({ search: `${prefix}-PAGE`, status: 'pending', limit: 1 })
+    .set('Authorization', admin);
+  expect(first.status).toBe(200);
+  expect(first.body.meta).toEqual({ count: 1, hasNextPage: true, nextCursor: expect.any(String) });
+  const second = await request(app)
+    .get('/api/v1/tenants')
+    .query({
+      search: `${prefix}-PAGE`,
+      status: 'pending',
+      limit: 1,
+      cursor: first.body.meta.nextCursor,
+    })
+    .set('Authorization', admin);
+  expect(second.status).toBe(200);
+  expect(second.body.meta).toEqual({ count: 1, hasNextPage: false });
+  expect(new Set([first.body.tenants[0].id, second.body.tenants[0].id])).toEqual(
+    new Set([a.id, b.id]),
+  );
+  const update = await request(app)
+    .patch(`/api/v1/tenants/${a.id}`)
+    .set('Authorization', admin)
+    .send({ name: 'Updated', contactPhone: '+521234567890', timezone: 'UTC', currency: 'USD' });
+  expect(update.status).toBe(200);
+  const colors = await request(app)
+    .patch(`/api/v1/tenants/${a.id}/branding`)
+    .set('Authorization', admin)
+    .send({ primaryColor: '#abcdef' });
+  expect(colors.body.primaryColor).toBe('#ABCDEF');
+  const status = await request(app)
+    .patch(`/api/v1/tenants/${a.id}/status`)
+    .set('Authorization', admin)
+    .send({ status: 'active' });
+  expect(status.body.status).toBe('active');
+  expect(await prisma.tenant.findUnique({ where: { id: a.id } })).toMatchObject({
+    name: 'Updated',
+    status: 'active',
+    currency: 'USD',
+  });
+
+  const put = () =>
+    request(app)
+      .put(logoPath(a.id))
+      .set('Authorization', admin)
+      .attach('logo', png, { filename: 'logo.png', contentType: 'image/png' });
+  const initial = await put();
+  expect(initial.status).toBe(200);
+  const results = await Promise.all([put(), put()]);
+  expect(results.map(({ status }) => status)).toEqual([200, 200]);
+  const stored = await prisma.tenantBranding.findUniqueOrThrow({ where: { tenantId: a.id } });
+  const key = stored.logoStorageKey ?? '';
+  expect(await readdir(path.join(root, 'tenants', a.id, 'branding'))).toEqual([path.basename(key)]);
+  const url = new URL(storage.publicUrl(key)).pathname;
+  const image = await request(app).get(url);
+  expect(image.status).toBe(200);
+  expect(image.headers['content-type']).toBe('image/webp');
+  expect((await request(app).get(new URL(initial.body.logoUrl).pathname)).status).toBe(404);
+  expect((await request(app).delete(logoPath(a.id)).set('Authorization', admin)).status).toBe(204);
+  expect(await storage.read(key)).toBeUndefined();
+  expect((await request(app).get(url)).status).toBe(404);
+  expect(
+    (await prisma.tenantBranding.findUniqueOrThrow({ where: { tenantId: a.id } })).logoStorageKey,
+  ).toBeNull();
+});

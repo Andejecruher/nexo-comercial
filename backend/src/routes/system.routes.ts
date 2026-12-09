@@ -2,6 +2,7 @@ import { Router } from 'express';
 
 import { SystemController } from '../controllers/system.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { paginate } from '../middlewares/pagination';
 import { requireRole } from '../middlewares/rbac';
 import type { SystemService } from '../services/system.service';
@@ -10,7 +11,7 @@ export function createSystemRouter(systemService: SystemService): Router {
   const router = Router();
   const ctrl = new SystemController(systemService);
 
-  router.use(authMiddleware);
+  router.use(authMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

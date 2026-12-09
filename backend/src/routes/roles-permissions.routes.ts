@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { RolesPermissionsController } from '../controllers/roles-permissions.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import type { AuditService } from '../services/audit.service';
 import type { PrismaService } from '../services/prisma.service';
@@ -14,7 +15,7 @@ export function createRolesPermissionsRouter(
   const router = Router();
   const ctrl = new RolesPermissionsController(service, audit);
 
-  router.use(authMiddleware);
+  router.use(authMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

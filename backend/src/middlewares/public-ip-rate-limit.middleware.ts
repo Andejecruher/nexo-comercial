@@ -74,9 +74,14 @@ export function createPublicEventosAsistenciaRateLimitMiddleware(
   });
 }
 
-function createIpWindowRateLimitMiddleware(
+export function createIpWindowRateLimitMiddleware(
   rateLimiter: PostgresRateLimiter,
-  options: { scope: string; windowSeconds: number; max: number },
+  options: {
+    scope: string;
+    windowSeconds: number;
+    max: number;
+    resolveIp?: (req: Request) => string;
+  },
 ): RequestHandler {
   async function ipWindowRateLimitMiddleware(
     req: Request,
@@ -84,7 +89,7 @@ function createIpWindowRateLimitMiddleware(
     next: NextFunction,
   ): Promise<void> {
     try {
-      const ip = resolveIp(req);
+      const ip = (options.resolveIp ?? resolveIp)(req);
       const count = await rateLimiter.increment(options.scope, ip, options.windowSeconds);
       if (count > options.max) {
         const ttl = rateLimiter.remainingSeconds(options.scope, ip, options.windowSeconds);

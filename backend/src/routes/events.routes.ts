@@ -2,6 +2,7 @@ import { Router } from 'express';
 
 import { EventsController } from '../controllers/events.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import { paginate } from '../middlewares/pagination';
 import type { AttendanceService } from '../services/attendance.service';
@@ -18,7 +19,7 @@ export function createEventsRouter(
   const router = Router();
   const ctrl = new EventsController(eventService, attendanceService, audit);
 
-  router.use(authMiddleware);
+  router.use(authMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

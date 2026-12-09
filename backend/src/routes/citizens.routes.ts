@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { CitizensController } from '../controllers/citizens.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import { paginate } from '../middlewares/pagination';
 import type { AuditService } from '../services/audit.service';
@@ -17,7 +18,7 @@ export function createCitizensRouter(
   const router = Router();
   const ctrl = new CitizensController(citizensService, audit, ticketService);
 
-  router.use(authMiddleware);
+  router.use(authMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { AnalyticsController } from '../controllers/analytics.controller';
 import { jwtMiddleware } from '../middlewares/jwt.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import type { PrismaService } from '../services/prisma.service';
 
@@ -10,7 +11,7 @@ export function createAnalyticsRouter(
 ): Router {
   const router = Router();
 
-  router.use(jwtMiddleware);
+  router.use(jwtMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

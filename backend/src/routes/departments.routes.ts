@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { DepartmentsController } from '../controllers/departments.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import { paginate } from '../middlewares/pagination';
 import type { AuditService } from '../services/audit.service';
@@ -15,7 +16,7 @@ export function createDepartmentsRouter(
   const router = Router();
   const ctrl = new DepartmentsController(departmentsService, audit);
 
-  router.use(authMiddleware);
+  router.use(authMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

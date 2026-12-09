@@ -30,11 +30,7 @@ function build(existingKey?: string) {
   };
   const brandingRepo = {
     findByTenantId: jest.fn().mockResolvedValue(branding(existingKey)),
-    update: jest
-      .fn()
-      .mockImplementation(async (_id: string, data: { logoStorageKey?: string | null }) =>
-        branding(data.logoStorageKey === null ? undefined : data.logoStorageKey),
-      ),
+    swapLogo: jest.fn().mockResolvedValue({ previousKey: existingKey ?? null }),
   };
   const service = new TenantLogoService(
     storage as never,
@@ -53,7 +49,7 @@ describe('TenantLogoService.upload', () => {
     const key = storage.put.mock.calls[0][0] as string;
     expect(key).toMatch(new RegExp(`^tenants/${TENANT_ID}/branding/[0-9a-f-]{36}\\.webp$`));
     expect(storage.put.mock.calls[0][1]).toEqual(Buffer.from('webp'));
-    expect(brandingRepo.update).toHaveBeenCalledWith(TENANT_ID, { logoStorageKey: key });
+    expect(brandingRepo.swapLogo).toHaveBeenCalledWith(TENANT_ID, key);
     expect(result).toBe(`http://api/${key}`);
     expect(storage.delete).not.toHaveBeenCalled();
   });
@@ -66,7 +62,7 @@ describe('TenantLogoService.upload', () => {
 
     const order = [
       storage.put.mock.invocationCallOrder[0],
-      brandingRepo.update.mock.invocationCallOrder[0],
+      brandingRepo.swapLogo.mock.invocationCallOrder[0],
       storage.delete.mock.invocationCallOrder[0],
     ];
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -76,7 +72,7 @@ describe('TenantLogoService.upload', () => {
   it('removes the new object when the reference update fails', async () => {
     (image.processTenantLogo as jest.Mock).mockResolvedValue({ contents: Buffer.from('webp') });
     const { service, storage, brandingRepo } = build(OLD_KEY);
-    brandingRepo.update.mockRejectedValue(new Error('db down'));
+    brandingRepo.swapLogo.mockRejectedValue(new Error('db down'));
 
     await expect(service.upload(TENANT_ID, file)).rejects.toThrow('db down');
 
@@ -99,8 +95,11 @@ describe('TenantLogoService.upload', () => {
     const { service, storage, brandingRepo } = build(OLD_KEY);
     storage.put.mockRejectedValue(new Error('storage down'));
 
-    await expect(service.upload(TENANT_ID, file)).rejects.toThrow('storage down');
-    expect(brandingRepo.update).not.toHaveBeenCalled();
+    await expect(service.upload(TENANT_ID, file)).rejects.toMatchObject({
+      code: 'TENANT_LOGO_STORAGE_FAILED',
+    });
+    expect(brandingRepo.swapLogo).not.toHaveBeenCalled();
+    expect(storage.delete).toHaveBeenCalledWith(storage.put.mock.calls[0][0]);
   });
 
   it('keeps the new reference and still succeeds when the old object cannot be deleted', async () => {
@@ -109,5 +108,20 @@ describe('TenantLogoService.upload', () => {
     storage.delete.mockRejectedValue(new Error('GCS_DELETE_500'));
     await expect(service.upload(TENANT_ID, file)).resolves.toMatch(/^http:\/\/api\//);
     expect(storage.delete).toHaveBeenCalledWith(OLD_KEY);
+  });
+});
+
+describe('TenantLogoService.remove', () => {
+  it('clears the reference before deleting the previous object; no file is deleted when absent', async () => {
+    const { service, brandingRepo, storage } = build(OLD_KEY);
+    await service.remove(TENANT_ID);
+    expect(brandingRepo.swapLogo).toHaveBeenCalledWith(TENANT_ID, null);
+    expect(storage.delete).toHaveBeenCalledWith(OLD_KEY);
+    expect(brandingRepo.swapLogo.mock.invocationCallOrder[0]).toBeLessThan(
+      storage.delete.mock.invocationCallOrder[0],
+    );
+    brandingRepo.swapLogo.mockResolvedValue({ previousKey: null });
+    await service.remove(TENANT_ID);
+    expect(storage.delete).toHaveBeenCalledTimes(1);
   });
 });

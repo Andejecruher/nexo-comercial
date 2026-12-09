@@ -62,7 +62,15 @@ export type AuditAction =
   | 'event.create'
   | 'event.update'
   | 'citizen.register_event'
-  | 'citizen.checkin_event';
+  | 'citizen.checkin_event'
+  // Tenants (Phase 1): plataforma
+  | 'tenant.register'
+  | 'tenant.create'
+  | 'tenant.update'
+  | 'tenant.status.change'
+  | 'tenant.branding.update'
+  | 'tenant.logo.upload'
+  | 'tenant.logo.delete';
 
 export interface AuditEntry {
   actorId?: string | null;

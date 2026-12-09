@@ -7,6 +7,7 @@ import { BulkActionsController } from '../controllers/bulk-actions.controller';
 import { ConversationsController } from '../controllers/conversations.controller';
 import { TicketsController } from '../controllers/tickets.controller';
 import { jwtMiddleware } from '../middlewares/jwt.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { paginate } from '../middlewares/pagination';
 import { requireAnyPermission, requirePermissions } from '../middlewares/permission.middleware';
 import { BulkActionQueue } from '../services/bulk/bulk-action-queue.service';
@@ -22,7 +23,7 @@ export function createConversationsRouter(
 ): Router {
   const router = Router();
 
-  router.use(jwtMiddleware);
+  router.use(jwtMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

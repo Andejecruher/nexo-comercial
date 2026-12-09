@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { EmailDiagnosticsController } from '../controllers/email-diagnostics.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import { validate } from '../middlewares/validation';
 import type { EmailDiagnosticsService } from '../services/email-diagnostics.service';
@@ -48,7 +49,7 @@ export function createEmailDiagnosticsRouter(
   const router = Router();
   const ctrl = new EmailDiagnosticsController(service);
 
-  router.use(authMiddleware);
+  router.use(authMiddleware, requirePanelRole());
   router.use(requirePermissions(prisma, 'email.test'));
 
   router.get('/configuration', ctrl.configuration);

@@ -7,7 +7,12 @@ import { createRealtimeTelemetryRouter } from '../../../routes/realtime-telemetr
 
 jest.mock('../../../middlewares/jwt.middleware', () => ({
   jwtMiddleware: (req: { user?: object }, _res: unknown, next: () => void) => {
-    req.user = { id: 'user-1', email: 'agent@voz.gob.ar', fullName: 'Agent', roles: ['admin'] };
+    req.user = {
+      id: 'user-1',
+      email: 'agent@voz.gob.ar',
+      fullName: 'Agent',
+      roles: ['SUPER_ADMIN'],
+    };
     next();
   },
 }));

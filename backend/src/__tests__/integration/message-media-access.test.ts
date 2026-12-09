@@ -7,8 +7,19 @@ import { createMessagesRouter } from '../../routes/messages.routes';
 import { GoogleDriveFileStorageProvider } from '../../services/ine/google-drive-file-storage.provider';
 
 jest.mock('../../middlewares/jwt.middleware', () => ({
-  jwtMiddleware: (req: any, res: any, next: any) =>
-    req.headers['x-test-user'] ? next() : res.status(401).json({ error: 'Unauthorized' }),
+  jwtMiddleware: (req: any, res: any, next: any) => {
+    if (!req.headers['x-test-user']) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    req.user = {
+      id: 'u-1',
+      email: 'agent@test',
+      fullName: 'Agent',
+      roles: ['SUPER_ADMIN'],
+    };
+    next();
+  },
 }));
 jest.mock('../../middlewares/permission.middleware', () => ({
   requirePermissions: () => (req: any, res: any, next: any) =>

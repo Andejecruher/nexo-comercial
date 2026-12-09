@@ -315,6 +315,22 @@ export const envSchema = z.object({
   TENANT_LOGO_STORAGE_DRIVER: z.enum(['local', 'gcs']).default('local'),
   /** Directorio raíz del almacenamiento local de logotipos. */
   TENANT_LOGO_LOCAL_DIR: z.string().trim().min(1).default('storage/tenants'),
+  TENANT_LOGO_PUBLIC_ORIGIN: z
+    .string()
+    .url()
+    .refine(
+      (value) =>
+        /^https?:\/\/[^/?#]+\/?$/.test(value) &&
+        !new URL(value).username &&
+        !new URL(value).password,
+    )
+    .optional(),
+  TENANT_LOGO_GCS_BUCKET: z
+    .string()
+    .trim()
+    .min(3)
+    .regex(/^[a-z0-9][a-z0-9._-]+[a-z0-9]$/)
+    .optional(),
 
   /** POST /api/v1/public/newsletter/subscribe (y rutas hermanas newsletter) por IP */
   PUBLIC_NEWSLETTER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),

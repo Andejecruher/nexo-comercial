@@ -1,5 +1,5 @@
 import { constants as fsConstants } from 'fs';
-import { mkdir, open, unlink } from 'fs/promises';
+import { mkdir, open, realpath, unlink } from 'fs/promises';
 import path from 'path';
 import { env } from '../../config/env.config';
 import { GCSFileStorageProvider } from '../ine/gcs-file-storage.provider';
@@ -26,7 +26,7 @@ export const TENANT_LOGO_MIME_TYPE = 'image/webp';
 export const TENANT_LOGO_PUBLIC_ROUTE = '/api/v1/public/tenant-logos';
 
 const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const TENANT_LOGO_KEY_PATTERN = new RegExp(
+export const TENANT_LOGO_KEY_PATTERN = new RegExp(
   `^tenants/${UUID_PATTERN}/branding/${UUID_PATTERN}\\.webp$`,
 );
 
@@ -44,21 +44,39 @@ export function assertTenantLogoKey(key: string): string {
 }
 
 export class LocalTenantLogoStorage implements TenantLogoStorage {
-  private readonly root: string;
+  private readonly rootDir: string;
 
   constructor(
     rootDir: string,
     private readonly publicBaseUrl: string,
   ) {
-    this.root = path.resolve(rootDir);
+    this.rootDir = path.resolve(rootDir);
   }
 
   private resolve(key: string): string {
-    const filePath = path.resolve(this.root, assertTenantLogoKey(key));
-    if (!filePath.startsWith(`${this.root}${path.sep}`)) {
-      throw new Error('TENANT_LOGO_KEY_INVALID');
+    return path.resolve(this.rootDir, assertTenantLogoKey(key));
+  }
+
+  async read(key: string): Promise<Buffer | undefined> {
+    const filePath = this.resolve(key);
+    try {
+      const [root, parent] = await Promise.all([
+        realpath(this.rootDir),
+        realpath(path.dirname(filePath)),
+      ]);
+      if (parent !== path.join(root, path.dirname(key))) return undefined;
+      const handle = await open(filePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+      try {
+        if (!(await handle.stat()).isFile()) return undefined;
+        return await handle.readFile();
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      if (['ENOENT', 'ELOOP', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        return undefined;
+      throw error;
     }
-    return filePath;
   }
 
   async put(key: string, contents: Buffer): Promise<void> {
@@ -127,10 +145,6 @@ export interface TenantLogoStorageOptions {
   gcsPublicBucket: string;
 }
 
-function gcsPublicBucketName(): string {
-  return process.env.GCS_PUBLIC_BUCKET?.trim() || 'voz_ciudadana_public';
-}
-
 export function createTenantLogoStorage(options: TenantLogoStorageOptions): TenantLogoStorage {
   switch (options.driver) {
     case 'local':
@@ -147,10 +161,14 @@ export function createTenantLogoStorage(options: TenantLogoStorageOptions): Tena
 
 /** Builds the storage from the validated environment configuration. */
 export function createTenantLogoStorageFromEnv(): TenantLogoStorage {
+  const bucket = env.TENANT_LOGO_GCS_BUCKET;
+  if (env.TENANT_LOGO_STORAGE_DRIVER === 'gcs' && bucket === undefined) {
+    throw new Error('TENANT_LOGO_GCS_BUCKET is required when using the gcs driver');
+  }
   return createTenantLogoStorage({
     driver: env.TENANT_LOGO_STORAGE_DRIVER,
     localDir: env.TENANT_LOGO_LOCAL_DIR,
-    publicBaseUrl: env.BASE_URL,
-    gcsPublicBucket: gcsPublicBucketName(),
+    publicBaseUrl: env.TENANT_LOGO_PUBLIC_ORIGIN ?? `http://localhost:${env.PORT}`,
+    gcsPublicBucket: bucket ?? '',
   });
 }

@@ -125,6 +125,10 @@ model User {
   passwordResets  PasswordReset[]
   refreshSessions RefreshSession[]
 
+  /// Tenants where this user is the owner (customer account). A user may own
+  /// more than one tenant; isolation of operational modules is out of scope.
+  ownedTenants Tenant[] @relation("TenantOwner")
+
   auditLogs AuditLog[] @relation("AuditLogActor")
 
   assignedConversations   Conversation[]              @relation("ConversationAssignedUser")
@@ -1720,25 +1724,30 @@ enum TenantStatus {
 }
 
 model Tenant {
-  id           String          @id @default(uuid()) @db.Uuid
+  id           String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name         String          @db.VarChar(150)
   slug         String          @unique(map: "uq_tenants_slug") @db.VarChar(100)
   contactEmail String          @map("contact_email") @db.VarChar(254)
   contactPhone String?         @map("contact_phone") @db.VarChar(30)
   timezone     String          @db.VarChar(64)
   currency     String          @db.VarChar(3)
+  /// Nullable only for historical tenants created before owner provisioning.
+  /// Every tenant created through the application requires an owner.
+  ownerId      String?         @map("owner_id") @db.Uuid
   status       TenantStatus    @default(pending)
   createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
   branding     TenantBranding?
+  owner        User?           @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([status])
   @@index([createdAt])
+  @@index([ownerId], map: "idx_tenants_owner_id")
   @@map("tenants")
 }
 
 model TenantBranding {
-  id             String   @id @default(uuid()) @db.Uuid
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId       String   @unique(map: "uq_tenant_branding_tenant_id") @map("tenant_id") @db.Uuid
   primaryColor   String   @map("primary_color") @db.VarChar(7)
   secondaryColor String   @map("secondary_color") @db.VarChar(7)

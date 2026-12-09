@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { NotFoundError } from '../../utils/app-error';
+import { AppError, NotFoundError } from '../../utils/app-error';
 import type { TenantBrandingRepository } from '../../repositories/tenant-branding.repository';
 import { processTenantLogo } from './tenant-logo.image';
 import { assertTenantLogoKey, tenantLogoKey, type TenantLogoStorage } from './tenant-logo.storage';
@@ -28,42 +28,47 @@ export class TenantLogoService {
    * The previous object is deleted only after the reference was updated.
    */
   async upload(tenantId: string, file: TenantLogoUpload): Promise<string> {
-    const current = await this.branding.findByTenantId(tenantId);
-    if (current === null) throw new NotFoundError('Tenant not found');
+    if ((await this.branding.findByTenantId(tenantId)) === null)
+      throw new NotFoundError('Tenant not found');
 
     const key = await this.store(tenantId, file);
+    let swapped: Awaited<ReturnType<TenantBrandingRepository['swapLogo']>>;
     try {
-      await this.branding.update(tenantId, { logoStorageKey: key });
+      swapped = await this.branding.swapLogo(tenantId, key);
     } catch (error) {
-      // The reference still points to the previous logo: remove the orphan.
-      await this.discard(key);
+      // A failed commit acknowledgement is not proof of a rollback.
+      try {
+        if ((await this.branding.findByTenantId(tenantId))?.logoStorageKey !== key)
+          await this.discard(key);
+      } catch {
+        console.warn('[TenantLogo] Swap outcome unknown; retaining object for reconciliation', {
+          key,
+        });
+      }
       throw error;
     }
-    if (typeof current.logoStorageKey === 'string' && current.logoStorageKey !== key) {
-      await this.discard(current.logoStorageKey);
+    if (swapped === undefined) {
+      await this.discard(key);
+      throw new NotFoundError('Tenant not found');
     }
+    if (typeof swapped.previousKey === 'string' && swapped.previousKey !== key)
+      await this.discard(swapped.previousKey);
     return this.storage.publicUrl(key);
   }
 
   /** Removes the reference and then the stored object. */
   async remove(tenantId: string): Promise<void> {
-    const current = await this.branding.findByTenantId(tenantId);
-    if (current === null) throw new NotFoundError('Tenant not found');
-    if (typeof current.logoStorageKey !== 'string') return;
-
-    await this.branding.update(tenantId, { logoStorageKey: null });
-    await this.discard(current.logoStorageKey);
+    const swapped = await this.branding.swapLogo(tenantId, null);
+    if (swapped === undefined) throw new NotFoundError('Tenant not found');
+    if (typeof swapped.previousKey === 'string') await this.discard(swapped.previousKey);
   }
 
   /** Best-effort cleanup used when a database write failed after a successful upload. */
   async discard(key: string): Promise<void> {
     try {
       await this.storage.delete(key);
-    } catch (error) {
-      console.error('[TenantLogoService] No se pudo eliminar el logotipo huérfano', {
-        key,
-        error,
-      });
+    } catch {
+      console.error('[TenantLogo] Object cleanup failed; reconciliation required', { key });
     }
   }
 
@@ -74,7 +79,12 @@ export class TenantLogoService {
   private async store(tenantId: string, file: TenantLogoUpload): Promise<string> {
     const processed = await processTenantLogo(file);
     const key = tenantLogoKey(tenantId, randomUUID());
-    await this.storage.put(key, processed.contents);
+    try {
+      await this.storage.put(key, processed.contents);
+    } catch {
+      await this.discard(key);
+      throw new AppError('Could not store tenant logo', 500, 'TENANT_LOGO_STORAGE_FAILED');
+    }
     return key;
   }
 }

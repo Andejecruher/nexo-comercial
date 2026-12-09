@@ -15,6 +15,7 @@ import express, { Router } from 'express';
 import { env } from '../config/env.config';
 import { MultimodalTestController } from '../controllers/multimodal-test.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requireRole } from '../middlewares/rbac';
 import type { MultimodalTestOrchestrator } from '../services/multimodal-test/multimodal-test.orchestrator';
 
@@ -24,7 +25,7 @@ export function createMultimodalTestRouter(orchestrator: MultimodalTestOrchestra
   const router = Router();
   const ctrl = new MultimodalTestController(orchestrator);
 
-  router.use(authMiddleware);
+  router.use(authMiddleware, requirePanelRole());
   // Feature gate: disabled → indistinguishable from a non-existent route (404).
   router.use((_req, res, next) => {
     if (!env.MULTIMODAL_TEST_ENABLED) {

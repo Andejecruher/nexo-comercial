@@ -6,6 +6,7 @@ import { Router } from 'express';
 import { UsersController } from '../controllers/users.controller';
 import { UserNotificationPreferencesController } from '../controllers/user-notification-preferences.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import { validate } from '../middlewares/validation';
 import { AiAgentRepository } from '../repositories/ai-agent.repository';
@@ -33,7 +34,7 @@ export function createUsersRouter(
   );
   const preferencesCtrl = new UserNotificationPreferencesController(preferencesService);
 
-  router.use(authMiddleware);
+  router.use(authMiddleware, requirePanelRole());
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 
