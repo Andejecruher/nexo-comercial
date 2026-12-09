@@ -2,10 +2,10 @@
 import { useEffect, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import type { FieldErrors } from 'react-hook-form';
-import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, MailCheck, MailWarning } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import Link from 'next/link';
-import { defaults, schema, type Values } from '@/lib/registro/model';
+import { defaults, schema, type TenantReceipt, type Values } from '@/lib/registro/model';
 import { tenantService } from '@/lib/registro/service';
 import { TenantCompanyForm } from './company';
 import { TenantBrandingForm } from './branding';
@@ -19,7 +19,8 @@ function TenantReview({ v, logo }: { v: Values; logo?: File }) {
         {[
           ['Empresa', v.name],
           ['Identificador', v.slug],
-          ['Correo de contacto', v.contactEmail],
+          ['Propietario', v.ownerFullName],
+          ['Correo del propietario', v.contactEmail],
           ['Teléfono', v.contactPhone || 'No indicado'],
           ['Configuración regional', `${v.timezone} · ${v.currency}`],
           ['Logotipo', logo?.name || 'Sin logotipo'],
@@ -31,22 +32,154 @@ function TenantReview({ v, logo }: { v: Values; logo?: File }) {
           </div>
         ))}
       </dl>
+      <p className="nx-hint">
+        Al registrar la empresa crearemos la cuenta del propietario y enviaremos una invitación para
+        que establezca su contraseña. No se solicita contraseña en este formulario.
+      </p>
     </>
   );
 }
-function TenantRegistrationSuccess({ name }: { name: string }) {
+
+const invitationCopy = {
+  sent: {
+    title: 'Invitación enviada',
+    body: 'Enviamos el enlace de activación al correo del propietario. Revisá la bandeja de entrada y la carpeta de spam.',
+  },
+  pending: {
+    title: 'Invitación en preparación',
+    body: 'La cuenta quedó creada y la invitación está pendiente de entrega. Podés reenviarla en unos minutos.',
+  },
+  failed: {
+    title: 'No pudimos entregar la invitación',
+    body: 'La empresa y la cuenta quedaron creadas, pero el correo no pudo entregarse. Podés reenviarlo cuando quieras.',
+  },
+} as const;
+
+function TenantRegistrationSuccess({ receipt }: { receipt: TenantReceipt }) {
+  const [resending, setResending] = useState(false);
+  const [resent, setResent] = useState(false);
+  const [resendError, setResendError] = useState('');
+  const delivery = invitationCopy[receipt.onboarding.invitationStatus];
+  const canResend = receipt.onboarding.invitationStatus !== 'sent' && !tenantService.demo;
+
+  async function resend() {
+    if (resending) return;
+    setResending(true);
+    setResendError('');
+    try {
+      await tenantService.resendInvitation(receipt.onboarding.ownerEmail);
+      setResent(true);
+      toast.success('Solicitud de reenvío recibida');
+    } catch (e) {
+      setResendError(
+        e instanceof Error ? e.message : 'No pudimos reenviar la invitación. Intentá más tarde.',
+      );
+    } finally {
+      setResending(false);
+    }
+  }
+
   return (
     <div className="nx-card nx-success" role="status">
       <CheckCircle2 size={34} />
       <h2>{tenantService.demo ? 'Demostración completada' : 'Empresa registrada'}</h2>
       <p>
         {tenantService.demo
-          ? `Has revisado la configuración de ${name}. No se ha creado un tenant real ni se han guardado los datos.`
-          : `${name} está pendiente de habilitación.`}
+          ? `Revisaste la configuración de ${receipt.name}. No se creó un tenant real ni se enviaron correos.`
+          : `${receipt.name} está pendiente de habilitación. La cuenta del propietario ya existe y espera activación.`}
       </p>
-      <Link className="nx-btn" href="/">
-        Volver al inicio
-      </Link>
+
+      <dl className="nx-review">
+        {[
+          ['Empresa', receipt.name],
+          ['Identificador', receipt.slug],
+          ['Estado de la empresa', receipt.status],
+          ['Correo del propietario', receipt.onboarding.ownerEmail],
+          [
+            'Cuenta del propietario',
+            receipt.onboarding.accountStatus === 'active' ? 'Activa' : 'Pendiente de activación',
+          ],
+        ].map(([key, value]) => (
+          <div key={key}>
+            <dt>{key}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className="nx-tenant-view">
+        <small>IDENTIDAD VISUAL REGISTRADA</small>
+        <div className="nx-tenant-shell">
+          <aside style={{ background: receipt.branding.secondaryColor }}>
+            {receipt.branding.logoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                className="nx-logo"
+                alt={`Logotipo de ${receipt.name}`}
+                src={receipt.branding.logoUrl}
+                width={72}
+                height={42}
+              />
+            )}
+            <b>{receipt.name}</b>
+          </aside>
+          <div className="nx-tenant-main">
+            <header>
+              <strong>{receipt.name}</strong>
+              <span style={{ background: receipt.branding.primaryColor }} />
+            </header>
+            <div className="nx-palettes">
+              <i style={{ background: receipt.branding.primaryColor }} />{' '}
+              {receipt.branding.primaryColor}
+              <i style={{ background: receipt.branding.secondaryColor }} />{' '}
+              {receipt.branding.secondaryColor}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="nx-delivery" data-status={receipt.onboarding.invitationStatus}>
+        {receipt.onboarding.invitationStatus === 'sent' ? (
+          <MailCheck size={18} />
+        ) : (
+          <MailWarning size={18} />
+        )}
+        <div>
+          <b>{delivery.title}</b>
+          <p>{delivery.body}</p>
+        </div>
+      </div>
+
+      <p className="nx-hint">
+        Para activar la cuenta, el propietario debe abrir el enlace recibido, definir su contraseña
+        y luego iniciar sesión. La empresa seguirá en estado <strong>pendiente</strong> hasta que el
+        equipo de Nexo la habilite.
+      </p>
+
+      {resendError && (
+        <p className="nx-error" role="alert">
+          {resendError}
+        </p>
+      )}
+      {canResend && (
+        <button
+          className="nx-ghost"
+          type="button"
+          disabled={resending || resent}
+          onClick={() => void resend()}
+        >
+          {resent ? 'Reenvío solicitado' : resending ? 'Reenviando…' : 'Reenviar invitación'}
+        </button>
+      )}
+
+      <div className="nx-hero-actions">
+        <Link className="nx-btn" href="/">
+          Volver al inicio
+        </Link>
+        <Link className="nx-secondary" href="/login">
+          Ir a iniciar sesión
+        </Link>
+      </div>
     </div>
   );
 }
@@ -71,7 +204,7 @@ export function TenantRegistrationWizard() {
     [error, setError] = useState(''),
     [logo, setLogo] = useState<File>(),
     [url, setUrl] = useState<string>(),
-    [success, setSuccess] = useState(false);
+    [receipt, setReceipt] = useState<TenantReceipt>();
   useEffect(() => {
     const next = logo ? URL.createObjectURL(logo) : undefined;
     setUrl(next);
@@ -87,7 +220,15 @@ export function TenantRegistrationWizard() {
       if (
         !(await form.trigger(
           step === 0
-            ? ['name', 'slug', 'contactEmail', 'contactPhone', 'timezone', 'currency']
+            ? [
+                'name',
+                'slug',
+                'ownerFullName',
+                'contactEmail',
+                'contactPhone',
+                'timezone',
+                'currency',
+              ]
             : step === 1
               ? ['primaryColor', 'secondaryColor']
               : undefined,
@@ -95,7 +236,8 @@ export function TenantRegistrationWizard() {
         ))
       )
         return;
-      if (step === 0 && !(await tenantService.checkSlug(v.slug))) {
+      const current = form.getValues();
+      if (step === 0 && !(await tenantService.checkSlug(current.slug))) {
         form.setError(
           'slug',
           { message: 'Este identificador está reservado. Elige otro.' },
@@ -107,9 +249,9 @@ export function TenantRegistrationWizard() {
         setStep(step + 1);
         return;
       }
-      await tenantService.register(form.getValues(), logo);
+      const result = await tenantService.register(current, logo);
       toast.success(tenantService.demo ? 'Demostración completada' : 'Registro recibido');
-      setSuccess(true);
+      setReceipt(result);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : 'No se pudo completar la operación. Vuelve a intentarlo.',
@@ -121,8 +263,8 @@ export function TenantRegistrationWizard() {
   return (
     <main className="nx-reg nx-wrap">
       <Toaster position="bottom-right" />
-      {success ? (
-        <TenantRegistrationSuccess name={v.name} />
+      {receipt ? (
+        <TenantRegistrationSuccess receipt={receipt} />
       ) : (
         <>
           <span className="nx-kicker">

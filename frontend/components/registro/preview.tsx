@@ -1,24 +1,20 @@
-import type { CSSProperties, ReactNode } from 'react';
 import Image from 'next/image';
-import { defaults, foreground, hex, type Values } from '@/lib/registro/model';
+import { TenantBrandingProvider } from '@/components/shared/tenant-branding-provider';
+import { defaults, hex, type Values } from '@/lib/registro/model';
 import { activity } from '@/lib/shared/product-demo';
-export function TenantBrandingProvider({ v, children }: { v: Values; children: ReactNode }) {
-  const p = hex.safeParse(v.primaryColor).success ? v.primaryColor : defaults.primaryColor;
-  const s = hex.safeParse(v.secondaryColor).success ? v.secondaryColor : defaults.secondaryColor;
-  return (
-    <div
-      className="nx-tenant-view"
-      style={
-        { '--tp': p, '--ts': s, '--tpt': foreground(p), '--tst': foreground(s) } as CSSProperties
-      }
-    >
-      {children}
-    </div>
-  );
-}
+
 export function TenantBrandingPreview({ v, logo }: { v: Values; logo?: string }) {
+  const primary = hex.safeParse(v.primaryColor).success ? v.primaryColor : defaults.primaryColor;
+  const secondary = hex.safeParse(v.secondaryColor).success
+    ? v.secondaryColor
+    : defaults.secondaryColor;
+
   return (
-    <TenantBrandingProvider v={v}>
+    <TenantBrandingProvider
+      className="nx-tenant-view"
+      primaryColor={primary}
+      secondaryColor={secondary}
+    >
       <small>VISTA PREVIA · DATOS DEMOSTRATIVOS</small>
       <div className="nx-tenant-shell">
         <aside>
@@ -46,8 +42,8 @@ export function TenantBrandingPreview({ v, logo }: { v: Values; logo?: string })
             <small>Conversaciones</small>
             <b className="block">248</b>
             <div className="nx-bars" aria-label="Gráfica de actividad demostrativa">
-              {activity.map((v, i) => (
-                <i key={i} style={{ height: v + 'px' }} />
+              {activity.map((value, index) => (
+                <i key={index} style={{ height: value + 'px' }} />
               ))}
             </div>
           </article>

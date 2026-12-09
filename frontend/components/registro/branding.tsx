@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { UploadCloud } from 'lucide-react';
 import { toast } from 'sonner';
-import { defaults, hex, luminance, type Values } from '@/lib/registro/model';
+import { relativeLuminance } from '@/components/shared/tenant-branding-provider';
+import { defaults, hex, type Values } from '@/lib/registro/model';
 export function TenantLogoUpload({ logo, onLogo }: { logo?: File; onLogo: (file?: File) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
@@ -108,7 +109,7 @@ export function TenantBrandingForm(props: Parameters<typeof TenantLogoUpload>[0]
     setValue('primaryColor', a, { shouldValidate: true });
     setValue('secondaryColor', b, { shouldValidate: true });
   }
-  const lum = [luminance(p), luminance(s)].sort((a, b) => b - a);
+  const lum = [relativeLuminance(p), relativeLuminance(s)].sort((a, b) => b - a);
   return (
     <>
       <h2>Identidad visual</h2>

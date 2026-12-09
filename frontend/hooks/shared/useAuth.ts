@@ -55,7 +55,7 @@ export type AuthStatus = 'loading' | 'refreshing' | 'authenticated' | 'unauthent
 export interface UseAuthReturn {
   user: StoredUser | undefined;
   status: AuthStatus;
-  login: (payload: LoginPayload) => Promise<{ error?: string }>;
+  login: (payload: LoginPayload) => Promise<{ error?: string; user?: StoredUser }>;
   logout: () => Promise<void>;
   isAuthenticated: boolean;
 }
@@ -215,7 +215,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // ── Login ──────────────────────────────────────────────────────────────────
 
   const login = useCallback(
-    async ({ email, password }: LoginPayload): Promise<{ error?: string }> => {
+    async ({ email, password }: LoginPayload): Promise<{ error?: string; user?: StoredUser }> => {
       setStatus('loading');
 
       const result = await apiClient.post<LoginApiResponse>(
@@ -246,9 +246,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
         scope: apiUser.scope,
       });
 
-      setUser(authStorage.getUser());
+      const storedUser = authStorage.getUser();
+      setUser(storedUser);
       setStatus('authenticated');
-      return {};
+      return storedUser !== undefined ? { user: storedUser } : {};
     },
     [],
   );

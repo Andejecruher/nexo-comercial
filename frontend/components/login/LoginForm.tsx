@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/hooks/shared/useAuth';
+import { hasPanelAccess } from '@/lib/shared/panel-access';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Eye, EyeOff, Loader2, LogIn } from 'lucide-react';
 import Link from 'next/link';
@@ -49,14 +50,21 @@ export function LoginForm() {
 
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(undefined);
-    const { error } = await login(values);
+    const { error, user } = await login(values);
 
     if (error) {
       setServerError(error);
       return;
     }
 
-    // Redirigir al destino original o al dashboard por defecto
+    // Owners have no panel roles: their entry point is the onboarding welcome,
+    // never the operational dashboard, even when a redirectTo was requested.
+    if (!hasPanelAccess(user?.roles)) {
+      router.push('/onboarding/welcome');
+      return;
+    }
+
+    // Redirect to the originally requested destination or the dashboard.
     const redirectTo = searchParams.get('redirectTo') ?? '/admin';
     router.push(redirectTo);
   };

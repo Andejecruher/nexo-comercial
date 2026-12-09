@@ -764,8 +764,8 @@
 }
 .nx-tenant-shell aside {
   padding: 14px 9px;
-  background: var(--ts);
-  color: var(--tst);
+  background: var(--tenant-secondary, #0f172a);
+  color: var(--tenant-secondary-foreground, #fff);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -776,8 +776,8 @@
 }
 .nx-tenant-active,
 .nx-tenant-cta {
-  background: var(--tp);
-  color: var(--tpt);
+  background: var(--tenant-primary, #2563eb);
+  color: var(--tenant-primary-foreground, #fff);
   padding: 6px;
   border-radius: 4px;
   font-size: 11px;
@@ -799,8 +799,8 @@
 .nx-tenant-main header span {
   border-radius: 50%;
   padding: 5px;
-  background: var(--ts);
-  color: var(--tst);
+  background: var(--tenant-secondary, #0f172a);
+  color: var(--tenant-secondary-foreground, #fff);
 }
 .nx-tenant-main article {
   border: 1px solid #dbe1e5;
@@ -813,7 +813,7 @@
   height: 65px;
 }
 .nx-tenant-main .nx-bars i {
-  background: var(--tp);
+  background: var(--tenant-primary, #2563eb);
 }
 .nx-review dt {
   color: var(--slate);
@@ -833,6 +833,40 @@
 }
 .nx-success a {
   margin-top: 18px;
+}
+.nx-success .nx-tenant-view {
+  margin: 20px 0;
+}
+.nx-success .nx-hero-actions {
+  justify-content: flex-start;
+  margin-top: 20px;
+}
+.nx-delivery {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 20px 0;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.nx-delivery svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--mint);
+}
+.nx-delivery[data-status='failed'] svg,
+.nx-delivery[data-status='pending'] svg {
+  color: #f5b971;
+}
+.nx-delivery b {
+  display: block;
+}
+.nx-delivery p {
+  margin: 3px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
 }
 @media (max-width: 1080px) {
   .nx-links {

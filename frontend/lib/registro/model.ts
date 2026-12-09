@@ -1,4 +1,5 @@
 import { z } from 'zod';
+
 export const zones = [
   'America/Bogota',
   'America/Mexico_City',
@@ -8,6 +9,7 @@ export const zones = [
   'Europe/Madrid',
   'UTC',
 ] as const;
+
 export const currencies = ['COP', 'MXN', 'USD', 'PEN', 'CLP', 'ARS', 'EUR'] as const;
 export const hex = z.string().regex(/^#[\da-f]{6}$/i, 'Usa un color HEX de seis dígitos.');
 export const slugSchema = z
@@ -15,9 +17,18 @@ export const slugSchema = z
   .min(3, 'Usa al menos tres caracteres.')
   .max(60, 'Máximo 60 caracteres.')
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Usa minúsculas, números y guiones entre palabras.');
+
+export const ownerNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Escribe el nombre completo del propietario.')
+  .max(255);
+
 export const schema = z.object({
   name: z.string().trim().min(2, 'Escribe el nombre comercial.').max(100),
   slug: slugSchema,
+  ownerFullName: ownerNameSchema,
+  // Owner email: there is no second email field.
   contactEmail: z.string().trim().email('Escribe un correo válido.').max(254),
   contactPhone: z
     .string()
@@ -32,17 +43,24 @@ export const schema = z.object({
   primaryColor: hex,
   secondaryColor: hex,
 });
+
 export type Values = z.infer<typeof schema>;
+
 export const defaults: Values = {
   name: '',
   slug: '',
+  ownerFullName: '',
   contactEmail: '',
   contactPhone: '',
-  timezone: 'America/Bogota',
-  currency: 'COP',
+  timezone: 'America/Mexico_City',
+  currency: 'MXN',
   primaryColor: '#2563eb',
   secondaryColor: '#0f172a',
 };
+
+export const invitationStatusSchema = z.enum(['sent', 'pending', 'failed']);
+export type InvitationStatus = z.infer<typeof invitationStatusSchema>;
+
 export const receiptSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -53,13 +71,23 @@ export const receiptSchema = z.object({
     secondaryColor: hex,
     logoUrl: z.string().url().optional(),
   }),
+  onboarding: z.object({
+    accountStatus: z.enum(['pending_activation', 'active']),
+    invitationStatus: invitationStatusSchema,
+    ownerEmail: z.string().email(),
+  }),
   createdAt: z.string().datetime({ offset: true }),
 });
+
+export type TenantReceipt = z.infer<typeof receiptSchema>;
+
 export interface TenantService {
   demo: boolean;
   checkSlug(slug: string): Promise<boolean>;
-  register(values: Values, logo?: File): Promise<z.infer<typeof receiptSchema>>;
+  register(values: Values, logo?: File): Promise<TenantReceipt>;
+  resendInvitation(email: string): Promise<void>;
 }
+
 export function slugify(name: string) {
   return name
     .normalize('NFD')
@@ -68,14 +96,4 @@ export function slugify(name: string) {
     .replace(/[^a-z0-9]+/g, '-')
     .slice(0, 60)
     .replace(/^-|-$/g, '');
-}
-export function luminance(color: string) {
-  const [r, g, b] = [1, 3, 5].map((i) => {
-    const c = parseInt(color.slice(i, i + 2), 16) / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return r * 0.2126 + g * 0.7152 + b * 0.0722;
-}
-export function foreground(color: string) {
-  return luminance(color) > 0.179 ? '#000000' : '#ffffff';
 }
