@@ -43,6 +43,13 @@ export enum MessageStatusValue {
   failed = 'failed',
 }
 
+export enum TenantStatus {
+  pending = 'pending',
+  active = 'active',
+  inactive = 'inactive',
+  suspended = 'suspended',
+}
+
 export enum ConversationStatus {
   open = 'open',
   in_progress = 'in_progress',

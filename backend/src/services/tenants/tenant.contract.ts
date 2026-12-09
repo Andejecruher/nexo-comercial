@@ -1,0 +1,208 @@
+import { TenantStatus } from '@prisma/client';
+import { z } from 'zod';
+
+/**
+ * Input contracts for the tenant module (Phase 1).
+ *
+ * Every schema is strict: unknown properties are rejected so a client can never
+ * assign `status`, `id`, storage keys or any other server-owned field.
+ */
+
+export const TENANT_DEFAULT_TIMEZONE = 'America/Mexico_City';
+export const TENANT_DEFAULT_CURRENCY = 'MXN';
+export const TENANT_DEFAULT_PRIMARY_COLOR = '#2563EB';
+export const TENANT_DEFAULT_SECONDARY_COLOR = '#0F172A';
+
+/** Identifiers owned by the platform; they can never be tenant slugs. */
+export const TENANT_RESERVED_SLUGS: ReadonlySet<string> = new Set([
+  'admin',
+  'api',
+  'auth',
+  'login',
+  'registro',
+  'platform',
+  'app',
+  'www',
+  'system',
+  'nexo',
+  'nexo-comercial',
+  'demo',
+]);
+
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
+const PHONE_PATTERN = /^\+?[0-9][0-9 ()-]{5,28}$/;
+
+const verifiedTimezones = new Set<string>();
+
+/** `Intl.DateTimeFormat` only accepts valid IANA identifiers and throws otherwise. */
+function isIanaTimeZone(value: string): boolean {
+  if (verifiedTimezones.has(value)) return true;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    verifiedTimezones.add(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isIso4217Currency(code: string): boolean {
+  try {
+    // Intl only accepts ISO 4217 codes here; anything else raises RangeError.
+    new Intl.NumberFormat('en-US', { style: 'currency', currency: code });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Lowercases, strips diacritics and turns every separator into a single hyphen. */
+export function normalizeTenantSlug(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export const TenantNameSchema = z
+  .string()
+  .transform((value) => value.replace(/\s+/g, ' ').trim())
+  .pipe(z.string().min(1, 'El nombre comercial es obligatorio.').max(150));
+
+export const TenantSlugShapeSchema = z
+  .string()
+  .transform(normalizeTenantSlug)
+  .pipe(
+    z.string().max(100).regex(SLUG_PATTERN, 'Usa minúsculas, números y guiones entre palabras.'),
+  );
+
+export const TenantSlugSchema = TenantSlugShapeSchema.refine(
+  (slug) => !TENANT_RESERVED_SLUGS.has(slug),
+  'Este identificador está reservado.',
+);
+
+export const TenantEmailSchema = z
+  .string()
+  .trim()
+  .transform((value) => value.toLowerCase())
+  .pipe(z.email('Escribe un correo válido.').max(254));
+
+export const TenantPhoneSchema = z.string().trim().max(30).regex(PHONE_PATTERN);
+
+export const TenantTimezoneSchema = z
+  .string()
+  .trim()
+  .refine(isIanaTimeZone, 'Usa un identificador IANA, p. ej. America/Mexico_City.');
+
+export const TenantCurrencySchema = z
+  .string()
+  .trim()
+  .transform((value) => value.toUpperCase())
+  .pipe(
+    z
+      .string()
+      .regex(/^[A-Z]{3}$/)
+      .refine(isIso4217Currency, 'Usa un código ISO 4217, p. ej. MXN.'),
+  );
+
+export const TenantHexColorSchema = z
+  .string()
+  .trim()
+  .transform((value) => value.toUpperCase())
+  .pipe(z.string().regex(HEX_COLOR_PATTERN, 'Usa un color HEX de seis dígitos (#RRGGBB).'));
+
+export const TenantStatusSchema = z.enum(TenantStatus);
+
+export const CreateTenantSchema = z.strictObject({
+  name: TenantNameSchema,
+  slug: TenantSlugSchema,
+  contactEmail: TenantEmailSchema,
+  contactPhone: TenantPhoneSchema.optional(),
+  timezone: TenantTimezoneSchema.default(TENANT_DEFAULT_TIMEZONE),
+  currency: TenantCurrencySchema.default(TENANT_DEFAULT_CURRENCY),
+  primaryColor: TenantHexColorSchema.default(TENANT_DEFAULT_PRIMARY_COLOR),
+  secondaryColor: TenantHexColorSchema.default(TENANT_DEFAULT_SECONDARY_COLOR),
+});
+
+export type CreateTenantInput = z.input<typeof CreateTenantSchema>;
+export type CreateTenantData = z.output<typeof CreateTenantSchema>;
+
+/** `slug` and `status` are intentionally absent: they change through dedicated paths. */
+export const UpdateTenantSchema = z.strictObject({
+  name: TenantNameSchema.optional(),
+  contactEmail: TenantEmailSchema.optional(),
+  // An empty string clears the column (PostgreSQL NULL); undefined leaves it untouched.
+  contactPhone: z
+    .string()
+    .trim()
+    .transform((value) => (value.length === 0 ? null : value))
+    .pipe(z.union([z.null(), TenantPhoneSchema]))
+    .optional(),
+  timezone: TenantTimezoneSchema.optional(),
+  currency: TenantCurrencySchema.optional(),
+});
+
+export type UpdateTenantInput = z.input<typeof UpdateTenantSchema>;
+export type UpdateTenantData = z.output<typeof UpdateTenantSchema>;
+
+export const UpdateTenantStatusSchema = z.strictObject({
+  status: TenantStatusSchema,
+});
+
+export const UpdateTenantBrandingSchema = z.strictObject({
+  primaryColor: TenantHexColorSchema.optional(),
+  secondaryColor: TenantHexColorSchema.optional(),
+});
+
+export type UpdateTenantBrandingInput = z.input<typeof UpdateTenantBrandingSchema>;
+
+export const TenantListQuerySchema = z.strictObject({
+  search: z.string().trim().max(100).optional(),
+  status: TenantStatusSchema.optional(),
+});
+
+export type TenantListFilters = z.output<typeof TenantListQuerySchema>;
+
+export const TenantIdParamSchema = z.strictObject({
+  id: z.string().uuid(),
+});
+
+/** Shape of the `logo` multipart part; mirrors `MultipartFilePart`. */
+export interface TenantLogoUpload {
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+/** Receipt returned by the public registration endpoint. */
+export interface TenantRegistrationReceipt {
+  id: string;
+  name: string;
+  slug: string;
+  status: TenantStatus;
+  branding: {
+    primaryColor: string;
+    secondaryColor: string;
+    logoUrl?: string;
+  };
+  createdAt: Date;
+}
+
+/** Full representation for platform administrators. */
+export interface TenantDto extends TenantRegistrationReceipt {
+  contactEmail: string;
+  contactPhone?: string;
+  timezone: string;
+  currency: string;
+  updatedAt: Date;
+}
+
+export interface TenantBrandingDto {
+  primaryColor: string;
+  secondaryColor: string;
+  logoUrl?: string;
+  updatedAt: Date;
+}
