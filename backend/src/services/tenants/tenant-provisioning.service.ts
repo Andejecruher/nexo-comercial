@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 import { env } from '../../config/env.config';
 import type {
   ProvisionedTenant,
@@ -67,8 +67,8 @@ export interface ProvisionedTenantResult {
  * - validates and normalizes the public/admin input;
  * - rejects emails that already belong to an account (no takeover, no linking);
  * - stores the logo outside the database transaction and compensates on failure;
- * - creates user + tenant + branding + invitation atomically in PostgreSQL;
- * - sends the activation email after commit and records the real delivery state.
+ * - creates user + tenant + branding atomically in PostgreSQL;
+ * - activates the owner account with the password provided at registration.
  */
 export class TenantProvisioningService {
   constructor(
@@ -84,7 +84,7 @@ export class TenantProvisioningService {
   async provision(
     input: unknown,
     logoFile?: TenantLogoUpload,
-    context: ProvisionContext = {},
+    _context: ProvisionContext = {},
   ): Promise<ProvisionedTenantResult> {
     const data = CreateTenantSchema.parse(input);
 
@@ -92,11 +92,7 @@ export class TenantProvisioningService {
     if (await this.users.findByEmail(data.contactEmail)) throw ownerEmailInUse();
 
     const tenantId = randomUUID();
-    const rawToken = generateInvitationToken();
-    const expiresAt = new Date(Date.now() + env.INVITATION_EXPIRATION_MINUTES * 60_000);
-    // Server-generated temporary password. It is hashed, never stored in plain
-    // text, never returned and becomes unusable once activation sets a new one.
-    const hashedPassword = await hashPassword(randomBytes(32).toString('base64url'));
+    const hashedPassword = await hashPassword(data.password);
 
     let logoStorageKey: string | undefined;
     if (logoFile !== undefined) {
@@ -116,11 +112,6 @@ export class TenantProvisioningService {
         fullName: data.ownerFullName,
         hashedPassword,
       },
-      invitation: {
-        tokenHash: hashInvitationToken(rawToken),
-        expiresAt,
-        ...(context.actorId !== undefined ? { createdById: context.actorId } : {}),
-      },
       branding: {
         primaryColor: data.primaryColor,
         secondaryColor: data.secondaryColor,
@@ -138,13 +129,11 @@ export class TenantProvisioningService {
       throw mapPrismaError(error);
     }
 
-    const invitationStatus = await this.deliverInvitation(created, rawToken, expiresAt);
-
     return {
       tenant: created.tenant,
       onboarding: {
-        accountStatus: 'pending_activation',
-        invitationStatus,
+        accountStatus: 'active',
+        invitationStatus: 'sent',
         ownerEmail: created.owner.email,
       },
     };
@@ -217,21 +206,6 @@ export class TenantProvisioningService {
     });
   }
 
-  private async deliverInvitation(
-    created: ProvisionedTenant,
-    rawToken: string,
-    expiresAt: Date,
-  ): Promise<TenantInvitationStatus> {
-    return this.deliver({
-      invitationId: created.invitationId,
-      tenantName: created.tenant.name,
-      recipientName: created.owner.fullName ?? 'propietario',
-      email: created.owner.email,
-      rawToken,
-      expiresAt,
-      isResend: false,
-    });
-  }
 
   private async deliver(input: {
     invitationId: string;

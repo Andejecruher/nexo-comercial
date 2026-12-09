@@ -1,8 +1,7 @@
 /**
  * Auth Layout — Nexo Comercial
  *
- * Layout para el grupo de rutas de autenticación (login, etc).
- * Rutas no indexadas, sin chrome del admin.
+ * Layout for authentication routes. No admin chrome.
  */
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {

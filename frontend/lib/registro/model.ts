@@ -30,6 +30,7 @@ export const schema = z.object({
   ownerFullName: ownerNameSchema,
   // Owner email: there is no second email field.
   contactEmail: z.string().trim().email('Escribe un correo válido.').max(254),
+  password: z.string().min(8, 'Usa al menos 8 caracteres.').max(128),
   contactPhone: z
     .string()
     .trim()
@@ -51,11 +52,12 @@ export const defaults: Values = {
   slug: '',
   ownerFullName: '',
   contactEmail: '',
+  password: '',
   contactPhone: '',
   timezone: 'America/Mexico_City',
   currency: 'MXN',
-  primaryColor: '#2563eb',
-  secondaryColor: '#0f172a',
+  primaryColor: '#10B981',
+  secondaryColor: '#0F172A',
 };
 
 export const invitationStatusSchema = z.enum(['sent', 'pending', 'failed']);

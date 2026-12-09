@@ -33,17 +33,11 @@ export interface ProvisionTenantOwnerData {
 
 export interface ProvisionTenantData extends CreateTenantWithBrandingData {
   owner: ProvisionTenantOwnerData;
-  invitation: {
-    tokenHash: string;
-    expiresAt: Date;
-    createdById?: string;
-  };
 }
 
 export interface ProvisionedTenant {
   tenant: TenantWithBranding;
   owner: { id: string; email: string; fullName: string | null };
-  invitationId: string;
 }
 
 export type TenantWithOwner = TenantWithBranding & {
@@ -85,19 +79,18 @@ export class TenantRepository {
   }
 
   /**
-   * Atomically creates the owner user, the tenant, its branding and the
-   * activation invitation. Email delivery happens after commit and never
-   * inside this transaction.
+   * Atomically creates the owner user, the tenant and its branding.
+   * The owner account is created active (password provided at registration).
    */
   async createProvisionedTenant(data: ProvisionTenantData): Promise<ProvisionedTenant> {
     return this.prisma.$transaction(async (tx) => {
-      const { branding, invitation, owner: ownerData, ...tenant } = data;
+      const { branding, owner: ownerData, ...tenant } = data;
       const owner = await tx.user.create({
         data: {
           email: ownerData.email,
           hashedPassword: ownerData.hashedPassword,
           fullName: ownerData.fullName,
-          isActive: false,
+          isActive: true,
           isSuperuser: false,
         },
         select: { id: true, email: true, fullName: true },
@@ -109,15 +102,6 @@ export class TenantRepository {
       await tx.tenantBranding.create({
         data: { tenantId: data.id, ...branding },
       });
-      const createdInvitation = await tx.userInvitation.create({
-        data: {
-          userId: owner.id,
-          tokenHash: invitation.tokenHash,
-          expiresAt: invitation.expiresAt,
-          createdById: invitation.createdById,
-        },
-        select: { id: true },
-      });
 
       const created = await tx.tenant.findUnique({
         where: { id: data.id },
@@ -125,11 +109,7 @@ export class TenantRepository {
       });
       if (created === null) throw new Error('TENANT_CREATE_INCOMPLETE');
 
-      return {
-        tenant: created,
-        owner,
-        invitationId: createdInvitation.id,
-      };
+      return { tenant: created, owner };
     });
   }
 
