@@ -17,14 +17,15 @@ export const brandChrome = {
 export const siteConfig = {
   baseUrl: process.env.NEXT_PUBLIC_BASE_URL ?? FALLBACK_BASE_URL,
   siteName: 'Nexo Comercial',
-  defaultTitle: 'Nexo Comercial',
-  defaultDescription: 'Plataforma de atención, canales y operación comercial.',
+  defaultTitle: 'Nexo Comercial | Plataforma Comercial Multi-Empresa y CRM con WhatsApp',
+  defaultDescription:
+    'Conecta WhatsApp, CRM e inventario en una plataforma multiempresa. Automatiza seguimientos, personaliza tu espacio y ordena la operación comercial con claridad.',
   locale: 'es_MX',
   ogImage: {
-    path: '/images/og-image-optimice.jpg',
+    path: '/opengraph-image',
     width: 1200,
     height: 630,
-    alt: 'Nexo Comercial',
+    alt: 'Nexo Comercial: plataforma comercial multiempresa',
   },
 } as const;
 

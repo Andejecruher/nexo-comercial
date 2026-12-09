@@ -68,7 +68,7 @@ test('legacy routes, helpers, assets and landing anchors are removed', () => {
 
 test('root presents the public landing without redirecting to administration', () => {
   const source = readFileSync(path.join(root, 'app/page.tsx'), 'utf8');
-  assert.match(source, /HeroSection/);
+  assert.match(source, /<LandingPage\s*\/>/);
   assert.doesNotMatch(source, /redirect\(['"]\/admin['"]\)/);
 });
 

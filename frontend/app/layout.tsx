@@ -20,7 +20,14 @@ export const metadata: Metadata = {
     default: siteConfig.defaultTitle,
   },
   description: siteConfig.defaultDescription,
-  keywords: ['Nexo Comercial'],
+  keywords: [
+    'Nexo Comercial',
+    'plataforma comercial multiempresa',
+    'CRM con WhatsApp',
+    'WhatsApp Business multiagente',
+    'automatización comercial',
+    'CRM para equipos de ventas',
+  ],
   authors: [{ name: siteConfig.siteName, url: siteConfig.baseUrl }],
   creator: siteConfig.siteName,
   publisher: siteConfig.siteName,
@@ -45,18 +52,6 @@ export const metadata: Metadata = {
   alternates: {
     canonical: siteConfig.baseUrl,
   },
-
-  icons: {
-    icon: [
-      { url: '/favicon.svg', type: 'image/svg+xml' },
-      { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
-      { url: '/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
-    ],
-    shortcut: '/favicon.ico',
-    apple: '/apple-icon.png',
-  },
-
-  manifest: '/manifest.json',
 };
 
 export const viewport: Viewport = {

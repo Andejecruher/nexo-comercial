@@ -1,36 +1,32 @@
-import { LandingHeader, LandingFooter } from '@/components/shared/landing/navigation';
-import { HeroSection } from '@/components/shared/landing/hero';
-import { ProductPreview } from '@/components/shared/landing/product-preview';
-import {
-  FeaturesSection,
-  BrandingShowcase,
-  HowItWorksSection,
-  SolutionsSection,
-  FAQSection,
-  FinalCTA,
-} from '@/components/shared/landing/sections';
-import './nexo-public.css';
-export const metadata = {
-  title: 'Nexo Comercial | Plataforma comercial modular',
-  description:
-    'Centraliza conversaciones, clientes y campañas en un espacio de trabajo con tu identidad visual.',
+import type { Viewport } from 'next';
+import { LandingPage } from '@/components/shared/landing/landing-page';
+import './nexo-landing.css';
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: '#080C0E',
+  colorScheme: 'dark',
 };
-export const viewport = { themeColor: '#0b111a' };
+
+const softwareApplicationJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Nexo Comercial',
+  applicationCategory: 'BusinessApplication',
+  operatingSystem: 'Web',
+  description:
+    'Plataforma comercial multiempresa para conectar WhatsApp, CRM, inventario, automatización y campañas en espacios de trabajo independientes.',
+};
+
 export default function HomePage() {
   return (
-    <div className="nexo">
-      <LandingHeader />
-      <main>
-        <HeroSection />
-        <ProductPreview />
-        <FeaturesSection />
-        <BrandingShowcase />
-        <HowItWorksSection />
-        <SolutionsSection />
-        <FAQSection />
-        <FinalCTA />
-      </main>
-      <LandingFooter />
-    </div>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareApplicationJsonLd) }}
+      />
+      <LandingPage />
+    </>
   );
 }
