@@ -61,11 +61,12 @@ function loadSource(name) {
 const master = loadSource('logo-icon.svg');
 const compact = loadSource('logo-icon-compact.svg');
 
-const BURGUNDY = '#711B2C';
-const WHITE = '#FFFFFF';
+const BRAND_BG = '#080C0E';
+const BRAND_EMERALD = '#10B981';
+const BRAND_FIGURE = '#080C0E';
 
 /** Rebuilds a minified, single-line SVG - optionally recoloured or on a solid backdrop. */
-function buildSvg({ src, bubbleFill = BURGUNDY, figureFill = WHITE, backdrop, inset = 0 }) {
+function buildSvg({ src, bubbleFill = BRAND_EMERALD, figureFill = BRAND_FIGURE, backdrop, inset = 0 }) {
   const [vx, vy, vw, vh] = src.viewBox.split(/\s+/).map(Number);
   const art =
     `<path fill="${bubbleFill}" d="${src.bubble}"/>` +
@@ -138,24 +139,23 @@ for (const size of [16, 32, 48]) {
 write(new URL('favicon.ico', PUBLIC_DIR), buildIco(icoFrames));
 
 // ---------- Apple touch icon ----------
-// iOS does not honour transparency, so flatten onto white and let iOS apply its mask.
-const appleSvg = buildSvg({ src: master, backdrop: WHITE });
+// iOS does not honour transparency, so flatten onto dark brand background.
+const appleSvg = buildSvg({ src: master, backdrop: BRAND_BG, inset: 0.08 });
 const apple = await png(appleSvg, 180);
 write(new URL('apple-icon.png', PUBLIC_DIR), apple);
 write(new URL('apple-touch-icon.png', PUBLIC_DIR), apple);
 
 // ---------- PWA ----------
 for (const size of [192, 512]) {
-  write(new URL(`icon-${size}.png`, PUBLIC_DIR), await png(masterSvg, size));
+  write(new URL(`icon-${size}.png`, PUBLIC_DIR), await png(buildSvg({ src: master, backdrop: BRAND_BG, inset: 0.08 }), size));
 }
 // Maskable icons get cropped by the launcher, so keep the mark inside the safe zone.
-const maskableSvg = buildSvg({ src: master, backdrop: WHITE, inset: 0.14 });
+const maskableSvg = buildSvg({ src: master, backdrop: BRAND_BG, inset: 0.18 });
 write(new URL('icon-maskable-512.png', PUBLIC_DIR), await png(maskableSvg, 512));
 
 // ---------- transactional email header ----------
-// The header sits on burgundy, so the mark is inverted. Email clients ignore SVG,
-// and many block remote images, so the same PNG is attached inline by the backend.
-const emailSvg = buildSvg({ src: master, bubbleFill: WHITE, figureFill: BURGUNDY });
+// Email clients ignore SVG, so the PNG is attached inline by the backend.
+const emailSvg = buildSvg({ src: master, bubbleFill: BRAND_EMERALD, figureFill: BRAND_BG, backdrop: BRAND_BG, inset: 0.08 });
 const emailLogo = await png(emailSvg, 192);
 write(new URL('email-logo.png', PUBLIC_IMAGES_DIR), emailLogo);
 write(new URL('email-logo.png', BACKEND_EMAIL_ASSETS_DIR), emailLogo);

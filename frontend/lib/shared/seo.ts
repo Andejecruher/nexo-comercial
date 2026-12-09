@@ -3,15 +3,14 @@ import type { Metadata } from 'next';
 const FALLBACK_BASE_URL = 'http://localhost:3000';
 
 /**
- * Guinda Morena: color de identidad del logo. Debe seguir igual a `--primary`
- * en app/globals.css y al relleno de components/brand/logo-icon.svg.
+ * Brand color for legacy browser UI fallbacks.
  */
-export const brandColor = '#711b2c';
+export const brandColor = '#10B981';
 
 /** Colores para UI del navegador / PWA (Guinda Morena + guinda oscura tipo sidebar). */
 export const brandChrome = {
   themeColor: brandColor,
-  themeColorDarkScheme: '#3d0d16',
+  themeColorDarkScheme: '#080C0E',
 } as const;
 
 export const siteConfig = {

@@ -22,12 +22,10 @@ describe('brand vector sources', () => {
     const svg = readSource(name);
 
     expect(svg).toMatch(/viewBox="[\d.\s-]+"/);
-    // the mark must never degrade into a raster wrapper or depend on fonts/CSS
     expect(svg).not.toMatch(/<image/i);
     expect(svg).not.toMatch(/xlink:href/i);
     expect(svg).not.toMatch(/\.(png|jpe?g|webp)/i);
     expect(svg).not.toMatch(/<text|font-family|<style/i);
-    // no fixed dimensions, so it scales from favicon to hero size
     expect(svg).not.toMatch(/<svg[^>]*\s(width|height)=/);
     expect(svg.length).toBeLessThan(8 * 1024);
   });
@@ -37,7 +35,6 @@ describe('brand vector sources', () => {
     expect(paths).toHaveLength(2);
   });
 
-  // guards against editing an SVG without re-running `pnpm brand:icons`
   it('keeps the generated paths in sync with the SVG sources', () => {
     const master = readSource('logo-icon.svg');
     expect(master).toContain(BRAND_VIEW_BOX);
@@ -58,8 +55,8 @@ describe('BrandLogo', () => {
   });
 
   it('accepts a custom accessible name', () => {
-    render(<BrandLogo label="Ir al inicio" />);
-    expect(screen.getByRole('img', { name: 'Ir al inicio' })).toBeInTheDocument();
+    render(<BrandLogo label="Go to home" />);
+    expect(screen.getByRole('img', { name: 'Go to home' })).toBeInTheDocument();
   });
 
   it('hides itself from assistive tech when decorative', () => {
@@ -105,15 +102,10 @@ describe('BrandLogo', () => {
     expect(svg).not.toHaveClass('size-8');
   });
 
-  it('swaps the two brand colours for dark surfaces', () => {
-    const { container: light } = render(<BrandLogo variant="onLight" />);
-    const { container: dark } = render(<BrandLogo variant="onDark" />);
-
-    const fills = (root: HTMLElement) =>
-      [...root.querySelectorAll('path')].map((p) => p.getAttribute('fill'));
-
-    expect(fills(light)).toEqual(['#711B2C', '#FFFFFF']);
-    expect(fills(dark)).toEqual(['#FFFFFF', '#711B2C']);
+  it('uses the emerald brand gradient for the mark', () => {
+    const { container } = render(<BrandLogo />);
+    const stops = [...container.querySelectorAll('stop')].map((s) => s.getAttribute('stop-color'));
+    expect(stops).toEqual(['#34D399', '#059669']);
   });
 });
 
@@ -121,7 +113,8 @@ describe('BrandLockup', () => {
   it('shows the wordmark and treats the mark as decorative', () => {
     const { container } = render(<BrandLockup />);
 
-    expect(screen.getByText(BRAND_NAME)).toBeInTheDocument();
+    expect(screen.getByText('Nexo')).toBeInTheDocument();
+    expect(screen.getByText('Comercial')).toBeInTheDocument();
     expect(screen.getByText('Canales y operación')).toBeInTheDocument();
     expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   });
@@ -129,7 +122,7 @@ describe('BrandLockup', () => {
   it('can hide the tagline', () => {
     render(<BrandLockup showTagline={false} />);
 
-    expect(screen.getByText(BRAND_NAME)).toBeInTheDocument();
+    expect(screen.getByText('Nexo')).toBeInTheDocument();
     expect(screen.queryByText('Canales y operación')).not.toBeInTheDocument();
   });
 });
