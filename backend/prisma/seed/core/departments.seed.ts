@@ -559,8 +559,11 @@ async function seedDepartment(
   prisma: PrismaClient,
   data: DepartmentSeed,
 ): Promise<SeedDepartmentResult> {
-  const existing = await prisma.department.findUnique({
-    where: { slug: data.slug },
+  // Department uniqueness is [tenantId, slug]. The core seed owns the
+  // historical/platform configuration (tenantId = NULL); it must never adopt or
+  // overwrite a tenant-owned department that happens to share the slug.
+  const existing = await prisma.department.findFirst({
+    where: { slug: data.slug, tenantId: null },
     select: {
       id: true,
       name: true,
@@ -590,12 +593,16 @@ async function seedDepartment(
   };
   const department = isCurrent
     ? existing
-    : await prisma.department.upsert({
-        where: { slug: data.slug },
-        update: values,
-        create: values,
-        select: { id: true },
-      });
+    : existing
+      ? await prisma.department.update({
+          where: { id: existing.id },
+          data: values,
+          select: { id: true },
+        })
+      : await prisma.department.create({
+          data: values,
+          select: { id: true },
+        });
   if (!department) throw new Error(`No se pudo crear el departamento ${data.slug}.`);
   const schedule = await prisma.$transaction(
     (tx) => synchronizeDepartmentSchedule(tx, department.id, data.schedule),
