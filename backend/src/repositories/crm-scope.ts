@@ -48,6 +48,18 @@ function scopeRequired(): AppError {
   return new AppError('CRM tenant scope is required', 403, 'CRM_TENANT_SCOPE_REQUIRED');
 }
 
+/**
+ * A write grant implies read for the same tenant: mutating services perform
+ * internal reads (uniqueness checks, reload after update) with the same scope.
+ * The reverse is never true.
+ */
+function authorizes(granted: TenantCrmPermission, required: TenantCrmPermission): boolean {
+  return (
+    granted === required ||
+    (granted === TENANT_CRM_WRITE_PERMISSION_SLUG && required === TENANT_CRM_READ_PERMISSION_SLUG)
+  );
+}
+
 export function tenantCrmScope(
   context: TenantContext,
   permission: TenantCrmPermission,
@@ -89,10 +101,17 @@ export function crmScopeTenantId(
     }
     return scope.tenantId;
   }
-  if (scope.kind !== 'tenant' || scope.permission !== permission) {
+  if (scope.kind !== 'tenant' || !authorizes(scope.permission, permission)) {
     throw new AppError('CRM permission denied', 403, 'CRM_PERMISSION_DENIED');
   }
-  if (scope.context.kind !== 'tenant' || !scope.context.permissions.includes(permission)) {
+  if (
+    scope.context.kind !== 'tenant' ||
+    !(
+      scope.context.permissions.includes(permission) ||
+      (permission === TENANT_CRM_READ_PERMISSION_SLUG &&
+        scope.context.permissions.includes(TENANT_CRM_WRITE_PERMISSION_SLUG))
+    )
+  ) {
     throw new AppError('CRM permission denied', 403, 'CRM_PERMISSION_DENIED');
   }
   return scope.context.tenantId;

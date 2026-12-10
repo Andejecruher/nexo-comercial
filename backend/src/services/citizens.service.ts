@@ -8,7 +8,7 @@ import {
 } from '@prisma/client';
 import { z } from 'zod';
 import type { CitizenRecord, CitizenRepository, CitizenTagWithTag } from '../repositories';
-import { historicalPlatformCrmScope } from '../repositories/crm-scope';
+import { historicalPlatformCrmScope, type CrmRepositoryScope } from '../repositories/crm-scope';
 import { AppError } from '../utils/app-error';
 import { normalizePhoneForStorage } from '../utils/phone-normalizer';
 
@@ -142,9 +142,17 @@ export type CitizenBulkTagResult = {
 };
 
 export class CitizensService {
-  private readonly historicalScope = historicalPlatformCrmScope('citizens.legacy-panel');
-
-  constructor(private readonly citizens: CitizenRepository) {}
+  /**
+   * The scope is fixed per service instance. Legacy callers keep the historical
+   * unassigned-row contract; tenant HTTP handlers build an instance with an
+   * authorized TenantCrmScope derived from TenantContext.
+   */
+  constructor(
+    private readonly citizens: CitizenRepository,
+    private readonly scope: CrmRepositoryScope = historicalPlatformCrmScope(
+      'citizens.legacy-panel',
+    ),
+  ) {}
 
   async list(params: {
     cursor: string | undefined;
@@ -202,7 +210,7 @@ export class CitizensService {
       where,
       cursor: params.cursor,
       limit: params.limit,
-      scope: this.historicalScope,
+      scope: this.scope,
     });
 
     const hasNextPage = rows.length > params.limit;
@@ -221,7 +229,7 @@ export class CitizensService {
   async create(input: CreateCitizenInput): Promise<CitizenResponse> {
     const phone = normalizePhoneForStorage(input.phone);
 
-    const existing = await this.citizens.findByNormalizedPhone(phone, this.historicalScope);
+    const existing = await this.citizens.findByNormalizedPhone(phone, this.scope);
     if (existing) throw AppError.conflict('Ya existe un ciudadano con ese teléfono');
 
     let neighborhoodLabel: string | undefined;
@@ -245,24 +253,24 @@ export class CitizensService {
       interests: input.interests ?? [],
       consentGiven: input.consentGiven ?? false,
       sourceChannel,
-    }, this.historicalScope);
+    }, this.scope);
 
     return this.toResponse(created);
   }
 
   async getById(id: string): Promise<CitizenResponse> {
-    const existing = await this.citizens.findById(id, this.historicalScope);
+    const existing = await this.citizens.findById(id, this.scope);
     if (!existing) throw AppError.notFound('Ciudadano no encontrado');
     return this.toResponse(existing);
   }
 
   async update(id: string, input: UpdateCitizenInput): Promise<CitizenResponse> {
-    const existing = await this.citizens.findByIdMinimal(id, this.historicalScope);
+    const existing = await this.citizens.findByIdMinimal(id, this.scope);
     if (!existing) throw AppError.notFound('Ciudadano no encontrado');
 
     if (input.phone !== undefined) {
       const phone = normalizePhoneForStorage(input.phone);
-      const dup = await this.citizens.findFirstByPhoneExcludingId(phone, id, this.historicalScope);
+      const dup = await this.citizens.findFirstByPhoneExcludingId(phone, id, this.scope);
       if (dup) throw AppError.conflict('El teléfono ya está en uso por otro ciudadano');
       input.phone = phone;
     }
@@ -275,16 +283,16 @@ export class CitizensService {
       neighborhoodId: input.neighborhoodId,
       interests: input.interests,
       consentGiven: input.consentGiven,
-    }, this.historicalScope);
+    }, this.scope);
 
     return this.toResponse(updated);
   }
 
   async deleteCitizen(id: string): Promise<CitizenResponse> {
-    const existing = await this.citizens.findById(id, this.historicalScope);
+    const existing = await this.citizens.findById(id, this.scope);
     if (!existing) throw AppError.notFound('Ciudadano no encontrado');
 
-    await this.citizens.deleteCitizen(id, this.historicalScope);
+    await this.citizens.deleteCitizen(id, this.scope);
     return this.toResponse(existing);
   }
 
@@ -293,19 +301,19 @@ export class CitizensService {
     tagId: string,
     assignedById?: string,
   ): Promise<CitizenTagWithTag> {
-    const citizen = await this.citizens.findByIdMinimal(citizenId, this.historicalScope);
+    const citizen = await this.citizens.findByIdMinimal(citizenId, this.scope);
     if (!citizen) throw AppError.notFound('Ciudadano no encontrado');
 
-    const tag = await this.citizens.findTagById(tagId, this.historicalScope);
+    const tag = await this.citizens.findTagById(tagId, this.scope);
     if (!tag) throw AppError.notFound('Etiqueta no encontrada');
 
-    const existing = await this.citizens.findCitizenTag(citizenId, tagId, this.historicalScope);
+    const existing = await this.citizens.findCitizenTag(citizenId, tagId, this.scope);
     if (existing) throw AppError.conflict('Etiqueta ya asignada al ciudadano');
 
     const created = await this.citizens.createCitizenTag(
       citizenId,
       tagId,
-      this.historicalScope,
+      this.scope,
       assignedById,
     );
 
@@ -313,10 +321,10 @@ export class CitizensService {
   }
 
   async removeTag(citizenId: string, tagId: string): Promise<CitizenTag> {
-    const existing = await this.citizens.findCitizenTag(citizenId, tagId, this.historicalScope);
+    const existing = await this.citizens.findCitizenTag(citizenId, tagId, this.scope);
     if (!existing) throw AppError.notFound('Etiqueta no asignada a ese ciudadano');
 
-    await this.citizens.deleteCitizenTag(existing.id, this.historicalScope);
+    await this.citizens.deleteCitizenTag(existing.id, this.scope);
     return existing;
   }
 
@@ -330,9 +338,9 @@ export class CitizensService {
 
     const existingCitizenIds = await this.citizens.listExistingCitizenIds(
       citizenIds,
-      this.historicalScope,
+      this.scope,
     );
-    const existingTagIds = await this.citizens.listExistingTagIds(tagIds, this.historicalScope);
+    const existingTagIds = await this.citizens.listExistingTagIds(tagIds, this.scope);
 
     let updated = 0;
     let skipped = 0;
@@ -362,7 +370,7 @@ export class CitizensService {
           continue;
         }
 
-        const existing = await this.citizens.findCitizenTag(citizenId, tagId, this.historicalScope);
+        const existing = await this.citizens.findCitizenTag(citizenId, tagId, this.scope);
 
         if (operation === 'assign') {
           if (existing) {
@@ -374,7 +382,7 @@ export class CitizensService {
             await this.citizens.createCitizenTag(
               citizenId,
               tagId,
-              this.historicalScope,
+              this.scope,
               assignedById,
             );
             updated += 1;
@@ -397,7 +405,7 @@ export class CitizensService {
         }
 
         try {
-          await this.citizens.deleteCitizenTag(existing.id, this.historicalScope);
+          await this.citizens.deleteCitizenTag(existing.id, this.scope);
           updated += 1;
         } catch {
           skipped += 1;
@@ -423,18 +431,18 @@ export class CitizensService {
   }
 
   async getProfile(id: string): Promise<CitizenProfileResult> {
-    const citizen = await this.citizens.getProfileBase(id, this.historicalScope);
+    const citizen = await this.citizens.getProfileBase(id, this.scope);
 
     if (!citizen) throw AppError.notFound('Ciudadano no encontrado');
 
-    const totalConversations = await this.citizens.countConversations(id, this.historicalScope);
+    const totalConversations = await this.citizens.countConversations(id, this.scope);
     const openConversations = await this.citizens.countConversations(
       id,
-      this.historicalScope,
+      this.scope,
       ConversationStatus.open,
     );
 
-    const lastConv = await this.citizens.findLastConversation(id, this.historicalScope);
+    const lastConv = await this.citizens.findLastConversation(id, this.scope);
 
     const conversationSummary = {
       totalConversations,
@@ -450,7 +458,7 @@ export class CitizensService {
         : null,
     };
 
-    const participation = await this.citizens.findParticipationHistory(id, this.historicalScope, 20);
+    const participation = await this.citizens.findParticipationHistory(id, this.scope, 20);
 
     return {
       citizen: this.toResponse(citizen as CitizenRecord),

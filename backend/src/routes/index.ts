@@ -43,6 +43,7 @@ import {
 import { TenantService } from '../services/tenants/tenant.service';
 import { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
 import { TenantContextService } from '../services/tenants/tenant-context.service';
+import { TenantCapabilityService } from '../services/tenants/tenant-capability.service';
 import { TenantOutboundMessagingGate } from '../services/tenants/tenant-messaging-availability';
 import { TenantOutboundMessagingService } from '../services/tenants/tenant-outbound-messaging.service';
 import {
@@ -121,6 +122,7 @@ import { createTicketsRouter } from './tickets.routes';
 import { createUsersRouter, createUserProfileRouter } from './users.routes';
 import { createTemplatesRouter } from './templates.routes';
 import { createTenantMessagingRouter } from './tenant-messaging.routes';
+import { createTenantCrmRouter } from './tenant-crm.routes';
 import { createWebhookRouter } from './webhook.routes';
 
 type RouteDependencies = {
@@ -145,7 +147,12 @@ export function registerRoutes(
   const tenantBranding = new TenantBrandingRepository(deps.prisma);
   const tenantLogoStorage = createTenantLogoStorageFromEnv();
   const tenantLogo = new TenantLogoService(tenantLogoStorage, tenantBranding);
-  const tenantContextService = new TenantContextService(deps.prisma, tenantLogo);
+  const tenantCapabilities = new TenantCapabilityService(deps.prisma);
+  const tenantContextService = new TenantContextService(
+    deps.prisma,
+    tenantLogo,
+    tenantCapabilities,
+  );
   const emailProvider =
     env.MAIL_PROVIDER === 'fake' ? new FakeEmailProvider() : new MailtrapEmailProvider();
   const emailService = new EmailService(emailProvider);
@@ -162,6 +169,7 @@ export function registerRoutes(
     brandingService: new TenantBrandingService(tenantBranding, tenantLogo),
     logoService: tenantLogo,
     audit: auditService,
+    capabilities: tenantCapabilities,
   };
   apiRouter.use('/tenants', createTenantsRouter(tenantModule));
   apiRouter.use('/public/tenants', createPublicTenantsRouter({ ...tenantModule, rateLimiter }));
@@ -236,9 +244,11 @@ export function registerRoutes(
     deps.prisma,
     whatsappProvider,
     taskDispatcher,
-    { pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS, realtimeNotifier },
+    { pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS, realtimeNotifier, tenantCapabilities },
   );
 
+  // Late-bound: the inbox processor is created before the ingestion service.
+  let inboundIngestionRef: InboundIngestionService | undefined;
   const inboxProcessor = new InboxProcessorService(
     deps.prisma,
     whatsappProvider,
@@ -247,7 +257,17 @@ export function registerRoutes(
     taskDispatcher,
     undefined,
     undefined,
-    { pollIntervalMs: env.INBOX_POLL_INTERVAL_MS },
+    {
+      pollIntervalMs: env.INBOX_POLL_INTERVAL_MS,
+      tenantCapabilities,
+      resumeIngestion: (
+        message: Parameters<InboundIngestionService['ingest']>[0],
+        correlationId: string,
+      ) =>
+        inboundIngestionRef
+          ? inboundIngestionRef.ingest(message, correlationId)
+          : Promise.resolve(undefined),
+    },
   );
 
   console.log('[Workers] Configuracion efectiva', {
@@ -260,7 +280,14 @@ export function registerRoutes(
   if (env.WORKERS_ENABLED && env.BACKGROUND_EXECUTION_BACKEND === 'polling') {
     if (env.INBOX_POLLING_ENABLED) inboxProcessor.start();
     if (env.OUTBOX_POLLING_ENABLED) outboxProcessor.start();
-    new MessageMediaService(deps.prisma, whatsappProvider, realtimeNotifier).start();
+    new MessageMediaService(
+      deps.prisma,
+      whatsappProvider,
+      realtimeNotifier,
+      undefined,
+      undefined,
+      tenantCapabilities,
+    ).start();
     new DeliveryStatusService(deps.prisma, messageRepo, realtimeNotifier).start();
   } else if (env.BACKGROUND_EXECUTION_BACKEND === 'cloud_tasks') {
     console.log('[Workers] Request-driven Cloud Tasks mode; polling loops disabled');
@@ -294,7 +321,12 @@ export function registerRoutes(
     whatsappProvider,
     realtimeNotifier,
     eagerIngestionEnabled()
-      ? new InboundIngestionService(deps.prisma, realtimeNotifier, ticketService)
+      ? (inboundIngestionRef = new InboundIngestionService(
+          deps.prisma,
+          realtimeNotifier,
+          ticketService,
+          tenantCapabilities,
+        ))
       : undefined,
   );
   const messagesController = new MessagesController(outboxProcessor, messageService);
@@ -348,6 +380,7 @@ export function registerRoutes(
     createTenantMessagingRouter({
       contexts: tenantContextService,
       prisma: deps.prisma,
+      capabilities: tenantCapabilities,
       outbound: {
         gate: tenantOutboundGate,
         service: new TenantOutboundMessagingService(
@@ -356,6 +389,14 @@ export function registerRoutes(
           tenantOutboundGate,
         ),
       },
+    }),
+  );
+  apiRouter.use(
+    '/tenant/crm',
+    createTenantCrmRouter({
+      contexts: tenantContextService,
+      prisma: deps.prisma,
+      capabilities: tenantCapabilities,
     }),
   );
   apiRouter.use('/users', createUserProfileRouter(userService, auditService));

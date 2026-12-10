@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { addDays, parseISO } from 'date-fns';
 import { z } from 'zod';
 import type { DepartmentRecord, DepartmentRepository, DepartmentTx } from '../repositories';
-import { historicalPlatformCrmScope } from '../repositories/crm-scope';
+import { historicalPlatformCrmScope, type CrmRepositoryScope } from '../repositories/crm-scope';
 import { AppError } from '../utils/app-error';
 import {
   containsMinute,
@@ -378,9 +378,13 @@ function intervalsFrom(row: {
 }
 
 export class DepartmentsService {
-  private readonly historicalScope = historicalPlatformCrmScope('departments.legacy-panel');
-
-  constructor(private readonly departments: DepartmentRepository) {}
+  /** Fixed per instance: historical unassigned rows for legacy, TenantCrmScope for tenant HTTP. */
+  constructor(
+    private readonly departments: DepartmentRepository,
+    private readonly scope: CrmRepositoryScope = historicalPlatformCrmScope(
+      'departments.legacy-panel',
+    ),
+  ) {}
 
   async list(params: {
     cursor: string | undefined;
@@ -402,7 +406,7 @@ export class DepartmentsService {
       where,
       cursor: params.cursor,
       limit: params.limit,
-      scope: this.historicalScope,
+      scope: this.scope,
     });
     const hasNextPage = rows.length > params.limit;
     const items = hasNextPage ? rows.slice(0, params.limit) : rows;
@@ -419,7 +423,7 @@ export class DepartmentsService {
   async create(input: CreateDepartmentInput): Promise<DepartmentResponse> {
     const schedule = validateSchedule(input.schedule);
     const exceptions = validateExceptions(input.scheduleExceptions);
-    const existing = await this.departments.findBySlug(input.slug, this.historicalScope);
+    const existing = await this.departments.findBySlug(input.slug, this.scope);
     if (existing) throw AppError.conflict('Ya existe un departamento con ese slug');
     return this.runTransaction(async (tx) => {
       const created = await this.departments.create(
@@ -431,14 +435,14 @@ export class DepartmentsService {
           keywords: normalizeKeywords(input.keywords) ?? [],
           serviceSchedule: scheduleToLegacyJson(schedule),
         },
-        this.historicalScope,
+        this.scope,
         tx,
       );
       if (schedule)
-        await this.departments.replaceSchedules(this.historicalScope, created.id, schedule, tx);
+        await this.departments.replaceSchedules(this.scope, created.id, schedule, tx);
       if (exceptions)
         await this.departments.replaceExceptions(
-          this.historicalScope,
+          this.scope,
           created.id,
           exceptions.map((e) => ({
             ...e,
@@ -466,7 +470,7 @@ export class DepartmentsService {
   async update(id: string, input: UpdateDepartmentInput): Promise<DepartmentResponse> {
     const schedule = validateSchedule(input.schedule);
     const exceptions = validateExceptions(input.scheduleExceptions);
-    const existing = await this.departments.findByIdWithSlug(id, this.historicalScope);
+    const existing = await this.departments.findByIdWithSlug(id, this.scope);
     if (!existing) throw AppError.notFound('Departamento no encontrado');
     return this.runTransaction(async (tx) => {
       const updatedRow = await this.departments.update(
@@ -481,14 +485,14 @@ export class DepartmentsService {
             ? { serviceSchedule: scheduleToLegacyJson(schedule) ?? Prisma.JsonNull }
             : {}),
         },
-        this.historicalScope,
+        this.scope,
         tx,
       );
       if (schedule !== undefined)
-        await this.departments.replaceSchedules(this.historicalScope, id, schedule, tx);
+        await this.departments.replaceSchedules(this.scope, id, schedule, tx);
       if (exceptions !== undefined)
         await this.departments.replaceExceptions(
-          this.historicalScope,
+          this.scope,
           id,
           exceptions.map((e) => ({
             ...e,
@@ -514,12 +518,18 @@ export class DepartmentsService {
     });
   }
 
+  async getById(id: string): Promise<DepartmentResponse> {
+    const existing = await this.departments.findById(id, this.scope);
+    if (!existing) throw AppError.notFound('Departamento no encontrado');
+    return this.toResponse(existing);
+  }
+
   async deactivate(id: string): Promise<DepartmentResponse> {
-    const existing = await this.departments.findById(id, this.historicalScope);
+    const existing = await this.departments.findById(id, this.scope);
     if (!existing) throw AppError.notFound('Departamento no encontrado');
     if (existing.slug === 'general')
       throw AppError.badRequest('No se puede desactivar el departamento general');
-    const updated = await this.departments.update(id, { isActive: false }, this.historicalScope);
+    const updated = await this.departments.update(id, { isActive: false }, this.scope);
     return this.toResponse(updated);
   }
 
@@ -529,7 +539,7 @@ export class DepartmentsService {
     const department = await this.departments.findForAvailabilityBySlug(
       slug,
       localDateObj,
-      this.historicalScope,
+      this.scope,
     );
     if (!department) throw AppError.notFound('Departamento no encontrado');
     return this.evaluateAvailability(
