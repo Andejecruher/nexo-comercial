@@ -120,10 +120,11 @@ model User {
   createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  userRoles       UserRole[]
-  invitations     UserInvitation[]
-  passwordResets  PasswordReset[]
-  refreshSessions RefreshSession[]
+  userRoles         UserRole[]
+  tenantMemberships TenantMembership[]
+  invitations       UserInvitation[]
+  passwordResets    PasswordReset[]
+  refreshSessions   RefreshSession[]
 
   /// Tenants where this user is the owner (customer account). A user may own
   /// more than one tenant; isolation of operational modules is out of scope.
@@ -262,7 +263,8 @@ model Permission {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  rolePermissions RolePermission[]
+  rolePermissions       RolePermission[]
+  tenantRolePermissions TenantRolePermission[]
 
   @@index([module])
   @@index([slug])
@@ -326,49 +328,50 @@ model Neighborhood {
 }
 
 model Citizen {
-  campaignRecipients  CampaignRecipient[]
-  id                  String              @id @default(uuid()) @db.Uuid
-  phone               String?             @unique @db.VarChar(30)
-  voterKeyFingerprint String?             @unique(map: "uq_citizens_voter_key_fingerprint") @map("voter_key_fingerprint") @db.VarChar(32)
-  curpFingerprint     String?             @unique(map: "uq_citizens_curp_fingerprint") @map("curp_fingerprint") @db.VarChar(32)
-  name                String?             @db.VarChar(255)
-  lastName            String?             @map("last_name") @db.VarChar(255)
-  email               String?             @db.VarChar(255)
-  sourceChannel       SourceChannel       @default(whatsapp) @map("source_channel")
-  leadStatus          LeadStatus          @default(new) @map("lead_status")
-  consentGiven        Boolean             @default(false) @map("consent_given")
-  consentAt           DateTime?           @map("consent_at") @db.Timestamptz(6)
-  neighborhood        String?             @db.VarChar(255)
-  neighborhoodId      String?             @map("neighborhood_id") @db.Uuid
-  interests           String[]            @default([]) @db.Text
-  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                  String          @id @default(uuid()) @db.Uuid
+  tenantId            String?         @map("citizen_tenant_id") @db.Uuid
+  tenant              Tenant?         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  phone               String?         @db.VarChar(30)
+  voterKeyFingerprint String?         @map("voter_key_fingerprint") @db.VarChar(32)
+  curpFingerprint     String?         @map("curp_fingerprint") @db.VarChar(32)
+  name                String?         @db.VarChar(255)
+  lastName            String?         @map("last_name") @db.VarChar(255)
+  email               String?         @db.VarChar(255)
+  sourceChannel       SourceChannel   @default(whatsapp) @map("source_channel")
+  leadStatus          LeadStatus      @default(new) @map("lead_status")
+  consentGiven        Boolean         @default(false) @map("consent_given")
+  consentAt           DateTime?       @map("consent_at") @db.Timestamptz(6)
+  neighborhood        String?         @db.VarChar(255)
+  neighborhoodId      String?         @map("neighborhood_id") @db.Uuid
+  interests           String[]        @default([]) @db.Text
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   neighborhoodRef Neighborhood? @relation(fields: [neighborhoodId], references: [id], onDelete: SetNull)
 
   conversations      Conversation[]
   citizenTags        CitizenTag[]
   attachments        Attachment[]
+  campaignRecipients CampaignRecipient[]
   eventRegistrations EventRegistration[]
   aiRuns             AiRun[]
   tickets            Ticket[]
 
+  @@unique([tenantId, id], map: "uq_citizens_tenant_id_id")
+  @@unique([tenantId, phone], map: "uq_citizens_tenant_phone")
+  @@unique([tenantId, voterKeyFingerprint], map: "uq_citizens_voter_key_fingerprint")
+  @@unique([tenantId, curpFingerprint], map: "uq_citizens_curp_fingerprint")
   @@index([phone])
   @@index([voterKeyFingerprint])
   @@index([curpFingerprint])
   @@index([email])
+  @@index([tenantId])
   @@map("citizens")
 }
-
-/// Conversación = entidad continua por ciudadano (historial completo del canal).
-/// Un ciudadano mantiene UNA conversación canónica de por vida: si llega con una
-/// FSM CLOSED o status no-open, la próxima interacción la reactiva (CLOSED→BOT_FLOW)
-/// en lugar de crear otra. Los tickets (1:N vía `tickets`) agrupan los trámites
-/// por caso. La semántica operativa del inbox ("Activa/Inactiva") se resuelve por
-/// tickets activos (OPEN | IN_PROGRESS), no por `status`.
 model Conversation {
   /// Indexed conversation scope; synchronized with meta by a database trigger.
   communicationLineId String?             @map("communication_line_id") @db.Uuid
+  tenantId            String?             @map("conversation_tenant_id") @db.Uuid
   realtimeVersion     Int                 @default(0) @map("realtime_version")
   id                  String              @id @default(uuid()) @db.Uuid
   citizenId           String              @map("citizen_id") @db.Uuid
@@ -388,7 +391,7 @@ model Conversation {
   transferredBy       String?             @map("transferred_by") @db.VarChar(100)
   transferReason      String?             @map("transfer_reason") @db.VarChar(255)
   /// Ticket abierto actualmente (OPEN | IN_PROGRESS). null si no hay ninguno.
-  /// Denormalización de uq_tickets_one_active_per_conversation para lectura directa.
+  /// Denormalización de uq_tickets_one_active_per_conversación para lectura directa.
   activeTicketId      String?             @map("active_ticket_id") @db.Uuid
   createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -406,10 +409,14 @@ model Conversation {
   tickets     Ticket[]
   reads       ConversationRead[] @relation("ConversationReadConversation")
 
+  tenant  Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id], map: "uq_conversations_tenant_id_id")
   @@index([transferredAt])
   @@index([assignedUserId])
   @@index([citizenId, status])
   @@index([activeTicketId])
+  @@index([tenantId])
   @@map("conversations")
 }
 
@@ -430,6 +437,7 @@ model ConversationRead {
 
 model Message {
   id                String           @id @default(uuid()) @db.Uuid
+  tenantId          String?          @map("tenant_id") @db.Uuid
   conversationId    String           @map("conversation_id") @db.Uuid
   /// Ticket al que pertenece el mensaje. Fuente de lectura para la vista de detalle
   /// por ticket. Nullable a nivel DB solo por mensajes históricos; la capa de
@@ -459,6 +467,7 @@ model Message {
 
   @@index([conversationId, createdAt, id])
   @@index([conversationId, direction, createdAt])
+  @@index([tenantId])
   @@index([ticketId, createdAt, id])
   @@index([externalMessageId])
   @@index([sendByUserId])
@@ -510,13 +519,17 @@ model Attachment {
 
 model Tag {
   id          String   @id @default(uuid()) @db.Uuid
-  name        String   @unique @db.VarChar(100)
+  tenantId    String?  @map("tag_tenant_id") @db.Uuid
+  tenant      Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  name        String   @db.VarChar(100)
   description String?  @db.Text
   color       String?  @db.VarChar(20)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   citizenTags CitizenTag[]
 
+  @@unique([tenantId, id], map: "uq_tags_tenant_id_id")
+  @@unique([tenantId, name], map: "uq_tags_tenant_name")
   @@index([name])
   @@map("tags")
 }
@@ -547,6 +560,7 @@ model AuditLog {
 
 model CitizenTag {
   id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String?  @map("tenant_id") @db.Uuid
   citizenId    String   @map("citizen_id") @db.Uuid
   tagId        String   @map("tag_id") @db.Uuid
   assignedById String?  @map("assigned_by_id") @db.Uuid
@@ -558,6 +572,7 @@ model CitizenTag {
   assignedBy User? @relation("CitizenTagAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
 
   @@unique([citizenId, tagId], map: "uq_citizen_tags_citizen_tag")
+  @@index([tenantId])
   @@index([citizenId])
   @@index([tagId])
   @@map("citizen_tags")
@@ -677,6 +692,7 @@ enum AIToolCallStatus {
 /// Se agrega como modelo separado para no romper el modelo Conversation existente.
 model ConversationMeta {
   id                  String                @id @default(uuid()) @db.Uuid
+  tenantId            String?               @map("tenant_id") @db.Uuid
   conversationId      String                @unique @map("conversation_id") @db.Uuid
   communicationLineId String?               @map("communication_line_id") @db.Uuid
   flowState           ConversationFlowState @default(BOT_FLOW) @map("flow_state")
@@ -696,6 +712,7 @@ model ConversationMeta {
   communicationLine CommunicationLine? @relation(fields: [communicationLineId], references: [id], onDelete: SetNull)
 
   @@index([flowState])
+  @@index([tenantId])
   @@index([lockedByUserId])
   @@index([communicationLineId])
   @@index([conversationId, flowState])
@@ -725,6 +742,8 @@ model InboxEvent {
   batchGeneration Int?             @map("batch_generation")
   ingestedAt      DateTime?        @map("ingested_at") @db.Timestamptz(6)
   messageId       String?          @map("message_id") @db.Uuid
+  tenantId        String?          @map("tenant_id") @db.Uuid
+  communicationLineId String?      @map("communication_line_id") @db.Uuid
   correlationId   String?          @map("correlation_id") @db.VarChar(255)
   id              String           @id @default(uuid()) @db.Uuid
   wamid           String           @unique @map("wamid") @db.VarChar(255) // dedupe key
@@ -744,6 +763,8 @@ model InboxEvent {
   @@index([createdAt])
   @@index([status, createdAt])
   @@index([messageId])
+  @@index([tenantId])
+  @@index([communicationLineId])
   @@index([phone, batchGeneration, status])
   @@map("inbox_events")
 }
@@ -873,7 +894,9 @@ model WebhookEventLog {
 /// Departamentos disponibles para enrutamiento de conversaciones.
 model Department {
   id              String   @id @default(uuid()) @db.Uuid
-  slug            String   @unique @db.VarChar(100)
+  tenantId        String?  @map("department_tenant_id") @db.Uuid
+  tenant          Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  slug            String   @db.VarChar(100)
   name            String   @db.VarChar(255)
   description     String?  @db.Text
   serviceHours    String?  @map("service_hours") @db.VarChar(255) // horario legible (display)
@@ -886,8 +909,11 @@ model Department {
   schedules          DepartmentSchedule[]
   scheduleExceptions DepartmentScheduleException[]
 
+  @@unique([tenantId, id], map: "uq_departments_tenant_id_id")
+  @@unique([tenantId, slug], map: "uq_departments_tenant_slug")
   @@index([slug])
   @@index([isActive])
+  @@index([tenantId])
   @@map("departments")
 }
 
@@ -922,6 +948,7 @@ enum DepartmentExceptionRecurrenceType {
 
 model DepartmentSchedule {
   id           String              @id @default(uuid()) @db.Uuid
+  tenantId     String?             @map("tenant_id") @db.Uuid
   departmentId String              @map("department_id") @db.Uuid
   dayOfWeek    DepartmentDayOfWeek @map("day_of_week")
   isOpen       Boolean             @default(false) @map("is_open")
@@ -931,7 +958,9 @@ model DepartmentSchedule {
   department Department                   @relation(fields: [departmentId], references: [id], onDelete: Cascade)
   intervals  DepartmentScheduleInterval[]
 
+  @@unique([tenantId, id], map: "uq_department_schedules_tenant_id_id")
   @@unique([departmentId, dayOfWeek], map: "uq_department_schedules_department_day")
+  @@index([tenantId])
   @@index([departmentId])
   @@index([dayOfWeek])
   @@map("department_schedules")
@@ -939,6 +968,7 @@ model DepartmentSchedule {
 
 model DepartmentScheduleInterval {
   id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String?  @map("tenant_id") @db.Uuid
   scheduleId String   @map("schedule_id") @db.Uuid
   startTime  String   @map("start_time") @db.VarChar(5)
   endTime    String   @map("end_time") @db.VarChar(5)
@@ -948,12 +978,14 @@ model DepartmentScheduleInterval {
   schedule DepartmentSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
 
   @@unique([scheduleId, startTime, endTime], map: "uq_department_schedule_intervals_range")
+  @@index([tenantId])
   @@index([scheduleId, sortOrder])
   @@map("department_schedule_intervals")
 }
 
 model DepartmentScheduleException {
   id                 String                            @id @default(uuid()) @db.Uuid
+  tenantId           String?                           @map("tenant_id") @db.Uuid
   departmentId       String                            @map("department_id") @db.Uuid
   type               DepartmentScheduleExceptionType
   recurrenceType     DepartmentExceptionRecurrenceType @default(NONE) @map("recurrence_type")
@@ -974,6 +1006,8 @@ model DepartmentScheduleException {
   department Department                    @relation(fields: [departmentId], references: [id], onDelete: Cascade)
   intervals  DepartmentExceptionInterval[]
 
+  @@unique([tenantId, id], map: "uq_department_schedule_exceptions_tenant_id_id")
+  @@index([tenantId])
   @@index([departmentId])
   @@index([departmentId, recurrenceType], map: "department_schedule_exceptions_department_id_recurrence_type_id")
   @@index([departmentId, startDate, endDate], map: "department_schedule_exceptions_department_id_start_date_end_dat")
@@ -984,6 +1018,7 @@ model DepartmentScheduleException {
 
 model DepartmentExceptionInterval {
   id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String?  @map("tenant_id") @db.Uuid
   exceptionId String   @map("exception_id") @db.Uuid
   startTime   String   @map("start_time") @db.VarChar(5)
   endTime     String   @map("end_time") @db.VarChar(5)
@@ -993,6 +1028,7 @@ model DepartmentExceptionInterval {
   exception DepartmentScheduleException @relation(fields: [exceptionId], references: [id], onDelete: Cascade)
 
   @@unique([exceptionId, startTime, endTime], map: "uq_department_exception_intervals_range")
+  @@index([tenantId])
   @@index([exceptionId, sortOrder])
   @@map("department_exception_intervals")
 }
@@ -1123,6 +1159,7 @@ model EventCheckin {
 /// Asignaciones de conversaciones a agentes humanos.
 model Assignment {
   id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String?   @map("tenant_id") @db.Uuid
   conversationId String    @map("conversation_id") @db.Uuid
   userId         String    @map("user_id") @db.Uuid
   departmentSlug String?   @map("department_slug") @db.VarChar(100)
@@ -1134,6 +1171,7 @@ model Assignment {
   user         User         @relation("AssignmentUser", fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([conversationId])
+  @@index([tenantId])
   @@index([userId])
   @@index([isActive])
   @@map("assignments")
@@ -1142,6 +1180,7 @@ model Assignment {
 model CommunicationLine {
   campaigns                 Campaign[]
   id                        String              @id @default(uuid()) @db.Uuid
+  tenantId                  String?             @map("communication_line_tenant_id") @db.Uuid
   channel                   ConversationChannel @default(whatsapp)
   externalIdentifier        String              @map("external_identifier") @db.VarChar(255)
   phoneNumber               String?             @map("phone_number") @db.VarChar(30)
@@ -1167,7 +1206,12 @@ model CommunicationLine {
   conversationMetas ConversationMeta[]
   aiRuns            AiRun[]
 
+  tenant  Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id], map: "uq_communication_lines_tenant_id_id")
   @@unique([channel, externalIdentifier], map: "uq_communication_lines_channel_external")
+  @@unique([whatsappPhoneNumberId], map: "uq_communication_lines_whatsapp_phone_number_id")
+  @@index([tenantId])
   @@index([phoneNumber])
   @@index([agentId])
   @@index([aiAgentId])
@@ -1724,21 +1768,28 @@ enum TenantStatus {
 }
 
 model Tenant {
-  id           String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name         String          @db.VarChar(150)
-  slug         String          @unique(map: "uq_tenants_slug") @db.VarChar(100)
-  contactEmail String          @map("contact_email") @db.VarChar(254)
-  contactPhone String?         @map("contact_phone") @db.VarChar(30)
-  timezone     String          @db.VarChar(64)
-  currency     String          @db.VarChar(3)
+  id           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String             @db.VarChar(150)
+  slug         String             @unique(map: "uq_tenants_slug") @db.VarChar(100)
+  contactEmail String             @map("contact_email") @db.VarChar(254)
+  contactPhone String?            @map("contact_phone") @db.VarChar(30)
+  timezone     String             @db.VarChar(64)
+  currency     String             @db.VarChar(3)
   /// Nullable only for historical tenants created before owner provisioning.
   /// Every tenant created through the application requires an owner.
-  ownerId      String?         @map("owner_id") @db.Uuid
-  status       TenantStatus    @default(pending)
-  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  ownerId      String?            @map("owner_id") @db.Uuid
+  status       TenantStatus       @default(pending)
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
   branding     TenantBranding?
-  owner        User?           @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  owner        User?              @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  memberships  TenantMembership[]
+  tenantRoles  TenantRole[]
+  citizens     Citizen[]
+  tags         Tag[]
+  departments  Department[]
+  communicationLines CommunicationLine[]
+  conversations  Conversation[]
 
   @@index([status])
   @@index([createdAt])
@@ -1757,4 +1808,81 @@ model TenantBranding {
   tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@map("tenant_branding")
+}
+
+enum TenantMembershipStatus {
+  pending
+  active
+  inactive
+  suspended
+
+  @@map("tenant_membership_status")
+}
+
+/// Identity is global; access to a workspace requires this explicit relationship.
+/// Membership status is not a role and never grants platform permissions.
+model TenantMembership {
+  id          String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String                 @map("tenant_id") @db.Uuid
+  userId      String                 @map("user_id") @db.Uuid
+  status      TenantMembershipStatus @default(pending)
+  joinedAt    DateTime?              @map("joined_at") @db.Timestamptz(6)
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user        User                   @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tenantRoles TenantMembershipRole[]
+
+  @@unique([tenantId, userId], map: "uq_tenant_memberships_tenant_user")
+  @@unique([tenantId, id], map: "uq_tenant_memberships_tenant_id")
+  @@index([userId, status], map: "idx_tenant_memberships_user_status")
+  @@index([tenantId, status], map: "idx_tenant_memberships_tenant_status")
+  @@map("tenant_memberships")
+}
+
+/// Tenant-owned role definitions. Platform Role remains a separate authorization scope.
+model TenantRole {
+  id          String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String                 @map("tenant_id") @db.Uuid
+  name        String                 @db.VarChar(50)
+  slug        String                 @db.VarChar(80)
+  description String?                @db.VarChar(255)
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  memberships TenantMembershipRole[]
+  permissions TenantRolePermission[]
+
+  @@unique([tenantId, slug], map: "uq_tenant_roles_tenant_slug")
+  @@unique([tenantId, id], map: "uq_tenant_roles_tenant_id")
+  @@index([tenantId, name], map: "idx_tenant_roles_tenant_name")
+  @@map("tenant_roles")
+}
+
+/// Only joins a role to a membership in the same tenant; cannot become a platform role.
+model TenantMembershipRole {
+  tenantId     String           @map("tenant_id") @db.Uuid
+  membershipId String           @map("membership_id") @db.Uuid
+  tenantRoleId String           @map("tenant_role_id") @db.Uuid
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  membership   TenantMembership @relation(fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  tenantRole   TenantRole       @relation(fields: [tenantId, tenantRoleId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([tenantId, membershipId, tenantRoleId])
+  @@index([tenantId, tenantRoleId], map: "idx_tenant_membership_roles_tenant_role")
+  @@map("tenant_membership_roles")
+}
+
+/// Permission identifiers remain in the shared catalog; role grants are tenant-scoped.
+model TenantRolePermission {
+  tenantId     String     @map("tenant_id") @db.Uuid
+  tenantRoleId String     @map("tenant_role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenantRole   TenantRole @relation(fields: [tenantId, tenantRoleId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([tenantId, tenantRoleId, permissionId])
+  @@index([permissionId], map: "idx_tenant_role_permissions_permission")
+  @@map("tenant_role_permissions")
 }
