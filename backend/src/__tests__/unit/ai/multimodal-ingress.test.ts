@@ -30,6 +30,7 @@ function setup() {
     })),
   };
   const conversationRepo = {
+    resolveInboundLine: jest.fn(async () => null),
     findOrCreateCanonical: jest.fn(async () => ({
       id: 'conv-1',
       created: false,

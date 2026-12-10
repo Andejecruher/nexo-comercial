@@ -38,6 +38,7 @@ describe('MessageOrchestratorService — durable realtime producer', () => {
   };
 
   const conversationRepo: any = {
+    resolveInboundLine: jest.fn(async () => null),
     findOrCreateCanonical: jest.fn<() => Promise<Record<string, unknown>>>(),
     getConversationContext: jest.fn<() => Promise<Record<string, unknown> | null>>(),
     findActiveCommunicationLineByExternalIdentifier: jest.fn<() => Promise<null>>(),

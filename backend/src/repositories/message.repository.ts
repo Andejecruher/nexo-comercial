@@ -24,6 +24,9 @@ import { PrismaService } from '../services/prisma.service';
 
 export interface CreateMessageInput {
   conversationId: string;
+  /** Tenant owner of the message. Derived from the verified line/conversation;
+   * never from the webhook payload. Null/undefined keeps the historical row. */
+  tenantId?: string | null;
   /** Ticket al que pertenece el mensaje. Obligatorio en la práctica para
    * mensajes nuevos; nullable en DB para históricos. */
   ticketId?: string;
@@ -190,6 +193,7 @@ export class MessageRepository {
     return tx.message.create({
       data: {
         conversationId: input.conversationId,
+        tenantId: input.tenantId ?? null,
         ticketId: input.ticketId,
         body: input.body,
         createdAt: input.createdAt,
@@ -252,9 +256,15 @@ export class MessageRepository {
     });
   }
 
-  async findByExternalId(externalMessageId: string): Promise<Message | null> {
+  async findByExternalId(
+    externalMessageId: string,
+    tenantId?: string | null,
+  ): Promise<Message | null> {
     return this.prisma.message.findFirst({
-      where: { externalMessageId },
+      where: {
+        externalMessageId,
+        ...(tenantId === undefined ? {} : { tenantId }),
+      },
     });
   }
 

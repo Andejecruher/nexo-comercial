@@ -2,9 +2,15 @@ import { InboxEvent, MessageType, Prisma } from '@prisma/client';
 import { env } from '../../config/env.config';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
 import { CitizenRepository } from '../../repositories/citizen.repository';
+import {
+  historicalPlatformCrmScope,
+  verifiedTenantCrmScope,
+  type CrmRepositoryScope,
+} from '../../repositories/crm-scope';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { ParsedWebhookMessage, extractMessageText } from '../../utils/wa-message-parser';
+import { AppError } from '../../utils/app-error';
 import { inboundContent, internalMessageType } from '../message-content';
 import { PrismaService } from '../prisma.service';
 import {
@@ -14,6 +20,19 @@ import {
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import { withRealtimeTransaction } from '../realtime/realtime-transaction';
 import { TicketService } from '../tickets/ticket.service';
+
+/**
+ * Derives the ingestion scope from the verified receiving line.
+ * - Tenant-owned line → verified tenant scope (citizen/conversation/message get
+ *   that tenant).
+ * - Legacy line without tenant → explicit historical scope (NULL rows only).
+ * The webhook payload never contributes tenant identity.
+ */
+function scopeForLine(lineTenantId: string | null, lineId: string): CrmRepositoryScope {
+  return lineTenantId
+    ? verifiedTenantCrmScope(lineTenantId, `inbound-ingestion:${lineId}`)
+    : historicalPlatformCrmScope(`inbound-ingestion.legacy-line:${lineId}`);
+}
 
 /** Persists visible state before the debounce/AI turn. No AI dependencies. */
 export class InboundIngestionService {
@@ -32,6 +51,20 @@ export class InboundIngestionService {
           this.notifier,
           async (tx) => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'inbound:' + input.phone}, 0))`;
+            const db = tx as unknown as PrismaService;
+            const conversations = new ConversationRepository(db);
+            // Resolve the receiving line BEFORE any write. Tenant identity comes
+            // from this verified row, never from the payload.
+            const line = await conversations.resolveInboundLine(input.phoneNumberId);
+            if (!line) {
+              throw new AppError(
+                'Línea receptora desconocida o inactiva',
+                409,
+                'UNKNOWN_COMMUNICATION_LINE',
+              );
+            }
+            const tenantId = line.tenantId;
+            const scope = scopeForLine(tenantId, line.id);
             const inbox = await tx.inboxEvent.upsert({
               where: { wamid: input.wamid },
               update: {},
@@ -41,12 +74,27 @@ export class InboundIngestionService {
                 payload: input as unknown as Prisma.InputJsonValue,
                 idempotencyKey: input.wamid,
                 correlationId,
+                tenantId,
+                communicationLineId: line.id,
               },
             });
+            if (inbox.tenantId && inbox.tenantId !== tenantId) {
+              throw new AppError(
+                'El evento ya pertenece a otro tenant',
+                409,
+                'INBOX_TENANT_MISMATCH',
+              );
+            }
+            if (inbox.communicationLineId && inbox.communicationLineId !== line.id) {
+              throw new AppError(
+                'El evento ya pertenece a otra línea',
+                409,
+                'INBOX_LINE_MISMATCH',
+              );
+            }
             if (inbox.ingestedAt) return inbox;
-            const db = tx as unknown as PrismaService;
             const messages = new MessageRepository(db);
-            const existing = await messages.findByExternalId(input.message.id);
+            const existing = await messages.findByExternalId(input.message.id, tenantId);
             if (existing)
               return tx.inboxEvent.update({
                 where: { id: inbox.id },
@@ -55,14 +103,11 @@ export class InboundIngestionService {
             const citizen = await new CitizenRepository(db).findOrCreate(
               input.phone,
               input.profileName,
+              scope,
             );
-            const conversations = new ConversationRepository(db);
-            const line = await conversations.findActiveCommunicationLineByExternalIdentifier(
-              input.phoneNumberId,
-            );
-            if (!line) throw new Error('Línea receptora desconocida o inactiva');
             const conversation = await conversations.findOrCreateCanonical(citizen.id, {
               communicationLineId: line.id,
+              tenantId,
             });
             const context = await conversations.getConversationContext(conversation.id);
             const ticketService = this.tickets.inTransaction(tx, correlationId);
@@ -72,6 +117,7 @@ export class InboundIngestionService {
             );
             const message = await messages.createInTransaction(tx, {
               conversationId: conversation.id,
+              tenantId,
               ticketId: ticket.id,
               body: extractMessageText(input.message) ?? '',
               direction: 'inbound',

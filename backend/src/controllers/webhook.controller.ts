@@ -25,12 +25,14 @@ import { TemplateStatusService } from '../services/templates/template-status.ser
 import { Request, Response } from 'express';
 import { env } from '../config/env.config';
 import { MessageRepository } from '../repositories/message.repository';
+import { ConversationRepository } from '../repositories/conversation.repository';
 import { InboxProcessorService } from '../services/events/inbox-processor.service';
 import { PrismaService } from '../services/prisma.service';
 import { RealtimeNotifier } from '../services/realtime/realtime-notifier.service';
 import { WebhookParserService } from '../services/whatsapp/webhook-parser.service';
 import { WhatsAppProvider } from '../services/whatsapp/whatsapp.provider';
 import { WaWebhookPayload } from '../types/whatsapp.types';
+import { AppError } from '../utils/app-error';
 import { createStructuredLogger } from '../utils/structured-logger';
 
 const log = createStructuredLogger('WebhookController');
@@ -140,19 +142,11 @@ export class WebhookController {
     messages: ReturnType<WebhookParserService['parse']>['messages'],
     correlationId: string,
   ): Promise<void> {
+    const conversations = this.ingestion ? null : new ConversationRepository(this.prisma);
     for (const msg of messages) {
       const inboxEvent = this.ingestion
         ? await this.ingestion.ingest(msg, correlationId)
-        : await this.prisma.inboxEvent.upsert({
-            where: { wamid: msg.wamid },
-            update: {}, // si ya existe (replay), no actualizar
-            create: {
-              wamid: msg.wamid,
-              phone: msg.phone,
-              payload: msg as object,
-              idempotencyKey: msg.wamid,
-            },
-          });
+        : await this.persistUningestedInbound(conversations!, msg);
 
       if (inboxEvent.status === 'pending') {
         try {
@@ -178,6 +172,37 @@ export class WebhookController {
         }
       }
     }
+  }
+
+  /**
+   * Non-eager fallback: the event must still carry the tenant that owns the
+   * receiving line. An unknown line fails closed (webhook returns 500) instead
+   * of persisting an ownerless event that a worker would later assign by guess.
+   */
+  private async persistUningestedInbound(
+    conversations: ConversationRepository,
+    msg: ReturnType<WebhookParserService['parse']>['messages'][number],
+  ) {
+    const line = await conversations.resolveInboundLine(msg.phoneNumberId);
+    if (!line) {
+      throw new AppError(
+        'Línea receptora desconocida o inactiva',
+        409,
+        'UNKNOWN_COMMUNICATION_LINE',
+      );
+    }
+    return this.prisma.inboxEvent.upsert({
+      where: { wamid: msg.wamid },
+      update: {}, // si ya existe (replay), no actualizar
+      create: {
+        wamid: msg.wamid,
+        phone: msg.phone,
+        payload: msg as object,
+        idempotencyKey: msg.wamid,
+        tenantId: line.tenantId,
+        communicationLineId: line.id,
+      },
+    });
   }
 
   private async recordAudit(

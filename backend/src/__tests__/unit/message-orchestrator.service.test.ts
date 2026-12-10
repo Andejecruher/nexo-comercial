@@ -52,6 +52,7 @@ describe('MessageOrchestratorService', () => {
   };
 
   const conversationRepo: any = {
+    resolveInboundLine: jest.fn(async () => null),
     findOrCreateCanonical: jest.fn(),
     getConversationContext: jest.fn(),
     findActiveCommunicationLineByExternalIdentifier: jest.fn(),
@@ -721,6 +722,7 @@ describe('MessageOrchestratorService', () => {
 describe('MessageOrchestratorService.handleInboundBatch', () => {
   const citizenRepo: any = { findOrCreate: jest.fn() };
   const conversationRepo: any = {
+    resolveInboundLine: jest.fn(async () => null),
     findOrCreateCanonical: jest.fn(),
     getConversationContext: jest.fn(),
     findActiveCommunicationLineByExternalIdentifier: jest.fn(),

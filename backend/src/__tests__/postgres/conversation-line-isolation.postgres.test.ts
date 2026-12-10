@@ -128,7 +128,7 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
     const one = input(a, 'concurrent A', contact);
     const two = input(b, 'concurrent B', contact);
     await Promise.all([one, two, one, two].map((event) => ingestion.ingest(event, randomUUID())));
-    const citizen = await prisma.citizen.findUniqueOrThrow({ where: { phone: contact } });
+    const citizen = await prisma.citizen.findFirstOrThrow({ where: { phone: contact } });
     const rows = await prisma.conversation.findMany({
       where: { citizenId: citizen.id },
       include: { messages: true },
@@ -172,7 +172,7 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
   });
 
   it('rejects ambiguous line-less resolution and preserves multimedia metadata on each line', async () => {
-    const citizen = await prisma.citizen.findUniqueOrThrow({ where: { phone } });
+    const citizen = await prisma.citizen.findFirstOrThrow({ where: { phone } });
     await expect(repo.findOrCreateCanonical(citizen.id)).rejects.toThrow('Selecciona la línea');
     for (const line of [a, b]) {
       const event = input(line, '');
@@ -246,7 +246,7 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
       });
       expect(agent?.agent.name).toBe(label);
       expect(agent?.agent.model).toBe(`model-${label}`);
-      const citizen = await prisma.citizen.findUniqueOrThrow({ where: { phone } });
+      const citizen = await prisma.citizen.findFirstOrThrow({ where: { phone } });
       const conversation = await repo.findOrCreateCanonical(citizen.id, {
         communicationLineId: line.id,
       });
@@ -271,7 +271,7 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
     try {
       const enqueue = jest.fn(async (..._args: unknown[]) => undefined);
       const service = new MessageService(messages, { enqueue } as never, undefined, db);
-      const citizen = await prisma.citizen.findUniqueOrThrow({ where: { phone } });
+      const citizen = await prisma.citizen.findFirstOrThrow({ where: { phone } });
       for (const line of [a, b]) {
         const conversation = await repo.findOrCreateCanonical(citizen.id, {
           communicationLineId: line.id,

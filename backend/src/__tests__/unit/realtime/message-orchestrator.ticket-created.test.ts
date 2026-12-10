@@ -30,6 +30,7 @@ function makePersistedMessage() {
 describe('MessageOrchestratorService ticket.created (ciclo nuevo)', () => {
   const citizenRepo: any = { findOrCreate: jest.fn() };
   const conversationRepo: any = {
+    resolveInboundLine: jest.fn(async () => null),
     findOrCreateCanonical: jest.fn(),
     getConversationContext: jest.fn(),
     findActiveCommunicationLineByExternalIdentifier: jest.fn(),

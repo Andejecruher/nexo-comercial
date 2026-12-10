@@ -12,7 +12,7 @@ import {
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../database/transaction-options';
 import { PrismaService } from '../services/prisma.service';
 import { ConversationFlowState } from '../types/whatsapp.types';
-import { ConflictError } from '../utils/app-error';
+import { AppError, ConflictError } from '../utils/app-error';
 import { assertConversationId } from '../utils/conversation-id';
 
 export const ACTIVE_TICKET_STATUSES: TicketStatus[] = [TicketStatus.OPEN, TicketStatus.IN_PROGRESS];
@@ -260,9 +260,16 @@ export class ConversationRepository {
    */
   async findOrCreateCanonical(
     citizenId: string,
-    opts?: { reopenReason?: ReopenReason; communicationLineId?: string; allowUnbound?: boolean },
+    opts?: {
+      reopenReason?: ReopenReason;
+      communicationLineId?: string;
+      allowUnbound?: boolean;
+      /** Tenant ownership derived from the verified line. Null keeps history. */
+      tenantId?: string | null;
+    },
   ): Promise<{ id: string; status: string; created: boolean; reactivated: boolean }> {
     const reopenReason = opts?.reopenReason ?? 'citizen_recontact';
+    const tenantId = opts?.tenantId ?? null;
     let lineId = opts?.communicationLineId ?? null;
     if (!lineId && !opts?.allowUnbound) {
       const lines = await this.prisma.communicationLine.findMany({
@@ -273,7 +280,7 @@ export class ConversationRepository {
       if (lines.length > 1) throw new Error('Selecciona la línea para resolver la conversación');
       lineId = lines[0]?.id ?? null;
     }
-    const existing = await this.resolveExistingCycle(citizenId, reopenReason, lineId);
+    const existing = await this.resolveExistingCycle(citizenId, reopenReason, lineId, tenantId);
     if (existing) return existing;
 
     try {
@@ -281,9 +288,10 @@ export class ConversationRepository {
         data: {
           citizenId,
           communicationLineId: lineId,
+          tenantId,
           status: ConversationStatus.open,
           meta: {
-            create: { flowState: 'BOT_FLOW', communicationLineId: lineId },
+            create: { flowState: 'BOT_FLOW', communicationLineId: lineId, tenantId },
           },
         },
       });
@@ -298,7 +306,7 @@ export class ConversationRepository {
         // A PostgreSQL unique violation aborts an enclosing transaction. Its
         // owner must retry the whole operation, not query the aborted TX.
         if (typeof this.prisma.$transaction !== 'function') throw error;
-        const winner = await this.resolveExistingCycle(citizenId, reopenReason, lineId);
+        const winner = await this.resolveExistingCycle(citizenId, reopenReason, lineId, tenantId);
         if (winner) return winner;
       }
       throw error;
@@ -314,9 +322,11 @@ export class ConversationRepository {
     citizenId: string,
     reopenReason: ReopenReason,
     lineId: string | null,
+    tenantId: string | null = null,
   ): Promise<{ id: string; status: string; created: boolean; reactivated: boolean } | null> {
+    const tenantFilter = tenantId ? { tenantId } : {};
     // 1. Ciclo vivo: cualquier fila OPEN (canónica o legacy) se reutiliza.
-    const open = await this.findOpenForCitizen(citizenId, lineId);
+    const open = await this.findOpenForCitizen(citizenId, lineId, tenantId);
     if (open && !this.isClosedConversation(open)) {
       if (!open.isCanonical) {
         await this.promoteToCanonical(citizenId, open.id, lineId);
@@ -326,7 +336,13 @@ export class ConversationRepository {
 
     // 2. La canónica: reactivar si está cerrada, si no reutilizar.
     const canonical = await this.prisma.conversation.findFirst({
-      where: { citizenId, channel: 'whatsapp', communicationLineId: lineId, isCanonical: true },
+      where: {
+        citizenId,
+        channel: 'whatsapp',
+        communicationLineId: lineId,
+        isCanonical: true,
+        ...tenantFilter,
+      },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       include: { meta: true },
     });
@@ -344,7 +360,7 @@ export class ConversationRepository {
 
     // 3. Sin canónica (hueco pre-backfill): la más reciente manda.
     const recent = await this.prisma.conversation.findFirst({
-      where: { citizenId, channel: 'whatsapp', communicationLineId: lineId },
+      where: { citizenId, channel: 'whatsapp', communicationLineId: lineId, ...tenantFilter },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       include: { meta: true },
     });
@@ -471,11 +487,13 @@ export class ConversationRepository {
   private async findOpenForCitizen(
     citizenId: string,
     lineId: string | null,
+    tenantId: string | null = null,
   ): Promise<{
     id: string;
     status: string;
     isCanonical: boolean;
     communicationLineId: string | null;
+    tenantId: string | null;
     meta?: { flowState?: string } | null;
   } | null> {
     const existing = await this.prisma.conversation.findFirst({
@@ -484,6 +502,7 @@ export class ConversationRepository {
         channel: 'whatsapp',
         communicationLineId: lineId,
         status: ConversationStatus.open,
+        ...(tenantId ? { tenantId } : {}),
       },
       include: { meta: true },
     });
@@ -496,7 +515,11 @@ export class ConversationRepository {
         // Keep the meta row consistent with the immutable indexed scope. Creating
         // it without this value makes the line-scope trigger read NULL as a
         // reassignment for conversations already bound before meta existed.
-        data: { conversationId: existing.id, communicationLineId: existing.communicationLineId },
+        data: {
+          conversationId: existing.id,
+          communicationLineId: existing.communicationLineId,
+          tenantId: existing.tenantId,
+        },
       });
     }
     return existing;
@@ -642,6 +665,39 @@ export class ConversationRepository {
       where: { id, channel: 'whatsapp', isActive: true },
       select: { id: true },
     });
+  }
+
+  /**
+   * Resolves the receiving line for an inbound webhook from the Meta
+   * `phoneNumberId`. The provider identifier must map to exactly one active
+   * WhatsApp line before any tenant is known. Legacy lines that only carry
+   * `externalIdentifier` are still accepted, but an ambiguous match is rejected
+   * (never "first wins").
+   */
+  async resolveInboundLine(phoneNumberId: string): Promise<{
+    id: string;
+    tenantId: string | null;
+    externalIdentifier: string;
+  } | null> {
+    if (!phoneNumberId) return null;
+    const matches = await this.prisma.communicationLine.findMany({
+      where: {
+        channel: 'whatsapp',
+        isActive: true,
+        OR: [{ whatsappPhoneNumberId: phoneNumberId }, { externalIdentifier: phoneNumberId }],
+      },
+      select: { id: true, tenantId: true, externalIdentifier: true },
+      take: 2,
+    });
+    if (matches.length === 0) return null;
+    if (matches.length > 1) {
+      throw new AppError(
+        'Configuración de línea ambigua para el número receptor',
+        409,
+        'AMBIGUOUS_COMMUNICATION_LINE',
+      );
+    }
+    return matches[0];
   }
 
   findActiveCommunicationLineByExternalIdentifier(externalIdentifier: string): Promise<{

@@ -22,10 +22,11 @@ import { FsmRouterV2 } from '../../ai/fsm/fsm-router-v2';
 import { BOT_ACTIVE_STATES } from '../../config/conversation-states';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
 import { CitizenRepository } from '../../repositories/citizen.repository';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { ConversationFlowState, WaInboundMessage } from '../../types/whatsapp.types';
-import { ConflictError } from '../../utils/app-error';
+import { AppError, ConflictError } from '../../utils/app-error';
 import { citizenHasCompleteRegistrationProfile } from '../../utils/citizen-profile';
 import { createStructuredLogger } from '../../utils/structured-logger';
 import { extractMessageText, ParsedWebhookMessage } from '../../utils/wa-message-parser';
@@ -41,6 +42,7 @@ import { DepartmentRouterStrategy } from './department-router.strategy';
 const log = createStructuredLogger('Orchestrator');
 
 export class MessageOrchestratorService {
+  private readonly historicalCrmScope = historicalPlatformCrmScope('message-orchestrator.legacy-worker');
   private static readonly HUMAN_REQUEST_REGEX =
     /\b(humano|persona|agente|asesor|operador|representante|hablar con alguien)\b/i;
 
@@ -85,6 +87,31 @@ export class MessageOrchestratorService {
   ]);
 
   /**
+   * Fail-closed guard for the AI turn. The orchestrator still writes through
+   * legacy/historical scopes, so a tenant-owned line must not be processed by it
+   * until the AI runtime becomes tenant-aware (Phase 2.4C follow-up). The DB
+   * layer already rejects the inconsistent rows; this makes the block explicit
+   * and non-retryable instead of a silent historical fallback.
+   */
+  private async assertTenantAwareLine(lineIdentifiers: (string | undefined)[]): Promise<void> {
+    const unique = [
+      ...new Set(
+        lineIdentifiers.filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    ];
+    for (const identifier of unique) {
+      const line = await this.conversationRepo.resolveInboundLine(identifier);
+      if (line?.tenantId) {
+        throw new AppError(
+          'Inbound AI processing is not tenant-aware yet; event blocked',
+          409,
+          'TENANT_AWARE_INBOUND_BLOCKED',
+        );
+      }
+    }
+  }
+
+  /**
    * Punto de entrada para un mensaje inbound ya parseado.
    */
   async handleInboundMessage(
@@ -93,8 +120,13 @@ export class MessageOrchestratorService {
     profileName?: string,
     lineExternalIdentifier?: string,
   ): Promise<void> {
+    await this.assertTenantAwareLine([lineExternalIdentifier]);
     // 1. Ciudadano
-    const citizen = await this.citizenRepo.findOrCreate(phone, profileName);
+    const citizen = await this.citizenRepo.findOrCreate(
+      phone,
+      profileName,
+      this.historicalCrmScope,
+    );
 
     // 2. Conversación + meta
     const ingested = await this.messageRepo.findByExternalId(message.id);
@@ -362,6 +394,10 @@ export class MessageOrchestratorService {
     lineExternalIdentifier?: string,
   ): Promise<void> {
     if (fragments.length === 0) return;
+    await this.assertTenantAwareLine([
+      ...fragments.map((fragment) => fragment.phoneNumberId),
+      lineExternalIdentifier,
+    ]);
     const groups = new Map<string, typeof fragments>();
     for (const fragment of fragments) {
       const key = fragment.phoneNumberId || lineExternalIdentifier || '';
@@ -378,7 +414,11 @@ export class MessageOrchestratorService {
     lineExternalIdentifier = fragments[0].phoneNumberId || lineExternalIdentifier;
 
     // 1. Ciudadano y conversación canónica
-    const citizen = await this.citizenRepo.findOrCreate(phone, fragments[0]?.profileName);
+    const citizen = await this.citizenRepo.findOrCreate(
+      phone,
+      fragments[0]?.profileName,
+      this.historicalCrmScope,
+    );
     const ingested = await this.messageRepo.findByExternalId(fragments[0].message.id);
     const line = lineExternalIdentifier
       ? await this.conversationRepo.findActiveCommunicationLineByExternalIdentifier(
