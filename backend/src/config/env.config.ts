@@ -92,6 +92,21 @@ export const envSchema = z.object({
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(1).default(1000),
   QUEUE_RETRY_PROMOTION_INTERVAL_MS: z.coerce.number().int().min(1).default(5000),
 
+  // ── Inbox event retention (parked & terminal) ─────────────────────────────
+  /**
+   * Storage-protection policy for durable inbound events. These are
+   * configurable defaults, NOT contractual retention periods: final values
+   * require approval. Parked events (pending, tenant-owned, never ingested,
+   * unlocked) are never silently deleted: expired or over-quota rows are moved
+   * to dead_lettered with an explicit reason and keep their tenant/line owner.
+   */
+  INBOX_EVENT_RETENTION_INTERVAL_MS: z.coerce.number().int().min(1000).default(3_600_000),
+  INBOX_EVENT_TERMINAL_RETENTION_DAYS: z.coerce.number().int().min(1).default(30),
+  INBOX_PARKED_EVENT_RETENTION_DAYS: z.coerce.number().int().min(1).default(90),
+  INBOX_PARKED_EVENT_MAX_PER_TENANT: z.coerce.number().int().min(1).default(5000),
+  INBOX_PARKED_EVENT_ALERT_PERCENT: z.coerce.number().int().min(1).max(100).default(80),
+  INBOX_EVENT_RETENTION_BATCH_SIZE: z.coerce.number().int().min(1).max(5000).default(500),
+
   // Required by API and worker runtimes only in cloud_tasks mode.
   GCP_PROJECT_ID: optionalString,
   GCP_LOCATION: optionalString,

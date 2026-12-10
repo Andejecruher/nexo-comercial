@@ -22,10 +22,12 @@ import { CampaignWorkerService } from './services/campaigns/campaign-worker.serv
 import { logLlmSdkReadiness } from './ai/health/llm-sdk.readiness';
 import { env } from './config/env.config';
 import { InboxProcessorService } from './services/events/inbox-processor.service';
+import { InboxEventRetentionService } from './services/events/inbox-event-retention.service';
 import { OutboxProcessorService } from './services/events/outbox-processor.service';
 import { ExportProcessorService } from './services/exports/export-processor.service';
 import { EXPORT_RECONCILE_BATCH_SIZE } from './services/exports/export-job.service';
 import { PostgresRateLimiter } from './services/postgres-rate-limiter.service';
+import { TenantCapabilityService } from './services/tenants/tenant-capability.service';
 import { PrismaService } from './services/prisma.service';
 import { ConversationRepository } from './repositories/conversation.repository';
 import { RealtimeNotifier } from './services/realtime/realtime-notifier.service';
@@ -71,11 +73,20 @@ async function startWorker(): Promise<void> {
     immediate: env.REALTIME_IMMEDIATE_PUBLISH_ENABLED,
   });
 
+  const tenantCapabilities = new TenantCapabilityService(prisma);
   const outboxProcessor = new OutboxProcessorService(prisma, whatsappProvider, taskDispatcher, {
     pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS,
     realtimeNotifier,
+    tenantCapabilities,
   });
-  const messageMediaService = new MessageMediaService(prisma, whatsappProvider, realtimeNotifier);
+  const messageMediaService = new MessageMediaService(
+    prisma,
+    whatsappProvider,
+    realtimeNotifier,
+    undefined,
+    undefined,
+    tenantCapabilities,
+  );
   const deliveryStatusService = new DeliveryStatusService(
     prisma,
     new MessageRepository(prisma, historicalPlatformMessagingScope('worker.delivery', 'write')),
@@ -92,7 +103,7 @@ async function startWorker(): Promise<void> {
     taskDispatcher,
     undefined,
     undefined,
-    { pollIntervalMs: env.INBOX_POLL_INTERVAL_MS },
+    { pollIntervalMs: env.INBOX_POLL_INTERVAL_MS, tenantCapabilities },
   );
   const realtimeRelayFactory = createWorkerRealtimeRelay({
     realtimeDurableEnabled: env.REALTIME_DURABLE_ENABLED,
@@ -107,6 +118,7 @@ async function startWorker(): Promise<void> {
   let stopExportWorker: (() => void) | undefined;
   let exportReconcileInterval: NodeJS.Timeout | undefined;
   let attendanceReconcileInterval: NodeJS.Timeout | undefined;
+  let stopInboxRetention: (() => void) | undefined;
 
   if (!internalPollingEnabled) {
     log('warn', 'worker.idle', undefined, {
@@ -123,6 +135,9 @@ async function startWorker(): Promise<void> {
     }
   }
 
+  if (internalPollingEnabled) {
+    stopInboxRetention = new InboxEventRetentionService(prisma).start();
+  }
   const reconcileBackgroundTasks = () => reconcilePendingBackgroundTasks(prisma, taskDispatcher);
   if (internalPollingEnabled) {
     exportReconcileInterval = setInterval(() => {
@@ -257,6 +272,7 @@ async function startWorker(): Promise<void> {
     stopCampaignWorker?.();
     stopMessageMedia?.();
     stopDeliveryStatuses?.();
+    stopInboxRetention?.();
 
     const forceExit = setTimeout(() => {
       log('error', 'worker.shutdown_timeout', undefined, {

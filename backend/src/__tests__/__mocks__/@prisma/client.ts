@@ -156,3 +156,11 @@ export enum RealtimeOutboxStatus {
   failed = 'failed',
   dead_lettered = 'dead_lettered',
 }
+
+export enum InboxEventStatus {
+  pending = 'pending',
+  processing = 'processing',
+  processed = 'processed',
+  failed = 'failed',
+  dead_lettered = 'dead_lettered',
+}
