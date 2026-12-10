@@ -125,7 +125,7 @@ afterAll(async () => {
   }
 });
 
-test('concurrent multipart registrations create one pending tenant, its Owner and one invitation', async () => {
+test('concurrent multipart registrations create one pending tenant, its inactive Owner and one invitation', async () => {
   const slug = `${prefix}-race`;
   const email = `${slug}@example.test`;
   const register = () =>

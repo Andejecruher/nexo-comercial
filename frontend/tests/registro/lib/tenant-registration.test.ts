@@ -28,7 +28,7 @@ const receipt = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('real tenant registration client', () => {
-  it('submits multipart FormData with the Owner name and no manual content type', async () => {
+  it('submits multipart FormData without a password or manual content type', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify(receipt), { status: 201 }));
@@ -37,7 +37,7 @@ describe('real tenant registration client', () => {
 
     await expect(httpTenantService.register(values, logo)).resolves.toMatchObject({
       slug: 'acme-norte',
-      onboarding: { invitationStatus: 'sent' },
+      onboarding: { accountStatus: 'pending_activation', invitationStatus: 'sent' },
     });
 
     const [url, init] = fetchMock.mock.calls[0];
@@ -46,9 +46,22 @@ describe('real tenant registration client', () => {
     const body = init.body as FormData;
     expect(body.get('ownerFullName')).toBe('Ana Pérez');
     expect(body.get('contactEmail')).toBe('owner@example.test');
+    expect(body.get('password')).toBeNull();
     expect(body.get('logo')).toBe(logo);
     expect(init.headers).not.toHaveProperty('Content-Type');
     expect(init.headers).not.toHaveProperty('Authorization');
+  });
+
+  it('accepts registration values without a password before sending', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(receipt), { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(httpTenantService.register(values)).resolves.toMatchObject({
+      onboarding: { accountStatus: 'pending_activation', invitationStatus: 'sent' },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('rejects the receipt when the backend omits onboarding state', async () => {

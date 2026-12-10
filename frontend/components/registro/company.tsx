@@ -32,7 +32,7 @@ const fields = [
     label: 'Correo electrónico del propietario',
     type: 'email',
     autoComplete: 'email',
-    hint: 'Crearemos la cuenta del propietario con este correo y enviaremos allí la invitación de activación.',
+    hint: 'Crearemos la cuenta del propietario con este correo.',
   },
   {
     key: 'contactPhone',

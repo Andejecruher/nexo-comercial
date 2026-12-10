@@ -204,7 +204,8 @@ function readTenantRegistrationMultipart(req: Request): {
   fields: Record<string, string>;
   logo: TenantLogoUpload | undefined;
 } {
-  const form = parseMultipartForm(req, { maxParts: 9 });
+  // Ten registration fields plus one optional logo part.
+  const form = parseMultipartForm(req, { maxParts: 11 });
   return { fields: form.fields, logo: readLogoPart(form.files) };
 }
 

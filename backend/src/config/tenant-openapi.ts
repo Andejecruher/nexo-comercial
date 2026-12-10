@@ -37,7 +37,10 @@ const core = { id: uuid, name: commercial.name, slug, createdAt: dateTime };
 const brandProperties = { ...colors, logoUrl: { type: 'string', format: 'uri' } };
 const requiredTenant = ['id', 'name', 'slug', 'status', 'branding', 'createdAt'];
 const creationRequired = ['name', 'slug', 'contactEmail', 'ownerFullName'];
-const invitationStatus = { type: 'string', enum: ['sent', 'pending', 'failed'] };
+const invitationStatus = {
+  type: 'string',
+  enum: ['sent', 'pending', 'failed', 'not_required'],
+};
 const onboarding = object(
   {
     accountStatus: { type: 'string', enum: ['pending_activation', 'active'] },
@@ -284,7 +287,7 @@ export const tenantPaths = {
       ...publicOperation,
       summary: 'Register a tenant and provision its Owner account',
       description:
-        'Creates the tenant, branding, Owner user and activation invitation. No password is accepted; the Owner sets it through the invitation link. The response never includes secrets, tokens or session data.',
+        'Creates a pending tenant, branding and an inactive Owner account. No password is accepted; an activation invitation is created and its delivery is reported as sent, pending or failed. The Owner sets the definitive password through the single-use activation link. This does not enable operational modules. The response never includes secrets, tokens, temporary passwords or session data.',
       requestBody: body(multipart(object({ ...create, logo }, creationRequired))),
       responses: {
         201: jsonResponse('Public registration receipt', ref('TenantReceipt')),
@@ -299,7 +302,7 @@ export const tenantPaths = {
       ...publicOperation,
       summary: 'Request a new Owner activation email',
       description:
-        'Always returns the same generic response. Eligible pending Owners receive a fresh single-use invitation; previous invitations are revoked. Rate limited per connection peer.',
+        'Always returns the same generic response. Eligible inactive legacy Owners receive a fresh single-use invitation; previous invitations are revoked. Rate limited per connection peer.',
       requestBody: body(
         json(object({ email: { type: 'string', format: 'email', maxLength: 254 } }, ['email'])),
       ),

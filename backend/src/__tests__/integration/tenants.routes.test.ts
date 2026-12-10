@@ -208,6 +208,7 @@ const validFields = {
   slug: 'acme',
   contactEmail: 'contact@acme.test',
   ownerFullName: 'Ana Pérez',
+  contactPhone: '+521234567890',
   timezone: 'America/Mexico_City',
   currency: 'MXN',
   primaryColor: '#2563EB',

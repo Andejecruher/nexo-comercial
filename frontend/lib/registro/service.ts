@@ -30,7 +30,7 @@ export const demoTenantService: TenantService = {
       },
       onboarding: {
         accountStatus: 'pending_activation',
-        invitationStatus: 'pending',
+        invitationStatus: 'sent',
         ownerEmail: values.contactEmail,
       },
       createdAt: new Date().toISOString(),

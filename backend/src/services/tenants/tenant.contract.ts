@@ -115,16 +115,12 @@ export const TenantHexColorSchema = z
 
 export const TenantStatusSchema = z.enum(TenantStatus);
 
-export const TenantOwnerPasswordSchema = z.string().min(8).max(128);
-
 export const CreateTenantSchema = z.strictObject({
   name: TenantNameSchema,
   slug: TenantSlugSchema,
   /** Owner email. There is no separate second email field. */
   contactEmail: TenantEmailSchema,
   ownerFullName: TenantOwnerNameSchema,
-  /** Owner password for direct account activation at registration. */
-  password: TenantOwnerPasswordSchema,
   contactPhone: TenantPhoneSchema.optional(),
   timezone: TenantTimezoneSchema.default(TENANT_DEFAULT_TIMEZONE),
   currency: TenantCurrencySchema.default(TENANT_DEFAULT_CURRENCY),
@@ -197,8 +193,9 @@ export interface TenantBaseDto {
 }
 
 /** Delivery state of the owner invitation, separate from the tenant status. */
-export const TENANT_INVITATION_STATUSES = ['sent', 'pending', 'failed'] as const;
+export const TENANT_INVITATION_STATUSES = ['sent', 'pending', 'failed', 'not_required'] as const;
 export type TenantInvitationStatus = (typeof TENANT_INVITATION_STATUSES)[number];
+export type TenantInvitationDeliveryStatus = Exclude<TenantInvitationStatus, 'not_required'>;
 
 export interface TenantOnboardingSummary {
   accountStatus: 'pending_activation' | 'active';

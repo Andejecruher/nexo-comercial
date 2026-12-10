@@ -1,6 +1,7 @@
 import { Prisma, TenantStatus } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
 import type { UpdateTenantData } from '../services/tenants/tenant.contract';
+import { ensureTenantOwnerAccess } from './tenant-membership.repository';
 
 const tenantInclude = { branding: true } as const;
 
@@ -29,6 +30,7 @@ export interface ProvisionTenantOwnerData {
   email: string;
   fullName: string;
   hashedPassword: string;
+  isActive: boolean;
 }
 
 export interface ProvisionTenantData extends CreateTenantWithBrandingData {
@@ -59,8 +61,14 @@ export class TenantRepository {
   /** Creates the tenant (always `pending`) and its branding on the same client/transaction. */
   async createWithBranding(
     data: CreateTenantWithBrandingData,
-    client: TenantClient = this.prisma,
+    client?: TenantClient,
   ): Promise<TenantWithBranding> {
+    if (client === undefined) {
+      return this.prisma.$transaction((tx) => this.createWithBranding(data, tx));
+    }
+    if ('$transaction' in client) {
+      return client.$transaction((tx) => this.createWithBranding(data, tx));
+    }
     const { branding, ...tenant } = data;
     await client.tenant.create({
       data: { ...tenant, status: TenantStatus.pending },
@@ -68,6 +76,9 @@ export class TenantRepository {
     await client.tenantBranding.create({
       data: { tenantId: data.id, ...branding },
     });
+    if (data.ownerId !== undefined) {
+      await ensureTenantOwnerAccess(client, data.id, data.ownerId);
+    }
     const created = await client.tenant.findUnique({
       where: { id: data.id },
       include: tenantInclude,
@@ -80,7 +91,7 @@ export class TenantRepository {
 
   /**
    * Atomically creates the owner user, the tenant and its branding.
-   * The owner account is created active (password provided at registration).
+   * The caller explicitly selects account activation; invitation onboarding uses false.
    */
   async createProvisionedTenant(data: ProvisionTenantData): Promise<ProvisionedTenant> {
     return this.prisma.$transaction(async (tx) => {
@@ -90,7 +101,7 @@ export class TenantRepository {
           email: ownerData.email,
           hashedPassword: ownerData.hashedPassword,
           fullName: ownerData.fullName,
-          isActive: true,
+          isActive: ownerData.isActive,
           isSuperuser: false,
         },
         select: { id: true, email: true, fullName: true },
@@ -102,6 +113,7 @@ export class TenantRepository {
       await tx.tenantBranding.create({
         data: { tenantId: data.id, ...branding },
       });
+      await ensureTenantOwnerAccess(tx, data.id, owner.id);
 
       const created = await tx.tenant.findUnique({
         where: { id: data.id },
@@ -127,6 +139,20 @@ export class TenantRepository {
         owner: { select: { id: true, email: true, fullName: true, isActive: true } },
       },
     });
+  }
+
+  async hasActiveMembership(tenantId: string, userId: string): Promise<boolean> {
+    const membership = await this.prisma.tenantMembership.findFirst({
+      where: {
+        tenantId,
+        userId,
+        status: 'active',
+        user: { is: { isActive: true } },
+        tenant: { is: { status: { in: [TenantStatus.pending, TenantStatus.active] } } },
+      },
+      select: { id: true },
+    });
+    return membership !== null;
   }
 
   async slugExists(slug: string): Promise<boolean> {

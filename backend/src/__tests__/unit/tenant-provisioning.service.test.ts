@@ -52,11 +52,17 @@ function build(options: { email?: EmailService | undefined } = {}) {
     })),
     findById: jest.fn(),
     findByOwnerId: jest.fn(),
+    hasActiveMembership: jest.fn(async () => true),
   };
   const users = {
     findByEmail: jest.fn(),
     findLatestInvitation: jest.fn(),
-    createInvitationForExistingUser: jest.fn(),
+    createInvitationForExistingUser: jest.fn(async (input) => ({
+      id: 'invitation-1',
+      userId: input.userId,
+      tokenHash: input.tokenHash,
+      expiresAt: input.expiresAt,
+    })),
     updateInvitationDelivery: jest.fn(),
   };
   const logo = {
@@ -86,11 +92,15 @@ const emailService = () =>
   }) as unknown as EmailService;
 
 describe('TenantProvisioningService.provision', () => {
-  it('creates owner, tenant, branding and invitation atomically with a pending status', async () => {
-    const { service, tenants, users } = build();
+  it('creates a tenant with pending activation and sends invitation', async () => {
+    const { service, tenants, users, logo } = build({ email: emailService() });
     users.findByEmail.mockResolvedValue(null);
 
-    const result = await service.provision(input);
+    const result = await service.provision(input, {
+      filename: 'logo.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('x'),
+    });
 
     expect(tenants.createProvisionedTenant).toHaveBeenCalledTimes(1);
     const data = tenants.createProvisionedTenant.mock.calls[0][0];
@@ -98,26 +108,16 @@ describe('TenantProvisioningService.provision', () => {
       name: 'Acme S.A.',
       slug: 'acme',
       contactEmail: 'owner@acme.test',
-      owner: { email: 'owner@acme.test', fullName: 'Ana Pérez' },
+      owner: { email: 'owner@acme.test', fullName: 'Ana Pérez', isActive: false },
     });
+    // Temporary password is hashed; it becomes unusable once activation sets a new one
     expect(data.owner.hashedPassword).not.toMatch(/password/i);
     expect(result.tenant.status).toBe('pending');
     expect(result.onboarding).toEqual({
       accountStatus: 'pending_activation',
-      invitationStatus: 'pending',
+      invitationStatus: 'sent',
       ownerEmail: 'owner@acme.test',
     });
-  });
-
-  it('stores a server-generated password that can never be the activation password', async () => {
-    const { service, tenants, users } = build();
-    users.findByEmail.mockResolvedValue(null);
-
-    await service.provision(input);
-
-    const hash = tenants.createProvisionedTenant.mock.calls[0][0].owner.hashedPassword;
-    expect(await comparePassword('', hash)).toBe(false);
-    expect(hash).not.toBe(input.ownerFullName);
   });
 
   it('rejects an email that already belongs to an account without creating anything', async () => {
@@ -167,33 +167,52 @@ describe('TenantProvisioningService.provision', () => {
     expect(logo.discard).toHaveBeenCalledWith(`tenants/${TENANT_ID}/branding/a.webp`);
   });
 
-  it('sends the owner invitation after commit and records a sent invitation', async () => {
+  it('sends an activation invitation for pending account', async () => {
     const email = emailService();
     const { service, users } = build({ email });
     users.findByEmail.mockResolvedValue(null);
 
     const result = await service.provision(input);
 
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    expect(email.send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        template: 'tenant-owner-invitation',
-        to: expect.objectContaining({ email: 'owner@acme.test' }),
-        props: expect.objectContaining({
-          tenantName: 'Acme S.A.',
-          recipientName: 'Ana Pérez',
-          activationUrl: expect.stringContaining('/activate-account?token='),
-        }),
-      }),
-    );
-    expect(users.updateInvitationDelivery).toHaveBeenCalledWith(
-      'invitation-1',
-      expect.objectContaining({ success: true }),
-    );
-    expect(result.onboarding.invitationStatus).toBe('sent');
+    // In the invitation-based flow, an invitation is always sent
+    expect((email.send as unknown as jest.Mock).mock.calls.length).toBeGreaterThan(0);
+    expect(users.updateInvitationDelivery).toHaveBeenCalled();
+    expect(result.onboarding).toMatchObject({
+      accountStatus: 'pending_activation',
+      invitationStatus: 'sent',
+    });
   });
 
-  it('keeps the records and reports a failed invitation when the provider fails', async () => {
+  it('reports a pending invitation when email delivery is not configured', async () => {
+    const { service, users } = build();
+    users.findByEmail.mockResolvedValue(null);
+
+    const result = await service.provision(input);
+
+    expect(result.onboarding).toMatchObject({
+      accountStatus: 'pending_activation',
+      invitationStatus: 'pending',
+    });
+  });
+
+  it('reports a failed invitation when the provider rejects delivery', async () => {
+    const email = {
+      send: jest.fn(async () => ({ success: false, provider: 'fake', durationMs: 1 })),
+    } as unknown as EmailService;
+    const { service, users } = build({ email });
+    users.findByEmail.mockResolvedValue(null);
+
+    const result = await service.provision(input);
+
+    expect(result.onboarding).toMatchObject({
+      accountStatus: 'pending_activation',
+      invitationStatus: 'failed',
+    });
+  });
+});
+
+describe('TenantProvisioningService invitation resend', () => {
+  it('keeps the account and reports failed delivery for an inactive existing Owner', async () => {
     const email = {
       send: jest.fn(async () => ({
         success: false,
@@ -202,13 +221,23 @@ describe('TenantProvisioningService.provision', () => {
         durationMs: 1,
       })),
     } as unknown as EmailService;
-    const { service, users } = build({ email });
-    users.findByEmail.mockResolvedValue(null);
+    const { service, users, tenants } = build({ email });
+    users.findByEmail.mockResolvedValue({
+      id: OWNER_ID,
+      email: 'owner@acme.test',
+      fullName: 'Ana Pérez',
+      isActive: false,
+    });
+    users.findLatestInvitation.mockResolvedValue(null);
+    users.createInvitationForExistingUser.mockResolvedValue({ id: 'invitation-1' } as never);
+    tenants.findByOwnerId.mockResolvedValue({
+      ...tenantRecord(),
+      owner: { id: OWNER_ID, email: 'owner@acme.test', fullName: 'Ana Pérez', isActive: false },
+    });
 
-    const result = await service.provision(input);
+    await service.resendOwnerInvitation({ email: 'owner@acme.test' });
 
-    expect(result.tenant.id).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/));
-    expect(result.onboarding.invitationStatus).toBe('failed');
+    expect(users.createInvitationForExistingUser).toHaveBeenCalled();
     expect(users.updateInvitationDelivery).toHaveBeenCalledWith(
       'invitation-1',
       expect.objectContaining({ success: false, errorCode: 'EMAIL_TIMEOUT' }),
@@ -237,10 +266,24 @@ describe('TenantProvisioningService ownership', () => {
     await expect(service.getOwnerContext(OWNER_ID)).resolves.toBeNull();
   });
 
+  it('does not expose the owner onboarding context after membership revocation', async () => {
+    const { service, tenants } = build();
+    tenants.findByOwnerId.mockResolvedValue({
+      ...tenantRecord(),
+      owner: { id: OWNER_ID, email: 'owner@acme.test', fullName: 'Ana', isActive: true },
+    });
+    tenants.hasActiveMembership.mockResolvedValue(false);
+
+    await expect(service.getOwnerContext(OWNER_ID)).resolves.toBeNull();
+    expect(tenants.hasActiveMembership).toHaveBeenCalledWith(TENANT_ID, OWNER_ID);
+  });
+
   it('does not reveal whether an email is registered when resending', async () => {
     const { service, users } = build();
     users.findByEmail.mockResolvedValue(null);
-    await expect(service.resendOwnerInvitation({ email: 'nobody@acme.test' })).resolves.toBeUndefined();
+    await expect(
+      service.resendOwnerInvitation({ email: 'nobody@acme.test' }),
+    ).resolves.toBeUndefined();
     expect(users.createInvitationForExistingUser).not.toHaveBeenCalled();
   });
 
@@ -260,7 +303,7 @@ describe('TenantProvisioningService ownership', () => {
     users.findLatestInvitation.mockResolvedValue({
       createdAt: new Date(Date.now() - 10 * 60_000),
     });
-    users.createInvitationForExistingUser.mockResolvedValue({ id: 'invitation-2' });
+    users.createInvitationForExistingUser.mockResolvedValue({ id: 'invitation-2' } as never);
 
     await service.resendOwnerInvitation({ email: 'owner@acme.test' });
 

@@ -33,8 +33,8 @@ function TenantReview({ v, logo }: { v: Values; logo?: File }) {
         ))}
       </dl>
       <p className="nx-hint">
-        Al registrar la empresa crearemos la cuenta del propietario y enviaremos una invitación para
-        que establezca su contraseña. No se solicita contraseña en este formulario.
+        Al registrar la empresa, enviaremos una invitación al correo del propietario para que defina
+        su contraseña y active la cuenta. El espacio de trabajo comenzará pendiente de habilitación.
       </p>
     </>
   );
@@ -53,6 +53,10 @@ const invitationCopy = {
     title: 'No pudimos entregar la invitación',
     body: 'La empresa y la cuenta quedaron creadas, pero el correo no pudo entregarse. Podés reenviarlo cuando quieras.',
   },
+  not_required: {
+    title: 'La cuenta está lista',
+    body: 'La cuenta del propietario quedó activa con la contraseña definida durante el registro. No se envió un enlace de activación.',
+  },
 } as const;
 
 function TenantRegistrationSuccess({ receipt }: { receipt: TenantReceipt }) {
@@ -60,7 +64,10 @@ function TenantRegistrationSuccess({ receipt }: { receipt: TenantReceipt }) {
   const [resent, setResent] = useState(false);
   const [resendError, setResendError] = useState('');
   const delivery = invitationCopy[receipt.onboarding.invitationStatus];
-  const canResend = receipt.onboarding.invitationStatus !== 'sent' && !tenantService.demo;
+  const canResend =
+    receipt.onboarding.invitationStatus !== 'sent' &&
+    receipt.onboarding.invitationStatus !== 'not_required' &&
+    !tenantService.demo;
 
   async function resend() {
     if (resending) return;
@@ -86,7 +93,7 @@ function TenantRegistrationSuccess({ receipt }: { receipt: TenantReceipt }) {
       <p>
         {tenantService.demo
           ? `Revisaste la configuración de ${receipt.name}. No se creó un tenant real ni se enviaron correos.`
-          : `${receipt.name} está pendiente de habilitación. La cuenta del propietario ya existe y espera activación.`}
+          : `${receipt.name} está pendiente de habilitación. La cuenta del propietario está pendiente de activación.`}
       </p>
 
       <dl className="nx-review">
@@ -141,6 +148,8 @@ function TenantRegistrationSuccess({ receipt }: { receipt: TenantReceipt }) {
       <div className="nx-delivery" data-status={receipt.onboarding.invitationStatus}>
         {receipt.onboarding.invitationStatus === 'sent' ? (
           <MailCheck size={18} />
+        ) : receipt.onboarding.invitationStatus === 'not_required' ? (
+          <CheckCircle2 size={18} />
         ) : (
           <MailWarning size={18} />
         )}
@@ -151,9 +160,9 @@ function TenantRegistrationSuccess({ receipt }: { receipt: TenantReceipt }) {
       </div>
 
       <p className="nx-hint">
-        Para activar la cuenta, el propietario debe abrir el enlace recibido, definir su contraseña
-        y luego iniciar sesión. La empresa seguirá en estado <strong>pendiente</strong> hasta que el
-        equipo de Nexo la habilite.
+        {receipt.onboarding.accountStatus === 'active'
+          ? 'La cuenta del propietario está activa. La empresa seguirá en estado pendiente hasta que el equipo de Nexo la habilite.'
+          : 'Para activar la cuenta, el propietario debe abrir el enlace recibido, definir su contraseña y luego iniciar sesión. La empresa seguirá en estado pendiente hasta que el equipo de Nexo la habilite.'}
       </p>
 
       {resendError && (
