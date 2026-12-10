@@ -11,7 +11,10 @@ import { BULK_CRON_CHUNK_SIZE, BulkActionWorker } from './services/bulk/bulk-act
 import { ConversationsService } from './services/conversations.service';
 import { MessageService } from './services/message.service';
 import { MessageRepository } from './repositories/message.repository';
-import { DepartmentRepository } from './repositories/department.repository';
+import {
+  DepartmentRepository,
+  HistoricalDepartmentSource,
+} from './repositories/department.repository';
 import { TicketService } from './services/tickets/ticket.service';
 import { ConversationStateMachine } from './services/orchestrator/conversation-state-machine';
 import { CampaignWorkerService } from './services/campaigns/campaign-worker.service';
@@ -142,7 +145,7 @@ async function startWorker(): Promise<void> {
       prisma,
       bulkTickets,
       bulkMessageRepo,
-      new DepartmentRepository(prisma),
+      new HistoricalDepartmentSource(new DepartmentRepository(prisma)),
     ),
     new MessageService(
       bulkMessageRepo,

@@ -21,6 +21,7 @@
  */
 import { z } from 'zod';
 import { CitizenRepository } from '../../repositories/citizen.repository';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 import { TaggingRepository } from '../../repositories/tagging.repository';
 import { AuditService } from '../../services/audit.service';
 import { PrismaService } from '../../services/prisma.service';
@@ -89,6 +90,7 @@ function emitMetric(
 
 export class TagCitizenTool {
   readonly key = 'tagCitizen';
+  private readonly scope = historicalPlatformCrmScope('ai.tag-citizen.legacy');
   private readonly citizens: CitizenRepository;
   private readonly tagging: TaggingRepository;
 
@@ -121,7 +123,7 @@ export class TagCitizenTool {
     try {
       // ── 2. Validate citizen exists ─────────────────────────────────────────
 
-      const citizen = await this.citizens.findByIdMinimal(data.citizenId);
+      const citizen = await this.citizens.findByIdMinimal(data.citizenId, this.scope);
 
       if (!citizen) {
         emitMetric('warn', 'citizen_not_found', {
@@ -157,7 +159,7 @@ export class TagCitizenTool {
 
       // ── 4. Resolve & assign inside a single transaction ───────────────────
 
-      const { assigned, skipped } = await this.tagging.assignTagsToCitizen({
+      const { assigned, skipped } = await this.tagging.assignTagsToCitizen(this.scope, {
         citizenId: data.citizenId,
         normalizedTagNames: normalizedRequested,
       });

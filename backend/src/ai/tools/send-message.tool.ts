@@ -18,6 +18,7 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
 import * as crypto from 'crypto';
 import { z } from 'zod';
 import { CitizenRepository } from '../../repositories/citizen.repository';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { OutboxMessageRepository } from '../../repositories/outbox-message.repository';
 import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
@@ -63,6 +64,7 @@ export type SendMessageOutput = {
 
 export class SendMessageTool {
   readonly key = 'sendMessage';
+  private readonly scope = historicalPlatformCrmScope('ai.send-message.legacy');
   private readonly outboxMessages: OutboxMessageRepository;
 
   constructor(
@@ -91,7 +93,7 @@ export class SendMessageTool {
 
     try {
       // 1. Garantizar ciudadano
-      const citizen = await this.citizenRepo.findByPhone(data.phone);
+      const citizen = await this.citizenRepo.findByPhone(data.phone, this.scope);
       if (!citizen) {
         log('warn', 'send_message.citizen_not_found');
         return { error: 'CITIZEN_NOT_FOUND', phone: data.phone };

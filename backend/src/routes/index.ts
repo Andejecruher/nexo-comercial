@@ -24,6 +24,7 @@ import {
   AuditRepository,
   CitizenRepository,
   DepartmentRepository,
+  HistoricalDepartmentSource,
   EventRepository,
   NeighborhoodRepository,
   NewsletterRepository,
@@ -296,7 +297,7 @@ export function registerRoutes(
     deps.prisma,
     ticketService,
     messageRepo,
-    departmentRepository,
+    new HistoricalDepartmentSource(departmentRepository),
   );
   const conversationsController = new ConversationsController(
     conversationsService,

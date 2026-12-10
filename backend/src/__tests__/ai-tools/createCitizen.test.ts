@@ -11,6 +11,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { CreateCitizenTool } from '../../ai/tools/create-citizen.tool';
 import { withEnv } from '../helpers/with-env';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 
 function makeCitizenRepoMock() {
   return {
@@ -66,8 +67,8 @@ describe('CreateCitizenTool', () => {
 
     const result = await tool.execute({ phone: '521234567890' });
 
-    expect(citizenRepo.findByPhone).toHaveBeenCalledWith('521234567890');
-    expect(citizenRepo.findOrCreate).toHaveBeenCalledWith('521234567890', undefined);
+    expect(citizenRepo.findByPhone).toHaveBeenCalledWith('521234567890', expect.anything());
+    expect(citizenRepo.findOrCreate).toHaveBeenCalledWith('521234567890', undefined, expect.anything());
     expect(result).toMatchObject({
       citizenId: 'cit-001',
       phone: '521234567890',
@@ -117,7 +118,7 @@ describe('CreateCitizenTool', () => {
 
     await tool.execute({ phone: '521234567890', consentGiven: true });
 
-    expect(citizenRepo.giveConsent).toHaveBeenCalledWith('cit-001');
+    expect(citizenRepo.giveConsent).toHaveBeenCalledWith('cit-001', expect.anything());
   });
 
   it('NO llama giveConsent cuando citizen.consentGiven ya es true', async () => {

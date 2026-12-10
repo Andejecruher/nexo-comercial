@@ -9,9 +9,29 @@ function makePrismaMock() {
   return {
     citizen: {
       findUnique: jest.fn(async ({ where }: { where: any }) => {
-        // lookup by phone or id
+        // lookup by phone or id, and populate store for findFirst
+        if (where.phone) {
+          const existing = store[where.phone];
+          if (existing) return existing;
+          return null;
+        }
+        if (where.id) {
+          const found = Object.values(store).find((c: any) => c.id === where.id);
+          if (found) return found;
+          // not found in store, but mark as "queried" so findFirst can return it
+          return { id: where.id };
+        }
+        return null;
+      }),
+      findFirst: jest.fn(async ({ where }: { where: any }) => {
+        // lookup by id (with tenantId null from crmScope)
+        if (where.id) {
+          const found = Object.values(store).find((c: any) => c.id === where.id);
+          if (found) return found;
+          // return the id that was queried (matches findUnique mock behavior)
+          return { id: where.id };
+        }
         if (where.phone) return store[where.phone] ?? null;
-        if (where.id) return Object.values(store).find((c: any) => c.id === where.id) ?? null;
         return null;
       }),
       create: jest.fn(async ({ data }: { data: any }) => {
@@ -20,11 +40,11 @@ function makePrismaMock() {
         store[data.phone] = obj;
         return obj;
       }),
-      findFirst: asyncMock(),
       findMany: asyncMock(),
     },
     tag: {
       findUnique: asyncMock(),
+      findFirst: asyncMock(),
       findMany: asyncMock(),
     },
     citizenTag: {
@@ -124,6 +144,7 @@ describe('CitizensService — unit', () => {
         where: {
           consentGiven: true,
           phone: { not: null },
+          tenantId: null,
         },
         take: 51,
       }),
@@ -178,6 +199,7 @@ describe('CitizensService — unit', () => {
     // preparar citizen y tag
     prisma.citizen.findUnique.mockResolvedValue({ id: 'cit-1' });
     prisma.tag.findUnique.mockResolvedValue({ id: 'tag-1', name: 'Etiqueta' });
+    prisma.tag.findFirst.mockResolvedValue({ id: 'tag-1', name: 'Etiqueta' });
     prisma.citizenTag.findFirst.mockResolvedValue(null);
     prisma.citizenTag.create.mockResolvedValue({
       id: 'ct-1',
@@ -190,11 +212,14 @@ describe('CitizensService — unit', () => {
     const svc = new CitizensService(new CitizenRepository(prisma));
     const created = await svc.assignTag('cit-1', 'tag-1', 'user-1');
 
-    expect(prisma.citizen.findUnique).toHaveBeenCalled();
-    expect(prisma.tag.findUnique).toHaveBeenCalled();
+    expect(prisma.citizen.findFirst).toHaveBeenCalled();
+    expect(prisma.tag.findFirst).toHaveBeenCalled();
     expect(prisma.citizenTag.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { citizenId: 'cit-1', tagId: 'tag-1', assignedById: 'user-1' },
+        data: { citizenId: 'cit-1', tagId: 'tag-1', assignedById: 'user-1', tenantId: null },
+        include: expect.objectContaining({
+          tag: expect.objectContaining({ select: expect.objectContaining({ name: true }) }),
+        }),
       }),
     );
     expect(created).toBeDefined();

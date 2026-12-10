@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import type { TagRecord, TagRepository } from '../repositories';
+import { historicalPlatformCrmScope } from '../repositories/crm-scope';
 import { AppError } from '../utils/app-error';
 
 export const CreateTagSchema = z.object({
@@ -55,6 +56,8 @@ function normalizeName(name: string): string {
 }
 
 export class TagsService {
+  private readonly historicalScope = historicalPlatformCrmScope('tags.legacy-panel');
+
   constructor(private readonly tags: TagRepository) {}
 
   async list(params: {
@@ -80,6 +83,7 @@ export class TagsService {
       where,
       cursor: params.cursor,
       limit: params.limit,
+      scope: this.historicalScope,
     });
 
     const hasNextPage = rows.length > params.limit;
@@ -98,7 +102,7 @@ export class TagsService {
   async create(input: CreateTagInput): Promise<TagResponse> {
     const normalizedName = normalizeName(input.name);
 
-    const existing = await this.tags.findByNameInsensitive(normalizedName);
+    const existing = await this.tags.findByNameInsensitive(normalizedName, this.historicalScope);
 
     if (existing) {
       throw AppError.conflict('Ya existe una etiqueta con ese nombre');
@@ -108,13 +112,13 @@ export class TagsService {
       name: normalizedName,
       description: input.description,
       color: input.color,
-    });
+    }, this.historicalScope);
 
     return this.toResponse(created);
   }
 
   async update(id: string, input: UpdateTagInput): Promise<TagResponse> {
-    const existing = await this.tags.findByIdMinimal(id);
+    const existing = await this.tags.findByIdMinimal(id, this.historicalScope);
 
     if (!existing) {
       throw AppError.notFound('Etiqueta no encontrada');
@@ -122,7 +126,11 @@ export class TagsService {
 
     if (input.name !== undefined) {
       const normalizedName = normalizeName(input.name);
-      const duplicate = await this.tags.findByNameInsensitiveExcludingId(normalizedName, id);
+      const duplicate = await this.tags.findByNameInsensitiveExcludingId(
+        normalizedName,
+        id,
+        this.historicalScope,
+      );
 
       if (duplicate) {
         throw AppError.conflict('Ya existe una etiqueta con ese nombre');
@@ -133,24 +141,24 @@ export class TagsService {
       name: input.name !== undefined ? normalizeName(input.name) : undefined,
       description: input.description,
       color: input.color,
-    });
+    }, this.historicalScope);
 
     return this.toResponse(updated);
   }
 
   async deleteTag(id: string): Promise<TagResponse> {
-    const existing = await this.tags.findById(id);
+    const existing = await this.tags.findById(id, this.historicalScope);
 
     if (!existing) {
       throw AppError.notFound('Etiqueta no encontrada');
     }
 
-    const usageCount = await this.tags.countCitizenTagUsage(id);
+    const usageCount = await this.tags.countCitizenTagUsage(id, this.historicalScope);
     if (usageCount > 0) {
       throw AppError.conflict('No se puede eliminar una etiqueta que está asignada a ciudadanos');
     }
 
-    await this.tags.delete(id);
+    await this.tags.delete(id, this.historicalScope);
     return this.toResponse(existing);
   }
 

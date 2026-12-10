@@ -1,6 +1,7 @@
 import { LeadStatus } from '@prisma/client';
 import { z } from 'zod';
 import type { CitizenRepository } from '../../repositories';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 import { TicketService } from '../../services/tickets/ticket.service';
 import { citizenHasCompleteRegistrationProfile } from '../../utils/citizen-profile';
 import { normalizePhoneForStorage } from '../../utils/phone-normalizer';
@@ -32,6 +33,7 @@ function log(level: 'info' | 'warn', event: string, data?: Record<string, unknow
 
 export class ConfirmCitizenRegistrationTool {
   readonly key = 'confirmCitizenRegistration';
+  private readonly scope = historicalPlatformCrmScope('ai.confirm-citizen.legacy');
 
   constructor(
     private readonly citizens: CitizenRepository,
@@ -50,6 +52,7 @@ export class ConfirmCitizenRegistrationTool {
     const citizen = await this.citizens.findByIdOrPhone({
       citizenId,
       normalizedPhone,
+      scope: this.scope,
     });
 
     if (!citizen) {
@@ -70,7 +73,11 @@ export class ConfirmCitizenRegistrationTool {
       };
     }
 
-    const updated = await this.citizens.updateLeadStatus(citizen.id, LeadStatus.converted);
+    const updated = await this.citizens.updateLeadStatus(
+      citizen.id,
+      LeadStatus.converted,
+      this.scope,
+    );
 
     // Cierre del ticket de registro: el registro completo cierra el caso actual
     // dejando trazabilidad. El FSM transiciona REGISTERING → BOT_FLOW por separado

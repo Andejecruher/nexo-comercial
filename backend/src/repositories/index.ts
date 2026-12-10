@@ -17,7 +17,7 @@ export type {
 } from './citizen.repository';
 export { ConversationRepository } from './conversation.repository';
 export type { ConversationContext } from './conversation.repository';
-export { DepartmentRepository } from './department.repository';
+export { DepartmentRepository, HistoricalDepartmentSource } from './department.repository';
 export type { DepartmentRecord, DepartmentTx } from './department.repository';
 export { EventRepository } from './event.repository';
 export type { EventRecord, PublicEventRow } from './event.repository';

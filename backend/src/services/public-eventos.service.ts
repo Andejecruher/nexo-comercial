@@ -3,6 +3,7 @@ import { SourceChannel } from '@prisma/client';
 import { env } from '../config/env.config';
 import type { EventRepository, PublicEventRow } from '../repositories';
 import type { CitizenRepository } from '../repositories/citizen.repository';
+import { historicalPlatformCrmScope } from '../repositories/crm-scope';
 import { AppError } from '../utils/app-error';
 import { citizenHasCompleteRegistrationProfile } from '../utils/citizen-profile';
 import { normalizePhoneForStorage } from '../utils/phone-normalizer';
@@ -58,6 +59,8 @@ function toPublicEventDto(row: PublicEventRow): PublicEventDto {
     capacity: row.capacity,
   };
 }
+
+const historicalCrmScope = historicalPlatformCrmScope('public-eventos.legacy-registration');
 
 export class PublicEventosService {
   constructor(
@@ -115,11 +118,11 @@ export class PublicEventosService {
       throw AppError.notFound('Evento no encontrado o no disponible en esta semana');
     }
 
-    let citizen = await this.citizensRepo.findByNormalizedPhone(phone);
+    let citizen = await this.citizensRepo.findByNormalizedPhone(phone, historicalCrmScope);
 
     if (!citizen && params.email?.trim()) {
       const emailTrim = params.email.trim();
-      const byEmail = await this.citizensRepo.findByEmailInsensitive(emailTrim);
+      const byEmail = await this.citizensRepo.findByEmailInsensitive(emailTrim, historicalCrmScope);
       if (byEmail) {
         if (byEmail.phone !== phone) {
           throw AppError.badRequest('El correo no coincide con el teléfono ingresado');
@@ -140,7 +143,7 @@ export class PublicEventosService {
         interests: [],
       });
       citizenCreated = true;
-      citizen = await this.citizensRepo.findByNormalizedPhone(phone);
+      citizen = await this.citizensRepo.findByNormalizedPhone(phone, historicalCrmScope);
     }
 
     if (!citizen) {

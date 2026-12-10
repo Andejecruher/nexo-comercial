@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AiAgentRepository } from '../repositories/ai-agent.repository';
 import { DepartmentRepository } from '../repositories/department.repository';
 import { UserNotificationPreferencesRepository } from '../repositories/user-notification-preferences.repository';
+import { historicalPlatformCrmScope } from '../repositories/crm-scope';
 import { AppError } from '../utils/app-error';
 
 export const NotificationEventChannelSchema = z.object({
@@ -64,6 +65,8 @@ function mergeWithDefaults(persisted: unknown): UserNotificationPreferences {
   };
 }
 
+const historicalCrmScope = historicalPlatformCrmScope('notification-preferences.legacy-panel');
+
 export class UserNotificationPreferencesService {
   constructor(
     private readonly preferencesRepo: UserNotificationPreferencesRepository,
@@ -97,7 +100,10 @@ export class UserNotificationPreferencesService {
     }
 
     if (parsed.scope.mode === 'SELECTED' && parsed.scope.departmentIds.length > 0) {
-      const departments = await this.departmentRepo.findByIds(parsed.scope.departmentIds);
+      const departments = await this.departmentRepo.findByIds(
+        parsed.scope.departmentIds,
+        historicalCrmScope,
+      );
       const missing = parsed.scope.departmentIds.filter(
         (id) => !departments.some((d) => d.id === id && d.isActive),
       );

@@ -14,7 +14,12 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
  *  2. Instanciarla e inyectarla en el constructor.
  *  3. Registrarla en `toolMap` con su `key`.
  */
-import { DepartmentRepository, EventRepository, NeighborhoodRepository } from '../../repositories';
+import {
+  DepartmentRepository,
+  EventRepository,
+  HistoricalDepartmentSource,
+  NeighborhoodRepository,
+} from '../../repositories';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
@@ -72,7 +77,10 @@ export class InternalToolRunner {
     const closeTicketTool = new CloseTicketTool(deps.ticketService);
     const eventRepo = new EventRepository(deps.prisma);
     const departmentRepo = new DepartmentRepository(deps.prisma);
-    const getMunicipalInfoTool = new GetMunicipalInfoTool(eventRepo, departmentRepo);
+    const getMunicipalInfoTool = new GetMunicipalInfoTool(
+      eventRepo,
+      new HistoricalDepartmentSource(departmentRepo),
+    );
     const getWeeklyEventsTool = new GetWeeklyEventsTool(eventRepo, eventRepo);
     const neighborhoodRepo = new NeighborhoodRepository(deps.prisma);
     const validateNeighborhoodTool = new ValidateNeighborhoodTool(neighborhoodRepo);
@@ -85,7 +93,10 @@ export class InternalToolRunner {
       deps.ticketService,
     );
 
-    const assignDepartmentV2Tool = new AssignDepartmentV2Tool(deps.ticketService, departmentRepo);
+    const assignDepartmentV2Tool = new AssignDepartmentV2Tool(
+      deps.ticketService,
+      new HistoricalDepartmentSource(departmentRepo),
+    );
 
     const escalateToHumanTool = new EscalateToHumanTool(deps.prisma, deps.ticketService);
 

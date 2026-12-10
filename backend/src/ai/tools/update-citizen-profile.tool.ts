@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { CitizenRepository, NeighborhoodRepository } from '../../repositories';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 import { normalizePhoneForStorage } from '../../utils/phone-normalizer';
 
 const updateCitizenProfileSchema = z
@@ -49,6 +50,7 @@ function normalizeInterests(interests: string[]): string[] {
 
 export class UpdateCitizenProfileTool {
   readonly key = 'updateCitizenProfile';
+  private readonly scope = historicalPlatformCrmScope('ai.update-citizen.legacy');
 
   constructor(
     private readonly citizens: CitizenRepository,
@@ -67,6 +69,7 @@ export class UpdateCitizenProfileTool {
     const citizen = await this.citizens.findByIdOrPhone({
       citizenId: data.citizenId,
       normalizedPhone: phone,
+      scope: this.scope,
     });
 
     if (!citizen) {
@@ -97,7 +100,7 @@ export class UpdateCitizenProfileTool {
       neighborhoodId,
       neighborhood: neighborhoodName,
       interests: data.interests ? normalizeInterests(data.interests) : undefined,
-    });
+    }, this.scope);
 
     return {
       updated: true,

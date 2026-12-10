@@ -28,9 +28,12 @@ function makeAuditServiceMock() {
  */
 function makePrismaMock() {
   const tx = {
+    citizen: {
+      findFirst: jest.fn<() => Promise<{ id: string } | null>>(),
+    },
     tag: {
       findMany: jest.fn<() => Promise<{ id: string; name: string }[]>>(),
-      upsert: jest.fn<() => Promise<{ id: string; name: string }>>(),
+      create: jest.fn<() => Promise<{ id: string; name: string }>>(),
     },
     citizenTag: {
       findMany: jest.fn<() => Promise<{ tagId: string }[]>>(),
@@ -40,7 +43,7 @@ function makePrismaMock() {
 
   return {
     citizen: {
-      findUnique: jest.fn<() => Promise<{ id: string } | null>>(),
+      findFirst: jest.fn<() => Promise<{ id: string } | null>>(),
     },
     $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
     __tx: tx,
@@ -69,6 +72,8 @@ describe('TagCitizenTool', () => {
 
   beforeEach(() => {
     prisma = makePrismaMock();
+    // TaggingRepository re-checks the citizen inside the transaction.
+    prisma.__tx.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
     auditService = makeAuditServiceMock();
     // @ts-ignore — mock parcial
     tool = new TagCitizenTool(prisma, auditService);
@@ -109,7 +114,7 @@ describe('TagCitizenTool', () => {
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: [''] });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
     // Citizen lookup must NOT be called — validation is pre-DB
-    expect(prisma.citizen.findUnique).not.toHaveBeenCalled();
+    expect(prisma.citizen.findFirst).not.toHaveBeenCalled();
   });
 
   it('emite warn estructurado al fallar validación', async () => {
@@ -123,7 +128,7 @@ describe('TagCitizenTool', () => {
   it('devuelve INVALID_INPUT cuando todos los tags quedan vacíos tras normalización', async () => {
     // '   ' passes z.string().min(1) (length = 3) but normalizes to '' → ALL_TAGS_EMPTY
     // @ts-ignore
-    prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
+    prisma.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
 
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: ['   ', '  '] });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
@@ -132,7 +137,7 @@ describe('TagCitizenTool', () => {
   // ── Citizen not found ────────────────────────────────────────────────────────
 
   it('devuelve CITIZEN_NOT_FOUND cuando el ciudadano no existe', async () => {
-    prisma.citizen.findUnique.mockResolvedValue(null);
+    prisma.citizen.findFirst.mockResolvedValue(null);
 
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: ['vecino'] });
 
@@ -141,7 +146,7 @@ describe('TagCitizenTool', () => {
   });
 
   it('emite warn estructurado cuando el ciudadano no existe', async () => {
-    prisma.citizen.findUnique.mockResolvedValue(null);
+    prisma.citizen.findFirst.mockResolvedValue(null);
     await tool.execute({ citizenId: CITIZEN_ID, tags: ['vecino'] });
 
     expect(consoleWarnSpy).toHaveBeenCalledWith(
@@ -154,11 +159,11 @@ describe('TagCitizenTool', () => {
 
   it('asigna tags nuevas correctamente (assigned lleno, skipped vacío)', async () => {
     // @ts-ignore
-    prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
+    prisma.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
     // Tags already in DB
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
     // New tag created
-    prisma.__tx.tag.upsert.mockResolvedValue(TAG_ACTIVO);
+    prisma.__tx.tag.create.mockResolvedValue(TAG_ACTIVO);
     // None previously assigned
     prisma.__tx.citizenTag.findMany.mockResolvedValue([]);
     // @ts-ignore
@@ -202,7 +207,7 @@ describe('TagCitizenTool', () => {
 
   it('emite info con campos de métricas tras éxito', async () => {
     // @ts-ignore
-    prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
+    prisma.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
     prisma.__tx.citizenTag.findMany.mockResolvedValue([]);
     // @ts-ignore
@@ -230,7 +235,7 @@ describe('TagCitizenTool', () => {
 
   it('marca todos como skipped cuando todas las tags ya están asignadas', async () => {
     // @ts-ignore
-    prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
+    prisma.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO, TAG_ACTIVO]);
     // Both already assigned
     prisma.__tx.citizenTag.findMany.mockResolvedValue([
@@ -256,10 +261,10 @@ describe('TagCitizenTool', () => {
 
   it('resultado mixto: algunas nuevas y algunas ya asignadas', async () => {
     // @ts-ignore
-    prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
+    prisma.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
     // 'vecino' exists in DB; 'nuevo' does not
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
-    prisma.__tx.tag.upsert.mockResolvedValue(TAG_NUEVO);
+    prisma.__tx.tag.create.mockResolvedValue(TAG_NUEVO);
     // 'vecino' already assigned; 'nuevo' is not
     prisma.__tx.citizenTag.findMany.mockResolvedValue([{ tagId: TAG_VECINO.id }]);
     // @ts-ignore
@@ -281,7 +286,7 @@ describe('TagCitizenTool', () => {
 
   it('normaliza tags antes de procesarlas (trim, lowercase, dedupe)', async () => {
     // @ts-ignore
-    prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
+    prisma.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
     prisma.__tx.citizenTag.findMany.mockResolvedValue([]);
     // @ts-ignore
@@ -313,7 +318,7 @@ describe('TagCitizenTool', () => {
 
   it('registra source custom en audit log cuando se provee', async () => {
     // @ts-ignore
-    prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
+    prisma.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
     prisma.__tx.citizenTag.findMany.mockResolvedValue([]);
     // @ts-ignore
@@ -334,7 +339,7 @@ describe('TagCitizenTool', () => {
 
   it('incluye source custom en métricas de éxito', async () => {
     // @ts-ignore
-    prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
+    prisma.citizen.findFirst.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
     prisma.__tx.citizenTag.findMany.mockResolvedValue([]);
     // @ts-ignore
@@ -353,7 +358,7 @@ describe('TagCitizenTool', () => {
   // ── Error handling ────────────────────────────────────────────────────────────
 
   it('devuelve EXECUTION_ERROR si prisma falla', async () => {
-    prisma.citizen.findUnique.mockRejectedValue(new Error('DB timeout'));
+    prisma.citizen.findFirst.mockRejectedValue(new Error('DB timeout'));
 
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: ['vecino'] });
 
@@ -361,7 +366,7 @@ describe('TagCitizenTool', () => {
   });
 
   it('emite error estructurado con duration_ms cuando prisma falla', async () => {
-    prisma.citizen.findUnique.mockRejectedValue(new Error('DB timeout'));
+    prisma.citizen.findFirst.mockRejectedValue(new Error('DB timeout'));
     await tool.execute({ citizenId: CITIZEN_ID, tags: ['vecino'] });
 
     expect(consoleErrorSpy).toHaveBeenCalledWith(

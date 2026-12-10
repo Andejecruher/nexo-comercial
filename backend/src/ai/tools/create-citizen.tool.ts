@@ -12,6 +12,7 @@
  */
 import { z } from 'zod';
 import { CitizenRepository } from '../../repositories/citizen.repository';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { createStructuredLogger } from '../../utils/structured-logger';
 
@@ -40,6 +41,7 @@ export type CreateCitizenOutput = {
 
 export class CreateCitizenTool {
   readonly key = 'createCitizen';
+  private readonly scope = historicalPlatformCrmScope('ai.create-citizen.legacy');
 
   constructor(
     private readonly citizenRepo: CitizenRepository,
@@ -61,15 +63,15 @@ export class CreateCitizenTool {
 
     try {
       // findByPhone para detectar si ya existía
-      const existing = await this.citizenRepo.findByPhone(data.phone);
+      const existing = await this.citizenRepo.findByPhone(data.phone, this.scope);
       const isNew = existing === null;
 
       const citizen =
-        existing ?? (await this.citizenRepo.findOrCreate(data.phone, data.profileName));
+        existing ?? (await this.citizenRepo.findOrCreate(data.phone, data.profileName, this.scope));
 
       // Aplicar consent si se pasó explícitamente y aún no tiene
       if (data.consentGiven === true && !citizen.consentGiven) {
-        await this.citizenRepo.giveConsent(citizen.id);
+        await this.citizenRepo.giveConsent(citizen.id, this.scope);
         log('debug', 'create_citizen.consent_granted', undefined, { citizenId: citizen.id });
       }
 

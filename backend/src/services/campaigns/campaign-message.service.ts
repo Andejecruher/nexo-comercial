@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { env } from '../../config/env.config';
 import { CitizenRepository } from '../../repositories/citizen.repository';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { TicketRepository } from '../../repositories/ticket.repository';
 import { MessageRepository } from '../../repositories/message.repository';
@@ -13,6 +14,8 @@ import {
 import { withRealtimeTransaction } from '../realtime/realtime-transaction';
 import { TicketService } from '../tickets/ticket.service';
 import { record, textValue } from '../message-content';
+
+const historicalCrmScope = historicalPlatformCrmScope('campaign-message.legacy-worker');
 
 /** Projects provider-accepted campaign sends into the same immutable chat history. */
 export class CampaignMessageService {
@@ -33,8 +36,12 @@ export class CampaignMessageService {
       let message = existing;
       if (!message) {
         const citizen = row.citizenId
-          ? await tx.citizen.findUnique({ where: { id: row.citizenId } })
-          : await new CitizenRepository(db).findOrCreate(row.phone);
+          ? await tx.citizen.findFirst({ where: { id: row.citizenId, tenantId: null } })
+          : await new CitizenRepository(db).findOrCreate(
+              row.phone,
+              undefined,
+              historicalCrmScope,
+            );
         if (!citizen) return;
         const conversation = await new ConversationRepository(db).findOrCreateCanonical(
           citizen.id,

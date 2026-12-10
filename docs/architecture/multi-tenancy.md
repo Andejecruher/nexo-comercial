@@ -1,5 +1,12 @@
 # Multi-tenancy y aislamiento de información
 
+> **Auditoría histórica, no inventario actual.** El repositorio ya incorpora
+> `Tenant`, `TenantBranding`, propietarios y, en el primer incremento de la fase 2,
+> `TenantMembership`. Las afirmaciones de ausencia que siguen describen la revisión
+> anterior. El aislamiento de los módulos operativos todavía no está implementado.
+> Consultar el [estado actualizado de la fase 2](../saas/multi-tenancy/README.md)
+> antes de habilitar empresas o planificar migraciones.
+
 ## Veredicto
 
 **❌ Multi-tenancy no está implementado.**

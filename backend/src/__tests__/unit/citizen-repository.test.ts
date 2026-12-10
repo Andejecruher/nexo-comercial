@@ -9,12 +9,16 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { LeadStatus, SourceChannel } from '@prisma/client';
 import { CitizenRepository } from '../../repositories/citizen.repository';
+import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 
 function makePrismaMock() {
   const store: Record<string, object> = {};
   return {
     citizen: {
       findUnique: jest.fn(
+        async ({ where }: { where: { phone: string } }) => store[where.phone] ?? null,
+      ),
+      findFirst: jest.fn(
         async ({ where }: { where: { phone: string } }) => store[where.phone] ?? null,
       ),
       create: jest.fn(
@@ -60,8 +64,8 @@ describe('CitizenRepository — normalización canónica de teléfono', () => {
       },
     });
 
-    const withPlus = await repo.findByPhone('+521234567890');
-    const withoutPlus = await repo.findByPhone('521234567890');
+    const withPlus = await repo.findByPhone('+521234567890', historicalPlatformCrmScope('citizen-repository.test'));
+    const withoutPlus = await repo.findByPhone('521234567890', historicalPlatformCrmScope('citizen-repository.test'));
 
     expect(withPlus).not.toBeNull();
     expect(withoutPlus).not.toBeNull();
@@ -71,25 +75,25 @@ describe('CitizenRepository — normalización canónica de teléfono', () => {
 
   it('findOrCreate con "+52..." retorna ciudadano existente (sin crear duplicado)', async () => {
     // Pre-crear con formato sin +
-    await repo.findOrCreate('521234567890');
+    await repo.findOrCreate('521234567890', undefined, historicalPlatformCrmScope('citizen-repository.test'));
     const callCountAfterFirst = prisma.citizen.create.mock.calls.length;
     expect(callCountAfterFirst).toBe(1);
 
     // findOrCreate con mismo número pero con + → debe encontrar existente
-    await repo.findOrCreate('+521234567890');
+    await repo.findOrCreate('+521234567890', undefined, historicalPlatformCrmScope('citizen-repository.test'));
     expect(prisma.citizen.create).toHaveBeenCalledTimes(1); // NO crea un segundo registro
   });
 
   it('findOrCreate con "52..." retorna ciudadano existente si fue creado con "+52..."', async () => {
-    await repo.findOrCreate('+521234567890');
+    await repo.findOrCreate('+521234567890', undefined, historicalPlatformCrmScope('citizen-repository.test'));
     expect(prisma.citizen.create).toHaveBeenCalledTimes(1);
 
-    await repo.findOrCreate('521234567890');
+    await repo.findOrCreate('521234567890', undefined, historicalPlatformCrmScope('citizen-repository.test'));
     expect(prisma.citizen.create).toHaveBeenCalledTimes(1); // sin duplicado
   });
 
   it('phone guardado en DB no tiene "+" — formato solo dígitos', async () => {
-    await repo.findOrCreate('+521234567890');
+    await repo.findOrCreate('+521234567890', undefined, historicalPlatformCrmScope('citizen-repository.test'));
 
     const createCall = prisma.citizen.create.mock.calls[0][0];
     expect(createCall.data.phone).toBe('521234567890');
@@ -97,7 +101,7 @@ describe('CitizenRepository — normalización canónica de teléfono', () => {
   });
 
   it('phone guardado en DB sin + cuando se pasa sin + de entrada', async () => {
-    await repo.findOrCreate('521234567890');
+    await repo.findOrCreate('521234567890', undefined, historicalPlatformCrmScope('citizen-repository.test'));
 
     const createCall = prisma.citizen.create.mock.calls[0][0];
     expect(createCall.data.phone).toBe('521234567890');
@@ -111,12 +115,12 @@ describe('CitizenRepository — normalización canónica de teléfono', () => {
       leadStatus: LeadStatus.new,
     };
 
-    prisma.citizen.findUnique
+    prisma.citizen.findFirst
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(existingCitizen as never);
     prisma.citizen.create.mockRejectedValueOnce({ code: 'P2002' } as never);
 
-    const result = await repo.findOrCreate('+521234567890');
+    const result = await repo.findOrCreate('+521234567890', undefined, historicalPlatformCrmScope('citizen-repository.test'));
 
     expect(prisma.citizen.create).toHaveBeenCalledTimes(1);
     expect(result).toEqual(existingCitizen);
