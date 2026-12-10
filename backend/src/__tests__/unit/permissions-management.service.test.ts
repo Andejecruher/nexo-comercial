@@ -4,6 +4,9 @@ import {
   normalizePermissionKey,
   RolesPermissionsService,
 } from '../../services/roles-permissions.service';
+import { PANEL_ROLES } from '../../../prisma/seed/core/roles.seed';
+import { seedRolePermissions } from '../../../prisma/seed/core/role-permissions.seed';
+import { PERMISSIONS } from '../../../prisma/seed/core/permissions.seed';
 
 function repository(overrides: Record<string, jest.Mock> = {}) {
   return {
@@ -23,12 +26,46 @@ function repository(overrides: Record<string, jest.Mock> = {}) {
     })),
     findPermissions: jest.fn(async () => [[], 0, []]),
     listPermissionRoles: jest.fn(async () => []),
+    countTenantScopedPermissions: jest.fn(async () => 0),
     isUniqueError: jest.fn(() => false),
+    addRolePermission: jest.fn(async () => undefined),
+    replaceRolePermissions: jest.fn(async () => undefined),
     ...overrides,
   };
 }
 
 describe('permission management', () => {
+  it('does not seed tenant-only permissions into global platform roles', async () => {
+    const createMany = jest.fn(async (..._args: any[]) => ({ count: 0 }));
+    const prisma = {
+      role: {
+        findMany: jest.fn(async () =>
+          PANEL_ROLES.map((role, index) => ({ id: `role-${index}`, slug: role.slug })),
+        ),
+      },
+      permission: {
+        findMany: jest.fn(async () =>
+          PERMISSIONS.map((permission, index) => ({
+            id: `permission-${index}`,
+            slug: permission.slug,
+          })),
+        ),
+      },
+      rolePermission: { createMany },
+      $transaction: jest.fn(async (operations: Promise<unknown>[]) => Promise.all(operations)),
+    };
+
+    await seedRolePermissions(prisma as never);
+
+    const assigned = createMany.mock.calls[0]?.[0]?.data ?? [];
+    const workspacePermissionIndex = PERMISSIONS.findIndex(
+      ({ slug }) => slug === 'tenant.workspace.read',
+    );
+    expect(workspacePermissionIndex).toBeGreaterThanOrEqual(0);
+    const workspacePermissionId = `permission-${workspacePermissionIndex}`;
+    expect(assigned).not.toContainEqual({ roleId: 'role-0', permissionId: workspacePermissionId });
+  });
+
   it('normalizes accents, spaces and separators', () => {
     expect(normalizePermissionKey(' Miémbros / Crear ')).toBe('miembros.crear');
   });
@@ -138,6 +175,39 @@ describe('permission management', () => {
     await expect(
       service.updatePermission('permission-id', { slug: 'users.list' }),
     ).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('does not assign tenant-scoped permissions through platform Role management', async () => {
+    const repo = repository({
+      getRole: jest.fn(async () => ({
+        id: 'platform-role-id',
+        name: 'COORDINADOR',
+        slug: 'coordinador',
+        description: null,
+        rolePermissions: [],
+        _count: { userRoles: 1 },
+      })),
+      countPermissionsByIds: jest.fn(async () => 1),
+      countPermissionsAssignableToRole: jest.fn(async () => 1),
+      countTenantScopedPermissions: jest.fn(async () => 1),
+      addRolePermission: jest.fn(async () => ({
+        roleId: 'platform-role-id',
+        permissionId: 'tenant-permission-id',
+      })),
+      replaceRolePermissions: jest.fn(async () => undefined),
+    });
+    const service = new RolesPermissionsService(repo as never);
+
+    await expect(
+      service.addPermission('platform-role-id', 'tenant-permission-id'),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    await expect(
+      service.replacePermissions('platform-role-id', ['tenant-permission-id']),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(repo.addRolePermission).not.toHaveBeenCalled();
+    expect(repo.replaceRolePermissions).not.toHaveBeenCalled();
   });
 
   it('preserves role relations and reports affected roles when disabling', async () => {

@@ -41,6 +41,7 @@ import {
 } from '../services/tenants/tenant-logo.storage';
 import { TenantService } from '../services/tenants/tenant.service';
 import { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
+import { TenantContextService } from '../services/tenants/tenant-context.service';
 import {
   createOwnerTenantsRouter,
   createPublicTenantsRouter,
@@ -139,6 +140,7 @@ export function registerRoutes(
   const tenantBranding = new TenantBrandingRepository(deps.prisma);
   const tenantLogoStorage = createTenantLogoStorageFromEnv();
   const tenantLogo = new TenantLogoService(tenantLogoStorage, tenantBranding);
+  const tenantContextService = new TenantContextService(deps.prisma, tenantLogo);
   const emailProvider =
     env.MAIL_PROVIDER === 'fake' ? new FakeEmailProvider() : new MailtrapEmailProvider();
   const emailService = new EmailService(emailProvider);
@@ -320,7 +322,14 @@ export function registerRoutes(
   );
   apiRouter.use(
     '/auth',
-    createAuthRouter(authService, auditService, lockoutService, deps.prisma, rateLimiter),
+    createAuthRouter(
+      authService,
+      auditService,
+      lockoutService,
+      deps.prisma,
+      rateLimiter,
+      tenantContextService,
+    ),
   );
   apiRouter.use('/users', createUserProfileRouter(userService, auditService));
   apiRouter.use('/admin', createUsersRouter(userService, auditService, deps.prisma));

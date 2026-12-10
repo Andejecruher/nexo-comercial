@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import request from 'supertest';
 import { createAuthRouter } from '../../routes/auth.routes';
+import type { TenantContextService } from '../../services/tenants/tenant-context.service';
 import { createUsersRouter } from '../../routes/users.routes';
 import { AppError } from '../../utils/app-error';
 import { createTestApp } from '../setup/test-app';
@@ -165,6 +166,10 @@ const prismaService = {
     })),
   },
 };
+const tenantContextService = {
+  listForUser: jest.fn(async () => []),
+  resolveForUser: jest.fn(),
+} as unknown as TenantContextService;
 
 const app = createTestApp((_, router) => {
   router.use(
@@ -175,6 +180,7 @@ const app = createTestApp((_, router) => {
       lockoutService as unknown as never,
       prismaService as unknown as never,
       rateLimiter as unknown as never,
+      tenantContextService,
     ),
   );
 

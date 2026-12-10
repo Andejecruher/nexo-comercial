@@ -308,6 +308,7 @@ export class RolesPermissionsService {
   async replacePermissions(roleId: string, permissionIds: string[]): Promise<RoleResponse> {
     await this.ensureRoleExists(roleId);
     const uniqueIds = Array.from(new Set(permissionIds));
+    await this.ensurePlatformPermissionScope(uniqueIds);
     const count = await this.repository.countPermissionsAssignableToRole(roleId, uniqueIds);
     if (count !== uniqueIds.length)
       throw AppError.badRequest('Uno o más permisos no existen o están inactivos');
@@ -318,6 +319,7 @@ export class RolesPermissionsService {
   async addPermission(roleId: string, permissionId: string): Promise<RoleResponse> {
     await this.ensureRoleExists(roleId);
     await this.ensurePermissionsExist([permissionId]);
+    await this.ensurePlatformPermissionScope([permissionId]);
     try {
       await this.repository.addRolePermission(roleId, permissionId);
     } catch (error) {
@@ -350,6 +352,14 @@ export class RolesPermissionsService {
     const count = await this.repository.countPermissionsByIds(permissionIds);
     if (count !== new Set(permissionIds).size)
       throw AppError.badRequest('Uno o más permisos no existen');
+  }
+
+  private async ensurePlatformPermissionScope(permissionIds: string[]): Promise<void> {
+    if (permissionIds.length === 0) return;
+    const tenantScopedCount = await this.repository.countTenantScopedPermissions(permissionIds);
+    if (tenantScopedCount > 0) {
+      throw AppError.badRequest('Tenant-scoped permissions cannot be assigned to platform roles');
+    }
   }
 
   private validatePermissionKey(value: string): string {

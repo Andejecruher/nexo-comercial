@@ -47,6 +47,28 @@ export interface PermissionModule {
   readonly permissions: readonly PermissionDef[];
 }
 
+export const TENANT_WORKSPACE_PERMISSION: PermissionDef = {
+  name: 'Read tenant workspace context',
+  slug: 'tenant.workspace.read',
+  module: 'tenant',
+  description: 'Read the authenticated member workspace context only.',
+};
+
+export const TENANT_CRM_PERMISSIONS: readonly PermissionDef[] = [
+  {
+    name: 'Read tenant CRM data',
+    slug: 'tenant.crm.read',
+    module: 'tenant',
+    description: 'Read CRM records inside the authorized tenant only.',
+  },
+  {
+    name: 'Write tenant CRM data',
+    slug: 'tenant.crm.write',
+    module: 'tenant',
+    description: 'Create, update and delete CRM records inside the authorized tenant only.',
+  },
+];
+
 const ACTION_LABELS: Record<PermissionAction, string> = {
   view: 'Ver',
   create: 'Crear',
@@ -167,9 +189,11 @@ export const MODULE_PERMISSIONS: readonly PermissionModule[] = [
 ];
 
 /** Lista plana de permisos lista para sembrar. */
-export const PERMISSIONS: readonly PermissionDef[] = MODULE_PERMISSIONS.flatMap(
-  (entry) => entry.permissions,
-);
+export const PERMISSIONS: readonly PermissionDef[] = [
+  ...MODULE_PERMISSIONS.flatMap((entry) => entry.permissions),
+  TENANT_WORKSPACE_PERMISSION,
+  ...TENANT_CRM_PERMISSIONS,
+];
 
 /**
  * Devuelve los slugs de todos los permisos de un grupo funcional.

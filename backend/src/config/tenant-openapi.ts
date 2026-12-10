@@ -46,6 +46,32 @@ const onboarding = object(
   },
   ['accountStatus', 'invitationStatus', 'ownerEmail'],
 );
+const tenantContextProperties = {
+  requestId: uuid,
+  actorType: { type: 'string', enum: ['user'] },
+  userId: uuid,
+  membershipId: uuid,
+  membershipStatus: { type: 'string', enum: ['active'] },
+  tenantId: uuid,
+  tenantSlug: slug,
+  roles: { type: 'array', items: ref('TenantRoleContext') },
+  permissions: { type: 'array', items: { type: 'string' } },
+  operationalModulesEnabled: { type: 'boolean', enum: [false] },
+  branding: ref('TenantWorkspaceBranding'),
+};
+const tenantContextRequired = [
+  'requestId',
+  'actorType',
+  'userId',
+  'membershipId',
+  'membershipStatus',
+  'tenantId',
+  'tenantSlug',
+  'roles',
+  'permissions',
+  'operationalModulesEnabled',
+  'branding',
+];
 
 export const tenantSchemas = {
   TenantReceipt: object(
@@ -73,6 +99,70 @@ export const tenantSchemas = {
     },
     ['tenant', 'branding', 'owner', 'accountStatus'],
   ),
+  TenantRoleContext: object(
+    {
+      id: uuid,
+      name: { type: 'string' },
+      slug: { type: 'string' },
+    },
+    ['id', 'name', 'slug'],
+  ),
+  TenantWorkspaceBranding: object(brandProperties, ['primaryColor', 'secondaryColor']),
+  TenantWorkspaceSummary: object(
+    {
+      id: uuid,
+      name: commercial.name,
+      slug,
+      status,
+      membershipId: uuid,
+      membershipStatus: {
+        type: 'string',
+        enum: ['pending', 'active', 'inactive', 'suspended'],
+      },
+      roles: { type: 'array', items: ref('TenantRoleContext') },
+      permissions: { type: 'array', items: { type: 'string' } },
+      selectable: { type: 'boolean' },
+      operationalModulesEnabled: { type: 'boolean', enum: [false] },
+      branding: ref('TenantWorkspaceBranding'),
+    },
+    [
+      'id',
+      'name',
+      'slug',
+      'status',
+      'membershipId',
+      'membershipStatus',
+      'roles',
+      'permissions',
+      'selectable',
+      'operationalModulesEnabled',
+      'branding',
+    ],
+  ),
+  TenantWorkspaceList: object(
+    { tenants: { type: 'array', items: ref('TenantWorkspaceSummary') } },
+    ['tenants'],
+  ),
+  TenantOnboardingContext: object(
+    {
+      ...tenantContextProperties,
+      kind: { type: 'string', enum: ['onboarding'] },
+      tenantStatus: { type: 'string', enum: ['pending'] },
+    },
+    [...tenantContextRequired, 'kind', 'tenantStatus'],
+  ),
+  ActiveTenantContext: object(
+    {
+      ...tenantContextProperties,
+      kind: { type: 'string', enum: ['tenant'] },
+      tenantStatus: { type: 'string', enum: ['active'] },
+    },
+    [...tenantContextRequired, 'kind', 'tenantStatus'],
+  ),
+  TenantContext: {
+    oneOf: [ref('TenantOnboardingContext'), ref('ActiveTenantContext')],
+    discriminator: { propertyName: 'kind' },
+  },
   Tenant: object(
     {
       ...commercial,
@@ -228,7 +318,7 @@ export const tenantPaths = {
       security: [{ bearerAuth: [] }],
       summary: "Read the authenticated Owner's own tenant and branding",
       description:
-        'The tenant is resolved from the session user in PostgreSQL. No tenant id is accepted, so a client cannot read another tenant. Owners have no panel roles.',
+        'The tenant is resolved from the session user and an active membership in PostgreSQL. No tenant id is accepted, so a client cannot read another tenant. Owners have no platform roles.',
       responses: {
         200: jsonResponse('Owner tenant context', ref('OwnerTenant')),
         401: error('Authentication required'),
@@ -237,10 +327,56 @@ export const tenantPaths = {
       },
     },
   },
+  '/api/v1/auth/tenants': {
+    get: {
+      tags: ['Authentication'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List workspaces associated with the authenticated identity',
+      description:
+        'Returns only this identity’s memberships and safe branding metadata. Suspended or pending memberships are shown as status but cannot select a workspace. No operational module is enabled by this response.',
+      responses: {
+        200: jsonResponse('Authorized workspace memberships', ref('TenantWorkspaceList')),
+        401: error('Authentication required or user inactive'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/auth/tenant/select': {
+    post: {
+      tags: ['Authentication'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Request a tenant context for an authorized membership',
+      description:
+        'tenantId is only a context request. The server re-reads the active user, membership, tenant status and tenant-scoped permissions on every selection. The result is not persisted in the JWT and does not enable legacy operational modules.',
+      requestBody: body(json(object({ tenantId: uuid }, ['tenantId']))),
+      responses: {
+        200: jsonResponse('Onboarding or disabled operational context', ref('TenantContext')),
+        400: badRequest,
+        401: error('Authentication required or user inactive'),
+        403: error('Workspace access denied'),
+      },
+    },
+  },
+  '/api/v1/auth/tenant/context': {
+    get: {
+      tags: ['Authentication'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Resolve a tenant context for this request',
+      description:
+        'X-Tenant-ID is a context request only. Membership and tenant state are revalidated in PostgreSQL for every request. Operational modules remain disabled until separately isolated.',
+      parameters: [{ name: 'X-Tenant-ID', in: 'header', required: true, schema: uuid }],
+      responses: {
+        200: jsonResponse('Onboarding or disabled operational context', ref('TenantContext')),
+        400: badRequest,
+        401: error('Authentication required or user inactive'),
+        403: error('Workspace access denied'),
+      },
+    },
+  },
   '/api/v1/tenants': {
     post: {
       ...admin,
-      summary: 'Create a pending tenant and provision its Owner as platform admin',
+      summary: 'Create a pending tenant and provision its tenant-scoped Owner',
       requestBody: body({
         ...json(object(create, creationRequired)),
         ...multipart(object({ ...create, logo }, creationRequired)),

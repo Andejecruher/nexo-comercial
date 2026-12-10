@@ -81,7 +81,10 @@ export class AuthorizationRepository {
     return this.prisma.permission.create({ data });
   }
 
-  updatePermission(id: string, data: Prisma.PermissionUpdateInput): Prisma.PrismaPromise<Permission> {
+  updatePermission(
+    id: string,
+    data: Prisma.PermissionUpdateInput,
+  ): Prisma.PrismaPromise<Permission> {
     return this.prisma.permission.update({ where: { id }, data });
   }
 
@@ -132,6 +135,12 @@ export class AuthorizationRepository {
 
   countPermissionsByIds(permissionIds: string[]): Prisma.PrismaPromise<number> {
     return this.prisma.permission.count({ where: { id: { in: permissionIds }, isActive: true } });
+  }
+
+  countTenantScopedPermissions(permissionIds: string[]): Prisma.PrismaPromise<number> {
+    return this.prisma.permission.count({
+      where: { id: { in: permissionIds }, module: 'tenant' },
+    });
   }
 
   countPermissionsAssignableToRole(

@@ -5,6 +5,7 @@
  * User.isSuperuser está deprecado — NO usar para nuevas rutas.
  */
 import { JwtPayload as JwtLibPayload } from 'jsonwebtoken';
+import type { TenantContext } from '../services/tenants/tenant-context.service';
 
 // ── Roles del panel administrativo ───────────────────────────────────────────
 
@@ -83,6 +84,7 @@ declare global {
     interface Request {
       user?: AuthenticatedUser;
       scope?: ScopeContext;
+      tenantContext?: TenantContext;
     }
   }
 }

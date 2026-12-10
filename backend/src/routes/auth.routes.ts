@@ -16,6 +16,8 @@ import type { AuthService } from '../services/auth.service';
 import type { LockoutService } from '../services/lockout.service';
 import type { PrismaService } from '../services/prisma.service';
 import type { PostgresRateLimiter } from '../services/postgres-rate-limiter.service';
+import type { TenantContextService } from '../services/tenants/tenant-context.service';
+import { createTenantContextRouter } from './tenant-context.routes';
 
 export function createAuthRouter(
   authService: AuthService,
@@ -23,12 +25,14 @@ export function createAuthRouter(
   lockoutService: LockoutService,
   prisma: PrismaService,
   rateLimiter: PostgresRateLimiter,
+  tenantContexts: TenantContextService,
 ): Router {
   const router = Router();
   const ctrl = new AuthController(authService, auditService);
   const loginRateLimit = createLoginRateLimitMiddleware(lockoutService);
   const refreshRateLimit = createRefreshRateLimitMiddleware(lockoutService);
   const passwordResetRateLimit = createPasswordResetRateLimitMiddleware(rateLimiter);
+  router.use(createTenantContextRouter(tenantContexts));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

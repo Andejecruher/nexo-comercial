@@ -30,12 +30,10 @@ function buildMatrix(): Readonly<Record<string, readonly string[]>> {
   ];
 
   return {
-    'super-admin': PERMISSIONS.map((permission) => permission.slug),
-    coordinador: [
-      ...whatsapp,
-      ...eventosView,
-      ...coordinadorConfig,
-    ],
+    'super-admin': PERMISSIONS.filter((permission) => permission.module !== 'tenant').map(
+      (permission) => permission.slug,
+    ),
+    coordinador: [...whatsapp, ...eventosView, ...coordinadorConfig],
     capturista: [...slugsForModule('eventos')],
     'operador-chat': [...whatsapp],
     lider: [...eventosView],

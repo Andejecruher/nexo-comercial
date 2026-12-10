@@ -35,6 +35,7 @@
     "prisma:studio": "prisma studio --schema=./prisma/schema.prisma",
     "generate:drive-token": "ts-node --project scripts/tsconfig.json scripts/driver/generate-token-drive.ts",
     "departments:repair-slugs": "ts-node --project scripts/tsconfig.json scripts/migrations/repair-department-slugs.ts",
+    "tenants:backfill-owner-memberships": "ts-node --project scripts/tsconfig.json scripts/migrations/backfill-tenant-owner-memberships.ts",
     "diagnose:riva": "ts-node --transpile-only --project scripts/tsconfig.json scripts/diagnostics/riva-stt-diagnose.ts",
     "postinstall": "prisma generate --schema=./prisma/schema.prisma",
     "prepare": "node -e \"process.exit(require('fs').existsSync('node_modules/.bin/husky') ? 0 : 1)\" && husky install || true",
