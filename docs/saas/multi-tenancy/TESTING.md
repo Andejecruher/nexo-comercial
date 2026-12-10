@@ -148,3 +148,180 @@ The verifier was retried for this continuation and again hit the runtime usage l
 before returning a report. As explicitly allowed, the parent then ran a non-independent
 technical review and the checks above. This does not substitute for independent security
 approval; the checkpoint remains pending that approval.
+
+## Phase 2.4G results (media, delivery status, realtime)
+
+Executed on `develop` with an explicitly disposable PostgreSQL 16 container
+database. No production database, credentials or customer files were used.
+
+```sh
+pnpm --dir backend prisma:generate
+pnpm --dir backend typecheck
+pnpm --dir backend typecheck:test
+pnpm --dir backend lint
+pnpm --dir backend test
+pnpm --dir backend build
+DATABASE_URL=postgresql://.../phase24g_pgtest pnpm --dir backend test:postgres
+DATABASE_URL=postgresql://.../phase24g_verify pnpm --dir backend prisma migrate deploy
+DATABASE_URL=postgresql://.../phase24g_verify pnpm --dir backend prisma:seed:core   # twice
+```
+
+Results:
+
+- Unit: **183 suites passed, 1 skipped** (184); **1832 passed, 2 skipped**.
+  The skipped suite/tests are the conditional Pub/Sub emulator cases
+  (`websocket-gateway.adapter.fanout.test.ts` and the emulator-only ingress case);
+  they were not executed and are not claimed as passing. +11 tests versus 2.4F.
+- PostgreSQL: **20/20 suites**, **195 passed, 1 skipped**. The new
+  `phase24g-ownership.postgres.test.ts` (4) proves same-tenant cross-line receipt
+  rejection, cross-tenant rejection, realtime owner consistency and immutability.
+  The 1 skipped test is the emulator-only ingress case.
+- Migration 69 applied from an empty database and as an upgrade from the 68
+  checkpoint with pre-existing synthetic rows preserved (new columns NULL).
+- Core seed: first run created 7 departments; second run updated them with no
+  duplicates (7 rows, 7 distinct slugs).
+- Lint: 0 errors, 3 pre-existing warnings. Build and both typechecks pass.
+
+New/changed unit coverage: recovered-lease quarantine, attempt-fence loss,
+read-terminal status, cross-line status rejection, realtime payload/row tenant
+mismatch, tenant-room dispatch, and tenant subscription authorization.
+
+## Phase 2.4H results (security hardening)
+
+Executed on `develop` against a disposable PostgreSQL 16 database
+(`phase24h_verify`) created inside the local compose container. No production
+database, credentials, customer files or real WhatsApp sends were used.
+
+```sh
+cd backend
+npx prisma validate
+npx prisma generate
+docker exec <pg> psql -U nexo -d postgres -c 'CREATE DATABASE phase24h_verify;'
+DATABASE_URL=postgresql://nexo:secret@localhost:5432/phase24h_verify npx prisma migrate deploy
+NODE_OPTIONS="--experimental-vm-modules --max-old-space-size=6144" npx jest --runInBand
+DATABASE_URL=postgresql://nexo:secret@localhost:5432/phase24h_verify \
+  NODE_OPTIONS="--experimental-vm-modules --max-old-space-size=6144" \
+  npx jest --config=jest.postgres.config.js --runInBand
+npx tsc --noEmit
+npx tsc --noEmit -p tsconfig.test.json
+NODE_OPTIONS="--max-old-space-size=6144" npx eslint "src/**/*.{ts,tsx}"
+npm run build
+```
+
+Results:
+
+- Migrations: **72/72** applied from an empty database, including
+  `00000000000071_tenant_capabilities` (additive: enum, table, indexes, FKs,
+  CHECK).
+- Unit: **183 suites passed, 1 skipped** (184); **1842 passed, 2 skipped**.
+  +3 tests versus 2.4H (realtime capability disabled/fail-closed, outbound
+  capability parking).
+- PostgreSQL: isolated-database suites green, including two new suites
+  (`tenant-capabilities`, 12 tests; `outbox-fencing`, 1 test). Seven shared-DB
+  suites fail only when the local dev database is behind on migrations
+  68–71; they pass on a freshly migrated disposable database.
+- Frontend: 109 test files, 663 tests passed (+11 workspace store/provider/switcher).
+- Typechecks (code and tests), lint (0 errors, 3 pre-existing warnings) and build
+  pass. The frontend typecheck/structure failures are pre-existing in files not
+  touched by this checkpoint.
+
+Phase 2.4I: capabilities are persisted and default to disabled. Commercial
+operation remains disabled and no tenant was enabled.
+
+### Pub/Sub distributed suites (2.4J)
+
+The local emulator image was available, so the previously blocked suites were
+executed:
+
+- `websocket-gateway.adapter.fanout.test.ts`: **2/2 passed**.
+- `realtime-ingress.postgres.test.ts` against a disposable migrated database:
+  **13/13 passed**, including eager ingress through real Pub/Sub and two
+  Socket.IO replicas.
+
+The emulator was started only for the run and stopped afterwards. Without
+`PUBSUB_EMULATOR_HOST` these tests skip.
+
+### Skipped / blocked
+
+- The emulator-conditional tests are skipped when the emulator is not running;
+  they are never claimed as passing without execution.
+- Exact reproduction once an emulator is available:
+
+```sh
+gcloud beta emulators pubsub start --project=test-project --host-port=localhost:8085
+export PUBSUB_EMULATOR_HOST=localhost:8085
+export PUBSUB_PROJECT_ID=test-project
+NODE_OPTIONS="--experimental-vm-modules" npx jest \
+  src/__tests__/unit/realtime/websocket-gateway.adapter.fanout.test.ts --runInBand
+DATABASE_URL=... NODE_OPTIONS="--experimental-vm-modules" npx jest \
+  --config=jest.postgres.config.js src/__tests__/postgres/realtime-ingress.postgres.test.ts --runInBand
+```
+
+- Distributed scenarios still to add when the emulator exists: two gateway
+  instances, two tenants, concurrent events, separate subscriptions, fan-out,
+  revocation, retry, duplicate events, historical events, manipulated payloads.
+
+### Phase 2.3.2 — tenant CRM HTTP boundary
+
+- `tenant-crm-http.postgres.test.ts`: **23/23 passed** on a freshly migrated
+  disposable PostgreSQL database (real JWT, TenantContext, RBAC, `crm`
+  capability, services and scoped repositories; no mocks). It covers
+  authentication/context denials, Owner without CRM grants, read vs write,
+  cross-tenant UUID denial, equal phones across tenants, search/count/pagination
+  scoping, context-derived creation, foreign update denial, dual membership,
+  manipulated `X-Tenant-ID` and body `tenantId`, blocked deletion, tag isolation
+  and cross-tenant assignment rejection, department isolation, and the
+  read-only Neighborhood catalog.
+- Unit suite: **184 suites passed + 1 skipped, 1847 passed, 2 skipped**.
+- Backend typecheck (code and tests), lint (0 errors, 3 pre-existing warnings)
+  and build passed. `prisma validate` passed.
+- Full PostgreSQL suite: 18/25 suites passed, including the new CRM suite. The
+  7 failing suites connect to the outdated shared local database and fail on
+  missing `tenant_id` columns from migrations 69-70; that database was
+  intentionally not migrated. They are environmental, not caused by CRM.
+- Frontend: `tenant-crm-api.ts` added (typed client); Vitest **109 files / 663
+  tests passed**. The frontend structure test and `RegisterForm` typecheck
+  failure are pre-existing in files not touched here.
+
+## Phase 2.4 residual acceptance (post-2.4J)
+
+| Validation | Result |
+| --- | --- |
+| Full PostgreSQL suite on a disposable DB with all migrations | **25/25 suites, 255 passed, 1 skipped** |
+| Media worker PostgreSQL suite | **9/9** (adds concurrent tenant contexts, hash mismatch, immutable owner, inactive line, lease recovery) |
+| HMAC secret rotation | **5/5** (`meta-signature-rotation.test.ts`) |
+| InboxEvent retention policy | **8/8** (`inbox-event-retention.test.ts`) |
+| Backend unit suite | **186 suites passed + 1 skipped; 1860 passed, 2 skipped** |
+| Backend typecheck (code/tests), lint, build | PASS / PASS / 0 errors (3 pre-existing warnings) / PASS |
+| Frontend real-HTTP workspace | **4/4** (`tenant-workspace-http.test.ts`, local HTTP server, no fetch mock) |
+| Frontend Vitest | **110 files / 667 passed** |
+| Pub/Sub distributed suites | **Blocked**: the `pubsub-emulator` gcloud component is not installed and the CLI component manager is disabled |
+
+The full PostgreSQL run used a temporary database created from the local
+server, migrated with every migration, and dropped afterwards. The shared
+`nexocomercial` database was not migrated or modified.
+
+### Pub/Sub block (reproducible)
+
+```sh
+gcloud beta emulators pubsub start --project=test-project --host-port=localhost:8085
+# ERROR: You need the [pubsub-emulator] component ... apt-get install google-cloud-cli-pubsub-emulator
+```
+
+Unblock condition: install `google-cloud-cli-pubsub-emulator` (or provide an
+equivalent image) and export `PUBSUB_EMULATOR_HOST=localhost:8085` +
+`PUBSUB_PROJECT_ID=test-project`. Without it the emulator-conditional tests skip.
+
+### InboxEvent retention defaults (not contractual)
+
+`INBOX_EVENT_RETENTION_INTERVAL_MS=3600000`,
+`INBOX_EVENT_TERMINAL_RETENTION_DAYS=30`,
+`INBOX_PARKED_EVENT_RETENTION_DAYS=90`,
+`INBOX_PARKED_EVENT_MAX_PER_TENANT=5000`,
+`INBOX_PARKED_EVENT_ALERT_PERCENT=80`,
+`INBOX_EVENT_RETENTION_BATCH_SIZE=500`.
+
+Parked events are never deleted by the policy: expired or over-quota rows move
+to `dead_lettered` with `PARKED_EVENT_RETENTION_EXPIRED` /
+`PARKED_EVENT_QUOTA_EXCEEDED`, keeping tenant, line and payload. Final values
+require approval.

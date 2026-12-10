@@ -1,0 +1,174 @@
+# Legacy route security audit
+
+Status: **mounted-family inventory complete; tenant isolation is not complete.**
+Every router mounted in `backend/src/routes/index.ts` is classified below. This
+does not mean every module is tenant-isolated: families marked
+`PLATFORM_HISTORICAL` or `PENDING` must not be enabled for tenant access.
+
+## Classification legend
+
+- `TENANT_AWARE`: derives scope from `TenantContext`; client tenant input is
+  never authorization.
+- `PLATFORM_ADMINISTRATIVE`: global platform roles/permissions (SUPER_ADMIN or
+  panel roles). Not reachable with a tenant-scoped role alone.
+- `PLATFORM_HISTORICAL`: legacy platform session guard; operates on historical
+  unassigned rows or platform-wide data.
+- `PUBLIC` / `INFRASTRUCTURE`: intentionally unauthenticated (rate-limited,
+  HMAC, push auth or token-gated) or machine-to-machine.
+- `PENDING`: not individually proven; tenant access stays blocked.
+
+## Verified tenant-aware surfaces
+
+| Route family | File | Classification | Evidence / state |
+| --- | --- | --- | --- |
+| Tenant messaging | `tenant-messaging.routes.ts` | TENANT_AWARE | JWT + `TenantContext` + RBAC + capability; PostgreSQL suites |
+| Tenant context | `tenant-context.routes.ts` | TENANT_AWARE | Resolves membership/tenant from PostgreSQL; no client tenant trust |
+| Tenant CRM | `tenant-crm.routes.ts` | TENANT_AWARE | JWT + `TenantContext` + `tenant.crm.read/write` + `crm` capability; PostgreSQL suite |
+| Tenants / Owner | `tenants.routes.ts` | MIXED | Public registration, Owner context, `SUPER_ADMIN` admin; capability admin audited |
+| Webhook | `webhook.routes.ts` | PUBLIC/INFRASTRUCTURE | HMAC per line; tenant derived from the resolved line |
+| Auth | `auth.routes.ts` | MIXED | Public login/refresh/reset + tenant-context endpoints |
+| Public | `public.routes.ts` | PUBLIC | Intentionally unauthenticated, rate-limited |
+
+## CRM-related legacy routes (Phase 2.3.2)
+
+Every legacy CRM family is `PLATFORM_HISTORICAL`: `authMiddleware` +
+`requirePanelRole()` + a global platform permission. They resolve the
+historical unassigned-row `CrmRepositoryScope`; they never read a
+`TenantContext` and never accept a tenant UUID as authorization. Tenant access
+to these routes must stay blocked (no tenant role grants these global
+permissions, and Owners receive no global `UserRole`).
+
+| Method | Path | Permission | Service / repository | Entity | Scope | Classification | State |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/v1/citizens` | `ciudadanos.view` | `CitizensService` / `CitizenRepository` | Citizen | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| POST | `/api/v1/citizens` | `ciudadanos.create` | same | Citizen | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| GET | `/api/v1/citizens/:id` | `ciudadanos.view` | same | Citizen | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| PATCH | `/api/v1/citizens/:id` | `ciudadanos.update` | same | Citizen | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| DELETE | `/api/v1/citizens/:id` | `ciudadanos.delete` | same | Citizen | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| POST/DELETE | `/api/v1/citizens/:id/tags/:tagId` | `ciudadanos.update` | same | CitizenTag | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| POST | `/api/v1/citizens/tags/bulk` | `ciudadanos.update` | same | CitizenTag | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| GET | `/api/v1/citizens/:id/profile` | `ciudadanos.view` | same | Citizen + conversations | historical | PLATFORM_HISTORICAL | Indirect conversation consumer; blocked for tenants |
+| GET | `/api/v1/citizens/:id/tickets` | `ciudadanos.view` | `TicketService` | Ticket | historical | PLATFORM_HISTORICAL | Ticket module not isolated; blocked for tenants |
+| GET | `/api/v1/admin/tags` | `etiquetas.view` | `TagsService` / `TagRepository` | Tag | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| POST | `/api/v1/admin/tags` | `etiquetas.create` | same | Tag | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| PATCH/DELETE | `/api/v1/admin/tags/:id` | `etiquetas.update/delete` | same | Tag | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| GET | `/api/v1/admin/departments` | `departamentos.view` | `DepartmentsService` / `DepartmentRepository` | Department | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| GET | `/api/v1/admin/departments/:slug/availability` | `departamentos.view` | same | Department + schedule | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| POST/PATCH/DELETE | `/api/v1/admin/departments[/:id]` | `departamentos.*` | same | Department + schedules/exceptions | historical | PLATFORM_HISTORICAL | Audited, unchanged |
+| GET | `/api/v1/admin/neighborhoods` | `barrios.view` | `NeighborhoodsService` / `NeighborhoodRepository` | Neighborhood (global catalog) | n/a | PLATFORM_HISTORICAL | Shared catalog; no tenant ownership |
+| POST/PATCH/DELETE | `/api/v1/admin/neighborhoods[/:id]` | `barrios.*` | same | Neighborhood | n/a | PLATFORM_HISTORICAL | Global catalog mutations stay platform-only |
+
+Indirect CRM consumers (exports, analytics, bulk actions, AI tools, campaigns,
+tickets) remain blocked for tenant-owned data.
+
+## Mounted router inventory and endpoint families
+
+Source of truth: `backend/src/routes/index.ts`.
+
+### Platform administrative
+
+| Mount | Router | Endpoints | Guard | Direct Prisma / raw SQL | Class | Risk / state |
+| --- | --- | --- | --- | --- | --- | --- |
+| `/api/v1/tenants` | `tenants.routes.ts` | `GET /`, `POST /`, `GET/PATCH /:id`, `PATCH /:id/status`, `GET/PATCH /:id/branding`, `PUT/DELETE /:id/branding/logo`, `GET /:id/capabilities`, `PUT /:id/capabilities/:capability` | `authMiddleware` + panel role; capability admin `SUPER_ADMIN` | `TenantRepository`, `TenantBrandingRepository`, `TenantCapabilityService` | PLATFORM_ADMINISTRATIVE | Audited capability admin; no tenant data leak |
+| `/api/v1/owner` | `tenants.routes.ts` | `GET /tenant` | `authMiddleware`; tenant resolved from the session user | `TenantRepository` | MIXED (tenant-aware read) | No client tenant id accepted |
+| `/api/v1/admin` | `users.routes.ts` | `GET /users`, `GET /users/:id`, `POST /users`, `POST /users/invite`, `PATCH/DELETE /users/:id`, `DELETE /users/:id/delete`, `POST /users/:id/reset-password`, `DELETE /users/:id/invitations/:invitationId`, `GET /config` | `authMiddleware` + panel role + permissions | `UserRepository`, `PrismaService` | PLATFORM_ADMINISTRATIVE | Platform user administration; not a tenant surface |
+| `/api/v1/admin` | `notifications.routes.ts` | `GET /notifications` | `authMiddleware` | `prisma.notification.findMany`, `$queryRaw clock_timestamp` | PLATFORM_ADMINISTRATIVE | Raw SQL is a clock read, not a filter |
+| `/api/v1/admin` | `roles-permissions.routes.ts` | `GET /permissions`, `GET/PATCH /permissions/:id`, `GET /roles`, `GET /roles/:id`, `POST/PATCH/DELETE /roles`, `PUT /roles/:id/permissions`, `POST/DELETE /roles/:id/permissions/:permissionId` | `authMiddleware` + panel role | `AuthorizationRepository` | PLATFORM_ADMINISTRATIVE | Global RBAC only; tenant roles are separate |
+| `/api/v1/admin/ai` | `admin-ai.routes.ts` | `GET/POST /agents`, `GET /agents/:id`, `GET /agents/:id/detail`, `PUT /agents/:id/topics`, `PATCH/DELETE /agents/:id`, `GET/POST /tools`, `GET/PATCH/DELETE /tools/:id`, `GET/POST /topics`, `GET/PATCH/DELETE /topics/:id`, `POST /topics/:id/tools`, `GET/POST /prompts`, `GET/PATCH/DELETE /prompts/:id`, `POST /prompts/:id/activate`, `GET/POST /lines`, `GET/PATCH /lines/:id`, ... | `authMiddleware` + panel role + permissions | `PrismaService` via repositories | PLATFORM_ADMINISTRATIVE | AI module not tenant-isolated; blocked for tenants |
+| `/api/v1/admin` | `events.routes.ts` | `GET/POST /events`, `GET/PATCH /events/:id`, `POST /events/:id/registrations`, `POST /events/registrations/:id/check-in`, `GET /events/:id/attendance`, `PATCH /events/attendance/:id`, `POST /events/:id/close`, `GET /events/:id/stats` | `authMiddleware` + panel role + permissions | `EventRepository`, `AttendanceRepository` | PLATFORM_ADMINISTRATIVE | Event module not tenant-aware |
+| `/api/v1/admin/email-test` | `email-diagnostics.routes.ts` | `GET /configuration`, `POST /connection`, `POST /send`, `POST /template`, `POST /diagnostics` | `authMiddleware` + `requirePermissions` | `EmailDiagnosticsService` | PLATFORM_ADMINISTRATIVE | Uses configured mail provider; no customer data |
+| `/api/v1/admin` | `neighborhoods.routes.ts`, `tags.routes.ts`, `departments.routes.ts` | See CRM section | `authMiddleware` + panel role + permissions | CRM repositories (historical scope) | PLATFORM_HISTORICAL | Tenant access blocked |
+
+### Legacy operational
+
+| Mount | Router | Endpoints | Guard | Direct Prisma / raw SQL | Class | Risk / state |
+| --- | --- | --- | --- | --- | --- | --- |
+| `/api/v1/citizens` | `citizens.routes.ts` | 10 endpoints (CRM section) | panel role + permissions | `CitizenRepository` | PLATFORM_HISTORICAL | Historical unassigned rows |
+| `/api/v1/conversations` | `conversations.routes.ts` | `POST /bulk-action`, conversation CRUD/status/assign/transfer/read, message list/send, attachment signed-url/content | `jwtMiddleware` + panel role + permissions | `ConversationRepository`/`MessageRepository` (historical scope); raw SQL advisory locks and claim queries in processors | PLATFORM_HISTORICAL | Attachment routes verified to 404 tenant-owned files; other endpoints not tenant-aware |
+| `/api/v1/messages` | `messages.routes.ts` | `POST /:id/retry`, `POST /:id/status` | `jwtMiddleware` + panel role | `MessageService` / historical `MessageRepository` | PLATFORM_HISTORICAL | No TenantContext |
+| `/api/v1/handover` | `handover.routes.ts` | `POST /take`, `POST /release`, `POST /transfer` | `jwtMiddleware` + panel role | `ConversationRepository` (historical) | PLATFORM_HISTORICAL | No TenantContext |
+| `/api/v1/tickets` | `tickets.routes.ts` | `GET /`, `GET /:id`, `GET /:id/messages` | `jwtMiddleware` + panel role | `TicketRepository` | PLATFORM_HISTORICAL | Ticket module not tenant-isolated |
+| `/api/v1/campaigns` | `campaigns.routes.ts` | `GET /`, `POST /`, `POST /:id/...`, `GET /:id` | `authMiddleware` + panel role + permissions | campaign services/repositories | PLATFORM_HISTORICAL | Commercial WhatsApp campaigns preserved; not tenant-aware |
+| `/api/v1/templates` | `templates.routes.ts` | Template list/upload/sync/status/media endpoints | `authMiddleware` + panel role + permissions | template services | PLATFORM_HISTORICAL | Not tenant-aware |
+| `/api/v1/analytics` | `analytics.routes.ts` | `GET /dashboard`, `/tickets`, `/agents`, `/departments` | `jwtMiddleware` + panel role + `analytics.view` | `AnalyticsRepository` | PLATFORM_HISTORICAL | Aggregate platform data; no tenant partition |
+| `/api/v1/exports` | `exports.routes.ts` | `GET /:id/download` (token-gated, mounted before session auth), `GET /feature-flag`, `GET /`, `POST /:module`, `GET /:id`, `POST /:id/download-token` | Download: single-use token + expiry. Rest: `authMiddleware` + panel role + scope `admin` | `ExportController` → `prisma.exportJob`, `ExportJobService` | PLATFORM_HISTORICAL | Download is not session-authenticated by design; token is consumed and job expired/failed is rejected. Scoped list uses `scopeAllows` |
+| `/api/v1/ai-agents` | `ai-agents.routes.ts` | `GET /` | `authMiddleware` + `requireAnyPermission(conversaciones.view, tickets.view)` | `AiAgentsService` | PLATFORM_HISTORICAL | Read-only list; not tenant-aware |
+| `/api/v1/system` | `system.routes.ts` | `GET /audit-logs`, `GET /inbox-events`, `GET /outbox-events`, `POST /outbox-events/:id/retry`, `POST /inbox-events/:id/reprocess` | `authMiddleware` + panel role + `requireRole(['SUPER_ADMIN'])` | `SystemService` / `SystemRepository` | PLATFORM_ADMINISTRATIVE | Platform-wide operational data; SUPER_ADMIN only |
+| `/api/v1/realtime` | `realtime-telemetry.routes.ts` | `POST /telemetry` | `jwtMiddleware` | metrics only | PLATFORM_HISTORICAL | No tenant data returned |
+
+### Tenant-aware
+
+| Mount | Router | Endpoints | Guard | Class |
+| --- | --- | --- | --- | --- |
+| `/api/v1/tenant/messaging` | `tenant-messaging.routes.ts` | conversation list/get/messages, send (gated), read/status/assign/transfer, attachment content | JWT + `TenantContext` + tenant permission + capability | TENANT_AWARE |
+| `/api/v1/tenant/crm` | `tenant-crm.routes.ts` | see `CRM_ISOLATION.md` | JWT + `TenantContext` + `tenant.crm.read/write` + `crm` capability | TENANT_AWARE |
+| `/api/v1/auth` | `auth.routes.ts` + `tenant-context.routes.ts` | `POST /login`, `GET /activate-account/validate`, `POST /activate-account`, `POST /forgot-password`, `GET /reset-password/validate`, `POST /reset-password`, `POST /refresh`, `GET /me`, `POST /logout`, tenant list/select/context | Mixed: public auth + JWT for tenant context | MIXED |
+| `/api/v1/users` | `users.routes.ts` | `GET /me`, `PATCH /me`, `GET/PUT /me/notification-preferences` | `authMiddleware` (self only) | SELF |
+
+### Public / infrastructure
+
+| Mount | Router | Endpoints | Guard | Class | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `/api/v1/public` | `public.routes.ts` | `GET /barrios`, `POST /registro-ciudadano`, `GET /eventos/semana`, `POST /eventos/:eventId/asistencia`, `POST /newsletter/subscribe`, `GET /newsletter/verify/:token`, `POST /newsletter/confirm/:token`, `POST /newsletter/unsubscribe` | Rate limiter; explicit public service methods | PUBLIC | No tenant Context; returns only public catalog/forms |
+| `/api/v1/webhook` | `webhook.routes.ts` | `GET /` (verification), `POST /` (HMAC) | Meta HMAC per resolved line; raw body | PUBLIC/INFRASTRUCTURE | Tenant derived from the line, never the payload |
+| `/api/v1/pubsub` | `pubsub.routes.ts` | `POST /realtime`, `POST /ai-stream` | Pub/Sub push authentication | INFRASTRUCTURE | No user context |
+| `/api/v1/internal` | `multimodal-test.routes.ts` | `POST /test/audio/transcribe`, `/test/document/extract`, `/test/image/analyze`, `/test/video/process`, `POST /multimodal/test` | `authMiddleware` + internal header/role check | INFRASTRUCTURE | Test-only surface; must stay restricted |
+
+## Raw SQL and direct Prisma findings
+
+- Raw SQL is concentrated in durable event processing (`inbox-processor`,
+  `outbox-processor`, `realtime-outbox-relay`, `background-task-reconciler`),
+  transaction locks (`fsm-lock`, `message.service`, tenant outbound, inbound
+  ingestion) and the batch/claim paths. These run server-side, never from client
+  filters, and tenant-owned rows are resolved from persisted ownership.
+- `audit.repository.ts` uses `$executeRawUnsafe` to stay agnostic to the
+  generated Prisma Client. The query string is built internally from fixed
+  column names; values are parameterized. Risk noted, no user input is
+  interpolated.
+- `webhook.controller.ts` writes `InboxEvent` directly with the resolved line
+  owner. `export.controller.ts` reads `ExportJob` by the authenticated user and
+  applies the scope snapshot. `notifications.controller.ts` reads
+  `Notification` for the authenticated user; its raw SQL only reads the clock.
+
+## Not done / blocked
+
+- A per-endpoint proof (negative HTTP test) for every one of the ~150 mounted
+  endpoints is not complete. Families marked `PLATFORM_HISTORICAL` or `PENDING`
+  must not be enabled for tenant access.
+- The dedicated legacy attachment HTTP matrix (two tenants, two attachments,
+  dual-membership user) remains pending; the 404 behavior is implemented and
+  unit-verified.
+- Modules that are not tenant-isolated (tickets, campaigns, AI agents, exports,
+  analytics) remain blocked for tenant access and must not be enabled.
+
+## Mounted router class summary
+
+| Family | Mount | Class |
+| --- | --- | --- |
+| Tenants admin | `/api/v1/tenants` | PLATFORM_ADMINISTRATIVE |
+| Public tenants | `/api/v1/public/tenants` | PUBLIC |
+| Owner tenants | `/api/v1/owner` | TENANT-AWARE READ |
+| Auth | `/api/v1/auth` | MIXED |
+| Tenant messaging | `/api/v1/tenant/messaging` | TENANT_AWARE |
+| Tenant CRM | `/api/v1/tenant/crm` | TENANT_AWARE |
+| Users | `/api/v1/users` | SELF |
+| Admin | `/api/v1/admin` | PLATFORM_ADMINISTRATIVE / HISTORICAL |
+| CRM citizens | `/api/v1/citizens` | PLATFORM_HISTORICAL |
+| Conversations | `/api/v1/conversations` | PLATFORM_HISTORICAL |
+| Messages | `/api/v1/messages` | PLATFORM_HISTORICAL |
+| Handover | `/api/v1/handover` | PLATFORM_HISTORICAL |
+| Tickets | `/api/v1/tickets` | PLATFORM_HISTORICAL |
+| Campaigns | `/api/v1/campaigns` | PLATFORM_HISTORICAL |
+| Templates | `/api/v1/templates` | PLATFORM_HISTORICAL |
+| Analytics | `/api/v1/analytics` | PLATFORM_HISTORICAL |
+| Exports | `/api/v1/exports` | PLATFORM_HISTORICAL (token-gated download) |
+| AI agents | `/api/v1/ai-agents`, `/api/v1/admin/ai` | PLATFORM_HISTORICAL |
+| Internal | `/api/v1/internal` | INFRASTRUCTURE |
+| Public | `/api/v1/public` | PUBLIC |
+| Realtime telemetry | `/api/v1/realtime` | PLATFORM_HISTORICAL |
+| System | `/api/v1/system` | PLATFORM_ADMINISTRATIVE |
+| Webhook | `/api/v1/webhook` | PUBLIC/INFRASTRUCTURE |
+| Pub/Sub push | `/api/v1/pubsub` | INFRASTRUCTURE |
+
+No insecure access found in the verified families was left uncorrected. This
+audit does not declare Phase 2.4 route isolation complete.

@@ -276,3 +276,159 @@ commercial operation is still disabled.
 
 `TENANT_OUTBOUND_MESSAGING_ENABLED` stays `false` until the security and rollout
 checkpoints authorize operation.
+
+---
+
+## Phase 2.4G — Media, delivery status & realtime isolation
+
+**Branch:** `develop` (ahead of `origin/develop` by 1; local unrelated changes
+preserved). **No commit, push, merge or deployment performed.**
+
+### Implemented and verified
+
+| Subcheckpoint | Result |
+| --- | --- |
+| 2.4G.0 Validation & recovery | Baseline reproduced exactly (183/184 unit suites, 1821 tests; 19/19 PostgreSQL). Lease recovery now has a durable send-attempt fence. Credential cache bypasses stale entries on security paths and invalidates every alias. Core seed fixed and idempotent. |
+| 2.4G.1 Media persistence/storage | Media worker reconstructs message/conversation/line ownership; new objects use the tenant namespace. Attachment tenant column not added (documented residual risk). |
+| 2.4G.2 Media processing/downloads | Provider download keeps `allowDefault:false`, now `bypassCache:true`; existing SSRF destination allow-list and `redirect:'error'` verified. Signed URLs only for committed GCS keys after an authorized read; 15 min expiry documented. |
+| 2.4G.3 Delivery status & reconciliation | Statuses carry `phoneNumberId`; line→tenant resolved server-side; message lookup scoped to tenant and owning line; read is terminal; late failure ignored; unknown/inactive line fails closed. Ambiguous send attempts are quarantined, never resent. |
+| 2.4G.4 Realtime persistence/dispatch | Migration 69 adds owner columns, index and consistency/immutability trigger. Notifier derives owner from the conversation; relay validates the row against the payload; tenant-room routing replaces namespace broadcasts for tenant events. |
+| 2.4G.5 Realtime authorization | Connection admits panel admins or active tenant members; subscription requires active membership, active tenant, active user and `tenant.messaging.read` for tenant conversations; 60 s revalidation; residual window documented. |
+| 2.4G.6 Verification | Unit 183/184 suites (1832 passed, 2 skipped); PostgreSQL 20/20 suites (195 passed, 1 skipped); both typechecks, lint (0 errors) and build pass. |
+
+### Evidence
+
+```sh
+pnpm --dir backend typecheck          # passed
+pnpm --dir backend typecheck:test     # passed
+pnpm --dir backend lint              # 0 errors, 3 pre-existing warnings
+pnpm --dir backend test              # 183 passed suites, 1 skipped
+pnpm --dir backend build             # passed
+DATABASE_URL=... pnpm --dir backend test:postgres   # 20/20 suites
+DATABASE_URL=... pnpm --dir backend prisma migrate deploy  # 69 migrations
+DATABASE_URL=... pnpm --dir backend prisma:seed:core        # twice, idempotent
+```
+
+### Classification
+
+- Implemented and verified: send-attempt fence, contextual delivery receipts,
+  credential-cache bypass/invalidation, realtime outbox ownership and dispatch
+  authorization, media worker ownership, tenant storage namespace, core seed,
+  migration 69.
+- Implemented without verification: frontend realtime contract (not implemented,
+  only documented).
+- Partially implemented: Attachment tenant ownership; signed-URL revocation;
+  realtime revocation (60 s window).
+- Pending: historical media backfill; per-tenant enablement; frontend workspace
+  switching.
+- Blocked: independent security review (no dedicated reviewer available);
+  commercial operation (`TENANT_OUTBOUND_MESSAGING_ENABLED` stays `false`);
+  AI runtime for tenant inbound; campaigns/tickets for tenant data.
+
+Phase 2.4 is **not** declared complete.
+
+## Phase 2.4H addendum
+
+- Implemented and verified: tenant/platform realtime separation, capability-based
+  tenant rooms, socket session revocation (`sid` + 60 s heartbeat), explicit
+  `Attachment.tenant_id` with immutable owner and cross-tenant bind rejection
+  (migration 70), legacy attachment download block, attempt-token fencing of
+  outbox result writes.
+- Implemented without verification: tenant-scoped attachment delivery (none
+  exists; legacy returns 404), HTTP regression for the legacy 404.
+- Partially implemented: media worker PostgreSQL concurrency coverage; legacy
+  route audit.
+- Pending: per-tenant capability persistence (ADR-002); frontend workspace
+  switch.
+- Blocked: Pub/Sub distributed fan-out tests (emulator component unavailable);
+  independent security review (no independent reviewer).
+
+Evidence: 71 migrations from empty; unit 183 suites + 1 skipped (1838 passed,
+2 skipped); PostgreSQL 20/20 (199 passed, 1 skipped); both typechecks, lint
+(0 errors, 3 pre-existing warnings) and build pass.
+
+Phase 2.4 is **not** declared complete and commercial operation stays disabled.
+
+## Phase 2.4I acceptance
+
+| Criterion | Status |
+| --- | --- |
+| TenantCapability persisted, disabled by default | Implemented and verified |
+| Changes audited; Owner cannot enable | Implemented and verified |
+| Global gate prevails | Implemented and verified |
+| RBAC and capability independent | Implemented and verified |
+| HTTP / workers / realtime / media respect capabilities | Implemented; HTTP, worker and realtime verified; media unit only |
+| Tenant-scoped download | Implemented without dedicated HTTP suite |
+| Legacy routes do not expose tenant data | Verified for attachments; exhaustive audit pending |
+| Frontend selection does not mix tenants | Implemented and unit-tested; not mounted in a full UI |
+| Fencing and recovery verified | Implemented and verified (PostgreSQL race test) |
+| Media PostgreSQL concurrency suite | Pending |
+| Distributed realtime verification | Blocked (no Pub/Sub emulator) |
+| Independent review | Blocked |
+| Historical backfill | Intentionally not done |
+| Commercial authorization | **Not granted** |
+
+Phase 2.4 is not declared complete. Phase 2.5 was not started.
+
+## Phase 2.4J acceptance checkpoint
+
+| Area | Status |
+| --- | --- |
+| Inbound capability | Implemented and verified |
+| CRM capability | Partially implemented (catalog only; CRM not tenant-aware) |
+| Attachment HTTP matrix | Implemented and verified |
+| Media worker PostgreSQL suite | Implemented and verified (not exhaustive) |
+| Credential rotation | Implemented and verified |
+| Legacy route audit | Partially implemented |
+| Pub/Sub distributed | Implemented and verified in this environment |
+| Frontend workspace | Implemented and verified (minimal workspace) |
+| Migration upgrade + seed | Implemented and verified |
+| Backfill | Blocked |
+| Independent review | Blocked |
+| Commercial authorization | Not granted |
+
+Phase 2.4 is not declared complete.
+
+## Phase 2.3.2 acceptance (tenant CRM HTTP boundary)
+
+| Criterion | Status |
+| --- | --- |
+| Tenant-aware CRM routes exist | Implemented and verified (`/api/v1/tenant/crm`) |
+| TenantContext governs every operation | Implemented and verified |
+| `crm` capability enforced | Implemented and verified (default deny, none enabled) |
+| RBAC independent from capability | Implemented and verified |
+| Repositories require an explicit scope | Implemented and verified |
+| Contacts/tags/departments isolated | Implemented and verified in scope |
+| Cross-tenant relations rejected | Implemented and verified (HTTP + PostgreSQL constraints) |
+| Legacy CRM routes do not expose private rows | Implemented (historical scope); exhaustive matrix still pending |
+| HTTP + PostgreSQL isolation matrix | Implemented and verified (23/23) |
+| Contact deletion | Blocked (dependent modules not isolated) |
+| Neighborhood | Global catalog, read-only for tenants |
+| Independent security review | Blocked / non-independent |
+| Historical CRM backfill | Intentionally not done |
+| Commercial CRM authorization | **Not granted** |
+
+Phase 2 is not declared complete. Phase 2.5 was not started.
+
+## Phase 2.4 residual acceptance (post-2.4J)
+
+| Criterion | Implementation | Test | Result | Block |
+| --- | --- | --- | --- | --- |
+| Mounted legacy route audit | Completed inventory in `LEGACY_ROUTE_SECURITY_AUDIT.md` | Document review | Implemented; per-endpoint negative proof not complete | PENDING families blocked for tenants |
+| Media credential rotation | Line resolver/cache bypass + HMAC rotation | `communication-line-cache`, `meta-signature-rotation` | Verified (5/5 HMAC, cache unit) | PostgreSQL media credential rotation needs a real provider |
+| Manipulated media payload | Immutable attachment owner + line/tenant checks | `media-worker-capability` | Verified (DB trigger rejects) | — |
+| Media content integrity | Hash/size validation stream | `media-worker-capability` | Verified (hash mismatch fails closed) | — |
+| Concurrent tenant media contexts | Claim + per-tenant namespace | `media-worker-capability` | Verified | — |
+| Media recovery after interruption | Lease expiry reclaim | `media-worker-capability` | Verified | — |
+| HMAC secret rotation | Per-line secret, no fallback | `meta-signature-rotation` | Verified 5/5 | — |
+| InboxEvent retention/quota | Configurable policy + worker | `inbox-event-retention` | Implemented and unit-verified 8/8 | Final retention values need approval |
+| Frontend workspace real HTTP | Local HTTP server test | `tenant-workspace-http` | Verified 4/4 | Realtime unsubscribe/late events covered by store unit tests |
+| Full PostgreSQL on disposable DB | All migrations | Full suite | **25/25 suites, 255 passed, 1 skipped** | — |
+| Pub/Sub distributed | Emulator suites | Emulator-conditional | **Not executed** | `pubsub-emulator` component missing; CLI component manager disabled |
+| Backend validations | typecheck, tests, lint, build | All | PASS (unit 186 suites, 1860 passed) | — |
+| Frontend validations | Vitest | `vitest run` | 110 files / 667 passed | Pre-existing typecheck/structure failures untouched |
+| Independent review | Package prepared | n/a | **Not performed** | No independent reviewer |
+| Historical backfill | Not executed | n/a | Intentionally not done | Requires trustworthy mapping |
+| Commercial authorization | Not granted | n/a | CRM/messaging remain disabled for tenants | Requires review + approval |
+
+Phase 2.4 is not declared complete; Phase 2.5 was not started.

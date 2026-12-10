@@ -240,3 +240,160 @@ Evidence:
   payload-driven worker context; migration 68 and a dedicated tenant execution
   path close that. Historical events keep `tenant_id = NULL` and the legacy
   path. No commit, push, merge, deployment or real send was performed.
+
+## Phase 2.4G — Media, delivery status & realtime isolation
+
+Objective: continue Phase 2.4 on `develop`, preserving local work, with no
+commits/publishing/deployments, no real-data migrations, no real WhatsApp sends
+and no customer files. Commercial operation stays blocked.
+
+- T2.4G.0 [S15,S16,S34,S38,S41,S56,S57] done/partial; baseline reproduced,
+  send-attempt fence (migration 69), credential-cache bypass + alias-wide
+  invalidation, core department seed fixed and proven idempotent. Per-tenant
+  enablement documented, not implemented.
+- T2.4G.1 [S9,S18,S31,S32] partial; media worker ownership reconstructed from
+  rows, tenant storage namespace for new objects. `Attachment.tenantId` remains
+  pending because the unbound-upload path still has no tenant signal.
+- T2.4G.2 [S18,S30,S32] done for the worker/download path; SSRF controls verified
+  as pre-existing; signed URLs documented with their expiry/revocation limit.
+- T2.4G.3 [S15,S29,S30,S32] done; line-derived tenant scope, owning-line check,
+  read terminal, no historical fallback, uncertain outcomes never resent.
+- T2.4G.4 [S17,S31] done; realtime outbox owner columns, trigger, relay
+  validation and tenant-room routing.
+- T2.4G.5 [S17,S32,S56,S57] done with a documented 60 s revocation window;
+  subscription authorization reuses `tenant.messaging.read`.
+- T2.4G.6 [S32-S38,S42,S43,S50] done for technical verification; independent
+  review unavailable and not claimed.
+
+Evidence: unit 183/184 suites (1832 passed, 2 skipped); PostgreSQL 20/20 suites
+(195 passed, 1 skipped); migration 69 from empty and as a 68→69 upgrade;
+`prisma:seed:core` twice without duplicates; both typechecks, build and lint
+(0 errors) pass. Details in `odd/acceptance-report.md` and
+`docs/saas/multi-tenancy/TESTING.md`.
+
+- L32: 2.4G found that `RealtimeOutboxEvent` had no owner at all and that
+  tenant-owned durable events were broadcast namespace-wide. Migration 69 adds
+  the owner columns plus a trigger; the notifier derives them from the
+  conversation and the relay refuses payload/row disagreement.
+- L33: Delivery receipts were applied through a historical platform scope, so
+  tenant messages never received them (and line identity was not checked). The
+  receipt now carries `phoneNumberId`, resolves its line, derives the tenant and
+  updates only a message of that tenant and line.
+- L34: Lease recovery could resend a message the provider had already accepted
+  when the process died before persisting the wamid. The attempt fence closes
+  that window at the cost of quarantining a crash between the fence and the HTTP
+  call; exactly-once is still not claimed.
+- L35: The line cache invalidation helpers were never called and did not clear
+  the `ext:`/`id:` aliases. Security paths now bypass the cache and invalidation
+  clears every alias; ordinary reads keep the TTL.
+- L36: `departments.seed.ts` used `where: { slug }` although Department is unique
+  by `[tenantId, slug]`. The core seed now targets `tenantId: NULL` explicitly,
+  so it never adopts a tenant-owned department.
+- L37: Phase 2.4 remains incomplete: Attachment ownership, backfill, frontend
+  switching, per-tenant enablement and independent review remain open.
+
+## Phase 2.4H — Security hardening & independent verification
+
+Objective: close residual Phase 2.4 risks and prepare an independent review. No
+new commercial modules, no commits/publishing/deployments, no real-data
+migrations, no real sends. Commercial operation stays disabled.
+
+- T2.4H.1 [S17,S30,S32] done/verified by unit tests: tenant private durable events
+  and notifications no longer reach `platform:admin`; the tenant room now
+  requires `tenant.messaging.read` (not membership alone); the legacy bridge no
+  longer broadcasts to the whole namespace. Distributed fan-out remains blocked.
+- T2.4H.2 [S9,S18,S31,S32] implemented/verified on real PostgreSQL: migration 70
+  adds `attachments.tenant_id` (RESTRICT FK, index), a consistency/immutability
+  trigger and an unambiguous-only backfill; create/bind paths derive the tenant
+  from the authorized context; legacy download routes 404 tenant-owned files.
+- T2.4H.3 [S12,S47,S56,S57] implemented/verified by unit tests: access tokens
+  carry `sid`; connect and the 60 s heartbeat validate session, expiry and user
+  status, so a revoked session loses its socket within the documented window.
+- T2.4H.4 [S15,S16,S32,S33] partial: outbox success/failure writes are now fenced
+  by the attempt token; credentials reviewed (no fallback, bypass on sensitive
+  paths, alias-wide invalidation). Media worker dedicated concurrency suite and
+  Pub/Sub distributed tests remain blocked (emulator not installed).
+- T2.4H.5 [S32,S38] partial: full PostgreSQL suite 20/20 green; legacy route audit
+  is not exhaustive and tenant modules remain disabled.
+- T2.4H.6 [S42,S43,S50,S80] blocked: no independent reviewer; a reproducible
+  package was prepared in `INDEPENDENT_SECURITY_REVIEW.md`.
+
+Evidence: migration 71/71 from empty; unit 183 suites passed + 1 skipped, 1838
+passed, 2 skipped; PostgreSQL 20/20, 199 passed, 1 skipped; both typechecks, lint
+(0 errors, 3 pre-existing warnings) and build pass. See
+`docs/saas/multi-tenancy/SECURITY_HARDENING_PHASE_2.4H.md`,
+`SECURITY_FINDINGS.md`, `THREAT_MODEL.md`, `INDEPENDENT_SECURITY_REVIEW.md`,
+`ADR-002-tenant-capability-enablement.md`.
+
+- L38: 2.4H found and fixed four High defects: platform-admin delivery of tenant
+  private events, tenant rooms granted without a messaging permission, sockets
+  surviving session revocation, and unbound Attachment reuse across tenants.
+  Attachment ownership is now explicit (migration 70) with an immutable owner;
+  ambiguous history stays NULL. Phase 2.4 remains NOT complete: distributed
+  realtime verification, media worker concurrency, per-tenant enablement,
+  frontend switching and independent review are still open/blocked.
+
+## Phase 2.4I — controlled tenant enablement
+
+Status: **partially implemented; Phase 2.4 not complete.**
+
+Done in this checkpoint:
+- Residual outbox fencing races closed with token-fenced writes and a real
+  PostgreSQL race test.
+- `TenantCapability` persistence (migration 71), closed catalog, central
+  resolver with global-gate precedence and default deny.
+- Audited `SUPER_ADMIN` administration (`GET/PUT /tenants/:id/capabilities`).
+- Capability snapshot in `TenantContext`; enforcement in tenant messaging HTTP,
+  outbound worker, media worker and realtime subscriptions.
+- Tenant-scoped attachment download (signed URL after full ownership checks).
+- Frontend workspace provider/store with generation-guarded transitions and
+  stale-response discard, plus tests.
+
+Pending/blocked: exhaustive legacy route audit, legacy attachment HTTP matrix,
+dedicated media two-worker suite, credential-rotation suite, Pub/Sub emulator
+verification, inbound capability enforcement, full workspace UI and independent
+security review. Nothing is commercially enabled; `TENANT_OUTBOUND_MESSAGING_ENABLED`
+remains `false`.
+
+## Phase 2.4J — final acceptance checkpoint
+
+Closed in this checkpoint: inbound capability enforcement, tenant attachment
+HTTP matrix, legacy attachment 404 proof, dedicated media worker PostgreSQL
+suite, credential rotation negatives, Pub/Sub distributed suites (emulator),
+frontend workspace mounting, real migration upgrade and core seed verification.
+
+Still open: exhaustive per-endpoint route audit, independent security review,
+historical backfill. No tenant enabled; `TENANT_OUTBOUND_MESSAGING_ENABLED`
+remains `false`.
+
+## Phase 2.3.2 — CRM HTTP integration
+
+- T2.3.2 [S65,S68-S74,S77] done for the CRM HTTP boundary: tenant CRM router at
+  `/api/v1/tenant/crm` (JWT → TenantContext → tenant permission → `crm`
+  capability → controller → scoped repository). Contacts, tags/assignments,
+  departments/schedules and Neighborhood catalog read. Contact deletion is
+  blocked while dependent modules are not isolated.
+- Migrations: 72 adds the `tenant.crm.*` permission catalogue rows (never
+  granted); 73 fixes the leftover global tag-name index so tag names are unique
+  per tenant.
+- Evidence: `tenant-crm-http.postgres.test.ts` 23/23; unit 184 suites + 1
+  skipped (1847 passed, 2 skipped); typechecks, lint, build and `prisma validate`
+  pass; frontend Vitest 663 passed.
+- Not done: independent security review, historical CRM backfill, exhaustive
+  global legacy matrix. CRM is not commercially enabled; no tenant has the
+  `crm` capability.
+
+## Phase 2.4 residual acceptance
+
+- Full PostgreSQL suite on a disposable database with all migrations: 25/25
+  suites, 255 passed, 1 skipped. The shared local database was not migrated.
+- Media worker suite extended to 9/9 (concurrent tenant contexts, content
+  integrity, immutable owner, inactive line, lease recovery).
+- HMAC rotation suite 5/5; InboxEvent retention policy 8/8 with configurable
+  non-contractual defaults; frontend real-HTTP workspace 4/4.
+- Mounted-router audit completed at family level in
+  `LEGACY_ROUTE_SECURITY_AUDIT.md`; per-endpoint negative proof remains pending
+  and non-isolated families stay blocked for tenants.
+- Pub/Sub distributed suites blocked: `pubsub-emulator` gcloud component is
+  missing and the component manager is disabled.
+- Independent security review still pending; no tenant enabled; no commit.
