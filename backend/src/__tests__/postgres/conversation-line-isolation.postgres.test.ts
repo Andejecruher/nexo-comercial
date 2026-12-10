@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 import { InboundIngestionService } from '../../services/ingress/inbound-ingestion.service';
 import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
 import { TicketService } from '../../services/tickets/ticket.service';
@@ -13,8 +14,14 @@ import type { ParsedWebhookMessage } from '../../utils/wa-message-parser';
 describe('WhatsApp line isolation — real PostgreSQL', () => {
   const prisma = new PrismaClient();
   const db = prisma as never;
-  const repo = new ConversationRepository(db);
-  const messages = new MessageRepository(db);
+  const repo = new ConversationRepository(
+    db,
+    historicalPlatformMessagingScope('test.line-isolation', 'write'),
+  );
+  const messages = new MessageRepository(
+    db,
+    historicalPlatformMessagingScope('test.line-isolation', 'write'),
+  );
   const notifier = new RealtimeNotifier(undefined, true);
   const ingestion = new InboundIngestionService(db, notifier, new TicketService(db));
   const phone = `521${Date.now()}`;

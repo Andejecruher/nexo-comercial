@@ -9,6 +9,12 @@ import {
 } from '../../repositories/crm-scope';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
+import {
+  historicalPlatformMessagingScope,
+  infrastructureMessagingScope,
+  verifiedTenantMessagingScope,
+  type MessagingRepositoryScope,
+} from '../../repositories/messaging-scope';
 import { ParsedWebhookMessage, extractMessageText } from '../../utils/wa-message-parser';
 import { AppError } from '../../utils/app-error';
 import { inboundContent, internalMessageType } from '../message-content';
@@ -34,6 +40,19 @@ function scopeForLine(lineTenantId: string | null, lineId: string): CrmRepositor
     : historicalPlatformCrmScope(`inbound-ingestion.legacy-line:${lineId}`);
 }
 
+/**
+ * Messaging ownership follows the same verified line, never the payload. The
+ * inbound writer needs the write capability because it creates the message.
+ */
+function messagingScopeForLine(
+  lineTenantId: string | null,
+  lineId: string,
+): MessagingRepositoryScope {
+  return lineTenantId
+    ? verifiedTenantMessagingScope(lineTenantId, `inbound-ingestion:${lineId}`, 'write')
+    : historicalPlatformMessagingScope(`inbound-ingestion.legacy-line:${lineId}`, 'write');
+}
+
 /** Persists visible state before the debounce/AI turn. No AI dependencies. */
 export class InboundIngestionService {
   constructor(
@@ -52,10 +71,13 @@ export class InboundIngestionService {
           async (tx) => {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'inbound:' + input.phone}, 0))`;
             const db = tx as unknown as PrismaService;
-            const conversations = new ConversationRepository(db);
             // Resolve the receiving line BEFORE any write. Tenant identity comes
             // from this verified row, never from the payload.
-            const line = await conversations.resolveInboundLine(input.phoneNumberId);
+            const lineRepo = new ConversationRepository(
+              db,
+              infrastructureMessagingScope(`inbound-ingestion.line:${input.wamid}`),
+            );
+            const line = await lineRepo.resolveInboundLine(input.phoneNumberId);
             if (!line) {
               throw new AppError(
                 'Línea receptora desconocida o inactiva',
@@ -65,6 +87,8 @@ export class InboundIngestionService {
             }
             const tenantId = line.tenantId;
             const scope = scopeForLine(tenantId, line.id);
+            const messagingScope = messagingScopeForLine(tenantId, line.id);
+            const conversations = new ConversationRepository(db, messagingScope);
             const inbox = await tx.inboxEvent.upsert({
               where: { wamid: input.wamid },
               update: {},
@@ -93,7 +117,7 @@ export class InboundIngestionService {
               );
             }
             if (inbox.ingestedAt) return inbox;
-            const messages = new MessageRepository(db);
+            const messages = new MessageRepository(db, messagingScope);
             const existing = await messages.findByExternalId(input.message.id, tenantId);
             if (existing)
               return tx.inboxEvent.update({
@@ -117,7 +141,6 @@ export class InboundIngestionService {
             );
             const message = await messages.createInTransaction(tx, {
               conversationId: conversation.id,
-              tenantId,
               ticketId: ticket.id,
               body: extractMessageText(input.message) ?? '',
               direction: 'inbound',

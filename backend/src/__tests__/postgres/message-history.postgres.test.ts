@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from '@jes
 import { MessageType, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { MessageRepository } from '../../repositories/message.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 import { MessageService } from '../../services/message.service';
 import { inboundContent } from '../../services/message-content';
 import { InboundIngestionService } from '../../services/ingress/inbound-ingestion.service';
@@ -14,7 +15,10 @@ import { TemplateManagementService } from '../../services/templates/template-man
 
 const prisma = new PrismaClient();
 const db = prisma as PrismaService;
-const repo = new MessageRepository(db);
+const repo = new MessageRepository(
+  db,
+  historicalPlatformMessagingScope('test.message-history', 'write'),
+);
 const citizenIds: string[] = [];
 const inboxIds: string[] = [];
 const userIds: string[] = [];

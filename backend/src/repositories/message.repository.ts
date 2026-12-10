@@ -21,12 +21,16 @@ import {
   Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
+import {
+  assertMessagingRepositoryScope,
+  messagingScopeTenantId,
+  requireMessagingRead,
+  requireMessagingWrite,
+  type MessagingRepositoryScope,
+} from './messaging-scope';
 
 export interface CreateMessageInput {
   conversationId: string;
-  /** Tenant owner of the message. Derived from the verified line/conversation;
-   * never from the webhook payload. Null/undefined keeps the historical row. */
-  tenantId?: string | null;
   /** Ticket al que pertenece el mensaje. Obligatorio en la práctica para
    * mensajes nuevos; nullable en DB para históricos. */
   ticketId?: string;
@@ -142,10 +146,21 @@ export interface MessageStatusOutcome {
 }
 
 export class MessageRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly tenantId: string | null;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scope: MessagingRepositoryScope,
+  ) {
+    assertMessagingRepositoryScope(scope);
+    // Infrastructure scopes only resolve routing metadata; every record method
+    // rejects them, so they never get a usable tenant filter.
+    this.tenantId = scope.kind === 'infrastructure' ? null : messagingScopeTenantId(scope);
+  }
 
   async findById(id: string): Promise<Message | null> {
-    return this.prisma.message.findUnique({ where: { id } });
+    requireMessagingRead(this.scope);
+    return this.prisma.message.findFirst({ where: { id, tenantId: this.tenantId } });
   }
 
   async findConversationWithCitizenPhone(conversationId: string): Promise<{
@@ -153,8 +168,9 @@ export class MessageRepository {
     citizen: { phone: string };
     meta?: { communicationLineId?: string | null } | null;
   } | null> {
-    const conversation = await this.prisma.conversation.findUnique({
-      where: { id: conversationId },
+    requireMessagingRead(this.scope);
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, tenantId: this.tenantId },
       include: {
         citizen: { select: { phone: true } },
         meta: { select: { communicationLineId: true } },
@@ -174,6 +190,7 @@ export class MessageRepository {
     tx: Prisma.TransactionClient,
     input: CreateMessageInput,
   ): Promise<MessageWithSender> {
+    requireMessagingWrite(this.scope);
     const media = input.meta?.media as
       | {
           id?: string;
@@ -185,15 +202,16 @@ export class MessageRepository {
       | undefined;
     const inboundMedia = input.direction === MessageDirection.inbound ? media : undefined;
     const line = inboundMedia?.id
-      ? await tx.conversationMeta.findUnique({
-          where: { conversationId: input.conversationId },
+      ? await tx.conversationMeta.findFirst({
+          where: { conversationId: input.conversationId, tenantId: this.tenantId },
           select: { communicationLineId: true },
         })
       : undefined;
     return tx.message.create({
       data: {
         conversationId: input.conversationId,
-        tenantId: input.tenantId ?? null,
+        // Ownership always comes from the authorized scope, never from input.
+        tenantId: this.tenantId,
         ticketId: input.ticketId,
         body: input.body,
         createdAt: input.createdAt,
@@ -240,6 +258,12 @@ export class MessageRepository {
     cdnUrl?: string;
     uploadedBy: string;
   }): Promise<Attachment> {
+    requireMessagingWrite(this.scope);
+    const message = await this.prisma.message.findFirst({
+      where: { id: params.messageId, tenantId: this.tenantId },
+      select: { id: true },
+    });
+    if (!message) throw new AppError('Message not found', 404, 'MESSAGE_NOT_FOUND');
     // Numeric Meta IDs are valid only for pending provider media, never as CDN URLs.
     assertObjectPath(params.storageKey);
     if (params.cdnUrl) assertObjectPath(params.cdnUrl);
@@ -260,17 +284,19 @@ export class MessageRepository {
     externalMessageId: string,
     tenantId?: string | null,
   ): Promise<Message | null> {
+    requireMessagingRead(this.scope);
+    if (tenantId !== undefined && tenantId !== this.tenantId) {
+      throw new AppError('Message tenant mismatch', 403, 'MESSAGING_SCOPE_DENIED');
+    }
     return this.prisma.message.findFirst({
-      where: {
-        externalMessageId,
-        ...(tenantId === undefined ? {} : { tenantId }),
-      },
+      where: { externalMessageId, tenantId: this.tenantId },
     });
   }
 
   async findByIdempotencyKey(idempotencyKey: string): Promise<MessageWithSender | null> {
-    return this.prisma.message.findUnique({
-      where: { idempotencyKey },
+    requireMessagingRead(this.scope);
+    return this.prisma.message.findFirst({
+      where: { idempotencyKey, tenantId: this.tenantId },
       include: { sender: { select: senderSelect } },
     });
   }
@@ -285,8 +311,9 @@ export class MessageRepository {
     tx: Prisma.TransactionClient,
     params: { idempotencyKey: string; wamid: string },
   ): Promise<number> {
+    requireMessagingWrite(this.scope);
     const byKey = await tx.message.updateMany({
-      where: { idempotencyKey: params.idempotencyKey },
+      where: { idempotencyKey: params.idempotencyKey, tenantId: this.tenantId },
       data: { externalMessageId: params.wamid },
     });
     if (byKey.count > 0) return byKey.count;
@@ -295,6 +322,7 @@ export class MessageRepository {
       where: {
         direction: MessageDirection.outbound,
         externalMessageId: params.idempotencyKey,
+        tenantId: this.tenantId,
       },
       data: { externalMessageId: params.wamid },
     });
@@ -327,8 +355,9 @@ export class MessageRepository {
       errorTitle?: string;
     },
   ): Promise<MessageStatusOutcome | null> {
+    requireMessagingWrite(this.scope);
     const msg = await tx.message.findFirst({
-      where: { externalMessageId: params.wamid },
+      where: { externalMessageId: params.wamid, tenantId: this.tenantId },
     });
 
     if (!msg) return null; // mensaje no encontrado — ignorar status
@@ -373,8 +402,9 @@ export class MessageRepository {
   }
 
   async getStatusTimeline(wamid: string): Promise<MessageStatus[]> {
+    requireMessagingRead(this.scope);
     return this.prisma.messageStatus.findMany({
-      where: { wamid },
+      where: { wamid, message: { tenantId: this.tenantId } },
       orderBy: { timestamp: 'asc' },
     });
   }
@@ -395,6 +425,7 @@ export class MessageRepository {
     excludeMessageId?: string;
     excludeMessageIds?: string[];
   }): Promise<Pick<Message, 'id' | 'body' | 'direction'>[]> {
+    requireMessagingRead(this.scope);
     const excludeIds =
       params.excludeMessageIds ?? (params.excludeMessageId ? [params.excludeMessageId] : []);
     // One DB snapshot: later, eagerly persisted fragments must not leak into this AI turn.
@@ -407,6 +438,7 @@ export class MessageRepository {
       SELECT m.id, m.body, m.direction::text AS direction
       FROM messages m
       WHERE m.conversation_id = ${params.conversationId}::uuid
+        AND m.tenant_id IS NOT DISTINCT FROM ${this.tenantId}::uuid
         ${excluded}
         AND NOT EXISTS (
           SELECT 1 FROM inbox_events ie
@@ -425,9 +457,13 @@ export class MessageRepository {
     cursor?: string;
     limit: number;
   }): Promise<{ items: MessageWithStatuses[]; hasNextPage: boolean }> {
-    await this.validateCursor(params.cursor, { conversationId: params.conversationId });
+    requireMessagingRead(this.scope);
+    await this.validateCursor(params.cursor, {
+      conversationId: params.conversationId,
+      tenantId: this.tenantId,
+    });
     const rows = await this.prisma.message.findMany({
-      where: { conversationId: params.conversationId },
+      where: { conversationId: params.conversationId, tenantId: this.tenantId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: params.limit + 1,
       ...(params.cursor ? { cursor: { id: params.cursor }, skip: 1 } : {}),
@@ -458,19 +494,17 @@ export class MessageRepository {
     cursor?: string;
     limit: number;
   }): Promise<{ items: MessageWithStatuses[]; hasNextPage: boolean }> {
-    await this.validateCursor(params.cursor, {
+    requireMessagingRead(this.scope);
+    const ticketWhere: Prisma.MessageWhereInput = {
+      tenantId: this.tenantId,
       OR: [
         { ticketId: params.ticketId },
         { ticketMessages: { some: { ticketId: params.ticketId } } },
       ],
-    });
+    };
+    await this.validateCursor(params.cursor, ticketWhere);
     const rows = await this.prisma.message.findMany({
-      where: {
-        OR: [
-          { ticketId: params.ticketId },
-          { ticketMessages: { some: { ticketId: params.ticketId } } },
-        ],
-      },
+      where: ticketWhere,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: params.limit + 1,
       ...(params.cursor ? { cursor: { id: params.cursor }, skip: 1 } : {}),
@@ -511,7 +545,7 @@ export class MessageRepository {
       .flatMap((m) => (m.externalMessageId ? [m.externalMessageId] : []));
     const originals = ids.length
       ? await this.prisma.inboxEvent.findMany({
-          where: { wamid: { in: ids } },
+          where: { wamid: { in: ids }, tenantId: this.tenantId },
           select: { wamid: true, payload: true },
         })
       : [];
@@ -562,6 +596,7 @@ export class MessageRepository {
   }
 
   async customerWindow(conversationId: string, now = new Date()): Promise<CustomerServiceWindow> {
+    requireMessagingRead(this.scope);
     // Provider event time, never ticket.updatedAt or outbound time. Legacy payloads
     // remain in inbox_events, so no destructive history backfill is needed.
     const rows = await this.prisma.$queryRaw<{ lastInboundAt: Date | null }[]>`
@@ -576,6 +611,7 @@ export class MessageRepository {
       LEFT JOIN conversation_meta cm ON cm.conversation_id = m.conversation_id
       LEFT JOIN communication_lines cl ON cl.id = cm.communication_line_id
       WHERE m.conversation_id = ${conversationId}::uuid AND m.direction = 'inbound'
+        AND m.tenant_id IS NOT DISTINCT FROM ${this.tenantId}::uuid
         AND (cm.communication_line_id IS NULL
           OR m.meta->>'lineId' = cm.communication_line_id::text
           OR i.payload->>'phoneNumberId' IN (cl.external_identifier, cl.whatsapp_phone_number_id)

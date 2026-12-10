@@ -3,21 +3,25 @@ import express from 'express';
 import request from 'supertest';
 import { errorHandler } from '../../middlewares/errorHandler';
 import { ConversationRepository } from '../../repositories/conversation.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 import { TicketRepository } from '../../repositories/ticket.repository';
 
 const uuid = '550e8400-e29b-41d4-a716-446655440000';
 
 function repositories() {
   const prisma = {
-    conversation: { findUnique: jest.fn<(...args: unknown[]) => Promise<unknown>>() },
+    conversation: { findFirst: jest.fn<(...args: unknown[]) => Promise<unknown>>() },
     conversationMeta: { updateMany: jest.fn() },
     ticket: { findFirst: jest.fn<(...args: unknown[]) => Promise<unknown>>() },
   };
   const transaction = {
-    conversation: { findUnique: jest.fn<(...args: unknown[]) => Promise<unknown>>() },
+    conversation: { findFirst: jest.fn<(...args: unknown[]) => Promise<unknown>>() },
     ticket: { findFirst: jest.fn<(...args: unknown[]) => Promise<unknown>>() },
   };
-  const conversations = new ConversationRepository(prisma as never);
+  const conversations = new ConversationRepository(
+    prisma as never,
+    historicalPlatformMessagingScope('test.uuid-validation', 'write'),
+  );
   const tickets = new TicketRepository(prisma as never);
   const reads = [
     (id: string) => conversations.getConversationContext(id),
@@ -54,8 +58,8 @@ describe('Conversation UUID validation before Prisma queries', () => {
         issues: [{ path: 'conversationId', message: expect.any(String) }],
       });
     }
-    expect(prisma.conversation.findUnique).not.toHaveBeenCalled();
-    expect(transaction.conversation.findUnique).not.toHaveBeenCalled();
+    expect(prisma.conversation.findFirst).not.toHaveBeenCalled();
+    expect(transaction.conversation.findFirst).not.toHaveBeenCalled();
     expect(prisma.conversationMeta.updateMany).not.toHaveBeenCalled();
     expect(prisma.ticket.findFirst).not.toHaveBeenCalled();
     expect(transaction.ticket.findFirst).not.toHaveBeenCalled();
@@ -65,16 +69,16 @@ describe('Conversation UUID validation before Prisma queries', () => {
     'preserves valid UUID %s and not-found behavior',
     async (id) => {
       const { prisma, transaction, conversations } = repositories();
-      prisma.conversation.findUnique.mockResolvedValue(null);
-      transaction.conversation.findUnique.mockResolvedValue(null);
+      prisma.conversation.findFirst.mockResolvedValue(null);
+      transaction.conversation.findFirst.mockResolvedValue(null);
 
       await expect(conversations.getConversationContext(id)).resolves.toBeNull();
       await expect(
         conversations.getConversationContextInTransaction(transaction as never, id),
       ).resolves.toBeNull();
       for (const client of [prisma, transaction]) {
-        expect(client.conversation.findUnique).toHaveBeenCalledWith({
-          where: { id },
+        expect(client.conversation.findFirst).toHaveBeenCalledWith({
+          where: { id, tenantId: null },
           include: {
             meta: true,
             citizen: { select: { id: true, phone: true, name: true, leadStatus: true } },
@@ -102,6 +106,6 @@ describe('Conversation UUID validation before Prisma queries', () => {
       code: 'VALIDATION_ERROR',
       issues: [{ path: 'conversationId', message: expect.any(String) }],
     });
-    expect(prisma.conversation.findUnique).not.toHaveBeenCalled();
+    expect(prisma.conversation.findFirst).not.toHaveBeenCalled();
   });
 });

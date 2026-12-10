@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
 import { MessageRepository } from '../../repositories/message.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 import { MessageMediaService } from '../../services/media/message-media.service';
 import { PrismaService } from '../../services/prisma.service';
 import { templateSnapshot } from '../../services/whatsapp/template-snapshot';
@@ -35,7 +36,10 @@ afterAll(async () => {
 it('atomically deduplicates inbound messages and their attachments under concurrent PostgreSQL writes', async () => {
   const conversationId = await conversation();
   const externalMessageId = 'wamid.audit.' + randomUUID();
-  const repo = new MessageRepository(prisma);
+  const repo = new MessageRepository(
+    prisma,
+    historicalPlatformMessagingScope('test.message-media-history', 'write'),
+  );
   const input = {
     conversationId,
     externalMessageId,
@@ -79,7 +83,10 @@ it('persists a historical template snapshot as JSON without mutating its paramet
     components: [{ type: 'BODY', text: '{{1}}\n{{2}}' }],
   };
   const snapshot = templateSnapshot(instance, definition);
-  const message = await new MessageRepository(prisma).create({
+  const message = await new MessageRepository(
+    prisma,
+    historicalPlatformMessagingScope('test.message-media-history', 'write'),
+  ).create({
     conversationId,
     body: 'Uno\nDos',
     direction: 'outbound',
@@ -101,7 +108,10 @@ it('claims a pending media job once across two real PostgreSQL workers and persi
   await prisma.conversationMeta.create({
     data: { conversationId, communicationLineId: line.id },
   });
-  const message = await new MessageRepository(prisma).create({
+  const message = await new MessageRepository(
+    prisma,
+    historicalPlatformMessagingScope('test.message-media-history', 'write'),
+  ).create({
     conversationId,
     body: '',
     direction: 'inbound',

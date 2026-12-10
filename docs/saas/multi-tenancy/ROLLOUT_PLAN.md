@@ -25,6 +25,28 @@ separate decisions. Never grant `SUPER_ADMIN` to an owner as a shortcut.
 | Frontend baseline                 | Build/typecheck pass; lint, structure test and Vitest fail before any Phase 2 frontend edits                                                                            |
 | Independent security verification | Incomplete: verifier setup was repaired and 62-migration proof established, but two verifier launches exhausted runtime usage before behavioral probes; do not claim independent verification |
 | Non-independent auth review        | Parent reviewed JWT, global RBAC, permission/scope middleware and route guard usage; 37 auth/authorization/scope Jest tests and 11 PostgreSQL checks passed. Not independent approval. |
+| 2.4F outbound/Outbox/worker        | Implemented and technically verified on a disposable PostgreSQL database: unit 183 suites / 1821 tests, PostgreSQL 19 suites / 187 tests. Module availability defaults to off; commercial operation not authorized. |
+| 2.4F independent review           | Unavailable (runtime/usage limit). The review performed locally is non-independent. |
+
+## Outbound messaging activation gates (2.4F)
+
+Technical implementation is **not** authorization to operate. All of the
+following must hold before `TENANT_OUTBOUND_MESSAGING_ENABLED` can be turned on
+for a tenant in a real environment:
+
+1. Independent security review completed with no open high/critical finding.
+2. Historical ownership strategy decided (backfill stays pending today).
+3. `tenant.messaging.send` granted explicitly to the intended tenant roles; the
+   Owner does not receive it automatically.
+4. A specific tenant and line verified end-to-end with fake provider tests plus
+   staging credentials.
+5. Delivery/read receipt processing (2.4G) planned so provider acceptance is not
+   confused with delivery.
+6. Rollback: disable the module flag (new sends stop; queued intents park) and
+   keep the outbox rows for reconciliation.
+
+The default is `false` in every environment; checkpoints 2.4G and later are not
+started by this work.
 
 The disposable PostgreSQL 16 instance is created specifically for this work;
 never let the existing integration-test fallback select an unrelated local database.

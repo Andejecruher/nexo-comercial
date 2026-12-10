@@ -36,6 +36,11 @@ These counts describe the repository, not any deployed database.
 4. [Rollout and verification](ROLLOUT_PLAN.md): what is proven and what remains closed.
 5. [Messaging isolation — Phase 2.4](MESSAGING_ISOLATION_PHASE_2.4.md): messaging
    ownership, inbound derivation, verified evidence and open 2.4C/2.4D work.
+6. [Outbound messaging isolation](OUTBOUND_MESSAGING_ISOLATION.md): 2.4F send
+   authorization, Outbox ownership, worker isolation and idempotency.
+7. [Workers and durable events](WORKERS_AND_EVENTS.md): dispatch, leases,
+   concurrency and retry policy.
+8. [Security matrix](SECURITY_MATRIX.md): threat/control/evidence status.
 
 ## Architecture boundary
 

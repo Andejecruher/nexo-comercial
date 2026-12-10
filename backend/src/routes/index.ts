@@ -43,6 +43,8 @@ import {
 import { TenantService } from '../services/tenants/tenant.service';
 import { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
 import { TenantContextService } from '../services/tenants/tenant-context.service';
+import { TenantOutboundMessagingGate } from '../services/tenants/tenant-messaging-availability';
+import { TenantOutboundMessagingService } from '../services/tenants/tenant-outbound-messaging.service';
 import {
   createOwnerTenantsRouter,
   createPublicTenantsRouter,
@@ -52,6 +54,7 @@ import {
 import { AuthorizationRepository } from '../repositories/authorization.repository';
 import { ConversationRepository } from '../repositories/conversation.repository';
 import { MessageRepository } from '../repositories/message.repository';
+import { historicalPlatformMessagingScope } from '../repositories/messaging-scope';
 import { TicketRepository } from '../repositories/ticket.repository';
 import { AnalyticsService } from '../services/analytics/analytics.service';
 import { AttendanceService } from '../services/attendance.service';
@@ -117,6 +120,7 @@ import { createTagsRouter } from './tags.routes';
 import { createTicketsRouter } from './tickets.routes';
 import { createUsersRouter, createUserProfileRouter } from './users.routes';
 import { createTemplatesRouter } from './templates.routes';
+import { createTenantMessagingRouter } from './tenant-messaging.routes';
 import { createWebhookRouter } from './webhook.routes';
 
 type RouteDependencies = {
@@ -207,8 +211,14 @@ export function registerRoutes(
 
   // ── Messaging Core ─────────────────────────────────────────────────────────
   const webhookParser = new WebhookParserService();
-  const messageRepo = new MessageRepository(deps.prisma);
-  const conversationRepo = new ConversationRepository(deps.prisma);
+  const messageRepo = new MessageRepository(
+    deps.prisma,
+    historicalPlatformMessagingScope('routes.legacy-messaging', 'write'),
+  );
+  const conversationRepo = new ConversationRepository(
+    deps.prisma,
+    historicalPlatformMessagingScope('routes.legacy-messaging', 'write'),
+  );
   const stateMachine = new ConversationStateMachine(conversationRepo);
   const realtimeMetrics = createRealtimeMetrics('api');
   const realtimeNotifier = new RealtimeNotifier(
@@ -331,6 +341,22 @@ export function registerRoutes(
       rateLimiter,
       tenantContextService,
     ),
+  );
+  const tenantOutboundGate = TenantOutboundMessagingGate.fromServerConfig();
+  apiRouter.use(
+    '/tenant/messaging',
+    createTenantMessagingRouter({
+      contexts: tenantContextService,
+      prisma: deps.prisma,
+      outbound: {
+        gate: tenantOutboundGate,
+        service: new TenantOutboundMessagingService(
+          deps.prisma,
+          outboxProcessor,
+          tenantOutboundGate,
+        ),
+      },
+    }),
   );
   apiRouter.use('/users', createUserProfileRouter(userService, auditService));
   apiRouter.use('/admin', createUsersRouter(userService, auditService, deps.prisma));

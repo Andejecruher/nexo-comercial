@@ -12,6 +12,7 @@ import { OutboxMessageRepository } from '../../repositories/outbox-message.repos
 import { AIService } from '../../ai/services/ai.service';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 import { InboxProcessorService } from '../../services/events/inbox-processor.service';
 import { withRealtimeTransaction } from '../../services/realtime/realtime-transaction';
 import { buildMessageCreatedEvent } from '../../services/realtime/message-event.builder';
@@ -155,7 +156,7 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
             ticketId_messageId: { ticketId: original.ticketId!, messageId: event.messagePatch.id },
           },
         });
-        const outbox = await prisma.outboxEvent.findUnique({ where: { idempotencyKey: key } });
+        const outbox = await prisma.outboxEvent.findFirst({ where: { idempotencyKey: key } });
         committed.push(Boolean(association && outbox));
       }
     });
@@ -197,9 +198,15 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
       realtimeNotifier: notifier,
       ticketService: tickets,
       outboxProcessor: {} as never,
-      messageRepo: new MessageRepository(prisma),
+      messageRepo: new MessageRepository(
+        prisma,
+        historicalPlatformMessagingScope('test.realtime-ingress', 'write'),
+      ),
       citizenRepo: new CitizenRepository(prisma),
-      conversationRepo: new ConversationRepository(prisma),
+      conversationRepo: new ConversationRepository(
+        prisma,
+        historicalPlatformMessagingScope('test.realtime-ingress', 'write'),
+      ),
     });
     const key = 'origin-reply-' + randomUUID();
     const persist = service as unknown as {
@@ -240,7 +247,10 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
         direction: 'outbound',
       },
     });
-    const repository = new MessageRepository(prisma);
+    const repository = new MessageRepository(
+      prisma,
+      historicalPlatformMessagingScope('test.realtime-ingress', 'write'),
+    );
     const history = await repository.findRecentForAiContext({
       conversationId: message.conversationId,
       limit: 20,

@@ -5,6 +5,9 @@ import {
   type MessageWithStatuses,
   serializeMessageForJson,
 } from '../../repositories/message.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
+
+const scope = historicalPlatformMessagingScope('test.bind-provider-id', 'write');
 
 describe('serializeMessageForJson', () => {
   it('serializa fileSizeBytes como string sin perder precisión', () => {
@@ -28,7 +31,7 @@ describe('MessageRepository.bindProviderMessageId', () => {
         updateMany: jest.fn(async () => ({ count: 1 })),
       },
     };
-    const repo = new MessageRepository({} as never);
+    const repo = new MessageRepository({} as never, scope);
 
     await expect(
       repo.bindProviderMessageId(tx as never, { idempotencyKey: 'idem-1', wamid: 'wamid.1' }),
@@ -36,7 +39,7 @@ describe('MessageRepository.bindProviderMessageId', () => {
 
     expect(tx.message.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.message.updateMany).toHaveBeenCalledWith({
-      where: { idempotencyKey: 'idem-1' },
+      where: { idempotencyKey: 'idem-1', tenantId: null },
       data: { externalMessageId: 'wamid.1' },
     });
   });
@@ -50,7 +53,7 @@ describe('MessageRepository.bindProviderMessageId', () => {
           .mockResolvedValueOnce({ count: 1 }),
       },
     };
-    const repo = new MessageRepository({} as never);
+    const repo = new MessageRepository({} as never, scope);
 
     await expect(
       repo.bindProviderMessageId(tx as never, { idempotencyKey: 'idem-legacy', wamid: 'wamid.2' }),
@@ -60,6 +63,7 @@ describe('MessageRepository.bindProviderMessageId', () => {
       where: {
         direction: MessageDirection.outbound,
         externalMessageId: 'idem-legacy',
+        tenantId: null,
       },
       data: { externalMessageId: 'wamid.2' },
     });
@@ -71,7 +75,7 @@ describe('MessageRepository.bindProviderMessageId', () => {
         updateMany: jest.fn(async () => ({ count: 0 })),
       },
     };
-    const repo = new MessageRepository({} as never);
+    const repo = new MessageRepository({} as never, scope);
 
     await expect(
       repo.bindProviderMessageId(tx as never, { idempotencyKey: 'invite:1:2', wamid: 'wamid.3' }),
@@ -97,7 +101,7 @@ describe('MessageRepository.upsertStatus', () => {
         create: jest.fn(async () => created),
       },
     };
-    const repo = new MessageRepository(prisma as never);
+    const repo = new MessageRepository(prisma as never, scope);
     const timestamp = new Date('2026-09-23T12:00:00.000Z');
 
     await expect(
@@ -116,7 +120,7 @@ describe('MessageRepository.upsertStatus', () => {
     });
 
     expect(prisma.message.findFirst).toHaveBeenCalledWith({
-      where: { externalMessageId: 'wamid.out' },
+      where: { externalMessageId: 'wamid.out', tenantId: null },
     });
     expect(prisma.messageStatus.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -145,7 +149,7 @@ describe('MessageRepository.upsertStatus', () => {
         create: jest.fn(),
       },
     };
-    const repo = new MessageRepository(prisma as never);
+    const repo = new MessageRepository(prisma as never, scope);
     const timestamp = new Date('2026-09-23T12:00:00.000Z');
 
     await expect(
@@ -174,7 +178,7 @@ describe('MessageRepository.upsertStatus', () => {
         create: jest.fn(),
       },
     };
-    const repo = new MessageRepository(prisma as never);
+    const repo = new MessageRepository(prisma as never, scope);
 
     await expect(
       repo.upsertStatus({

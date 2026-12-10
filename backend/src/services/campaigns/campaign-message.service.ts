@@ -5,6 +5,7 @@ import { historicalPlatformCrmScope } from '../../repositories/crm-scope';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { TicketRepository } from '../../repositories/ticket.repository';
 import { MessageRepository } from '../../repositories/message.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 import { PrismaService } from '../prisma.service';
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import {
@@ -16,6 +17,10 @@ import { TicketService } from '../tickets/ticket.service';
 import { record, textValue } from '../message-content';
 
 const historicalCrmScope = historicalPlatformCrmScope('campaign-message.legacy-worker');
+const historicalMessagingScope = historicalPlatformMessagingScope(
+  'campaign-message.legacy-worker',
+  'write',
+);
 
 /** Projects provider-accepted campaign sends into the same immutable chat history. */
 export class CampaignMessageService {
@@ -32,7 +37,7 @@ export class CampaignMessageService {
       const idempotencyKey = `campaign:${row.id}`;
       const existing = await tx.message.findUnique({ where: { idempotencyKey } });
       const db = tx as unknown as PrismaService;
-      const messages = new MessageRepository(db);
+      const messages = new MessageRepository(db, historicalMessagingScope);
       let message = existing;
       if (!message) {
         const citizen = row.citizenId
@@ -43,15 +48,15 @@ export class CampaignMessageService {
               historicalCrmScope,
             );
         if (!citizen) return;
-        const conversation = await new ConversationRepository(db).findOrCreateCanonical(
-          citizen.id,
-          { communicationLineId: row.campaign.lineId },
-        );
-        const context = await tx.conversationMeta.findUnique({
-          where: { conversationId: conversation.id },
+        const conversation = await new ConversationRepository(
+          db,
+          historicalMessagingScope,
+        ).findOrCreateCanonical(citizen.id, { communicationLineId: row.campaign.lineId });
+        const context = await tx.conversationMeta.findFirst({
+          where: { conversationId: conversation.id, tenantId: null },
         });
         if (!context?.communicationLineId)
-          await new ConversationRepository(db).bindCommunicationLine(
+          await new ConversationRepository(db, historicalMessagingScope).bindCommunicationLine(
             conversation.id,
             row.campaign.lineId,
           );

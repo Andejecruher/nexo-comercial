@@ -70,7 +70,7 @@ describe('OutboxProcessorService — persistencia de wamid', () => {
       }),
     );
     expect(prisma.__tx.message.updateMany).toHaveBeenCalledWith({
-      where: { idempotencyKey: 'idem-key-1' },
+      where: { idempotencyKey: 'idem-key-1', tenantId: null },
       data: { externalMessageId: 'wamid.out' },
     });
     expect(prisma.__tx.outboxEvent.updateMany).toHaveBeenCalledWith(
@@ -130,7 +130,7 @@ describe('OutboxProcessorService — persistencia de wamid', () => {
 
     expect(waSend).toHaveBeenCalledTimes(1);
     expect(prisma.__tx.message.updateMany).toHaveBeenCalledWith({
-      where: { idempotencyKey: 'idem-key-1' },
+      where: { idempotencyKey: 'idem-key-1', tenantId: null },
       data: { externalMessageId: 'wamid.out' },
     });
     expect(prisma.__tx.outboxEvent.updateMany).toHaveBeenCalledWith(

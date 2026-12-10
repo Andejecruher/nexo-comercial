@@ -54,7 +54,7 @@ function makeOutboxProcessorMock() {
 function makePrismaMock() {
   const tx = {
     outboxEvent: {
-      findUnique: jest.fn<() => Promise<object | null>>(),
+      findFirst: jest.fn<() => Promise<object | null>>(),
       create: jest.fn<() => Promise<object>>(),
     },
     message: {
@@ -156,7 +156,7 @@ describe('SendMessageTool', () => {
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockResolvedValue(BASE_CONVERSATION);
     // @ts-ignore
-    prisma.__tx.outboxEvent.findUnique.mockResolvedValue(null);
+    prisma.__tx.outboxEvent.findFirst.mockResolvedValue(null);
     // @ts-ignore
     prisma.__tx.outboxEvent.create.mockResolvedValue({ id: 'outbox-001' });
     // @ts-ignore
@@ -206,7 +206,7 @@ describe('SendMessageTool', () => {
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockResolvedValue(BASE_CONVERSATION);
     // @ts-ignore
-    prisma.__tx.outboxEvent.findUnique.mockResolvedValue(null);
+    prisma.__tx.outboxEvent.findFirst.mockResolvedValue(null);
     // @ts-ignore
     prisma.__tx.outboxEvent.create.mockResolvedValue({ id: 'outbox-001' });
     // @ts-ignore
@@ -230,7 +230,7 @@ describe('SendMessageTool', () => {
     // @ts-ignore
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     // @ts-ignore
-    prisma.__tx.outboxEvent.findUnique.mockResolvedValue(null);
+    prisma.__tx.outboxEvent.findFirst.mockResolvedValue(null);
     // @ts-ignore
     prisma.__tx.outboxEvent.create.mockResolvedValue({ id: 'outbox-001' });
     // @ts-ignore
@@ -258,7 +258,7 @@ describe('SendMessageTool', () => {
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockResolvedValue(BASE_CONVERSATION);
     // @ts-ignore
-    prisma.__tx.outboxEvent.findUnique.mockResolvedValue({ id: 'outbox-existing' });
+    prisma.__tx.outboxEvent.findFirst.mockResolvedValue({ id: 'outbox-existing' });
     // @ts-ignore
     prisma.__tx.message.findUnique.mockResolvedValue(BASE_MESSAGE);
     outboxProcessor.enqueue.mockResolvedValue(undefined);
@@ -289,7 +289,7 @@ describe('SendMessageTool', () => {
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockResolvedValue(BASE_CONVERSATION);
     // @ts-ignore
-    prisma.__tx.outboxEvent.findUnique.mockResolvedValue({ id: 'outbox-existing' });
+    prisma.__tx.outboxEvent.findFirst.mockResolvedValue({ id: 'outbox-existing' });
     // @ts-ignore
     prisma.__tx.message.findUnique.mockResolvedValue(null);
     // @ts-ignore
@@ -365,7 +365,7 @@ describe('SendMessageTool', () => {
         externalIdentifier: null,
       });
       // @ts-ignore
-      prisma.__tx.outboxEvent.findUnique.mockResolvedValue(null);
+      prisma.__tx.outboxEvent.findFirst.mockResolvedValue(null);
       // @ts-ignore
       prisma.__tx.outboxEvent.create.mockResolvedValue({ id: 'outbox-001' });
       // @ts-ignore
@@ -397,7 +397,7 @@ describe('SendMessageTool', () => {
 
       // Simular outbox existente → replay path
       // @ts-ignore
-      prisma.__tx.outboxEvent.findUnique.mockResolvedValue({ id: 'outbox-existing' });
+      prisma.__tx.outboxEvent.findFirst.mockResolvedValue({ id: 'outbox-existing' });
       // @ts-ignore
       prisma.__tx.message.findFirst.mockResolvedValue(BASE_MESSAGE);
 

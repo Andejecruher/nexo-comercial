@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import request from 'supertest';
 import { createWorkerApp } from '../../worker-app';
 import { ConversationRepository } from '../../repositories/conversation.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 
 const id = '550e8400-e29b-41d4-a716-446655440000';
 
@@ -27,9 +28,12 @@ describe('Cloud Tasks worker HTTP handlers', () => {
     'acknowledges an invalid nested conversation UUID on %s without querying Prisma',
     async (path) => {
       const findUnique = jest.fn();
-      const conversations = new ConversationRepository({
-        conversation: { findUnique },
-      } as never);
+      const conversations = new ConversationRepository(
+        {
+          conversation: { findFirst: findUnique },
+        } as never,
+        historicalPlatformMessagingScope('test.worker-app', 'write'),
+      );
       const process = async () => {
         await conversations.getConversationContext('user_123');
         return 'processed';

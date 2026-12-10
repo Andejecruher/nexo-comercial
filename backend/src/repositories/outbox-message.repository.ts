@@ -23,8 +23,8 @@ export class OutboxMessageRepository {
     ticketId?: string;
   }): Promise<{ messageId: string; isReplay: boolean }> {
     return withRealtimeTransaction(this.prisma, this.notifier, async (tx) => {
-      const existingOutbox = await tx.outboxEvent.findUnique({
-        where: { idempotencyKey: params.idempotencyKey },
+      const existingOutbox = await tx.outboxEvent.findFirst({
+        where: { idempotencyKey: params.idempotencyKey, tenantId: null },
       });
 
       if (existingOutbox) {

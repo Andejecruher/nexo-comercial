@@ -11,6 +11,7 @@ import { BULK_CRON_CHUNK_SIZE, BulkActionWorker } from './services/bulk/bulk-act
 import { ConversationsService } from './services/conversations.service';
 import { MessageService } from './services/message.service';
 import { MessageRepository } from './repositories/message.repository';
+import { historicalPlatformMessagingScope } from './repositories/messaging-scope';
 import {
   DepartmentRepository,
   HistoricalDepartmentSource,
@@ -77,7 +78,7 @@ async function startWorker(): Promise<void> {
   const messageMediaService = new MessageMediaService(prisma, whatsappProvider, realtimeNotifier);
   const deliveryStatusService = new DeliveryStatusService(
     prisma,
-    new MessageRepository(prisma),
+    new MessageRepository(prisma, historicalPlatformMessagingScope('worker.delivery', 'write')),
     realtimeNotifier,
   );
   const internalPollingEnabled = env.WORKERS_ENABLED && !env.DISABLE_INTERNAL_POLLING;
@@ -133,8 +134,14 @@ async function startWorker(): Promise<void> {
     }, env.EXPORT_RECONCILE_INTERVAL_MS);
     exportReconcileInterval.unref();
   }
-  const conversationRepo = new ConversationRepository(prisma);
-  const bulkMessageRepo = new MessageRepository(prisma);
+  const conversationRepo = new ConversationRepository(
+    prisma,
+    historicalPlatformMessagingScope('worker.bulk', 'write'),
+  );
+  const bulkMessageRepo = new MessageRepository(
+    prisma,
+    historicalPlatformMessagingScope('worker.bulk', 'write'),
+  );
   const bulkTickets = new TicketService(new TicketRepository(prisma), realtimeNotifier, prisma);
   const bulkWorker = new BulkActionWorker(
     prisma,

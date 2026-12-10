@@ -800,25 +800,45 @@ model BatchWindowClaim {
 }
 
 /// Cola de eventos salientes — outbox pattern para garantizar entrega a Meta API.
+/// Durable outbound delivery intent.
+///
+/// `tenantId` is the persistent owner of the event. It is set once at enqueue
+/// time from an authorized server-side context and is immutable afterwards.
+/// Historical (pre-tenancy) events keep `tenantId = NULL` and remain restricted
+/// to the explicit historical scope. Tenant-owned events additionally persist the
+/// message, conversation, line and initiating actor so a worker can rebuild its
+/// context from rows instead of trusting the JSON payload.
+///
+/// Uniqueness of `idempotencyKey` is enforced by two partial unique indexes in
+/// SQL (one per partition), not by a single global constraint: the same client
+/// key can be used independently by two tenants without colliding.
 model OutboxEvent {
-  id             String            @id @default(uuid()) @db.Uuid
-  conversationId String?           @map("conversation_id") @db.Uuid
-  phone          String            @db.VarChar(30)
-  payload        Json              @db.JsonB
-  status         OutboxEventStatus @default(pending)
-  retryCount     Int               @default(0) @map("retry_count")
-  nextRetryAt    DateTime?         @map("next_retry_at") @db.Timestamptz(6)
-  lastError      String?           @map("last_error") @db.Text
-  lockedAt       DateTime?         @map("locked_at") @db.Timestamptz(6)
-  lockedBy       String?           @map("locked_by") @db.VarChar(255)
-  wamid          String?           @map("wamid") @db.VarChar(255) // id retornado por Meta
-  idempotencyKey String            @unique @map("idempotency_key") @db.VarChar(255)
-  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  sentAt         DateTime?         @map("sent_at") @db.Timestamptz(6)
+  id                  String            @id @default(uuid()) @db.Uuid
+  tenantId            String?           @map("tenant_id") @db.Uuid
+  conversationId      String?           @map("conversation_id") @db.Uuid
+  messageId           String?           @map("message_id") @db.Uuid
+  communicationLineId String?           @map("communication_line_id") @db.Uuid
+  actorUserId         String?           @map("actor_user_id") @db.Uuid
+  correlationId       String?           @map("correlation_id") @db.VarChar(255)
+  phone               String            @db.VarChar(30)
+  payload             Json              @db.JsonB
+  status              OutboxEventStatus @default(pending)
+  retryCount          Int               @default(0) @map("retry_count")
+  nextRetryAt         DateTime?         @map("next_retry_at") @db.Timestamptz(6)
+  lastError           String?           @map("last_error") @db.Text
+  lockedAt            DateTime?         @map("locked_at") @db.Timestamptz(6)
+  lockedBy            String?           @map("locked_by") @db.VarChar(255)
+  wamid               String?           @map("wamid") @db.VarChar(255) // id retornado por Meta
+  idempotencyKey      String            @map("idempotency_key") @db.VarChar(255)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt              DateTime?         @map("sent_at") @db.Timestamptz(6)
 
   @@index([phone])
   @@index([status, nextRetryAt])
   @@index([conversationId])
+  @@index([tenantId, status, nextRetryAt])
+  @@index([tenantId, messageId])
+  @@index([tenantId, communicationLineId])
   @@map("outbox_events")
 }
 

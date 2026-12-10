@@ -196,6 +196,14 @@ export const tenantSchemas = {
     },
     ['tenants', 'meta'],
   ),
+  TenantOutboundSendResult: object(
+    {
+      messageId: uuid,
+      outboxEventId: uuid,
+      isReplay: { type: 'boolean' },
+    },
+    ['messageId', 'outboxEventId', 'isReplay'],
+  ),
 };
 
 const json = (schema: object) => ({ 'application/json': { schema } });
@@ -450,6 +458,42 @@ export const tenantPaths = {
       ...admin,
       summary: 'Remove the logo',
       responses: { 204: { description: 'Logo removed or already absent' }, ...resourceErrors },
+    },
+  },
+  '/api/v1/tenant/messaging/conversations/{id}/messages': {
+    parameters: id,
+    post: {
+      tags: ['Tenant messaging'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Send an outbound text message (gated capability)',
+      description:
+        'Requires tenant.messaging.send AND server-side module availability ' +
+        '(TENANT_OUTBOUND_MESSAGING_ENABLED). The tenant is derived from the ' +
+        'authenticated X-Tenant-ID context, never from the body. Persists the ' +
+        'message and its outbox intent in one transaction; the provider call is ' +
+        'performed asynchronously by the tenant-aware worker.',
+      parameters: [
+        {
+          name: 'Idempotency-Key',
+          in: 'header',
+          required: true,
+          schema: { type: 'string', minLength: 8, maxLength: 200 },
+        },
+      ],
+      requestBody: body(
+        json(object({ body: { type: 'string', minLength: 1, maxLength: 4096 } }, ['body'])),
+      ),
+      responses: {
+        201: jsonResponse('Outbound intent created', ref('TenantOutboundSendResult')),
+        200: jsonResponse('Idempotent replay', ref('TenantOutboundSendResult')),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, send permission or module availability denied'),
+        404: error('Conversation not found in the authorized tenant'),
+        409: error('Line unavailable or idempotency key reused'),
+        422: badRequest,
+        500: failed,
+      },
     },
   },
 };

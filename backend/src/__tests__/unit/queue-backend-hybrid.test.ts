@@ -87,7 +87,7 @@ describe('Events processors — request-driven idempotency', () => {
     let captured: { data: { idempotencyKey: string } } | undefined;
     const prisma = {
       outboxEvent: {
-        findUnique: jest.fn(async () => null),
+        findFirst: jest.fn(async () => null),
         create: jest.fn(async (args: { data: { idempotencyKey: string } }) => {
           captured = args;
           return { id: 'evt-new' };
@@ -103,8 +103,8 @@ describe('Events processors — request-driven idempotency', () => {
         'idem-key-1',
       ),
     ).resolves.toBeUndefined();
-    expect(prisma.outboxEvent.findUnique).toHaveBeenCalledWith({
-      where: { idempotencyKey: 'idem-key-1' },
+    expect(prisma.outboxEvent.findFirst).toHaveBeenCalledWith({
+      where: { idempotencyKey: 'idem-key-1', tenantId: null },
     });
     expect(captured?.data).toEqual(
       expect.objectContaining({

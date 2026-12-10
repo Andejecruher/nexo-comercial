@@ -151,22 +151,32 @@ Deliver an evidence-based report without declaring Phase 2.4 complete.
 - T2.4E [S15,S31,S32] done; line resolver + inbound derivation, inbox
   tenant/line persistence, fail-closed retry semantics, explicit tenant-aware AI
   block. Verified by real-PostgreSQL tests.
-- T2.4C [S10,S13,S14,S29,S30] pending; HTTP still uses historical CRM scope,
-  `tenantCrmScope` not wired into the request pipeline. Operational messaging
-  remains blocked.
-- T2.4D [S13,S14] pending; messaging repositories still expose unscoped reads.
+- T2.4C [S10,S13,S14,S29,S30] done for the messaging boundary; tenant HTTP
+  router `/api/v1/tenant/messaging` wired through JWT → TenantContext →
+  membership → tenant permission → scoped repository (read/manage). Outbound
+  send stays explicitly disabled. Operational messaging for tenant data is
+  still gated by the open items (AI runtime, backfill, independent review).
+- T2.4D [S13,S14] done; `MessageRepository`/`ConversationRepository` require a
+  branded, runtime-validated scope (tenant / verified-tenant /
+  platform-historical / infrastructure). No optional `tenantId`, no default.
 - T2.4 backfill [S8] not performed; no trustworthy ownership source, historical
   rows stay `NULL`.
 - T2.4 independent review [S44] unavailable; review is non-independent.
 
 Evidence:
 - `prisma validate`: passed. Fresh `phase24_verify`: 66/66 migrations applied.
-- PostgreSQL Jest: 16/16 suites, 110 passed, 1 skipped. New
-  `messaging-tenant-isolation.postgres.test.ts` covers equal phones across
-  tenants, unique `whatsapp_phone_number_id`, cross-tenant FK/trigger rejection,
-  tenant-clear rejection, inbound derivation, retry tenant immutability and
-  unambiguous line resolution.
-- Unit Jest: 182/182 suites, 1807 passed, 2 skipped.
+- PostgreSQL Jest (2.4C/2.4D closure): 18/18 suites, 153 passed, 1 skipped.
+  New `tenant-messaging-http.postgres.test.ts` runs the 28-case HTTP matrix on a
+  disposable database; new `messaging-child-integrity.postgres.test.ts` proves
+  the migration-67 rules and runtime scope enforcement. The pre-existing
+  `conversation-cycle` suite fails only when a seeded active line exists (also
+  fails at HEAD) and passes with it deactivated.
+- Earlier 2.4B/2.4E evidence: PostgreSQL Jest 16/16 suites, 110 passed, 1
+  skipped. `messaging-tenant-isolation.postgres.test.ts` covers equal phones
+  across tenants, unique `whatsapp_phone_number_id`, cross-tenant FK/trigger
+  rejection, tenant-clear rejection, inbound derivation, retry tenant
+  immutability and unambiguous line resolution.
+- Unit Jest: 182/182 suites, 1807 passed, 2 skipped (unchanged by 2.4C/2.4D).
 - `tsc --noEmit` and `tsc --noEmit -p tsconfig.test.json` passed; `npm run build`
   passed; `npm run lint` 0 errors (3 pre-existing warnings).
 - Reported failures were stale mocks, not product bugs: `citizen-repository`
@@ -185,4 +195,48 @@ Evidence:
   remain pending, and tenant-owned inbound AI is intentionally blocked. Do not
   mark Phase 2.4 complete; operational messaging, campaigns and workers stay
   disabled for tenant-owned data.
+- L30: Closed 2.4C/2.4D for messaging on `develop` (no commit). Tenant HTTP
+  router mounts separately from legacy routes and derives scope from
+  `TenantContext` only; repositories require a branded runtime-validated scope
+  with no default. Migration 67 adds child-integrity triggers and the two
+  messaging permissions (never auto-granted; no `tenant.messaging.send`).
+  Verified: unit 182/182 (1807 passed, 2 skipped), PostgreSQL 18/18 (153
+  passed, 1 skipped), both tsc configs clean. Phase 2.4 still NOT complete:
+  AI runtime tenant awareness, ownership backfill and independent security
+  review remain open.
 
+
+## Phase 2.4F — Outbound messaging, Outbox & worker isolation
+
+Objective: continue Phase 2.4 with tenant-scoped outbound messaging only, on
+`develop`, preserving local work, no commits/publishing/deployments, no real
+data migrations or real WhatsApp sends.
+
+- T2.4F.1 [S7,S9,S31,S32,S33] done; Outbox ownership (`tenant_id`, `message_id`,
+  `communication_line_id`, `actor_user_id`, `correlation_id`), composite
+  RESTRICT FKs, owner/link immutability, per-partition idempotency, and
+  transactional `Message` + `OutboxEvent` persistence (migration 68).
+- T2.4F.2 [S10,S13,S29,S30,S49,S53,S68,S69] done; `tenant.messaging.send`
+  permission, server-owned module availability gate (default off), send
+  endpoint authorization. Commercial operation remains disabled.
+- T2.4F.3 [S15,S16,S31] done for direct outbound; worker context rebuilt from
+  rows, line-scoped credential resolution with no default/historical fallback.
+- T2.4F.4 [S32,S56,S57] done; scoped idempotency, atomic claim/lease, bounded
+  retries, uncertain-result quarantine, revocation revalidation.
+- T2.4F.5 [S32,S33,S34,S35,S38] done for the technical checkpoint; unit and real
+  PostgreSQL tests, seed validation, docs/OpenAPI. Independent review remains
+  blocked and is not claimed.
+
+Evidence:
+- Unit Jest: 183/184 suites (1 skipped), 1821 passed, 2 skipped.
+- PostgreSQL Jest (fresh disposable DB): 19/19 suites, 191 passed, 1 skipped.
+- `tsc` both configs, build and lint pass (0 errors).
+- New `tenant-outbound-messaging.postgres.test.ts` (36) and
+  `tenant-outbound-authorization.test.ts` (14); HTTP matrix now 30.
+- `conversation-cycle` fixture line is now owned by the test.
+
+- L31: 2.4F implemented the tenant outbound path without enabling it. The
+  existing `OutboxEvent` had no owner, a globally unique idempotency key and a
+  payload-driven worker context; migration 68 and a dedicated tenant execution
+  path close that. Historical events keep `tenant_id = NULL` and the legacy
+  path. No commit, push, merge, deployment or real send was performed.

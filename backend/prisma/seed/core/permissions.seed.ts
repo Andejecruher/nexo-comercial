@@ -69,6 +69,29 @@ export const TENANT_CRM_PERMISSIONS: readonly PermissionDef[] = [
   },
 ];
 
+export const TENANT_MESSAGING_PERMISSIONS: readonly PermissionDef[] = [
+  {
+    name: 'Read tenant messaging',
+    slug: 'tenant.messaging.read',
+    module: 'tenant',
+    description: 'Read conversations and messages inside the authorized tenant only.',
+  },
+  {
+    name: 'Manage tenant conversations',
+    slug: 'tenant.conversations.manage',
+    module: 'tenant',
+    description:
+      'Update conversations, assignments and delivery state inside the authorized tenant only.',
+  },
+  {
+    name: 'Send tenant messaging',
+    slug: 'tenant.messaging.send',
+    module: 'tenant',
+    description:
+      'Create outbound messages for an authorized tenant member. Never granted automatically.',
+  },
+];
+
 const ACTION_LABELS: Record<PermissionAction, string> = {
   view: 'Ver',
   create: 'Crear',
@@ -193,6 +216,7 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   ...MODULE_PERMISSIONS.flatMap((entry) => entry.permissions),
   TENANT_WORKSPACE_PERMISSION,
   ...TENANT_CRM_PERMISSIONS,
+  ...TENANT_MESSAGING_PERMISSIONS,
 ];
 
 /**

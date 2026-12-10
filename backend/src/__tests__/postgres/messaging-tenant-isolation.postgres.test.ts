@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { ConversationRepository } from '../../repositories/conversation.repository';
+import { infrastructureMessagingScope } from '../../repositories/messaging-scope';
 import { InboundIngestionService } from '../../services/ingress/inbound-ingestion.service';
 import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
 import { TicketService } from '../../services/tickets/ticket.service';
@@ -19,7 +20,10 @@ describe('Messaging tenant isolation — real PostgreSQL', () => {
   const db = prisma as never;
   const notifier = new RealtimeNotifier(undefined, true);
   const ingestion = new InboundIngestionService(db, notifier, new TicketService(db));
-  const repo = new ConversationRepository(db);
+  const repo = new ConversationRepository(
+    db,
+    infrastructureMessagingScope('test.inbound-line-resolution'),
+  );
 
   const suffix = randomUUID().slice(0, 8);
   const tenantIds: string[] = [];

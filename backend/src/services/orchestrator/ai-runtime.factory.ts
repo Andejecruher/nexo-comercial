@@ -5,6 +5,7 @@ import { NvidiaService } from '../../ai/services/nvidia.service';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 import { TicketRepository } from '../../repositories/ticket.repository';
 import { OutboxProcessorService } from '../events/outbox-processor.service';
 import { ConversationLeaseLock } from '../fsm-lock.service';
@@ -81,8 +82,14 @@ export class AiRuntimeFactory {
 
   private async buildRuntime(): Promise<AiRuntime> {
     const citizenRepo = new CitizenRepository(this.deps.prisma);
-    const conversationRepo = new ConversationRepository(this.deps.prisma);
-    const messageRepo = new MessageRepository(this.deps.prisma);
+    const conversationRepo = new ConversationRepository(
+      this.deps.prisma,
+      historicalPlatformMessagingScope('ai-runtime', 'write'),
+    );
+    const messageRepo = new MessageRepository(
+      this.deps.prisma,
+      historicalPlatformMessagingScope('ai-runtime', 'write'),
+    );
 
     const stateMachine = new ConversationStateMachine(conversationRepo);
     const deptRouter = new DepartmentRouterStrategy(this.deps.prisma);

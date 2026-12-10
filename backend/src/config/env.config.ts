@@ -156,6 +156,17 @@ export const envSchema = z.object({
   INBOX_POLLING_ENABLED: envBoolean(true),
   OUTBOX_POLLING_ENABLED: envBoolean(true),
 
+  // ── Tenant outbound messaging availability ─────────────────────────────────
+  /**
+   * Operational availability of outbound messaging for tenant-owned data.
+   *
+   * Independent from RBAC: a permission alone never enables the module. It is
+   * read only from server configuration (never from a request header/body), and
+   * defaults to false so commercial operation stays disabled until the security
+   * and rollout checkpoints are complete.
+   */
+  TENANT_OUTBOUND_MESSAGING_ENABLED: envBoolean(false),
+
   // ── Inbound message batching ────────────────────────────────────────────────
   /**
    * Ventana de debounce durable para mensajes inbound del mismo teléfono.

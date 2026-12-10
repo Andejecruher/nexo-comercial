@@ -26,6 +26,7 @@ import { Request, Response } from 'express';
 import { env } from '../config/env.config';
 import { MessageRepository } from '../repositories/message.repository';
 import { ConversationRepository } from '../repositories/conversation.repository';
+import { infrastructureMessagingScope } from '../repositories/messaging-scope';
 import { InboxProcessorService } from '../services/events/inbox-processor.service';
 import { PrismaService } from '../services/prisma.service';
 import { RealtimeNotifier } from '../services/realtime/realtime-notifier.service';
@@ -142,7 +143,12 @@ export class WebhookController {
     messages: ReturnType<WebhookParserService['parse']>['messages'],
     correlationId: string,
   ): Promise<void> {
-    const conversations = this.ingestion ? null : new ConversationRepository(this.prisma);
+    const conversations = this.ingestion
+      ? null
+      : new ConversationRepository(
+          this.prisma,
+          infrastructureMessagingScope('webhook.legacy-line-resolution'),
+        );
     for (const msg of messages) {
       const inboxEvent = this.ingestion
         ? await this.ingestion.ingest(msg, correlationId)

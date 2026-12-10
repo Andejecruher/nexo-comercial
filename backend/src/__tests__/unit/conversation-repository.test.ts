@@ -4,27 +4,29 @@ import {
   buildConversationListWhere,
   ConversationRepository,
 } from '../../repositories/conversation.repository';
+import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 
 function makePrismaMock() {
   const prisma = {
     conversation: {
       findFirst: jest.fn<() => Promise<unknown>>(),
       findUniqueOrThrow: jest.fn<() => Promise<unknown>>(),
+      findFirstOrThrow: jest.fn<() => Promise<unknown>>(),
       create: jest.fn<() => Promise<unknown>>(),
       findMany: jest.fn<() => Promise<unknown>>(),
       update: jest.fn<() => Promise<unknown>>(),
-      updateMany: jest.fn<() => Promise<unknown>>(),
+      updateMany: jest.fn(async () => ({ count: 1 })),
     },
     conversationMeta: {
       create: jest.fn<() => Promise<unknown>>(),
-      updateMany: jest.fn<() => Promise<unknown>>(),
+      updateMany: jest.fn(async () => ({ count: 1 })),
     },
     assignment: {
-      updateMany: jest.fn<() => Promise<unknown>>(),
+      updateMany: jest.fn(async () => ({ count: 0 })),
       create: jest.fn<() => Promise<unknown>>(),
     },
     ticket: {
-      updateMany: jest.fn<() => Promise<unknown>>(),
+      updateMany: jest.fn(async () => ({ count: 1 })),
     },
     department: {
       findMany: jest.fn<() => Promise<unknown>>(),
@@ -42,7 +44,7 @@ function makePrismaMock() {
     auditLog: {
       create: jest.fn<() => Promise<unknown>>(),
     },
-    $queryRaw: jest.fn<() => Promise<unknown>>(),
+    $queryRaw: jest.fn(async () => [{ id: 'conv-owned' }]),
     $transaction: jest.fn(async (fnOrOps: unknown) => {
       if (Array.isArray(fnOrOps)) return Promise.all(fnOrOps);
       return (fnOrOps as (tx: unknown) => Promise<unknown>)(prisma);
@@ -69,7 +71,13 @@ function mockReactivateCycle(
     count: metaUpdated ? 1 : 0,
   } as never);
   prisma.ticket.updateMany.mockResolvedValueOnce({ count: 1 } as never);
-  prisma.conversation.findUniqueOrThrow.mockResolvedValueOnce({
+  // Ownership guard for closeActiveTicketsInTransaction (runs after the queued
+  // cycle lookups are consumed).
+  prisma.conversation.findFirst.mockResolvedValue({
+    id: conversationId,
+    tenantId: null,
+  } as never);
+  prisma.conversation.findFirstOrThrow.mockResolvedValueOnce({
     id: conversationId,
     status: freshStatus,
   } as never);
@@ -82,7 +90,7 @@ describe('ConversationRepository.findOrCreateOpen', () => {
   beforeEach(() => {
     prisma = makePrismaMock();
     // @ts-expect-error mock parcial de PrismaService
-    repo = new ConversationRepository(prisma);
+    repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
   });
 
   it('crea conversación OPEN cuando no existe una activa', async () => {
@@ -128,7 +136,7 @@ describe('ConversationRepository.findOrCreateCanonical', () => {
   beforeEach(() => {
     prisma = makePrismaMock();
     // @ts-expect-error mock parcial de PrismaService
-    repo = new ConversationRepository(prisma);
+    repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
   });
 
   it('reutiliza la conversación OPEN existente del ciudadano', async () => {
@@ -171,11 +179,12 @@ describe('ConversationRepository.findOrCreateCanonical', () => {
         communicationLineId: null,
         id: { not: 'conv-open' },
         isCanonical: true,
+        tenantId: null,
       },
       data: { isCanonical: false },
     });
-    expect(prisma.conversation.update).toHaveBeenCalledWith({
-      where: { id: 'conv-open' },
+    expect(prisma.conversation.updateMany).toHaveBeenCalledWith({
+      where: { id: 'conv-open', tenantId: null },
       data: { isCanonical: true },
     });
   });
@@ -201,7 +210,7 @@ describe('ConversationRepository.findOrCreateCanonical', () => {
       reactivated: true,
     });
     expect(prisma.conversationMeta.updateMany).toHaveBeenCalledWith({
-      where: { conversationId: 'conv-closed', flowState: { not: 'BOT_FLOW' } },
+      where: { conversationId: 'conv-closed', flowState: { not: 'BOT_FLOW' }, tenantId: null },
       data: expect.objectContaining({
         flowState: 'BOT_FLOW',
         version: { increment: 1 },
@@ -210,7 +219,11 @@ describe('ConversationRepository.findOrCreateCanonical', () => {
     });
     expect(prisma.ticket.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { conversationId: 'conv-closed', status: { in: ['OPEN', 'IN_PROGRESS'] } },
+        where: {
+          conversationId: 'conv-closed',
+          conversation: { tenantId: null },
+          status: { in: ['OPEN', 'IN_PROGRESS'] },
+        },
         data: expect.objectContaining({ status: 'CLOSED', closeReason: 'cycle_restart' }),
       }),
     );
@@ -237,8 +250,8 @@ describe('ConversationRepository.findOrCreateCanonical', () => {
       created: false,
       reactivated: true,
     });
-    expect(prisma.conversation.findUniqueOrThrow).toHaveBeenCalledWith({
-      where: { id: 'conv-legacy' },
+    expect(prisma.conversation.findFirstOrThrow).toHaveBeenCalledWith({
+      where: { id: 'conv-legacy', tenantId: null },
     });
   });
 
@@ -371,13 +384,13 @@ describe('ConversationRepository.listWithContext', () => {
     const prisma = makePrismaMock();
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({ limit: 20 });
 
     expect(prisma.conversation.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { isCanonical: true },
+        where: { isCanonical: true, tenantId: null },
         orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
         take: 21,
         include: expect.objectContaining({
@@ -393,7 +406,7 @@ describe('ConversationRepository.listWithContext', () => {
     const prisma = makePrismaMock();
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({ limit: 20, inboxStatus: 'active' });
 
@@ -404,6 +417,7 @@ describe('ConversationRepository.listWithContext', () => {
             { isCanonical: true },
             { tickets: { some: { status: { in: ['OPEN', 'IN_PROGRESS'] } } } },
           ],
+          tenantId: null,
         },
       }),
     );
@@ -413,7 +427,7 @@ describe('ConversationRepository.listWithContext', () => {
     const prisma = makePrismaMock();
     prisma.department.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     const result = await repo.listWithContext({
       limit: 20,
@@ -432,7 +446,7 @@ describe('ConversationRepository.listWithContext', () => {
     ] as never);
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({
       limit: 20,
@@ -471,6 +485,7 @@ describe('ConversationRepository.listWithContext', () => {
               },
             },
           ],
+          tenantId: null,
         },
       }),
     );
@@ -480,6 +495,7 @@ describe('ConversationRepository.listWithContext', () => {
           in: ['11111111-1111-1111-1111-111111111111', '33333333-3333-3333-3333-333333333333'],
         },
         isActive: true,
+        tenantId: null,
       },
       select: { slug: true },
     });
@@ -495,12 +511,12 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     ] as never);
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({ limit: 20, botIds: [null] });
 
     expect(prisma.communicationLine.findMany).toHaveBeenCalledWith({
-      where: { agent: { isActive: true }, agentId: { not: null } },
+      where: { agent: { isActive: true }, agentId: { not: null }, tenantId: null },
       select: { id: true },
     });
     expect(prisma.conversation.findMany).toHaveBeenCalledWith(
@@ -510,6 +526,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
             { isCanonical: true },
             { meta: { is: { communicationLineId: { in: ['line-1', 'line-2'] } } } },
           ],
+          tenantId: null,
         },
       }),
     );
@@ -520,7 +537,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     prisma.communicationLine.findMany.mockResolvedValueOnce([{ id: 'line-9' }] as never);
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({
       limit: 20,
@@ -531,6 +548,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
       where: {
         agent: { isActive: true },
         agentId: { in: ['33333333-3333-3333-3333-333333333333'] },
+        tenantId: null,
       },
       select: { id: true },
     });
@@ -541,6 +559,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
             { isCanonical: true },
             { meta: { is: { communicationLineId: { in: ['line-9'] } } } },
           ],
+          tenantId: null,
         },
       }),
     );
@@ -551,12 +570,12 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     prisma.communicationLine.findMany.mockResolvedValueOnce([{ id: 'line-9' }] as never);
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({ limit: 20, botIds: ['agent-1', 'agent-2'] });
 
     expect(prisma.communicationLine.findMany).toHaveBeenCalledWith({
-      where: { agent: { isActive: true }, agentId: { in: ['agent-1', 'agent-2'] } },
+      where: { agent: { isActive: true }, agentId: { in: ['agent-1', 'agent-2'] }, tenantId: null },
       select: { id: true },
     });
   });
@@ -566,12 +585,12 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     prisma.communicationLine.findMany.mockResolvedValueOnce([{ id: 'line-1' }] as never);
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({ limit: 20, botIds: ['agent-1', null] });
 
     expect(prisma.communicationLine.findMany).toHaveBeenCalledWith({
-      where: { agent: { isActive: true }, agentId: { not: null } },
+      where: { agent: { isActive: true }, agentId: { not: null }, tenantId: null },
       select: { id: true },
     });
   });
@@ -580,7 +599,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     const prisma = makePrismaMock();
     prisma.communicationLine.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     const result = await repo.listWithContext({ limit: 20, botIds: [null] });
 
@@ -594,7 +613,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     prisma.communicationLine.findMany.mockResolvedValueOnce([{ id: 'line-1' }] as never);
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({
       limit: 20,
@@ -619,6 +638,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
               ],
             },
           ],
+          tenantId: null,
         },
       }),
     );
@@ -630,7 +650,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     prisma.communicationLine.findMany.mockResolvedValueOnce([] as never);
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({
       limit: 20,
@@ -650,6 +670,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
               ],
             },
           ],
+          tenantId: null,
         },
       }),
     );
@@ -661,7 +682,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     prisma.communicationLine.findMany.mockResolvedValueOnce([{ id: 'line-1' }] as never);
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({
       limit: 20,
@@ -677,6 +698,7 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
             { isCanonical: true },
             { meta: { is: { communicationLineId: { in: ['line-1'] } } } },
           ],
+          tenantId: null,
         },
       }),
     );
@@ -686,13 +708,13 @@ describe('ConversationRepository.listWithContext — filtro por agente IA', () =
     const prisma = makePrismaMock();
     prisma.conversation.findMany.mockResolvedValueOnce([] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.listWithContext({ limit: 20 });
 
     expect(prisma.communicationLine.findMany).not.toHaveBeenCalled();
     expect(prisma.conversation.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { isCanonical: true } }),
+      expect.objectContaining({ where: { isCanonical: true, tenantId: null } }),
     );
   });
 });
@@ -705,12 +727,12 @@ describe('ConversationRepository.findBotAgentsByLineIds', () => {
       { id: 'line-2', agent: null },
     ] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     const map = await repo.findBotAgentsByLineIds(['line-1', 'line-2']);
 
     expect(prisma.communicationLine.findMany).toHaveBeenCalledWith({
-      where: { id: { in: ['line-1', 'line-2'] }, agent: { isActive: true } },
+      where: { id: { in: ['line-1', 'line-2'] }, agent: { isActive: true }, tenantId: null },
       select: { id: true, agent: { select: { id: true, name: true } } },
     });
     expect(map.get('line-1')).toEqual({ id: 'agent-1', name: 'Bot Reclamos' });
@@ -720,7 +742,7 @@ describe('ConversationRepository.findBotAgentsByLineIds', () => {
   it('sin líneas no consulta la base y devuelve mapa vacío', async () => {
     const prisma = makePrismaMock();
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     const map = await repo.findBotAgentsByLineIds([]);
 
@@ -819,20 +841,20 @@ describe('ConversationRepository.clearInboxOwnershipInTransaction', () => {
     prisma.conversationMeta.updateMany.mockResolvedValueOnce({ count: 1 } as never);
     prisma.assignment.updateMany.mockResolvedValueOnce({ count: 1 } as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.clearInboxOwnershipInTransaction(prisma as never, 'conv-1');
 
-    expect(prisma.conversation.update).toHaveBeenCalledWith({
-      where: { id: 'conv-1' },
+    expect(prisma.conversation.updateMany).toHaveBeenCalledWith({
+      where: { id: 'conv-1', tenantId: null },
       data: { assignedUserId: null, assignedDept: null },
     });
     expect(prisma.conversationMeta.updateMany).toHaveBeenCalledWith({
-      where: { conversationId: 'conv-1' },
+      where: { conversationId: 'conv-1', tenantId: null },
       data: { lockedByUserId: null, lockedAt: null, departmentSlug: null },
     });
     expect(prisma.assignment.updateMany).toHaveBeenCalledWith({
-      where: { conversationId: 'conv-1', isActive: true },
+      where: { conversationId: 'conv-1', isActive: true, tenantId: null },
       data: expect.objectContaining({ isActive: false }),
     });
   });
@@ -843,7 +865,7 @@ describe('ConversationRepository.closeActiveTicketsInTransaction', () => {
     const prisma = makePrismaMock();
     prisma.ticket.updateMany.mockResolvedValueOnce({ count: 1 } as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     const count = await repo.closeActiveTicketsInTransaction(
       prisma as never,
@@ -856,6 +878,7 @@ describe('ConversationRepository.closeActiveTicketsInTransaction', () => {
       expect.objectContaining({
         where: {
           conversationId: 'conv-1',
+          conversation: { tenantId: null },
           status: { in: ['OPEN', 'IN_PROGRESS'] },
         },
         data: expect.objectContaining({
@@ -884,7 +907,7 @@ describe('ConversationRepository unread counters', () => {
       { conversationId: 'conv-2', createdAt: new Date('2026-09-20T13:00:00.000Z') },
     ] as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     const counts = await repo.countUnreadByConversationIds('user-1', ['conv-1', 'conv-2']);
 
@@ -894,9 +917,10 @@ describe('ConversationRepository unread counters', () => {
 
   it('upserts the conversation read cursor', async () => {
     const prisma = makePrismaMock();
+    prisma.conversation.findFirst.mockResolvedValue({ id: 'conv-1', tenantId: null } as never);
     prisma.conversationRead.upsert.mockResolvedValueOnce({} as never);
     // @ts-expect-error mock parcial de PrismaService
-    const repo = new ConversationRepository(prisma);
+    const repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
 
     await repo.markConversationRead('user-1', 'conv-1', new Date('2026-09-23T00:00:00.000Z'));
 
@@ -915,7 +939,7 @@ describe('ConversationRepository.reactivateCycle con reopenReason', () => {
   beforeEach(() => {
     prisma = makePrismaMock();
     // @ts-expect-error mock parcial de PrismaService
-    repo = new ConversationRepository(prisma);
+    repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
   });
 
   it('reapertura por agente: HUMAN_FLOW + attendance human (bot silenciado)', async () => {
@@ -941,7 +965,7 @@ describe('ConversationRepository.reactivateCycle con reopenReason', () => {
     expect(prisma.conversation.updateMany).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
-        where: { id: 'conv-closed' },
+        where: { id: 'conv-closed', tenantId: null },
         data: expect.objectContaining({
           assignedUserId: null,
           assignedDept: null,
@@ -952,7 +976,7 @@ describe('ConversationRepository.reactivateCycle con reopenReason', () => {
     );
     // Meta: pasa a HUMAN_FLOW (no BOT_FLOW como en citizen_recontact).
     expect(prisma.conversationMeta.updateMany).toHaveBeenCalledWith({
-      where: { conversationId: 'conv-closed', flowState: { not: 'HUMAN_FLOW' } },
+      where: { conversationId: 'conv-closed', flowState: { not: 'HUMAN_FLOW' }, tenantId: null },
       data: expect.objectContaining({
         flowState: 'HUMAN_FLOW',
         version: { increment: 1 },
@@ -991,7 +1015,7 @@ describe('ConversationRepository conciliación de atención', () => {
   beforeEach(() => {
     prisma = makePrismaMock();
     // @ts-expect-error mock parcial de PrismaService
-    repo = new ConversationRepository(prisma);
+    repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
   });
 
   it('reconcileAttendanceMode corrige bot→human solo donde hay agente asignado', async () => {
@@ -1004,6 +1028,7 @@ describe('ConversationRepository conciliación de atención', () => {
       where: {
         assignedUserId: { not: null },
         attendanceMode: 'bot',
+        tenantId: null,
       },
       data: {
         attendanceMode: 'human',
@@ -1013,12 +1038,12 @@ describe('ConversationRepository conciliación de atención', () => {
   });
 
   it('setAttendanceMode escribe attendanceMode y botEnabled en la conversación', async () => {
-    prisma.conversation.update.mockResolvedValueOnce({ id: 'conv-1' } as never);
+    prisma.conversation.updateMany.mockResolvedValueOnce({ count: 1 } as never);
 
     await repo.setAttendanceMode('conv-1', 'human', false);
 
-    expect(prisma.conversation.update).toHaveBeenCalledWith({
-      where: { id: 'conv-1' },
+    expect(prisma.conversation.updateMany).toHaveBeenCalledWith({
+      where: { id: 'conv-1', tenantId: null },
       data: { attendanceMode: 'human', botEnabled: false },
     });
   });
@@ -1031,7 +1056,7 @@ describe('ConversationRepository control de atención (transferencias)', () => {
   beforeEach(() => {
     prisma = makePrismaMock();
     // @ts-expect-error mock parcial de PrismaService
-    repo = new ConversationRepository(prisma);
+    repo = new ConversationRepository(prisma, historicalPlatformMessagingScope('test.conversation-repository', 'write'));
   });
 
   it('setDepartmentControl silencia el bot (attendance human) al transferir a departamento', async () => {
@@ -1061,9 +1086,9 @@ describe('ConversationRepository control de atención (transferencias)', () => {
 
     await repo.releaseOwnership('conv-1');
 
-    expect(prisma.conversation.update).toHaveBeenCalledWith(
+    expect(prisma.conversation.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'conv-1' },
+        where: { id: 'conv-1', tenantId: null },
         data: expect.objectContaining({
           assignedUserId: null,
           assignedDept: null,
@@ -1075,6 +1100,7 @@ describe('ConversationRepository control de atención (transferencias)', () => {
   });
 
   it('applyAssignmentInTransaction marca atención humana al asignar agente', async () => {
+    prisma.conversation.findFirst.mockResolvedValue({ id: 'conv-1', tenantId: null } as never);
     prisma.assignment.updateMany.mockResolvedValueOnce({ count: 0 } as never);
     prisma.assignment.create.mockResolvedValueOnce({ id: 'assignment-1' } as never);
     prisma.conversation.update.mockResolvedValueOnce({ id: 'conv-1' } as never);
@@ -1169,6 +1195,7 @@ describe('ConversationRepository control de atención (transferencias)', () => {
       where: {
         transferReason: { not: null },
         attendanceMode: 'bot',
+        tenantId: null,
         transferredAt: { lt: expect.any(Date) },
       },
       select: { id: true, transferredAt: true },

@@ -14,6 +14,13 @@ import { PrismaService } from '../services/prisma.service';
 import { ConversationFlowState } from '../types/whatsapp.types';
 import { AppError, ConflictError } from '../utils/app-error';
 import { assertConversationId } from '../utils/conversation-id';
+import {
+  assertMessagingRepositoryScope,
+  messagingScopeTenantId,
+  requireMessagingRead,
+  requireMessagingWrite,
+  type MessagingRepositoryScope,
+} from './messaging-scope';
 
 export const ACTIVE_TICKET_STATUSES: TicketStatus[] = [TicketStatus.OPEN, TicketStatus.IN_PROGRESS];
 
@@ -226,7 +233,17 @@ const REOPEN_REASON_PLAN: Record<
 };
 
 export class ConversationRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly tenantId: string | null;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scope: MessagingRepositoryScope,
+  ) {
+    assertMessagingRepositoryScope(scope);
+    // Infrastructure scopes only resolve routing metadata; every record method
+    // rejects them, so they never get a usable tenant filter.
+    this.tenantId = scope.kind === 'infrastructure' ? null : messagingScopeTenantId(scope);
+  }
 
   /**
    * @deprecated Usar `findOrCreateCanonical` con una línea explícita.
@@ -264,16 +281,20 @@ export class ConversationRepository {
       reopenReason?: ReopenReason;
       communicationLineId?: string;
       allowUnbound?: boolean;
-      /** Tenant ownership derived from the verified line. Null keeps history. */
+      /** @deprecated Ownership is derived from the authorized repository scope. */
       tenantId?: string | null;
     },
   ): Promise<{ id: string; status: string; created: boolean; reactivated: boolean }> {
+    requireMessagingWrite(this.scope);
+    if (opts?.tenantId !== undefined && opts.tenantId !== this.tenantId) {
+      throw new AppError('Conversation tenant mismatch', 403, 'MESSAGING_SCOPE_DENIED');
+    }
     const reopenReason = opts?.reopenReason ?? 'citizen_recontact';
-    const tenantId = opts?.tenantId ?? null;
+    const tenantId = this.tenantId;
     let lineId = opts?.communicationLineId ?? null;
     if (!lineId && !opts?.allowUnbound) {
       const lines = await this.prisma.communicationLine.findMany({
-        where: { channel: 'whatsapp', isActive: true },
+        where: { channel: 'whatsapp', isActive: true, tenantId: this.tenantId },
         select: { id: true },
         take: 2,
       });
@@ -324,7 +345,8 @@ export class ConversationRepository {
     lineId: string | null,
     tenantId: string | null = null,
   ): Promise<{ id: string; status: string; created: boolean; reactivated: boolean } | null> {
-    const tenantFilter = tenantId ? { tenantId } : {};
+    // `null` is the historical partition, not an unrestricted filter.
+    const tenantFilter = { tenantId };
     // 1. Ciclo vivo: cualquier fila OPEN (canónica o legacy) se reutiliza.
     const open = await this.findOpenForCitizen(citizenId, lineId, tenantId);
     if (open && !this.isClosedConversation(open)) {
@@ -390,7 +412,7 @@ export class ConversationRepository {
     const plan = REOPEN_REASON_PLAN[reopenReason];
     return this.canonicalTransaction(async (tx) => {
       await tx.conversation.updateMany({
-        where: { id: conversationId },
+        where: { id: conversationId, tenantId: this.tenantId },
         data: {
           assignedUserId: null,
           assignedDept: null,
@@ -404,11 +426,11 @@ export class ConversationRepository {
         },
       });
       const conversationUpdate = await tx.conversation.updateMany({
-        where: { id: conversationId, status: ConversationStatus.closed },
+        where: { id: conversationId, tenantId: this.tenantId, status: ConversationStatus.closed },
         data: { status: ConversationStatus.open },
       });
       const metaUpdate = await tx.conversationMeta.updateMany({
-        where: { conversationId, flowState: { not: plan.flowState } },
+        where: { conversationId, tenantId: this.tenantId, flowState: { not: plan.flowState } },
         data: {
           flowState: plan.flowState,
           version: { increment: 1 },
@@ -423,8 +445,8 @@ export class ConversationRepository {
       // la fila muerta: se cierran para que el nuevo ciclo cree el suyo.
       await this.closeActiveTicketsInTransaction(tx, conversationId, 'cycle_restart');
 
-      const fresh = await tx.conversation.findUniqueOrThrow({
-        where: { id: conversationId },
+      const fresh = await tx.conversation.findFirstOrThrow({
+        where: { id: conversationId, tenantId: this.tenantId },
       });
       return {
         id: fresh.id,
@@ -451,12 +473,16 @@ export class ConversationRepository {
           citizenId,
           channel: 'whatsapp',
           communicationLineId: lineId,
+          tenantId: this.tenantId,
           id: { not: targetId },
           isCanonical: true,
         },
         data: { isCanonical: false },
       });
-      await tx.conversation.update({ where: { id: targetId }, data: { isCanonical: true } });
+      await tx.conversation.updateMany({
+        where: { id: targetId, tenantId: this.tenantId },
+        data: { isCanonical: true },
+      });
     });
   }
 
@@ -502,7 +528,7 @@ export class ConversationRepository {
         channel: 'whatsapp',
         communicationLineId: lineId,
         status: ConversationStatus.open,
-        ...(tenantId ? { tenantId } : {}),
+        tenantId,
       },
       include: { meta: true },
     });
@@ -557,9 +583,10 @@ export class ConversationRepository {
       departmentSlug?: string | undefined;
     },
   ): Promise<void> {
+    requireMessagingWrite(this.scope);
     const humanStates: ConversationFlowState[] = ['HUMAN_FLOW', 'ESCALATED'];
     const updated = await tx.conversationMeta.updateMany({
-      where: { conversationId, version: expectedVersion },
+      where: { conversationId, tenantId: this.tenantId, version: expectedVersion },
       data: {
         flowState: newState,
         version: { increment: 1 },
@@ -590,9 +617,10 @@ export class ConversationRepository {
     tx: Prisma.TransactionClient,
     conversationId: string,
   ): Promise<ConversationContext | null> {
+    requireMessagingRead(this.scope);
     assertConversationId(conversationId);
-    return tx.conversation.findUnique({
-      where: { id: conversationId },
+    return tx.conversation.findFirst({
+      where: { id: conversationId, tenantId: this.tenantId },
       include: {
         meta: true,
         citizen: { select: { id: true, phone: true, name: true, leadStatus: true } },
@@ -601,9 +629,10 @@ export class ConversationRepository {
   }
 
   async bindCommunicationLine(conversationId: string, communicationLineId: string): Promise<void> {
+    requireMessagingWrite(this.scope);
     assertConversationId(conversationId);
-    const conversation = await this.prisma.conversation.findUnique({
-      where: { id: conversationId },
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, tenantId: this.tenantId },
       select: { communicationLineId: true },
     });
 
@@ -624,7 +653,7 @@ export class ConversationRepository {
     // When scope is already bound to this same line, this only repairs a missing
     // legacy meta value; it never changes the established conversation line.
     await this.prisma.conversationMeta.updateMany({
-      where: { conversationId, communicationLineId: null },
+      where: { conversationId, tenantId: this.tenantId, communicationLineId: null },
       data: { communicationLineId },
     });
     const context = await this.getCommunicationLineContext(conversationId);
@@ -638,8 +667,9 @@ export class ConversationRepository {
     communicationLineId?: string;
     externalIdentifier?: string;
   }> {
-    const meta = await this.prisma.conversationMeta.findUnique({
-      where: { conversationId },
+    requireMessagingRead(this.scope);
+    const meta = await this.prisma.conversationMeta.findFirst({
+      where: { conversationId, tenantId: this.tenantId },
       select: {
         communicationLineId: true,
         communicationLine: {
@@ -660,9 +690,21 @@ export class ConversationRepository {
     };
   }
 
+  /**
+   * Line lookups are routing/identity reads. They are allowed with an
+   * infrastructure scope (tenant not known yet) or with a normal read scope,
+   * in which case the line is restricted to the scope's tenant.
+   */
+  private lineLookupTenantFilter(): { tenantId?: string | null } {
+    assertMessagingRepositoryScope(this.scope);
+    if (this.scope.kind === 'infrastructure') return {};
+    requireMessagingRead(this.scope);
+    return { tenantId: this.tenantId };
+  }
+
   findActiveCommunicationLineById(id: string): Promise<{ id: string } | null> {
     return this.prisma.communicationLine.findFirst({
-      where: { id, channel: 'whatsapp', isActive: true },
+      where: { id, channel: 'whatsapp', isActive: true, ...this.lineLookupTenantFilter() },
       select: { id: true },
     });
   }
@@ -684,6 +726,7 @@ export class ConversationRepository {
       where: {
         channel: 'whatsapp',
         isActive: true,
+        ...this.lineLookupTenantFilter(),
         OR: [{ whatsappPhoneNumberId: phoneNumberId }, { externalIdentifier: phoneNumberId }],
       },
       select: { id: true, tenantId: true, externalIdentifier: true },
@@ -709,6 +752,7 @@ export class ConversationRepository {
         channel: 'whatsapp',
         externalIdentifier,
         isActive: true,
+        ...this.lineLookupTenantFilter(),
       },
       select: {
         id: true,
@@ -718,8 +762,9 @@ export class ConversationRepository {
   }
 
   async findDepartmentSlugsByIds(departmentIds: string[]): Promise<string[]> {
+    requireMessagingRead(this.scope);
     const departments = await this.prisma.department.findMany({
-      where: { id: { in: departmentIds }, isActive: true },
+      where: { id: { in: departmentIds }, isActive: true, tenantId: this.tenantId },
       select: { slug: true },
     });
     return departments.map((department) => department.slug);
@@ -732,11 +777,13 @@ export class ConversationRepository {
    * ids). Sin argumento o array vacío equivale a "todas" (back-compat).
    */
   async findBotLineIds(botAgentIds?: (string | null)[]): Promise<string[]> {
+    requireMessagingRead(this.scope);
     const selected = (botAgentIds ?? []).filter((id): id is string => typeof id === 'string');
     const includeAll =
       botAgentIds === undefined || botAgentIds.length === 0 || botAgentIds.includes(null);
     const lines = await this.prisma.communicationLine.findMany({
       where: {
+        tenantId: this.tenantId,
         agent: { isActive: true },
         ...(includeAll ? { agentId: { not: null } } : { agentId: { in: selected } }),
       },
@@ -752,10 +799,11 @@ export class ConversationRepository {
   async findBotAgentsByLineIds(
     lineIds: string[],
   ): Promise<Map<string, { id: string; name: string }>> {
+    requireMessagingRead(this.scope);
     const byLine = new Map<string, { id: string; name: string }>();
     if (lineIds.length === 0) return byLine;
     const lines = await this.prisma.communicationLine.findMany({
-      where: { id: { in: lineIds }, agent: { isActive: true } },
+      where: { id: { in: lineIds }, tenantId: this.tenantId, agent: { isActive: true } },
       select: { id: true, agent: { select: { id: true, name: true } } },
     });
     for (const line of lines) {
@@ -767,6 +815,7 @@ export class ConversationRepository {
   async listWithContext(
     params: ConversationListQuery,
   ): Promise<{ items: ConversationListItem[]; hasNextPage: boolean }> {
+    requireMessagingRead(this.scope);
     const departmentIds = Array.from(
       new Set([params.departmentId, ...(params.departmentIds ?? [])].filter(Boolean)),
     ) as string[];
@@ -796,15 +845,18 @@ export class ConversationRepository {
       return { items: [], hasNextPage: false };
     }
 
-    const where = buildConversationListWhere({
-      citizenId: params.citizenId,
-      inboxStatus: params.inboxStatus,
-      departmentSlug: params.departmentSlug,
-      departmentSlugs,
-      communicationLineId: params.communicationLineId,
-      search: params.search,
-      botLineIds,
-    });
+    const where: Prisma.ConversationWhereInput = {
+      ...buildConversationListWhere({
+        citizenId: params.citizenId,
+        inboxStatus: params.inboxStatus,
+        departmentSlug: params.departmentSlug,
+        departmentSlugs,
+        communicationLineId: params.communicationLineId,
+        search: params.search,
+        botLineIds,
+      }),
+      tenantId: this.tenantId,
+    };
 
     const rows = await this.prisma.conversation.findMany({
       where,
@@ -841,14 +893,26 @@ export class ConversationRepository {
       setLockedAt?: boolean;
     },
   ): Promise<void> {
+    requireMessagingWrite(this.scope);
+    const owned = await tx.conversation.findFirst({
+      where: { id: params.conversationId, tenantId: this.tenantId },
+      select: { id: true },
+    });
+    if (!owned) throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+
     await tx.assignment.updateMany({
-      where: { conversationId: params.conversationId, isActive: true },
+      where: {
+        conversationId: params.conversationId,
+        tenantId: this.tenantId,
+        isActive: true,
+      },
       data: { isActive: false, releasedAt: new Date() },
     });
 
     await tx.assignment.create({
       data: {
         conversationId: params.conversationId,
+        tenantId: this.tenantId,
         userId: params.userId,
         departmentSlug: params.departmentSlug,
       },
@@ -866,7 +930,7 @@ export class ConversationRepository {
 
     if (params.lockMeta) {
       await tx.conversationMeta.updateMany({
-        where: { conversationId: params.conversationId },
+        where: { conversationId: params.conversationId, tenantId: this.tenantId },
         data: {
           lockedByUserId: params.userId,
           ...(params.setLockedAt ? { lockedAt: new Date() } : {}),
@@ -887,10 +951,14 @@ export class ConversationRepository {
     conversationId: string,
     status: ConversationStatus,
   ): Promise<void> {
-    await tx.conversation.update({
-      where: { id: conversationId },
+    requireMessagingWrite(this.scope);
+    const result = await tx.conversation.updateMany({
+      where: { id: conversationId, tenantId: this.tenantId },
       data: { status },
     });
+    if (result.count === 0) {
+      throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+    }
   }
 
   async clearInboxOwnership(conversationId: string): Promise<void> {
@@ -901,17 +969,21 @@ export class ConversationRepository {
     tx: Prisma.TransactionClient,
     conversationId: string,
   ): Promise<void> {
+    requireMessagingWrite(this.scope);
     const now = new Date();
-    await tx.conversation.update({
-      where: { id: conversationId },
+    const result = await tx.conversation.updateMany({
+      where: { id: conversationId, tenantId: this.tenantId },
       data: { assignedUserId: null, assignedDept: null },
     });
+    if (result.count === 0) {
+      throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+    }
     await tx.conversationMeta.updateMany({
-      where: { conversationId },
+      where: { conversationId, tenantId: this.tenantId },
       data: { lockedByUserId: null, lockedAt: null, departmentSlug: null },
     });
     await tx.assignment.updateMany({
-      where: { conversationId, isActive: true },
+      where: { conversationId, tenantId: this.tenantId, isActive: true },
       data: { isActive: false, releasedAt: now },
     });
   }
@@ -927,9 +999,10 @@ export class ConversationRepository {
     tx: Prisma.TransactionClient,
     conversationId: string,
   ): Promise<void> {
+    requireMessagingWrite(this.scope);
     const now = new Date();
-    await tx.conversation.update({
-      where: { id: conversationId },
+    const result = await tx.conversation.updateMany({
+      where: { id: conversationId, tenantId: this.tenantId },
       data: {
         assignedUserId: null,
         assignedDept: null,
@@ -941,8 +1014,11 @@ export class ConversationRepository {
         transferReason: null,
       },
     });
+    if (result.count === 0) {
+      throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+    }
     await tx.conversationMeta.updateMany({
-      where: { conversationId },
+      where: { conversationId, tenantId: this.tenantId },
       data: {
         lockedByUserId: null,
         lockedAt: null,
@@ -951,7 +1027,7 @@ export class ConversationRepository {
       },
     });
     await tx.assignment.updateMany({
-      where: { conversationId, isActive: true },
+      where: { conversationId, tenantId: this.tenantId, isActive: true },
       data: { isActive: false, releasedAt: now },
     });
   }
@@ -1011,14 +1087,23 @@ export class ConversationRepository {
     tx: Prisma.TransactionClient,
     params: TransferToDepartmentParams,
   ): Promise<void> {
+    requireMessagingWrite(this.scope);
     const { conversationId, departmentSlug, transferredBy, reason, actorUserId } = params;
     const now = new Date();
 
-    // Serializa handoffs concurrentes sobre la misma conversación.
-    await tx.$queryRaw`SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;
+    // Serializa handoffs concurrentes sobre la misma conversación y confirma
+    // que la fila pertenece al tenant autorizado.
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM conversations
+      WHERE id = ${conversationId}::uuid
+        AND conversation_tenant_id IS NOT DISTINCT FROM ${this.tenantId}::uuid
+      FOR UPDATE`;
+    if (locked.length === 0) {
+      throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+    }
 
     await tx.assignment.updateMany({
-      where: { conversationId, isActive: true },
+      where: { conversationId, tenantId: this.tenantId, isActive: true },
       data: { isActive: false, releasedAt: now },
     });
 
@@ -1036,7 +1121,7 @@ export class ConversationRepository {
     });
 
     await tx.conversationMeta.updateMany({
-      where: { conversationId },
+      where: { conversationId, tenantId: this.tenantId },
       data: {
         lockedByUserId: null,
         lockedAt: null,
@@ -1076,10 +1161,14 @@ export class ConversationRepository {
     attendanceMode: AttendanceMode,
     botEnabled: boolean,
   ): Promise<void> {
-    await this.prisma.conversation.update({
-      where: { id: conversationId },
+    requireMessagingWrite(this.scope);
+    const result = await this.prisma.conversation.updateMany({
+      where: { id: conversationId, tenantId: this.tenantId },
       data: { attendanceMode, botEnabled },
     });
+    if (result.count === 0) {
+      throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+    }
   }
 
   async setHandoffKindInTransaction(
@@ -1087,8 +1176,9 @@ export class ConversationRepository {
     conversationId: string,
     handoffKind: string,
   ): Promise<void> {
+    requireMessagingWrite(this.scope);
     await tx.conversationMeta.updateMany({
-      where: { conversationId },
+      where: { conversationId, tenantId: this.tenantId },
       data: { handoffKind },
     });
   }
@@ -1099,8 +1189,13 @@ export class ConversationRepository {
     conversationId: string,
     data: { userId?: string | null; departmentSlug?: string | null },
   ): Promise<void> {
+    requireMessagingWrite(this.scope);
     const active = await tx.ticket.findFirst({
-      where: { conversationId, status: { in: ACTIVE_TICKET_STATUSES } },
+      where: {
+        conversationId,
+        conversation: { tenantId: this.tenantId },
+        status: { in: ACTIVE_TICKET_STATUSES },
+      },
       select: { id: true },
     });
     if (!active) return;
@@ -1129,8 +1224,13 @@ export class ConversationRepository {
       departmentSlug: string | null;
     }>
   > {
+    requireMessagingRead(this.scope);
     return tx.ticket.findMany({
-      where: { conversationId, status: { in: ACTIVE_TICKET_STATUSES } },
+      where: {
+        conversationId,
+        conversation: { tenantId: this.tenantId },
+        status: { in: ACTIVE_TICKET_STATUSES },
+      },
       select: { id: true, conversationId: true, assignedUserId: true, departmentSlug: true },
     }) as Promise<
       Array<{
@@ -1147,9 +1247,11 @@ export class ConversationRepository {
     conversationId: string,
     reason: string,
   ): Promise<number> {
+    requireMessagingWrite(this.scope);
     const result = await tx.ticket.updateMany({
       where: {
         conversationId,
+        conversation: { tenantId: this.tenantId },
         status: { in: ACTIVE_TICKET_STATUSES },
       },
       data: {
@@ -1167,9 +1269,11 @@ export class ConversationRepository {
    * Cierra conversaciones inactivas (sin mensajes en N días).
    */
   async closeInactive(olderThanMs: number): Promise<number> {
+    requireMessagingWrite(this.scope);
     const cutoff = new Date(Date.now() - olderThanMs);
     const result = await this.prisma.conversation.updateMany({
       where: {
+        tenantId: this.tenantId,
         status: ConversationStatus.open,
         updatedAt: { lt: cutoff },
       },
@@ -1185,8 +1289,10 @@ export class ConversationRepository {
    * Devuelve la cantidad de filas corregidas.
    */
   async reconcileAttendanceMode(): Promise<number> {
+    requireMessagingWrite(this.scope);
     const result = await this.prisma.conversation.updateMany({
       where: {
+        tenantId: this.tenantId,
         assignedUserId: { not: null },
         attendanceMode: AttendanceMode.bot,
       },
@@ -1204,9 +1310,11 @@ export class ConversationRepository {
     olderThanMs: number,
     limit = 100,
   ): Promise<{ id: string; transferredAt: Date | null }[]> {
+    requireMessagingRead(this.scope);
     const cutoff = new Date(Date.now() - olderThanMs);
     return this.prisma.conversation.findMany({
       where: {
+        tenantId: this.tenantId,
         transferReason: { not: null },
         attendanceMode: AttendanceMode.bot,
         transferredAt: { lt: cutoff },
@@ -1220,11 +1328,16 @@ export class ConversationRepository {
     userId: string,
     conversationIds: string[],
   ): Promise<Map<string, number>> {
+    requireMessagingRead(this.scope);
     const counts = new Map(conversationIds.map((id) => [id, 0]));
     if (conversationIds.length === 0) return counts;
 
     const reads = await this.prisma.conversationRead.findMany({
-      where: { userId, conversationId: { in: conversationIds } },
+      where: {
+        userId,
+        conversationId: { in: conversationIds },
+        conversation: { tenantId: this.tenantId },
+      },
       select: { conversationId: true, lastReadAt: true },
     });
     const readAt = new Map(reads.map((row) => [row.conversationId, row.lastReadAt]));
@@ -1239,6 +1352,7 @@ export class ConversationRepository {
     const inbound = await this.prisma.message.findMany({
       where: {
         conversationId: { in: conversationIds },
+        tenantId: this.tenantId,
         direction: MessageDirection.inbound,
         createdAt: { gt: oldestUnreadCursor },
       },
@@ -1260,6 +1374,12 @@ export class ConversationRepository {
     conversationId: string,
     readAt = new Date(),
   ): Promise<void> {
+    requireMessagingWrite(this.scope);
+    const owned = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, tenantId: this.tenantId },
+      select: { id: true },
+    });
+    if (!owned) throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
     await this.prisma.conversationRead.upsert({
       where: {
         userId_conversationId: { userId, conversationId },

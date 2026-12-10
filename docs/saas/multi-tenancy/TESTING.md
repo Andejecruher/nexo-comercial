@@ -46,6 +46,56 @@ membership tests, passed. A first run against an empty disposable database faile
 because existing suites require the baseline schema; the database was then migrated
 before rerunning.
 
+## Phase 2.4F results (outbound, Outbox, worker)
+
+Executed on `develop` with an explicitly disposable PostgreSQL database migrated
+from an empty database with the complete chain (69 migration directories).
+
+```sh
+pnpm --dir backend typecheck
+pnpm --dir backend typecheck:test
+pnpm --dir backend lint
+pnpm --dir backend test
+pnpm --dir backend build
+DATABASE_URL=... pnpm --dir backend test:postgres
+```
+
+| Check | Result |
+| --- | --- |
+| Prisma validate / generate | PASS |
+| Migration from empty database | PASS (all migrations) |
+| Unit Jest | 183/184 suites (1 skipped), 1821 passed, 2 skipped |
+| PostgreSQL Jest | 19/19 suites, 191 passed, 1 skipped |
+| Typecheck (code / tests) | PASS / PASS |
+| Lint | 0 errors, 3 pre-existing warnings |
+| Build | PASS |
+
+New evidence:
+
+- `tenant-outbound-messaging.postgres.test.ts` (36): authorized persistence
+  with full ownership; no-send, suspended membership/tenant, foreign
+  conversation, inactive line, missing credentials and disabled gate rejection;
+  idempotent replay, content conflict, cross-tenant same key, concurrent intent,
+  transactional rollback, per-tenant unique index; cross-tenant outbox
+  references and owner/link reassignment rejected; RESTRICT deletes; worker line
+  selection, payload tampering, no historical fallback, revocation, module
+  pause, two-worker concurrency, expired lease, uncertain result, retry
+  ownership and legacy event compatibility.
+- `tenant-outbound-authorization.test.ts` (14): gate default/deny/allow, context
+  guards, send capability in scopes, historical send denial, tenant-scoped keys.
+- `tenant-messaging-http.postgres.test.ts`: now 30 cases (added permission vs.
+  availability separation).
+- `conversation-cycle.postgres.test.ts`: deterministic fixture line; passes even
+  with an extra active historical line.
+- Permission seed: idempotent (76 permissions twice), `tenant.messaging.send`
+  present, zero automatic grants. The `core` seed entrypoint has a pre-existing
+  TypeScript error in `departments.seed.ts`; permissions were seeded directly.
+
+Not proven: independent security review, real-data backfill, end-to-end provider
+delivery, and every module outside direct outbound messaging.
+
+
+
 ## Focused negative tests
 
 The suite uses a fresh randomly named database and the complete migration chain.

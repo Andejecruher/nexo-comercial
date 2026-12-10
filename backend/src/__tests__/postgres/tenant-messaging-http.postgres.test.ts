@@ -1,0 +1,478 @@
+import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { PrismaClient, TenantMembershipStatus, TenantStatus } from '@prisma/client';
+import type { Application } from 'express';
+import { randomUUID } from 'crypto';
+import request from 'supertest';
+import { createTenantMessagingRouter } from '../../routes/tenant-messaging.routes';
+import { ensureTenantOwnerAccess } from '../../repositories/tenant-membership.repository';
+import type { PrismaService } from '../../services/prisma.service';
+import { TenantContextService } from '../../services/tenants/tenant-context.service';
+import { signAccessToken } from '../../utils/token.util';
+import { createTestApp } from '../setup/test-app';
+import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
+
+/**
+ * Phase 2.4D — tenant messaging HTTP authorization matrix (28 cases).
+ *
+ * Everything runs against a real, freshly migrated PostgreSQL database and the
+ * real middleware chain (JWT → resolveTenantContext → requireTenantPermission →
+ * controller → scoped repository). No repository or Prisma call is mocked.
+ *
+ * Actors: Owner A (no messaging grant), read-only A, manager A, manager B,
+ * dual-membership A+B, no-membership, suspended membership, suspended tenant
+ * and a platform SUPER_ADMIN without any tenant membership.
+ */
+const admin = new PrismaClient();
+const database = `nexo_msg_http_${randomUUID().replace(/-/g, '')}`;
+const BASE = '/api/v1/tenant/messaging/conversations';
+const READ = 'tenant.messaging.read';
+const MANAGE = 'tenant.conversations.manage';
+const SEND = 'tenant.messaging.send';
+
+let db: PrismaClient;
+let app: Application;
+
+interface Actor {
+  id: string;
+  email: string;
+  token: string;
+}
+
+const actors: Record<string, Actor> = {};
+const tenants: Record<string, string> = {};
+const conversations: Record<string, string> = {};
+let lineBId: string;
+
+function tokenFor(
+  user: { id: string; email: string; fullName: string | null },
+  roles: Array<'SUPER_ADMIN' | 'COORDINADOR' | 'CAPTURISTA' | 'OPERADOR_CHAT' | 'LIDER'> = [],
+) {
+  return `Bearer ${signAccessToken({
+    id: user.id,
+    email: user.email,
+    fullName: user.fullName,
+    roles,
+  })}`;
+}
+
+async function makeUser(
+  key: string,
+  roles: Array<'SUPER_ADMIN' | 'COORDINADOR' | 'CAPTURISTA' | 'OPERADOR_CHAT' | 'LIDER'> = [],
+): Promise<Actor> {
+  const user = await db.user.create({
+    data: {
+      email: `${key}-${randomUUID()}@example.test`,
+      hashedPassword: 'test-only-hash',
+      fullName: key,
+      isActive: true,
+    },
+  });
+  const actor = { id: user.id, email: user.email, token: tokenFor(user, roles) };
+  actors[key] = actor;
+  return actor;
+}
+
+/** Grants an explicit tenant role. `tenant.workspace.read` is always included. */
+async function grant(
+  tenantId: string,
+  userId: string,
+  slugs: string[],
+  status: TenantMembershipStatus = TenantMembershipStatus.active,
+): Promise<void> {
+  const membership = await db.tenantMembership.create({
+    data: { tenantId, userId, status, joinedAt: new Date() },
+  });
+  const role = await db.tenantRole.create({
+    data: { tenantId, name: `role-${randomUUID().slice(0, 8)}`, slug: `role-${randomUUID()}` },
+  });
+  for (const slug of new Set(['tenant.workspace.read', ...slugs])) {
+    const permission = await db.permission.findUniqueOrThrow({ where: { slug } });
+    await db.tenantRolePermission.create({
+      data: { tenantId, tenantRoleId: role.id, permissionId: permission.id },
+    });
+  }
+  await db.tenantMembershipRole.create({
+    data: { tenantId, membershipId: membership.id, tenantRoleId: role.id },
+  });
+}
+
+async function makeTenant(key: string, status: TenantStatus): Promise<string> {
+  const tenant = await db.tenant.create({
+    data: {
+      name: key,
+      slug: `${key}-${randomUUID()}`,
+      contactEmail: `${key}-${randomUUID()}@example.test`,
+      timezone: 'UTC',
+      currency: 'MXN',
+      status,
+    },
+  });
+  await db.tenantBranding.create({
+    data: { tenantId: tenant.id, primaryColor: '#2563EB', secondaryColor: '#0F172A' },
+  });
+  tenants[key] = tenant.id;
+  return tenant.id;
+}
+
+async function makeConversation(key: string, tenantId: string | null): Promise<string> {
+  const citizen = await db.citizen.create({
+    data: { phone: `+54911${randomUUID().slice(0, 8)}`, tenantId },
+  });
+  const conversation = await db.conversation.create({
+    data: { citizenId: citizen.id, tenantId },
+  });
+  await db.conversationMeta.create({
+    data: { conversationId: conversation.id, tenantId },
+  });
+  await db.message.create({
+    data: {
+      conversationId: conversation.id,
+      tenantId,
+      direction: 'inbound',
+      body: `message-of-${key}`,
+    },
+  });
+  conversations[key] = conversation.id;
+  return conversation.id;
+}
+
+function get(path: string, actor: Actor | undefined, tenantId?: string) {
+  const call = request(app).get(path);
+  if (actor) call.set('Authorization', actor.token);
+  if (tenantId) call.set('X-Tenant-ID', tenantId);
+  return call;
+}
+
+function post(
+  path: string,
+  actor: Actor | undefined,
+  tenantId: string | undefined,
+  body?: object,
+  headers: Record<string, string> = {},
+) {
+  const call = request(app).post(path).send(body ?? {});
+  if (actor) call.set('Authorization', actor.token);
+  if (tenantId) call.set('X-Tenant-ID', tenantId);
+  for (const [name, value] of Object.entries(headers)) call.set(name, value);
+  return call;
+}
+
+const listIds = (body: { items: Array<{ id: string }> }): string[] =>
+  body.items.map((item) => item.id);
+
+beforeAll(async () => {
+  const url = await migrateIsolatedDatabase(admin, database);
+  db = new PrismaClient({ datasources: { db: { url: url.toString() } } });
+  const contexts = new TenantContextService(db as PrismaService, {
+    publicUrl: (key: string) => `https://assets.example.test/${key}`,
+  });
+  app = createTestApp((_app, router) => {
+    router.use(
+      '/api/v1/tenant/messaging',
+      createTenantMessagingRouter({ contexts, prisma: db as PrismaService }),
+    );
+  });
+
+  await makeTenant('A', TenantStatus.active);
+  await makeTenant('B', TenantStatus.active);
+  await makeTenant('C', TenantStatus.suspended);
+
+  await makeUser('ownerA');
+  // Real provisioning path: the Owner role must NOT receive messaging grants.
+  await db.$transaction((tx) => ensureTenantOwnerAccess(tx, tenants.A, actors.ownerA.id));
+  await makeUser('readerA');
+  await grant(tenants.A, actors.readerA.id, [READ]);
+  await makeUser('managerA');
+  await grant(tenants.A, actors.managerA.id, [READ, MANAGE, SEND]);
+  await makeUser('managerB');
+  await grant(tenants.B, actors.managerB.id, [READ, MANAGE]);
+  await makeUser('dual');
+  await grant(tenants.A, actors.dual.id, [READ, MANAGE]);
+  await grant(tenants.B, actors.dual.id, [READ, MANAGE]);
+  await makeUser('outsider');
+  await makeUser('suspendedA');
+  await grant(tenants.A, actors.suspendedA.id, [READ, MANAGE], TenantMembershipStatus.suspended);
+  await makeUser('ownerC');
+  await grant(tenants.C, actors.ownerC.id, [READ, MANAGE]);
+  await makeUser('historicalAdmin', ['SUPER_ADMIN']);
+
+  await makeConversation('convA', tenants.A);
+  await makeConversation('convB', tenants.B);
+  await makeConversation('legacy', null);
+  const lineB = await db.communicationLine.create({
+    data: {
+      tenantId: tenants.B,
+      externalIdentifier: `line-b-${randomUUID()}`,
+      displayName: 'Line B',
+    },
+  });
+  lineBId = lineB.id;
+}, 120_000);
+
+afterAll(async () => {
+  await db?.$disconnect();
+  await dropIsolatedDatabase(admin, database);
+  await admin.$disconnect();
+});
+
+describe('2.4D HTTP matrix — authentication and workspace context (1-8)', () => {
+  it('01. missing bearer token is rejected with 401', async () => {
+    const res = await get(BASE, undefined, tenants.A);
+    expect(res.status).toBe(401);
+  });
+
+  it('02. missing X-Tenant-ID is rejected with 400 TENANT_CONTEXT_REQUIRED', async () => {
+    const res = await get(BASE, actors.managerA);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('TENANT_CONTEXT_REQUIRED');
+  });
+
+  it('03. malformed X-Tenant-ID is rejected with 400 INVALID_TENANT_CONTEXT', async () => {
+    const res = await get(BASE, actors.managerA, 'tenant-a');
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('INVALID_TENANT_CONTEXT');
+  });
+
+  it('04. user without membership gets 403 for tenant A', async () => {
+    const res = await get(BASE, actors.outsider, tenants.A);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+  });
+
+  it('05. suspended membership gets 403 even with manage permission', async () => {
+    const res = await get(BASE, actors.suspendedA, tenants.A);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+  });
+
+  it('06. suspended tenant gets 403 even with an active membership', async () => {
+    const res = await get(BASE, actors.ownerC, tenants.C);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+  });
+
+  it('07. platform SUPER_ADMIN without membership gets 403 (platform role never widens scope)', async () => {
+    const res = await get(BASE, actors.historicalAdmin, tenants.A);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+  });
+
+  it('08. Owner without an explicit messaging grant gets 403 (no auto-grant)', async () => {
+    const res = await get(BASE, actors.ownerA, tenants.A);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+  });
+});
+
+describe('2.4D HTTP matrix — tenant-scoped reads (9-19)', () => {
+  it('09. reader A lists only tenant A conversations (not B, not historical)', async () => {
+    const res = await get(BASE, actors.readerA, tenants.A);
+    expect(res.status).toBe(200);
+    expect(listIds(res.body)).toEqual([conversations.convA]);
+  });
+
+  it('10. a tenantId query filter cannot switch partitions', async () => {
+    const res = await get(`${BASE}?tenantId=${tenants.B}`, actors.readerA, tenants.A);
+    expect(res.status).toBe(200);
+    expect(listIds(res.body)).toEqual([conversations.convA]);
+  });
+
+  it('11. a communicationLineId filter only narrows the authorized partition', async () => {
+    const res = await get(
+      `${BASE}?communicationLineId=${lineBId}`,
+      actors.readerA,
+      tenants.A,
+    );
+    expect(res.status).toBe(200);
+    expect(listIds(res.body)).toEqual([]);
+  });
+
+  it('12. manager B lists only tenant B conversations', async () => {
+    const res = await get(BASE, actors.managerB, tenants.B);
+    expect(res.status).toBe(200);
+    expect(listIds(res.body)).toEqual([conversations.convB]);
+  });
+
+  it('13. dual-membership user in context A sees only A', async () => {
+    const res = await get(BASE, actors.dual, tenants.A);
+    expect(res.status).toBe(200);
+    expect(listIds(res.body)).toEqual([conversations.convA]);
+  });
+
+  it('14. the same dual-membership user in context B sees only B', async () => {
+    const res = await get(BASE, actors.dual, tenants.B);
+    expect(res.status).toBe(200);
+    expect(listIds(res.body)).toEqual([conversations.convB]);
+  });
+
+  it('15. reader A reads its own conversation detail', async () => {
+    const res = await get(`${BASE}/${conversations.convA}`, actors.readerA, tenants.A);
+    expect(res.status).toBe(200);
+    expect(res.body.conversation.id).toBe(conversations.convA);
+  });
+
+  it('16. reader A gets 404 for tenant B conversation (no existence leak)', async () => {
+    const res = await get(`${BASE}/${conversations.convB}`, actors.readerA, tenants.A);
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('CONVERSATION_NOT_FOUND');
+  });
+
+  it('17. reader A lists messages of its own conversation', async () => {
+    const res = await get(`${BASE}/${conversations.convA}/messages`, actors.readerA, tenants.A);
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0].body).toBe('message-of-convA');
+  });
+
+  it('18. reader A gets 404 for tenant B messages', async () => {
+    const res = await get(`${BASE}/${conversations.convB}/messages`, actors.readerA, tenants.A);
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('CONVERSATION_NOT_FOUND');
+  });
+
+  it('19. historical (tenant NULL) conversations are not exposed to any tenant', async () => {
+    const res = await get(`${BASE}/${conversations.legacy}`, actors.managerA, tenants.A);
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('CONVERSATION_NOT_FOUND');
+  });
+});
+
+describe('2.4D HTTP matrix — write authorization and ownership (20-27)', () => {
+  it('20. read-only permission cannot mark a conversation as read (403)', async () => {
+    const res = await post(`${BASE}/${conversations.convA}/read`, actors.readerA, tenants.A);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+  });
+
+  it('21. manager A marks its own conversation as read', async () => {
+    const res = await post(`${BASE}/${conversations.convA}/read`, actors.managerA, tenants.A);
+    expect(res.status).toBe(200);
+    const cursor = await db.conversationRead.findUnique({
+      where: {
+        userId_conversationId: {
+          userId: actors.managerA.id,
+          conversationId: conversations.convA,
+        },
+      },
+    });
+    expect(cursor).not.toBeNull();
+  });
+
+  it('22. manager A cannot mark tenant B conversation as read', async () => {
+    const res = await post(`${BASE}/${conversations.convB}/read`, actors.managerA, tenants.A);
+    expect(res.status).toBe(404);
+    const cursor = await db.conversationRead.findUnique({
+      where: {
+        userId_conversationId: {
+          userId: actors.managerA.id,
+          conversationId: conversations.convB,
+        },
+      },
+    });
+    expect(cursor).toBeNull();
+  });
+
+  it('23. manager A closes its own conversation', async () => {
+    const res = await post(
+      `${BASE}/${conversations.convA}/status`,
+      actors.managerA,
+      tenants.A,
+      { status: 'closed' },
+    );
+    expect(res.status).toBe(200);
+    const row = await db.conversation.findUniqueOrThrow({ where: { id: conversations.convA } });
+    expect(row.status).toBe('closed');
+  });
+
+  it('24. manager A cannot change tenant B conversation status', async () => {
+    const before = await db.conversation.findUniqueOrThrow({ where: { id: conversations.convB } });
+    const res = await post(
+      `${BASE}/${conversations.convB}/status`,
+      actors.managerA,
+      tenants.A,
+      { status: 'closed' },
+    );
+    expect(res.status).toBe(404);
+    const after = await db.conversation.findUniqueOrThrow({ where: { id: conversations.convB } });
+    expect(after.status).toBe(before.status);
+  });
+
+  it('25. assigning a user from another tenant is rejected (422)', async () => {
+    const res = await post(
+      `${BASE}/${conversations.convA}/assign`,
+      actors.managerA,
+      tenants.A,
+      { userId: actors.managerB.id },
+    );
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('ASSIGNEE_NOT_TENANT_MEMBER');
+  });
+
+  it('26. assigning an active member of tenant A writes an A-owned assignment', async () => {
+    const res = await post(
+      `${BASE}/${conversations.convA}/assign`,
+      actors.managerA,
+      tenants.A,
+      { userId: actors.readerA.id },
+    );
+    expect(res.status).toBe(200);
+    const assignment = await db.assignment.findFirstOrThrow({
+      where: { conversationId: conversations.convA, isActive: true },
+    });
+    expect(assignment.tenantId).toBe(tenants.A);
+    expect(assignment.userId).toBe(actors.readerA.id);
+  });
+
+  it('27. manager A transfers its own conversation to a department', async () => {
+    const res = await post(
+      `${BASE}/${conversations.convA}/transfer`,
+      actors.managerA,
+      tenants.A,
+      { departmentSlug: 'ventas', reason: 'matrix' },
+    );
+    expect(res.status).toBe(200);
+    const row = await db.conversation.findUniqueOrThrow({ where: { id: conversations.convA } });
+    expect(row.assignedDept).toBe('ventas');
+    expect(row.attendanceMode).toBe('human');
+    expect(row.transferredBy).toBe(actors.managerA.id);
+  });
+});
+
+describe('2.4D HTTP matrix — outbound stays disabled (28)', () => {
+  it('28. POST messages is rejected and never writes, even with a foreign tenantId in the body', async () => {
+    const before = await db.message.count();
+    const res = await post(
+      `${BASE}/${conversations.convA}/messages`,
+      actors.managerA,
+      tenants.A,
+      { body: 'should-never-send', tenantId: tenants.B },
+    );
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_MESSAGING_SEND_NOT_ENABLED');
+    expect(await db.message.count()).toBe(before);
+  });
+
+  it('29. a send permission is not enough when the module gate is disabled', async () => {
+    const res = await post(
+      `${BASE}/${conversations.convA}/messages`,
+      actors.managerA,
+      tenants.A,
+      { body: 'still-no' },
+      { 'Idempotency-Key': 'http-matrix-29' },
+    );
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_MESSAGING_SEND_NOT_ENABLED');
+  });
+
+  it('30. a manager without tenant.messaging.send is rejected before the gate', async () => {
+    const res = await post(
+      `${BASE}/${conversations.convA}/messages`,
+      actors.readerA,
+      tenants.A,
+      { body: 'no-send-permission' },
+      { 'Idempotency-Key': 'http-matrix-30' },
+    );
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+  });
+});

@@ -215,11 +215,10 @@ suites were updated for `resolveInboundLine`. None of these were product bugs.
 
 ## Still open (Phase 2.4 not complete)
 
-- **2.4C HTTP isolation:** handlers still use `historicalPlatformCrmScope`;
-  `tenantCrmScope` is not wired into the HTTP request flow. Operational
-  messaging stays blocked.
-- **2.4D repository scope:** messaging repositories still expose unscoped read
-  methods; full scope threading and call-site adaptation remain pending.
+- **2.4C HTTP isolation:** closed for the messaging boundary in the 2.4C/2.4D
+  checkpoint: `/api/v1/tenant/messaging` derives its scope from `TenantContext`.
+- **2.4D repository scope:** closed for messaging repositories: scopes are
+  mandatory, branded and runtime-validated.
 - **AI runtime tenant awareness:** blocked, not implemented.
 - **Historical backfill:** intentionally absent; no ownership source exists.
 - **Independent security review:** unavailable; this review is non-independent.
@@ -228,3 +227,52 @@ suites were updated for `resolveInboundLine`. None of these were product bugs.
 
 Commercial operation (outbound sending, campaigns, workers) remains disabled for
 tenant-owned data.
+---
+
+## Phase 2.4F acceptance update (outbound messaging, Outbox and workers)
+
+Technical checkpoint delivered; **Phase 2.4 is still not complete** and
+commercial operation is still disabled.
+
+### Implemented and verified
+
+- `tenant.messaging.send` catalogue permission (migration 68 + seed), never
+  auto-granted to Owner or platform roles.
+- Server-owned availability gate `TENANT_OUTBOUND_MESSAGING_ENABLED` (default
+  false), independent from RBAC and never read from the request.
+- Transactional outbound persistence: `Message` + `OutboxEvent` with tenant,
+  message, conversation, line and actor ownership.
+- Migration 68 composite `ON DELETE RESTRICT` FKs, owner-consistency and
+  immutability triggers, and per-partition idempotency indexes for
+  `outbox_events`.
+- Tenant-aware outbox worker path: ownership rebuilt from rows, authorization
+  revalidated (tenant, membership, user, permission, line), credentials only
+  from the event line with `allowDefault: false`.
+- Scoped idempotency, atomic claim/lease, bounded retries, uncertain-result
+  quarantine, revocation handling.
+- Deterministic `conversation-cycle` fixtures (no ambient seeded line).
+
+### Evidence
+
+| Check | Result |
+|-------|--------|
+| Migration from empty database | passed |
+| Unit Jest | 183/184 suites (1 skipped), 1821 passed, 2 skipped |
+| PostgreSQL Jest | 19/19 suites, 191 passed, 1 skipped |
+| `tsc --noEmit` / test typecheck | passed / passed |
+| `npm run build` | passed |
+| `npm run lint` | 0 errors, 3 pre-existing warnings |
+| Permission seed (disposable DB) | idempotent; send permission present; 0 grants |
+
+### Still open / blocked
+
+- Independent security review: blocked (unavailable); local review is
+  non-independent.
+- Historical ownership backfill: pending, no trustworthy source.
+- AI runtime tenant awareness: blocked.
+- Campaigns, tickets, media, templates, bulk and realtime for tenant data:
+  blocked.
+- Delivery/read receipt completion for tenant messages: planned for 2.4G.
+
+`TENANT_OUTBOUND_MESSAGING_ENABLED` stays `false` until the security and rollout
+checkpoints authorize operation.

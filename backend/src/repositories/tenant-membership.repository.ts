@@ -9,16 +9,95 @@ export const TENANT_OWNER_ROLE = {
 export const TENANT_WORKSPACE_PERMISSION_SLUG = 'tenant.workspace.read';
 export const TENANT_CRM_READ_PERMISSION_SLUG = 'tenant.crm.read';
 export const TENANT_CRM_WRITE_PERMISSION_SLUG = 'tenant.crm.write';
+/** Base read capability for the tenant messaging boundary. */
+export const TENANT_MESSAGING_READ_PERMISSION_SLUG = 'tenant.messaging.read';
+export const TENANT_CONVERSATIONS_MANAGE_PERMISSION_SLUG = 'tenant.conversations.manage';
+/** Authorizes an outbound commercial send. Never granted automatically. */
+export const TENANT_MESSAGING_SEND_PERMISSION_SLUG = 'tenant.messaging.send';
 export const TENANT_ASSIGNABLE_PERMISSION_SLUGS: readonly string[] = [
   TENANT_WORKSPACE_PERMISSION_SLUG,
   TENANT_CRM_READ_PERMISSION_SLUG,
   TENANT_CRM_WRITE_PERMISSION_SLUG,
+  TENANT_MESSAGING_READ_PERMISSION_SLUG,
+  TENANT_CONVERSATIONS_MANAGE_PERMISSION_SLUG,
+  TENANT_MESSAGING_SEND_PERMISSION_SLUG,
 ];
 
 export interface TenantOwnerAccess {
   membershipId: string;
   membershipStatus: TenantMembershipStatus;
   roleId: string;
+}
+
+type MembershipPermissionClient = Pick<Prisma.TransactionClient, 'tenantMembership'>;
+
+export interface TenantMemberAuthorization {
+  membershipId: string;
+  status: TenantMembershipStatus;
+  userActive: boolean;
+  permissions: string[];
+}
+
+/**
+ * Rebuilds a member's effective tenant permissions from persisted rows.
+ *
+ * Used by non-HTTP consumers (outbox workers) to revalidate an authorization
+ * decision after the fact. It never widens scope: platform roles are not read
+ * here, only tenant-scoped role grants.
+ */
+export async function resolveTenantMemberAuthorization(
+  client: MembershipPermissionClient,
+  tenantId: string,
+  userId: string,
+): Promise<TenantMemberAuthorization | null> {
+  const membership = await client.tenantMembership.findUnique({
+    where: { tenantId_userId: { tenantId, userId } },
+    select: {
+      id: true,
+      status: true,
+      user: { select: { isActive: true } },
+      tenantRoles: {
+        select: {
+          tenantRole: {
+            select: {
+              permissions: {
+                where: { permission: { isActive: true } },
+                select: { permission: { select: { slug: true } } },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  if (membership === null) return null;
+  return {
+    membershipId: membership.id,
+    status: membership.status,
+    userActive: membership.user.isActive,
+    permissions: Array.from(
+      new Set(
+        membership.tenantRoles.flatMap(({ tenantRole }) =>
+          tenantRole.permissions.map(({ permission }) => permission.slug),
+        ),
+      ),
+    ).sort(),
+  };
+}
+
+export async function tenantMemberHasPermission(
+  client: MembershipPermissionClient,
+  tenantId: string,
+  userId: string,
+  permissionSlug: string,
+): Promise<boolean> {
+  const authorization = await resolveTenantMemberAuthorization(client, tenantId, userId);
+  return (
+    authorization !== null &&
+    authorization.status === TenantMembershipStatus.active &&
+    authorization.userActive &&
+    authorization.permissions.includes(permissionSlug)
+  );
 }
 
 /**
