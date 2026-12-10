@@ -94,6 +94,7 @@ describe('MessageRepository.upsertStatus', () => {
           id: 'msg-1',
           externalMessageId: 'wamid.out',
           conversationId: 'conv-1',
+          conversation: { communicationLineId: 'line-1' },
         })),
       },
       messageStatus: {
@@ -121,6 +122,11 @@ describe('MessageRepository.upsertStatus', () => {
 
     expect(prisma.message.findFirst).toHaveBeenCalledWith({
       where: { externalMessageId: 'wamid.out', tenantId: null },
+      select: {
+        id: true,
+        conversationId: true,
+        conversation: { select: { communicationLineId: true } },
+      },
     });
     expect(prisma.messageStatus.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -142,6 +148,7 @@ describe('MessageRepository.upsertStatus', () => {
           id: 'msg-1',
           externalMessageId: 'wamid.out',
           conversationId: 'conv-1',
+          conversation: { communicationLineId: 'line-1' },
         })),
       },
       messageStatus: {
@@ -188,6 +195,63 @@ describe('MessageRepository.upsertStatus', () => {
       }),
     ).resolves.toBeNull();
 
+    expect(prisma.messageStatus.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a receipt from another line even when the message exists', async () => {
+    const prisma: any = {
+      $executeRaw: jest.fn(async () => 1),
+      $transaction: jest.fn(async (fn: any): Promise<unknown> => fn(prisma)),
+      message: {
+        findFirst: jest.fn(async () => ({
+          id: 'msg-1',
+          externalMessageId: 'wamid.out',
+          conversationId: 'conv-1',
+          conversation: { communicationLineId: 'line-A' },
+        })),
+      },
+      messageStatus: {
+        findMany: jest.fn(async () => []),
+        create: jest.fn(),
+      },
+    };
+    const repo = new MessageRepository(prisma as never, scope);
+
+    await expect(
+      repo.upsertStatus({
+        wamid: 'wamid.out',
+        status: 'delivered',
+        timestamp: new Date(),
+        communicationLineId: 'line-B',
+      }),
+    ).resolves.toBeNull();
+    expect(prisma.messageStatus.create).not.toHaveBeenCalled();
+  });
+
+  it('does not record a late failure after a read confirmation', async () => {
+    const prisma: any = {
+      $executeRaw: jest.fn(async () => 1),
+      $transaction: jest.fn(async (fn: any): Promise<unknown> => fn(prisma)),
+      message: {
+        findFirst: jest.fn(async () => ({
+          id: 'msg-1',
+          externalMessageId: 'wamid.out',
+          conversationId: 'conv-1',
+          conversation: { communicationLineId: 'line-1' },
+        })),
+      },
+      messageStatus: {
+        findMany: jest.fn(async () => [{ status: 'read' }]),
+        create: jest.fn(),
+      },
+    };
+    const repo = new MessageRepository(prisma as never, scope);
+
+    await expect(
+      repo.upsertStatus({ wamid: 'wamid.out', status: 'failed', timestamp: new Date() }),
+    ).resolves.toEqual(
+      expect.objectContaining({ created: false, status: 'failed' }),
+    );
     expect(prisma.messageStatus.create).not.toHaveBeenCalled();
   });
 });

@@ -101,11 +101,14 @@ describe('WebsocketGatewayService emitRealtimeEvent', () => {
     gateway.emitRealtimeEvent(event);
 
     expect(toMock).toHaveBeenCalledWith('conversation:550e8400-e29b-41d4-a716-446655440001');
-    expect(roomEmitMock).toHaveBeenCalledTimes(1);
     expect(roomEmitMock).toHaveBeenCalledWith(SocketEventName.ConversationMessageNew, event);
-    // admin.notification broadcast so the notification bell fires for all admins
-    expect(namespaceEmitMock).toHaveBeenCalledTimes(1);
-    expect(namespaceEmitMock).toHaveBeenCalledWith(SocketEventName.AdminNotification, {
+    // Historical (tenant-less) notification stays in the legacy platform room.
+    expect(toMock).toHaveBeenCalledWith('platform:admin');
+    expect(namespaceEmitMock).not.toHaveBeenCalled();
+    const notification = roomEmitMock.mock.calls.find(
+      (call) => call[0] === SocketEventName.AdminNotification,
+    )?.[1];
+    expect(notification).toEqual({
       type: 'message.received',
       eventId: event.eventId,
       ticketId: undefined,
@@ -129,8 +132,9 @@ describe('WebsocketGatewayService emitRealtimeEvent', () => {
 
     gateway.emitRealtimeEvent(event);
 
-    expect(namespaceEmitMock).toHaveBeenCalledTimes(1);
-    const [, payload] = namespaceEmitMock.mock.calls[0] as [string, Record<string, unknown>];
+    const payload = roomEmitMock.mock.calls.find(
+      (call) => call[0] === SocketEventName.AdminNotification,
+    )?.[1] as Record<string, unknown>;
     expect(payload.type).toBe('message.received');
     expect(payload.conversationId).toBe(event.conversationId);
     expect(payload.contactName).toBeUndefined();
@@ -151,7 +155,9 @@ describe('WebsocketGatewayService emitRealtimeEvent', () => {
 
     gateway.emitRealtimeEvent(event);
 
-    const [, payload] = namespaceEmitMock.mock.calls[0] as [string, Record<string, unknown>];
+    const payload = roomEmitMock.mock.calls.find(
+      (call) => call[0] === SocketEventName.AdminNotification,
+    )?.[1] as Record<string, unknown>;
     expect(payload.communicationLineId).toBe(communicationLineId);
   });
 
@@ -171,46 +177,49 @@ describe('WebsocketGatewayService emitRealtimeEvent', () => {
 
     gateway.emitRealtimeEvent(event);
 
+    expect(toMock).toHaveBeenCalledTimes(1);
+    expect(toMock).toHaveBeenCalledWith('conversation:550e8400-e29b-41d4-a716-446655440001');
     expect(roomEmitMock).toHaveBeenCalledTimes(1);
     expect(roomEmitMock).toHaveBeenCalledWith(SocketEventName.ConversationMessageNew, event);
     expect(namespaceEmitMock).not.toHaveBeenCalled();
   });
 
-  it('emits conversation.updated to the admin namespace', () => {
+  it('routes tenant-less conversation.updated to the platform room, never the namespace', () => {
     const io = createIoMock();
     const gateway = new WebsocketGatewayService(io);
     const event = buildDurableEvent(SocketEventName.ConversationUpdated);
 
     gateway.emitRealtimeEvent(event);
 
-    expect(namespaceEmitMock).toHaveBeenCalledTimes(1);
-    expect(namespaceEmitMock).toHaveBeenCalledWith(SocketEventName.ConversationUpdated, event);
-    expect(toMock).not.toHaveBeenCalled();
+    expect(toMock).toHaveBeenCalledWith('platform:admin');
+    expect(roomEmitMock).toHaveBeenCalledWith(SocketEventName.ConversationUpdated, event);
+    expect(namespaceEmitMock).not.toHaveBeenCalled();
   });
 
-  it('emits conversation.handover to namespace and admin.notification', () => {
+  it('routes tenant-less conversation.handover and admin.notification to the platform room', () => {
     const io = createIoMock();
     const gateway = new WebsocketGatewayService(io);
     const event = buildDurableEvent(SocketEventName.ConversationHandover);
 
     gateway.emitRealtimeEvent(event);
 
-    expect(namespaceEmitMock).toHaveBeenCalledTimes(2);
-    const calls = namespaceEmitMock.mock.calls as Array<[string, unknown]>;
-    const eventNames = calls.map((call) => call[0]);
+    expect(toMock).toHaveBeenCalledWith('platform:admin');
+    const eventNames = roomEmitMock.mock.calls.map((call) => call[0]);
     expect(eventNames).toContain(SocketEventName.ConversationHandover);
     expect(eventNames).toContain(SocketEventName.AdminNotification);
+    expect(namespaceEmitMock).not.toHaveBeenCalled();
   });
 
-  it('emits admin.notification to the admin namespace', () => {
+  it('routes admin.notification to the platform room', () => {
     const io = createIoMock();
     const gateway = new WebsocketGatewayService(io);
     const event = buildDurableEvent(SocketEventName.AdminNotification);
 
     gateway.emitRealtimeEvent(event);
 
-    expect(namespaceEmitMock).toHaveBeenCalledTimes(1);
-    expect(namespaceEmitMock).toHaveBeenCalledWith(SocketEventName.AdminNotification, event);
+    expect(toMock).toHaveBeenCalledWith('platform:admin');
+    expect(roomEmitMock).toHaveBeenCalledWith(SocketEventName.AdminNotification, event);
+    expect(namespaceEmitMock).not.toHaveBeenCalled();
   });
 
   it('emits ephemeral typing events to the conversation room', () => {
@@ -264,7 +273,7 @@ describe('WebsocketGatewayService emitRealtimeEvent', () => {
     gateway.dispose();
   });
 
-  it('emits conversation.updated to the admin namespace and the assigned user room', () => {
+  it('emits tenant-less conversation.updated to the platform room and the assigned user room', () => {
     const io = createIoMock();
     const gateway = new WebsocketGatewayService(io);
     const event = {
@@ -274,8 +283,53 @@ describe('WebsocketGatewayService emitRealtimeEvent', () => {
 
     gateway.emitRealtimeEvent(event);
 
-    expect(namespaceEmitMock).toHaveBeenCalledWith(SocketEventName.ConversationUpdated, event);
+    expect(toMock).toHaveBeenCalledWith('platform:admin');
     expect(toMock).toHaveBeenCalledWith('user:550e8400-e29b-41d4-a716-446655440010');
+    expect(namespaceEmitMock).not.toHaveBeenCalled();
+  });
+
+  it('routes tenant-owned durable events only to the tenant room, never platform:admin', () => {
+    const io = createIoMock();
+    const gateway = new WebsocketGatewayService(io);
+    const tenantId = '550e8400-e29b-41d4-a716-4466554400aa';
+    const event: RealtimeDurableEvent = {
+      ...buildDurableEvent(SocketEventName.ConversationUpdated),
+      tenantId,
+      inboxPatch: { assignedUserId: '550e8400-e29b-41d4-a716-446655440010' },
+    };
+
+    gateway.emitRealtimeEvent(event);
+
+    expect(toMock).toHaveBeenCalledWith(`tenant:${tenantId}`);
+    expect(toMock).not.toHaveBeenCalledWith('platform:admin');
+    // The assigned-user room would bypass tenant room gating.
+    expect(toMock).not.toHaveBeenCalledWith('user:550e8400-e29b-41d4-a716-446655440010');
+    expect(namespaceEmitMock).not.toHaveBeenCalled();
+  });
+
+  it('never delivers tenant-owned admin notifications to platform:admin', () => {
+    const io = createIoMock();
+    const gateway = new WebsocketGatewayService(io);
+    const tenantId = '550e8400-e29b-41d4-a716-4466554400aa';
+    const event: RealtimeDurableEvent = {
+      ...buildDurableEvent(SocketEventName.ConversationMessageNew),
+      tenantId,
+      notificationPatch: {
+        type: 'message.received',
+        contactName: 'Ana García',
+        phone: '+521999888777',
+        messagePreview: 'Hola',
+      },
+    };
+
+    gateway.emitRealtimeEvent(event);
+
+    expect(toMock).toHaveBeenCalledWith(`tenant:${tenantId}`);
+    expect(toMock).not.toHaveBeenCalledWith('platform:admin');
+    const notification = roomEmitMock.mock.calls.find(
+      (call) => call[0] === SocketEventName.AdminNotification,
+    )?.[1] as Record<string, unknown>;
+    expect(notification.contactName).toBe('Ana García');
   });
 
   it('denies unauthorized conversation.subscribe attempts', async () => {
@@ -352,6 +406,150 @@ describe('WebsocketGatewayService emitRealtimeEvent', () => {
       eventType: event.eventType,
       socketEventName: event.socketEventName,
     });
+    gateway.dispose();
+  });
+});
+
+describe('WebsocketGatewayService connection authorization', () => {
+  const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+  function buildIo() {
+    const namespaceMock = {
+      emit: jest.fn(),
+      to: jest.fn(() => ({ emit: jest.fn() })),
+      use: jest.fn(),
+      on: jest.fn(),
+    };
+    const io = { of: jest.fn(() => namespaceMock) } as unknown as SocketIOServer;
+    const connectionHandler = (): ((socket: Socket) => void) => {
+      const handler = namespaceMock.on.mock.calls.find((call) => call[0] === 'connection')?.[1];
+      return handler as (socket: Socket) => void;
+    };
+    return { io, connectionHandler };
+  }
+
+  function buildPrisma(overrides: Record<string, unknown> = {}) {
+    return {
+      user: { findUnique: jest.fn(async () => ({ isActive: true })) },
+      tenantMembership: { findMany: jest.fn(async () => []) },
+      refreshSession: { findFirst: jest.fn(async () => null) },
+      ...overrides,
+    } as unknown as import('../../../services/prisma.service').PrismaService;
+  }
+
+  function buildSocket(user: Record<string, unknown>) {
+    const join = jest.fn(async () => undefined);
+    const disconnect = jest.fn();
+    const emit = jest.fn();
+    return {
+      id: 'socket-1',
+      data: { user },
+      rooms: new Set<string>(),
+      join,
+      leave: jest.fn(async () => undefined),
+      on: jest.fn(),
+      emit,
+      disconnect,
+    } as unknown as Socket & {
+      join: jest.Mock;
+      disconnect: jest.Mock;
+      emit: jest.Mock;
+    };
+  }
+
+  it('does not join a tenant room without tenant.messaging.read (owner with workspace.read only)', async () => {
+    const { io, connectionHandler } = buildIo();
+    const prisma = buildPrisma();
+    const gateway = new WebsocketGatewayService(io, { prisma });
+    const socket = buildSocket({ userId: 'u1', email: 'o@test', roles: [] });
+
+    connectionHandler()(socket);
+    await flush();
+
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- mock handle, no `this` used
+    const findMany = prisma.tenantMembership.findMany as unknown as jest.Mock;
+    const where = (findMany.mock.calls[0]?.[0] as { where?: unknown } | undefined)?.where;
+    expect(JSON.stringify(where)).toContain('tenant.messaging.read');
+    expect(socket.join).not.toHaveBeenCalledWith(expect.stringMatching(/^tenant:/));
+    // No platform role and no authorized tenant → connection is dropped.
+    expect(socket.disconnect).toHaveBeenCalledWith(true);
+    gateway.dispose();
+  });
+
+  it('joins the tenant room when the membership grants tenant.messaging.read', async () => {
+    const { io, connectionHandler } = buildIo();
+    const prisma = buildPrisma({
+      tenantMembership: { findMany: jest.fn(async () => [{ tenantId: 'tenant-a' }]) },
+    });
+    const gateway = new WebsocketGatewayService(io, { prisma });
+    const socket = buildSocket({ userId: 'u1', email: 'm@test', roles: [] });
+
+    connectionHandler()(socket);
+    await flush();
+
+    expect(socket.join).toHaveBeenCalledWith('tenant:tenant-a');
+    expect(socket.join).not.toHaveBeenCalledWith('platform:admin');
+    expect(socket.disconnect).not.toHaveBeenCalled();
+    gateway.dispose();
+  });
+
+  it('drops a socket whose refresh session was revoked', async () => {
+    const { io, connectionHandler } = buildIo();
+    const prisma = buildPrisma({
+      tenantMembership: { findMany: jest.fn(async () => [{ tenantId: 'tenant-a' }]) },
+      refreshSession: {
+        findFirst: jest.fn(async () => ({ revokedAt: new Date(), expiresAt: new Date(Date.now() + 60_000) })),
+      },
+    });
+    const gateway = new WebsocketGatewayService(io, { prisma });
+    const socket = buildSocket({
+      userId: 'u1',
+      email: 'm@test',
+      roles: [],
+      sessionId: 'session-1',
+    });
+
+    connectionHandler()(socket);
+    await flush();
+
+    expect(socket.disconnect).toHaveBeenCalledWith(true);
+    expect(socket.join).not.toHaveBeenCalled();
+    gateway.dispose();
+  });
+
+  it('drops a socket whose access token already expired even if the session row exists', async () => {
+    const { io, connectionHandler } = buildIo();
+    const prisma = buildPrisma({
+      tenantMembership: { findMany: jest.fn(async () => [{ tenantId: 'tenant-a' }]) },
+    });
+    const gateway = new WebsocketGatewayService(io, { prisma });
+    const socket = buildSocket({
+      userId: 'u1',
+      email: 'm@test',
+      roles: [],
+      accessTokenExpiresAt: Date.now() - 1000,
+    });
+
+    connectionHandler()(socket);
+    await flush();
+
+    expect(socket.disconnect).toHaveBeenCalledWith(true);
+    gateway.dispose();
+  });
+
+  it('drops a socket when the user account is inactive', async () => {
+    const { io, connectionHandler } = buildIo();
+    const prisma = buildPrisma({
+      user: { findUnique: jest.fn(async () => ({ isActive: false })) },
+      tenantMembership: { findMany: jest.fn(async () => [{ tenantId: 'tenant-a' }]) },
+    });
+    const gateway = new WebsocketGatewayService(io, { prisma });
+    const socket = buildSocket({ userId: 'u1', email: 'm@test', roles: [] });
+
+    connectionHandler()(socket);
+    await flush();
+
+    expect(socket.disconnect).toHaveBeenCalledWith(true);
     gateway.dispose();
   });
 });

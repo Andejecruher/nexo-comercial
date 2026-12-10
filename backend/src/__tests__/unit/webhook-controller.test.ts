@@ -74,7 +74,10 @@ function makeReq(body: unknown = PAYLOAD) {
 describe('WebhookController.receiveWebhookMessage — durabilidad', () => {
   let prisma: {
     campaignRecipient: { findFirst: ReturnType<typeof jest.fn> };
-    communicationLine: { findMany: ReturnType<typeof jest.fn> };
+    communicationLine: {
+      findMany: ReturnType<typeof jest.fn>;
+      findFirst: ReturnType<typeof jest.fn>;
+    };
     inboxEvent: { upsert: ReturnType<typeof jest.fn> };
     webhookEventLog: { create: ReturnType<typeof jest.fn> };
     $transaction: ReturnType<typeof jest.fn>;
@@ -95,6 +98,7 @@ describe('WebhookController.receiveWebhookMessage — durabilidad', () => {
         findMany: jest.fn(async () => [
           { id: 'line-1', tenantId: null, externalIdentifier: 'wa-phone-id' },
         ]),
+        findFirst: jest.fn(async () => ({ id: 'line-1', tenantId: null, isActive: true })),
       },
       inboxEvent: { upsert: jest.fn(async () => ({ id: 'inbox-1', status: 'pending' })) },
       webhookEventLog: { create: jest.fn(async () => ({})) },

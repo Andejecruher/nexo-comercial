@@ -37,6 +37,12 @@ export interface AccessTokenPayload extends JwtLibPayload {
   roles: PanelRole[];
   /** Tipo de token — para distinguir access vs refresh */
   type: 'access';
+  /**
+   * Identificador de la sesión (jti del refresh token) que originó este access
+   * token. Permite revocar conexiones persistentes (WebSocket) cuando la sesión
+   * se cierra o se rota. Ausente únicamente en tokens emitidos sin sesión.
+   */
+  sid?: string;
 }
 
 /**

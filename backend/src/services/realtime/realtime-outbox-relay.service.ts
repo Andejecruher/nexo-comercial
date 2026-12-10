@@ -18,6 +18,8 @@ type ClaimedOutboxRow = {
   payload: unknown;
   attempts: number;
   lockedBy: string;
+  tenantId: string | null;
+  conversationId: string | null;
 };
 
 type OutboxBacklogRow = {
@@ -62,7 +64,15 @@ export class RealtimeOutboxRelay {
   async processEventById(id: string): Promise<BackgroundTaskResult> {
     const event = await this.prisma.realtimeOutboxEvent.findUnique({
       where: { id },
-      select: { id: true, payload: true, attempts: true, status: true, lockedAt: true },
+      select: {
+        id: true,
+        payload: true,
+        attempts: true,
+        status: true,
+        lockedAt: true,
+        tenantId: true,
+        conversationId: true,
+      },
     });
     if (!event) return 'not_found';
     if (['published', 'dead_lettered'].includes(event.status)) return 'noop';
@@ -97,7 +107,17 @@ export class RealtimeOutboxRelay {
     });
     if (claimed.count !== 1) return 'noop';
 
-    await this.processRow({ id, payload: event.payload, attempts: event.attempts, lockedBy }, true);
+    await this.processRow(
+      {
+        id,
+        payload: event.payload,
+        attempts: event.attempts,
+        lockedBy,
+        tenantId: event.tenantId,
+        conversationId: event.conversationId,
+      },
+      true,
+    );
     return 'processed';
   }
 
@@ -132,7 +152,8 @@ export class RealtimeOutboxRelay {
         locked_by = ${instanceId}
       FROM eligible
       WHERE r.id = eligible.id
-      RETURNING r.id, r.payload, r.attempts, r.locked_by AS "lockedBy"
+      RETURNING r.id, r.payload, r.attempts, r.locked_by AS "lockedBy",
+        r.tenant_id AS "tenantId", r.conversation_id AS "conversationId"
     `);
   }
 
@@ -144,24 +165,43 @@ export class RealtimeOutboxRelay {
       return;
     }
 
+    // The persisted row is the ownership authority. A payload that disagrees
+    // with it is never published (it could otherwise cross tenants).
+    if (row.tenantId) {
+      if (parsed.tenantId && parsed.tenantId !== row.tenantId) {
+        await this.markInvalid(row.id, row.attempts, row.lockedBy);
+        return;
+      }
+      if (row.conversationId && parsed.conversationId !== row.conversationId) {
+        await this.markInvalid(row.id, row.attempts, row.lockedBy);
+        return;
+      }
+    } else if (parsed.tenantId) {
+      await this.markInvalid(row.id, row.attempts, row.lockedBy);
+      return;
+    }
+    const event: RealtimeDurableEvent = row.tenantId
+      ? { ...parsed, tenantId: row.tenantId }
+      : parsed;
+
     try {
-      await this.transport.publish(parsed);
+      await this.transport.publish(event);
       const completed = await this.markPublished(row.id, row.lockedBy);
       if (!completed) return;
       const latencyMs = Date.now() - startedAt;
-      this.logOutcome(parsed, 'published', undefined, {
+      this.logOutcome(event, 'published', undefined, {
         attempts: row.attempts,
         latencyMs,
       });
       const metrics = this.options.metrics ?? noopRealtimeMetrics;
       metrics.incrementCounter('relay_published', {
-        eventType: parsed.eventType,
-        socketEventName: parsed.socketEventName,
+        eventType: event.eventType,
+        socketEventName: event.socketEventName,
         status: 'published',
       });
       metrics.observeHistogram('relay_latency_ms', latencyMs, {
-        eventType: parsed.eventType,
-        socketEventName: parsed.socketEventName,
+        eventType: event.eventType,
+        socketEventName: event.socketEventName,
         status: 'published',
       });
     } catch (error: unknown) {
@@ -169,7 +209,7 @@ export class RealtimeOutboxRelay {
       const failure = await this.markFailed(row.id, row.attempts, message, row.lockedBy);
       if (!failure.updated) return;
       const latencyMs = Date.now() - startedAt;
-      this.logOutcome(parsed, failure.deadLettered ? 'dead_lettered' : 'failed', message, {
+      this.logOutcome(event, failure.deadLettered ? 'dead_lettered' : 'failed', message, {
         attempts: failure.newAttempts,
         latencyMs,
       });
@@ -177,23 +217,23 @@ export class RealtimeOutboxRelay {
       const metrics = this.options.metrics ?? noopRealtimeMetrics;
       if (failure.deadLettered) {
         metrics.incrementCounter('relay_dead_lettered', {
-          eventType: parsed.eventType,
-          socketEventName: parsed.socketEventName,
+          eventType: event.eventType,
+          socketEventName: event.socketEventName,
           status: 'dead_lettered',
           attempts: String(failure.newAttempts),
         });
       } else {
         metrics.incrementCounter('relay_failed', {
-          eventType: parsed.eventType,
-          socketEventName: parsed.socketEventName,
+          eventType: event.eventType,
+          socketEventName: event.socketEventName,
           status: 'failed',
           attempts: String(failure.newAttempts),
         });
       }
 
       metrics.observeHistogram('relay_latency_ms', latencyMs, {
-        eventType: parsed.eventType,
-        socketEventName: parsed.socketEventName,
+        eventType: event.eventType,
+        socketEventName: event.socketEventName,
         status: failure.deadLettered ? 'dead_lettered' : 'failed',
       });
       if (propagateFailure && !failure.deadLettered) throw error;

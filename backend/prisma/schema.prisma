@@ -130,6 +130,8 @@ model User {
   /// more than one tenant; isolation of operational modules is out of scope.
   ownedTenants Tenant[] @relation("TenantOwner")
 
+  tenantCapabilitiesEnabled TenantCapability[] @relation("TenantCapabilityEnabledBy")
+
   auditLogs AuditLog[] @relation("AuditLogActor")
 
   assignedConversations   Conversation[]              @relation("ConversationAssignedUser")
@@ -500,18 +502,24 @@ model Attachment {
   messageId        String?  @map("message_id") @db.Uuid
   citizenId        String?  @map("citizen_id") @db.Uuid
   uploadedBy       String?  @map("uploaded_by") @db.Uuid
+  /// Explicit tenant owner. Set from the authorized context at creation when
+  /// the file is tenant-operational data. NULL means historical/ambiguous and
+  /// is never reusable by a tenant. `uploadedBy` never determines ownership.
+  tenantId         String?  @map("tenant_id") @db.Uuid
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   message Message? @relation("AttachmentBelongsToMessage", fields: [messageId], references: [id], onDelete: SetNull)
 
   citizen  Citizen? @relation(fields: [citizenId], references: [id], onDelete: SetNull)
   uploader User?    @relation("AttachmentUploadedBy", fields: [uploadedBy], references: [id], onDelete: SetNull)
+  tenant   Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   messagesViaAttachmentId Message[] @relation("MessageAttachmentByAttachmentId")
 
   @@unique([messageId, providerMediaId])
   @@index([messageId])
   @@index([citizenId])
+  @@index([tenantId])
   @@index([providerMediaId])
   @@index([processingState, nextAttemptAt])
   @@map("attachments")
@@ -829,6 +837,12 @@ model OutboxEvent {
   lockedAt            DateTime?         @map("locked_at") @db.Timestamptz(6)
   lockedBy            String?           @map("locked_by") @db.VarChar(255)
   wamid               String?           @map("wamid") @db.VarChar(255) // id retornado por Meta
+  /// Durable send-attempt fence. It is written BEFORE the external provider
+  /// call and cleared only on a definitive pre-acceptance failure. A recovered
+  /// lease with an attempt recorded and no provider id is quarantined as
+  /// uncertain instead of being resent.
+  sendAttemptedAt    DateTime?         @map("send_attempted_at") @db.Timestamptz(6)
+  sendAttemptToken   String?           @map("send_attempt_token") @db.VarChar(64)
   idempotencyKey      String            @map("idempotency_key") @db.VarChar(255)
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   sentAt              DateTime?         @map("sent_at") @db.Timestamptz(6)
@@ -847,6 +861,12 @@ model OutboxEvent {
 /// and that the relay delivers it at least once via Redis/Socket.IO.
 model RealtimeOutboxEvent {
   id              String               @id @default(uuid()) @db.Uuid
+  /// Persistent owner of the event. Derived by the notifier from the
+  /// conversation row (never from client input) and immutable afterwards.
+  /// NULL means historical/infrastructure traffic.
+  tenantId        String?              @map("tenant_id") @db.Uuid
+  conversationId  String?              @map("conversation_id") @db.Uuid
+  communicationLineId String?          @map("communication_line_id") @db.Uuid
   eventType       String               @map("event_type") @db.VarChar(100)
   socketEventName String               @map("socket_event_name") @db.VarChar(100)
   payload         Json                 @db.JsonB
@@ -863,6 +883,8 @@ model RealtimeOutboxEvent {
   @@index([status, nextRetryAt])
   @@index([eventType])
   @@index([createdAt])
+  @@index([tenantId, createdAt])
+  @@index([conversationId])
   @@map("realtime_outbox_events")
 }
 
@@ -1810,6 +1832,8 @@ model Tenant {
   departments  Department[]
   communicationLines CommunicationLine[]
   conversations  Conversation[]
+  attachments    Attachment[]
+  capabilities   TenantCapability[]
 
   @@index([status])
   @@index([createdAt])
@@ -1828,6 +1852,42 @@ model TenantBranding {
   tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@map("tenant_branding")
+}
+
+/// Closed server-side catalog of enableable tenant capabilities.
+/// A capability is module availability, never a permission: RBAC still
+/// authorizes the specific action.
+enum TenantCapabilityKey {
+  crm
+  messaging_read
+  messaging_inbound
+  messaging_outbound
+  messaging_media
+  messaging_realtime
+
+  @@map("tenant_capability_key")
+}
+
+/// Explicit, auditable per-tenant enablement. The absence of a row means
+/// disabled: there is no implicit enablement and no default-on capability.
+model TenantCapability {
+  id         String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String              @map("tenant_id") @db.Uuid
+  capability TenantCapabilityKey
+  enabled    Boolean             @default(false)
+  enabledAt  DateTime?           @map("enabled_at") @db.Timestamptz(6)
+  enabledBy  String?             @map("enabled_by") @db.Uuid
+  reason     String?             @db.VarChar(500)
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  enabledByUser User?  @relation("TenantCapabilityEnabledBy", fields: [enabledBy], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@unique([tenantId, capability], map: "uq_tenant_capabilities_tenant_capability")
+  @@index([tenantId, enabled], map: "idx_tenant_capabilities_tenant_enabled")
+  @@index([capability], map: "idx_tenant_capabilities_capability")
+  @@map("tenant_capabilities")
 }
 
 enum TenantMembershipStatus {

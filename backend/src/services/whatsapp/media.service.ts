@@ -29,6 +29,21 @@ export class MediaService {
   ): Promise<UploadedMedia> {
     const response = await this.provider.uploadMedia(fileBuffer, mimeType, filename);
 
+    // Ownership comes from the linked row, never from the caller or the uploader.
+    const message = messageId
+      ? await this.prisma.message.findUnique({
+          where: { id: messageId },
+          select: { tenantId: true },
+        })
+      : null;
+    const citizen =
+      !message && citizenId
+        ? await this.prisma.citizen.findUnique({
+            where: { id: citizenId },
+            select: { tenantId: true },
+          })
+        : null;
+
     // Persistir en Attachment para referencia futura
     await this.prisma.attachment.create({
       data: {
@@ -38,6 +53,7 @@ export class MediaService {
         originalFilename: filename,
         messageId: messageId ?? null,
         citizenId: citizenId ?? null,
+        tenantId: message?.tenantId ?? citizen?.tenantId ?? null,
       },
     });
 

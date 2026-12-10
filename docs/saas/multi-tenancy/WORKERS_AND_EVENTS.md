@@ -1,15 +1,17 @@
 # Workers and durable events
 
-Status: Phase 2.4F adapts only the outbound WhatsApp path. Other workers remain
-global/historical and are not authorized for tenant-owned operational data.
+Status: Phase 2.4F adapts the outbound WhatsApp path; Phase 2.4G adapts the
+delivery-status receipt path, the media worker and durable realtime ownership.
+Other workers remain global/historical and are not authorized for tenant-owned
+operational data.
 
 ## Event families
 
 | Table | Purpose | Owner |
 | --- | --- | --- |
-| `outbox_events` | outbound delivery intents to WhatsApp | optional `tenant_id`; `NULL` = historical partition |
+| `outbox_events` | outbound delivery intents to WhatsApp | optional `tenant_id`; `NULL` = historical partition; `send_attempted_at` fences the external call |
 | `inbox_events` | inbound webhook work | `tenant_id` derived from the receiving line (2.4E) |
-| `realtime_outbox_events` | durable realtime fan-out | not tenant-isolated yet |
+| `realtime_outbox_events` | durable realtime fan-out | `tenant_id`/`conversation_id`/`communication_line_id` derived from the conversation (2.4G) |
 
 A tenant-owned outbox event is not a "historical event with extra metadata":
 it is a different execution partition. A worker must never downgrade it by
@@ -52,6 +54,22 @@ stops or fails the claim and returns `noop`. There is no mutable global
 Expired leases are recoverable: a crashed worker's event becomes eligible after
 the 5-minute lease.
 
+### Send-attempt fence (2.4G)
+
+Before the provider call the worker writes `send_attempted_at` and
+`send_attempt_token` with a conditional update (`wamid IS NULL AND
+send_attempted_at IS NULL`). A recovered lease that finds an attempt without a
+provider id is quarantined as `uncertain` instead of being resent. A definitive
+provider rejection clears the fence; an ambiguous transport error keeps it.
+See `DELIVERY_STATUS_AND_RECONCILIATION.md`.
+
+### Delivery status worker
+
+`DeliveryStatusService` resolves the receiving line from the persisted webhook
+`phone_number_id`, derives the tenant from the line row, and applies the status
+only through a repository scoped to that tenant. The message's conversation must
+belong to the same line. Unknown/inactive lines have no effect and no default.
+
 ## Retries
 
 - Retryable errors: event `failed`, `retry_count + 1`, bounded backoff,
@@ -74,6 +92,9 @@ the 5-minute lease.
 
 ## What is still blocked
 
-Inbox AI orchestration for tenant-owned lines, campaigns, bulk actions, media,
-templates, exports and realtime events remain non-isolated for tenant data.
-They must stay disabled until their own checkpoints adapt them.
+Inbox AI orchestration for tenant-owned lines, campaigns, bulk actions,
+templates without verified attachment ownership, exports, frontend workspace
+switching and per-tenant module enablement remain non-isolated or unimplemented
+for tenant data. The media worker and durable realtime path are technically
+adapted (2.4G) but commercial operation stays disabled. They must stay disabled
+until their own checkpoints and the rollout gates are complete.

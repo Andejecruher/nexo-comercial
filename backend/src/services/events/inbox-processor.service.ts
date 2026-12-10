@@ -29,6 +29,8 @@ import {
 } from '../tasks/cloud-tasks-dispatcher.service';
 import { WhatsAppProvider } from '../whatsapp/whatsapp.provider';
 import { OutboxProcessorService } from './outbox-processor.service';
+import { TENANT_CAPABILITY } from '../tenants/tenant-capability.catalog';
+import type { TenantCapabilityService } from '../tenants/tenant-capability.service';
 
 const BATCH_WINDOW_LEASE_MS = 5 * 60_000;
 
@@ -53,6 +55,11 @@ export class InboxProcessorService {
   private readonly aiStreamPublisher: AIStreamPubSubPublisher;
   private readonly aiRuntimeFactory: AiRuntimeFactory;
   private readonly pollIntervalMs: number;
+  private readonly tenantCapabilities?: TenantCapabilityService;
+  private readonly resumeIngestion?: (
+    message: ParsedWebhookMessage,
+    correlationId: string,
+  ) => Promise<unknown>;
   private isRunning = false;
   private processIntervalHandle: ReturnType<typeof setInterval> | undefined;
 
@@ -64,9 +71,18 @@ export class InboxProcessorService {
     private readonly taskDispatcher?: BackgroundTaskDispatcher,
     aiStreamPublisher?: AIStreamPubSubPublisher,
     fsmLock?: ConversationLeaseLock,
-    options: { pollIntervalMs?: number } = {},
+    options: {
+      pollIntervalMs?: number;
+      tenantCapabilities?: TenantCapabilityService;
+      resumeIngestion?: (
+        message: ParsedWebhookMessage,
+        correlationId: string,
+      ) => Promise<unknown>;
+    } = {},
   ) {
     this.pollIntervalMs = options.pollIntervalMs ?? env.INBOX_POLL_INTERVAL_MS;
+    this.tenantCapabilities = options.tenantCapabilities;
+    this.resumeIngestion = options.resumeIngestion;
     this.aiStreamPublisher =
       aiStreamPublisher ??
       new AIStreamPubSubPublisher(undefined, { enabled: env.REALTIME_DURABLE_ENABLED });
@@ -117,6 +133,33 @@ export class InboxProcessorService {
         },
       });
       return 'processed';
+    }
+
+    // Inbound capability: park the durable event without running any consumer.
+    // It stays pending and is resumed only when the capability is enabled again.
+    if (
+      event.tenantId &&
+      this.tenantCapabilities &&
+      !(await this.tenantCapabilities.isEnabledForTenant(
+        event.tenantId,
+        TENANT_CAPABILITY.messagingInbound,
+      ))
+    ) {
+      log('debug', 'inbox.parked_capability_disabled', event.id, {
+        inboxEventId,
+        tenantId: event.tenantId,
+      });
+      return 'noop';
+    }
+
+    // Controlled recovery: a parked event was persisted before its commercial
+    // state existed. Re-running the idempotent ingestion (same wamid) recreates
+    // it with the persisted owner, never a historical fallback.
+    if (event.tenantId && !event.ingestedAt && this.resumeIngestion) {
+      await this.resumeIngestion(
+        parsedMessage,
+        event.correlationId ?? event.idempotencyKey ?? inboxEventId,
+      );
     }
 
     // En modo batching positivo redirigimos al agregador por conversación en lugar de procesar un turno único.

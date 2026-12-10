@@ -68,6 +68,9 @@ it('streams, verifies the content and recovers a committed object without anothe
   expect(result.storageKey).toBe(key);
   expect(result.cdnUrl).toBe(key);
   expect(service.key('line', 'conv', 'att', 'photo.png')).toBe(key);
+  expect(
+    service.key('line', 'conv', 'att', 'photo.png', '550e8400-e29b-41d4-a716-4466554400aa'),
+  ).toBe('tenants/550e8400-e29b-41d4-a716-4466554400aa/messages/conv/att-photo.png');
   expect(result.fileSizeBytes).toBe(BigInt(png.length));
   expect(result.checksumSha256).toBe(createHash('sha256').update(png).digest('hex'));
   expect(file.createWriteStream).toHaveBeenCalledWith(

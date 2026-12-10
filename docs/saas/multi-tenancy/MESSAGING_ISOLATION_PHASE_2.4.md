@@ -213,3 +213,24 @@ disabled. Full detail: [OUTBOUND_MESSAGING_ISOLATION.md](OUTBOUND_MESSAGING_ISOL
 Commercial operation (outbound sending, campaigns, workers) remains disabled
 for tenant-owned data. 2.4F implements the outbound/outbox/worker path
 technically; it does not authorize operating it.
+
+## Phase 2.4G update
+
+2.4G adds three isolated surfaces without changing the 2.4B–2.4F guarantees:
+
+- **Delivery receipts** are bound to the receiving line and tenant. The
+  repository rejects a receipt from another line, and `read` cannot be degraded
+  by a late failure. See `DELIVERY_STATUS_AND_RECONCILIATION.md`.
+- **Media** workers rebuild ownership from rows, verify line/message/conversation
+  tenancy before downloading and store new objects under
+  `tenants/{tenantId}/messages/...`. See `MEDIA_ISOLATION.md` and
+  `STORAGE_ISOLATION.md`.
+- **Realtime** outbox events have a persisted, immutable tenant owner; dispatch
+  goes to tenant rooms; subscriptions require membership, tenant status and
+  `tenant.messaging.read`; authorization is revalidated every 60 seconds. See
+  `REALTIME_ISOLATION.md`.
+
+Still open: Attachment tenant ownership for unbound uploads, frontend workspace
+switching, per-tenant enablement, historical media backfill, independent security
+review. Phase 2.4 is still **not** complete and commercial operation stays
+disabled.

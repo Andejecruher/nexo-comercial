@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { PrismaService } from '../prisma.service';
 import { MessageRepository } from '../../repositories/message.repository';
+import { verifiedTenantMessagingScope } from '../../repositories/messaging-scope';
 import type { ParsedWebhookStatus } from '../../utils/wa-message-parser';
 import { withRealtimeTransaction } from '../realtime/realtime-transaction';
 import type { RealtimeNotifier } from '../realtime/realtime-notifier.service';
@@ -16,25 +17,63 @@ import { startExclusiveInterval } from '../../utils/exclusive-interval';
 export const DELIVERY_STATUS_RECONCILE_BATCH_SIZE = 50;
 export const DELIVERY_STATUS_CRON_RECONCILE_BATCH_SIZE = 200;
 
-/** Early statuses remain durable even before the outbound wamid is bound to a Message. */
+/**
+ * Applies WhatsApp delivery receipts (sent/delivered/read/failed).
+ *
+ * A receipt is only authoritative for the line that received it. The line is
+ * resolved from the webhook's `metadata.phone_number_id`, its tenant is derived
+ * from the persisted line row, and the message lookup is scoped to that tenant
+ * and that line. A webhook for line A can never mutate a message owned by line
+ * B (even inside the same tenant), and an unknown/inactive line has no effect.
+ */
 export class DeliveryStatusService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly repository: MessageRepository,
+    /** Explicit historical scope, used only for lines that have no tenant. */
+    private readonly historicalRepository: MessageRepository,
     private readonly notifier?: RealtimeNotifier,
   ) {}
+
+  private async repositoryFor(
+    phoneNumberId: string,
+  ): Promise<{ repository: MessageRepository; lineId: string } | null> {
+    if (!phoneNumberId) return null;
+    const line = await this.prisma.communicationLine.findFirst({
+      where: { whatsappPhoneNumberId: phoneNumberId },
+      select: { id: true, tenantId: true, isActive: true },
+    });
+    // Unknown and deactivated lines fail closed: no default tenant/line.
+    if (!line || !line.isActive) return null;
+    if (line.tenantId) {
+      return {
+        repository: new MessageRepository(
+          this.prisma,
+          verifiedTenantMessagingScope(line.tenantId, 'webhook.delivery_status', 'write'),
+        ),
+        lineId: line.id,
+      };
+    }
+    return { repository: this.historicalRepository, lineId: line.id };
+  }
+
   async apply(statuses: ParsedWebhookStatus[]): Promise<boolean> {
     let complete = true;
     for (const status of statuses) {
       try {
+        const resolved = await this.repositoryFor(status.phoneNumberId);
+        if (!resolved) {
+          complete = false;
+          continue;
+        }
         let legacy: RealtimeDurableEvent | undefined;
         await withRealtimeTransaction(this.prisma, this.notifier, async (tx) => {
-          const outcome = await this.repository.upsertStatusInTransaction(tx, {
+          const outcome = await resolved.repository.upsertStatusInTransaction(tx, {
             wamid: status.wamid,
             status: status.status,
             timestamp: new Date(Number(status.timestamp) * 1000),
             errorCode: status.errorCode,
             errorTitle: status.errorTitle,
+            communicationLineId: resolved.lineId,
           });
           if (!outcome) {
             complete = false;
@@ -67,6 +106,7 @@ export class DeliveryStatusService {
     }
     return complete;
   }
+
   start(): () => void {
     const timer = startExclusiveInterval(
       () => this.reconcile(),
@@ -76,6 +116,7 @@ export class DeliveryStatusService {
     timer.unref();
     return () => clearInterval(timer);
   }
+
   async reconcile(batchSize = DELIVERY_STATUS_RECONCILE_BATCH_SIZE): Promise<void> {
     const logs = await this.prisma.webhookEventLog.findMany({
       where: {

@@ -439,7 +439,9 @@ export class AuthService {
    */
   private async _issueTokens(user: AuthenticatedUser, deviceId: string): Promise<AuthTokens> {
     const { token: refreshToken, jti } = signRefreshToken(user.id, deviceId);
-    const accessToken = signAccessToken(user);
+    // El access token queda ligado a la sesión de refresh para que las
+    // conexiones persistentes puedan revocarse antes de su expiración.
+    const accessToken = signAccessToken(user, jti);
 
     const ttl = parseExpiresInSeconds(env.JWT_REFRESH_EXPIRES_IN);
     const expiresAt = new Date(Date.now() + ttl * 1000);

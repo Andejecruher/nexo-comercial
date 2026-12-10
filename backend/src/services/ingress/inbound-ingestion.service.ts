@@ -26,6 +26,8 @@ import {
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import { withRealtimeTransaction } from '../realtime/realtime-transaction';
 import { TicketService } from '../tickets/ticket.service';
+import { TENANT_CAPABILITY } from '../tenants/tenant-capability.catalog';
+import type { TenantCapabilityService } from '../tenants/tenant-capability.service';
 
 /**
  * Derives the ingestion scope from the verified receiving line.
@@ -59,6 +61,7 @@ export class InboundIngestionService {
     private readonly prisma: PrismaService,
     private readonly notifier: RealtimeNotifier,
     private readonly tickets: TicketService,
+    private readonly capabilities?: TenantCapabilityService,
   ) {}
 
   async ingest(input: ParsedWebhookMessage, correlationId: string): Promise<InboxEvent> {
@@ -117,6 +120,25 @@ export class InboundIngestionService {
               );
             }
             if (inbox.ingestedAt) return inbox;
+            // Tenant status and inbound capability are operational conditions:
+            // the durable event is kept with its owner, but no consumer runs.
+            if (tenantId) {
+              const tenant = await tx.tenant.findUnique({
+                where: { id: tenantId },
+                select: { status: true },
+              });
+              if (tenant?.status !== 'active') return inbox;
+            }
+            if (
+              tenantId &&
+              this.capabilities &&
+              !(await this.capabilities.isEnabledForTenant(
+                tenantId,
+                TENANT_CAPABILITY.messagingInbound,
+              ))
+            ) {
+              return inbox;
+            }
             const messages = new MessageRepository(db, messagingScope);
             const existing = await messages.findByExternalId(input.message.id, tenantId);
             if (existing)

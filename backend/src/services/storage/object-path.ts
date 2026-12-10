@@ -12,5 +12,9 @@ export function assertObjectPath(path: string): string {
 }
 
 export function isGcsMediaKey(key: string): boolean {
-  return key.startsWith('conversations/') || key.startsWith('gs://');
+  return (
+    key.startsWith('conversations/') ||
+    key.startsWith('tenants/') ||
+    key.startsWith('gs://')
+  );
 }

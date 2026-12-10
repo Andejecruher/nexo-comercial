@@ -27,6 +27,7 @@ import { errorHandler } from './middlewares/errorHandler';
 import { createPubSubPushAuthMiddleware } from './middlewares/pubsub-push-auth.middleware';
 
 // Servicios de infraestructura
+import { NotificationProjector } from './services/notifications/notification-projector.service';
 import { PrismaService } from './services/prisma.service';
 import { PubSubRealtimeTransport } from './services/realtime/pubsub-realtime-transport.service';
 import { createPubSubClient } from './services/realtime/pubsub.util';
@@ -35,8 +36,8 @@ import {
   createApiRealtimeSubscriber,
   realtimeStartupHazards,
 } from './services/realtime/realtime-runtime.factory';
-import { NotificationProjector } from './services/notifications/notification-projector.service';
 import { canSubscribeToConversation } from './services/realtime/socket-subscribe-auth';
+import { TenantCapabilityService } from './services/tenants/tenant-capability.service';
 import { WebsocketGatewayService } from './services/realtime/websocket-gateway.service';
 import { reconcilePendingBackgroundTasks } from './services/tasks/background-task-reconciler.service';
 
@@ -76,7 +77,7 @@ app.use(/^(?!\/(api-docs|docs))/, helmet());
  */
 app.use(
   cors({
-    origin: env.CORS_ORIGIN,
+    origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
     allowedHeaders: [
       'Content-Type',
@@ -139,6 +140,7 @@ const realtimeTransport = env.REALTIME_DURABLE_ENABLED
   ? new PubSubRealtimeTransport(pubsubClient)
   : undefined;
 const routeRuntime = registerRoutes(app, { prisma, realtimeTransport });
+const tenantCapabilities = new TenantCapabilityService(prisma);
 
 // ── Manejo global de errores ──────────────────────────────────────────────────
 // errorHandler normaliza AppError, ValidationError y errores genéricos al
@@ -168,19 +170,20 @@ async function start(): Promise<void> {
 
   const websocketGateway = env.WS_ENABLED
     ? await WebsocketGatewayService.create(httpServer, {
-        corsOrigin: env.WS_CORS_ORIGIN || env.CORS_ORIGIN,
-        path: env.WS_PATH,
-        legacyCriticalEventBusBridgeEnabled: !env.REALTIME_DURABLE_ENABLED,
-        authorizeSubscribe: (user: { userId: string }, conversationId: string) =>
-          canSubscribeToConversation(prisma, user.userId, conversationId),
-        metrics: createRealtimeMetrics('api'),
-        pubsubAdapter: {
-          enabled: env.SOCKETIO_PUBSUB_ADAPTER_ENABLED,
-          projectId: env.GCP_PROJECT_ID || env.GOOGLE_CLOUD_PROJECT_ID,
-          topicName: env.SOCKETIO_PUBSUB_TOPIC,
-          subscriptionPrefix: env.SOCKETIO_PUBSUB_SUBSCRIPTION_PREFIX,
-        },
-      })
+      corsOrigin: env.WS_CORS_ORIGIN || env.CORS_ORIGIN,
+      path: env.WS_PATH,
+      legacyCriticalEventBusBridgeEnabled: !env.REALTIME_DURABLE_ENABLED,
+      authorizeSubscribe: (user: { userId: string }, conversationId: string) =>
+        canSubscribeToConversation(prisma, user.userId, conversationId, tenantCapabilities),
+      metrics: createRealtimeMetrics('api'),
+      prisma,
+      pubsubAdapter: {
+        enabled: env.SOCKETIO_PUBSUB_ADAPTER_ENABLED,
+        projectId: env.GCP_PROJECT_ID || env.GOOGLE_CLOUD_PROJECT_ID,
+        topicName: env.SOCKETIO_PUBSUB_TOPIC,
+        subscriptionPrefix: env.SOCKETIO_PUBSUB_SUBSCRIPTION_PREFIX,
+      },
+    })
     : undefined;
 
   const realtimeSubscriber = createApiRealtimeSubscriber({

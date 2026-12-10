@@ -29,6 +29,13 @@ function setup() {
     },
   };
   const prisma: any = {
+    communicationLine: {
+      findFirst: jest.fn().mockResolvedValue({
+        id: 'original-line',
+        tenantId: null,
+        isActive: true,
+      }),
+    },
     attachment: {
       findMany: jest.fn().mockResolvedValue([row]),
       updateMany: jest.fn().mockImplementation(async ({ where, data }: any) => {
@@ -103,6 +110,7 @@ it('stores a GCS path only after stream validation and emits a fresh update even
   expect(provider.downloadMediaStream).toHaveBeenCalledWith('media', {
     lineExternalIdentifier: 'phone',
     allowDefault: false,
+    bypassCache: true,
   });
   expect(storage.put).toHaveBeenCalledWith(
     expect.objectContaining({ attachmentId: 'att', stream: expect.any(Readable) }),
@@ -139,6 +147,24 @@ it('fails closed for a permanent format error without uploading or publishing re
   expect(row.storageKey).toBeUndefined();
   expect(notifier.notifyCritical).not.toHaveBeenCalled();
 });
+it('fails closed when the attachment line belongs to another tenant', async () => {
+  const { service, prisma, provider, storage, row } = setup();
+  row.message.tenantId = '550e8400-e29b-41d4-a716-4466554400aa';
+  row.message.conversation.tenantId = '550e8400-e29b-41d4-a716-4466554400aa';
+  prisma.communicationLine.findFirst.mockResolvedValue({
+    id: 'original-line',
+    tenantId: '550e8400-e29b-41d4-a716-4466554400bb',
+    isActive: true,
+  });
+
+  await service.reconcile();
+
+  expect(provider.downloadMediaStream).not.toHaveBeenCalled();
+  expect(storage.put).not.toHaveBeenCalled();
+  expect(row.processingState).toBe('failed');
+  expect(row.lastErrorCode).toBe('MEDIA_OWNERSHIP_MISMATCH');
+});
+
 it('does no provider or storage work when another worker wins the claim', async () => {
   const { service, prisma, provider, storage, cache } = setup();
   prisma.attachment.updateMany.mockImplementation(async ({ data }: any) => ({

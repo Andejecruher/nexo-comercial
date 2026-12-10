@@ -33,6 +33,7 @@ function makePrisma() {
     outboxEvent: {
       updateMany: jest.fn(async () => ({ count: 1 })),
     },
+    $executeRaw: jest.fn(async () => 1),
   };
 
   const prisma = {
@@ -153,6 +154,29 @@ describe('OutboxProcessorService — persistencia de wamid', () => {
   });
 });
 
+describe('OutboxProcessorService — tenant capability', () => {
+  it('parks a tenant event without sending when the outbound capability is disabled', async () => {
+    const prisma = makePrisma();
+    const tenantId = '550e8400-e29b-41d4-a716-4466554400aa';
+    prisma.outboxEvent.findUnique.mockResolvedValue(makeEvent({ tenantId }) as never);
+    const send = jest.fn(async () => ({ messages: [{ id: 'wamid.out' }] }));
+    const isEnabledForTenant = jest.fn(async () => false);
+    const processor = new OutboxProcessorService(
+      prisma as never,
+      { send } as never,
+      undefined,
+      {
+        tenantOutboundEnabled: () => true,
+        tenantCapabilities: { isEnabledForTenant } as never,
+      },
+    );
+
+    await expect(processor.processEventById(EVENT_ID)).resolves.toBe('noop');
+    expect(isEnabledForTenant).toHaveBeenCalledWith(tenantId, 'messaging_outbound');
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe('OutboxProcessorService — uncertain outcomes', () => {
   it('does not automatically resend a request whose network outcome is unknown', async () => {
     const prisma = makePrisma();
@@ -191,9 +215,31 @@ describe('OutboxProcessorService — uncertain outcomes', () => {
     );
     expect(query).toHaveBeenCalled();
     expect((query.mock.calls as unknown as unknown[][])[0]).toContain('uncertain');
-    expect(notifier.notifyCritical).toHaveBeenCalledWith(
-      prisma.__tx,
-      expect.objectContaining({ eventType: 'conversation.updated' }),
+  });
+  it('never resends a recovered lease whose previous attempt crossed the provider boundary', async () => {
+    const prisma = makePrisma();
+    prisma.outboxEvent.findUnique.mockResolvedValue(
+      makeEvent({ sendAttemptedAt: new Date() }) as never,
+    );
+    const updateMany = prisma.outboxEvent.updateMany as jest.Mock;
+    updateMany.mockImplementation((async (args: { where: { sendAttemptedAt?: null } }) => {
+      // The conditional attempt fence loses when an attempt is already recorded.
+      if (args.where.sendAttemptedAt === null) return { count: 0 };
+      return { count: 1 };
+    }) as never);
+    const send = jest.fn(async () => ({ messages: [{ id: 'wamid.out' }] }));
+    const processor = new OutboxProcessorService(prisma as never, { send } as never);
+
+    await expect(processor.processEventById(EVENT_ID)).resolves.toBe('processed');
+
+    expect(send).not.toHaveBeenCalled();
+    expect(prisma.__tx.outboxEvent.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'dead_lettered',
+          lastError: 'OUTBOX_SEND_ATTEMPT_UNRESOLVED:UNCERTAIN',
+        }),
+      }),
     );
   });
 });

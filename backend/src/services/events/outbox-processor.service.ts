@@ -39,11 +39,21 @@ import {
 import { WhatsAppLineContext } from '../whatsapp/whatsapp-line-config.resolver';
 import { WhatsAppProvider } from '../whatsapp/whatsapp.provider';
 import { OutboxLineContext, parseOutboxPayload, serializeOutboxPayload } from './outbox-payload';
+import { TENANT_CAPABILITY } from '../tenants/tenant-capability.catalog';
+import type { TenantCapabilityService } from '../tenants/tenant-capability.service';
 
 const log = createStructuredLogger('OutboxProcessor');
 const QUEUE_LEASE_MS = 5 * 60_000;
 
 const MISSING_WAMID_ERROR = 'Provider returned success without message id';
+
+/** Raised when a worker discovers it no longer owns the outbox lease. */
+class OutboxLeaseLostError extends Error {
+  constructor() {
+    super('OUTBOX_LEASE_LOST');
+    this.name = 'OutboxLeaseLostError';
+  }
+}
 
 interface OutboxWorkItem {
   outboxEventId: string;
@@ -53,6 +63,7 @@ interface OutboxWorkItem {
   retryCount: number;
   correlationId: string;
   wamid?: string;
+  sendAttemptToken?: string;
 }
 
 type OutboxClaimRow = {
@@ -78,6 +89,7 @@ export class OutboxProcessorService {
   private readonly messageRepo: MessageRepository;
   private readonly realtimeNotifier?: RealtimeNotifier;
   private readonly tenantOutboundEnabled: () => boolean;
+  private readonly tenantCapabilities?: TenantCapabilityService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -87,10 +99,12 @@ export class OutboxProcessorService {
       pollIntervalMs?: number;
       realtimeNotifier?: RealtimeNotifier;
       tenantOutboundEnabled?: () => boolean;
+      tenantCapabilities?: TenantCapabilityService;
     } = {},
   ) {
     this.pollIntervalMs = options.pollIntervalMs ?? env.OUTBOX_POLL_INTERVAL_MS;
     this.realtimeNotifier = options.realtimeNotifier;
+    this.tenantCapabilities = options.tenantCapabilities;
     this.tenantOutboundEnabled =
       options.tenantOutboundEnabled ?? (() => env.TENANT_OUTBOUND_MESSAGING_ENABLED);
     this.messageRepo = new MessageRepository(
@@ -235,13 +249,36 @@ export class OutboxProcessorService {
     const { outboxEventId, waPayload } = item;
 
     try {
-      const checkpointedWamid = item.wamid?.trim() || undefined;
+      let checkpointedWamid = item.wamid?.trim() || undefined;
+      if (!checkpointedWamid) {
+        const attempt = await this.beginSendAttempt(outboxEventId);
+        if (!attempt) {
+          // Another execution already crossed the external-call boundary for
+          // this row. Never resend: adopt a checkpointed wamid when present,
+          // otherwise quarantine the ambiguous result.
+          const fresh = await this.prisma.outboxEvent.findUnique({
+            where: { id: outboxEventId },
+            select: { wamid: true },
+          });
+          if (fresh?.wamid) checkpointedWamid = fresh.wamid;
+          else {
+            await this.quarantineUnresolvedAttempt(outboxEventId, item.correlationId);
+            return;
+          }
+        } else {
+          item.sendAttemptToken = attempt.token;
+        }
+      }
       const wamid = checkpointedWamid ?? (await this.sendAndCheckpoint(item, waPayload));
 
       if (!wamid) {
         log('error', 'outbox.missing_wamid', item.correlationId, { outboxEventId });
         await this.prisma.outboxEvent.updateMany({
-          where: { id: outboxEventId, status: 'sending' },
+          where: {
+            id: outboxEventId,
+            status: 'sending',
+            ...(item.sendAttemptToken ? { sendAttemptToken: item.sendAttemptToken } : {}),
+          },
           data: {
             status: 'dead_lettered',
             lastError: MISSING_WAMID_ERROR,
@@ -260,7 +297,13 @@ export class OutboxProcessorService {
         });
 
         await tx.outboxEvent.updateMany({
-          where: { id: outboxEventId, status: 'sending' },
+          // The attempt token fences this write: a worker that lost the lease
+          // can never overwrite the result of the execution that owns it.
+          where: {
+            id: outboxEventId,
+            status: 'sending',
+            ...(item.sendAttemptToken ? { sendAttemptToken: item.sendAttemptToken } : {}),
+          },
           data: {
             status: 'sent',
             sentAt: new Date(),
@@ -273,10 +316,19 @@ export class OutboxProcessorService {
       });
     } catch (err: unknown) {
       if (err instanceof AppError && err.code === 'WHATSAPP_WINDOW_CLOSED') {
-        await this.prisma.outboxEvent.updateMany({
-          where: { id: outboxEventId, status: 'sending' },
+        // The terminal state is written BEFORE the fence is cleared and is
+        // conditional on the attempt token: a worker that lost its lease can
+        // never clear another execution's fence nor overwrite its state.
+        const closed = await this.prisma.outboxEvent.updateMany({
+          where: {
+            id: outboxEventId,
+            status: 'sending',
+            ...(item.sendAttemptToken ? { sendAttemptToken: item.sendAttemptToken } : {}),
+          },
           data: { status: 'dead_lettered', lastError: err.code, lockedAt: null, lockedBy: null },
         });
+        if (closed.count === 1 && item.sendAttemptToken)
+          await this.clearSendAttempt(outboxEventId, item.sendAttemptToken);
         const message = await this.prisma.message.findUnique({
           where: { idempotencyKey: item.correlationId },
         });
@@ -317,7 +369,11 @@ export class OutboxProcessorService {
         : new Date(Date.now() + delaySeconds * 1000 + Math.floor(Math.random() * 1000));
 
       const failureUpdate = {
-        where: { id: outboxEventId, status: 'sending' as const },
+        where: {
+          id: outboxEventId,
+          status: 'sending' as const,
+          ...(item.sendAttemptToken ? { sendAttemptToken: item.sendAttemptToken } : {}),
+        },
         data: {
           retryCount: { increment: 1 },
           lastError: errorMsg,
@@ -358,7 +414,14 @@ export class OutboxProcessorService {
             occurredAt: new Date().toISOString(),
             triggeredBy: 'system',
           });
-      } else await this.prisma.outboxEvent.updateMany(failureUpdate);
+      } else {
+        const failed = await this.prisma.outboxEvent.updateMany(failureUpdate);
+        // Only a retry releases the fence, and only if this execution still
+        // owned it. Terminal/uncertain outcomes keep the fence for
+        // reconciliation.
+        if (!terminal && failed.count === 1 && item.sendAttemptToken)
+          await this.clearSendAttempt(outboxEventId, item.sendAttemptToken);
+      }
       if (propagateFailure) throw err;
     }
   }
@@ -384,6 +447,20 @@ export class OutboxProcessorService {
       log('debug', 'outbox.tenant_paused_module_disabled', event.id, { tenantId });
       return 'noop';
     }
+    // Per-tenant capability: a durable intent is parked (never sent) while the
+    // tenant capability is disabled, and every authorization condition is
+    // revalidated when it is enabled again. Internal reconciliation paths are
+    // not gated here.
+    if (
+      this.tenantCapabilities &&
+      !(await this.tenantCapabilities.isEnabledForTenant(
+        tenantId,
+        TENANT_CAPABILITY.messagingOutbound,
+      ))
+    ) {
+      log('debug', 'outbox.tenant_paused_capability_disabled', event.id, { tenantId });
+      return 'noop';
+    }
 
     const payload = parseOutboxPayload(event.payload);
     if (!payload) {
@@ -394,12 +471,42 @@ export class OutboxProcessorService {
     const claimed = await this.claimOutboxEvent(event.id, event.retryCount);
     if (!claimed) return 'noop';
 
+    // Re-read after the claim: a previous owner may have crossed the external
+    // call boundary and crashed before persisting the provider id.
+    const claimedState = await this.prisma.outboxEvent.findUnique({
+      where: { id: event.id },
+      select: { wamid: true, sendAttemptedAt: true },
+    });
+    if (claimedState?.sendAttemptedAt && !claimedState.wamid) {
+      await this.terminateTenantEvent(
+        event,
+        'OUTBOX_SEND_ATTEMPT_UNRESOLVED:UNCERTAIN',
+        'uncertain',
+      );
+      return 'processed';
+    }
+
+    let attemptToken: string | undefined;
+    if (!claimedState?.wamid) {
+      const attempt = await this.beginSendAttempt(event.id);
+      if (!attempt) {
+        await this.terminateTenantEvent(
+          event,
+          'OUTBOX_SEND_ATTEMPT_UNRESOLVED:UNCERTAIN',
+          'uncertain',
+        );
+        return 'processed';
+      }
+      attemptToken = attempt.token;
+    }
+
     const ownership = await this.loadTenantOwnership(event, tenantId);
     if (!ownership.line) {
       const reason = ownership.revokedReason ?? 'OUTBOX_OWNERSHIP_MISMATCH';
       const outcome =
         reason === 'OUTBOX_OWNERSHIP_MISMATCH' ? 'failed' : 'cancelled';
-      await this.terminateTenantEvent(event, reason, outcome);
+      await this.terminateTenantEvent(event, reason, outcome, attemptToken);
+      if (attemptToken) await this.clearSendAttempt(event.id, attemptToken);
       return 'processed';
     }
     const line = ownership.line;
@@ -410,36 +517,66 @@ export class OutboxProcessorService {
     ) {
       // The persisted intent must address the owner's contact. A tampered
       // payload can never redirect a tenant message to another number.
-      await this.terminateTenantEvent(event, 'OUTBOX_RECIPIENT_MISMATCH', 'failed');
+      await this.terminateTenantEvent(event, 'OUTBOX_RECIPIENT_MISMATCH', 'failed', attemptToken);
+      if (attemptToken) await this.clearSendAttempt(event.id, attemptToken);
       return 'processed';
     }
 
     let wamid =
       typeof event.wamid === 'string' && event.wamid.trim().length > 0
         ? event.wamid.trim()
-        : undefined;
+        : typeof claimedState?.wamid === 'string' && claimedState.wamid.trim().length > 0
+          ? claimedState.wamid.trim()
+          : undefined;
 
     try {
       if (!wamid) {
         const response = await this.whatsappProvider.send(payload.waPayload, {
           lineId: line.id,
           allowDefault: false,
+          // A deactivated line or rotated credential must not be served from an
+          // unexpired cache entry.
+          bypassCache: true,
         });
         wamid = extractProviderMessageId(response);
         if (!wamid) {
-          await this.terminateTenantEvent(event, MISSING_WAMID_ERROR, 'failed');
+          // The provider may have accepted the message even though the id was
+          // not returned. Keep the attempt fence and quarantine as uncertain.
+          await this.terminateTenantEvent(event, MISSING_WAMID_ERROR, 'uncertain');
           return 'processed';
         }
         // Checkpoint the provider id before the final transaction: a crash or
         // DB error afterwards must never cause a second external send.
         await this.prisma.outboxEvent.updateMany({
-          where: { id: event.id, status: 'sending' },
+          where: {
+            id: event.id,
+            status: 'sending',
+            ...(attemptToken ? { sendAttemptToken: attemptToken } : {}),
+          },
           data: { wamid },
         });
       }
 
       const providerMessageId = wamid;
       await this.prisma.$transaction(async (tx) => {
+        const finalized = await tx.outboxEvent.updateMany({
+          // Token-fenced: a worker that lost the lease can never mark another
+          // execution's event as sent.
+          where: {
+            id: event.id,
+            status: 'sending',
+            ...(attemptToken ? { sendAttemptToken: attemptToken } : {}),
+          },
+          data: {
+            status: 'sent',
+            sentAt: new Date(),
+            wamid: providerMessageId,
+            nextRetryAt: null,
+            lockedAt: null,
+            lockedBy: null,
+          },
+        });
+        if (finalized.count === 0) throw new OutboxLeaseLostError();
         const scope = verifiedTenantMessagingScope(
           tenantId,
           'outbox.process_tenant',
@@ -450,24 +587,23 @@ export class OutboxProcessorService {
           idempotencyKey: event.idempotencyKey,
           wamid: providerMessageId,
         });
-        await tx.outboxEvent.updateMany({
-          where: { id: event.id, status: 'sending' },
-          data: {
-            status: 'sent',
-            sentAt: new Date(),
-            wamid: providerMessageId,
-            nextRetryAt: null,
-            lockedAt: null,
-            lockedBy: null,
-          },
-        });
       });
     } catch (err: unknown) {
+      if (err instanceof OutboxLeaseLostError) {
+        // The provider already accepted the message and the wamid is
+        // checkpointed; another owner finalizes it. Never resend.
+        log('error', 'outbox.lease_lost', event.id, { outboxEventId: event.id });
+        return 'processed';
+      }
       if (wamid) {
         // The provider already accepted the message. Only the local checkpoint
         // failed; retry it without ever resending.
         await this.prisma.outboxEvent.updateMany({
-          where: { id: event.id, status: 'sending' },
+          where: {
+            id: event.id,
+            status: 'sending',
+            ...(attemptToken ? { sendAttemptToken: attemptToken } : {}),
+          },
           data: {
             status: 'failed',
             lastError: 'OUTBOX_CHECKPOINT_FAILED',
@@ -478,7 +614,21 @@ export class OutboxProcessorService {
         });
         return 'processed';
       }
-      await this.handleTenantSendFailure(event, err);
+      const definitive = err instanceof MetaApiError || err instanceof AppError;
+      if (!definitive) {
+        // Timeout, abort, network or unknown error: the provider may have
+        // accepted the message. Never retry automatically.
+        await this.terminateTenantEvent(
+          event,
+          `${err instanceof Error ? err.name : 'OUTBOX_SEND_FAILED'}:UNCERTAIN`,
+          'uncertain',
+          attemptToken,
+        );
+        return 'processed';
+      }
+      const retryScheduled = await this.handleTenantSendFailure(event, err, attemptToken);
+      if (retryScheduled && attemptToken)
+        await this.clearSendAttempt(event.id, attemptToken);
     }
     return 'processed';
   }
@@ -571,7 +721,11 @@ export class OutboxProcessorService {
     return { line, recipientPhone: conversation.citizen.phone };
   }
 
-  private async handleTenantSendFailure(event: OutboxEvent, err: unknown): Promise<void> {
+  private async handleTenantSendFailure(
+    event: OutboxEvent,
+    err: unknown,
+    attemptToken?: string,
+  ): Promise<boolean> {
     const tenantId = event.tenantId ?? undefined;
     const errorCode: string =
       err instanceof MetaApiError
@@ -606,12 +760,17 @@ export class OutboxProcessorService {
         event,
         uncertain ? `${errorCode}:UNCERTAIN` : errorCode,
         uncertain ? 'uncertain' : 'failed',
+        attemptToken,
       );
-      return;
+      return false;
     }
 
-    await this.prisma.outboxEvent.updateMany({
-      where: { id: event.id, status: 'sending' },
+    const retryUpdate = await this.prisma.outboxEvent.updateMany({
+      where: {
+        id: event.id,
+        status: 'sending',
+        ...(attemptToken ? { sendAttemptToken: attemptToken } : {}),
+      },
       data: {
         status: 'failed',
         retryCount: { increment: 1 },
@@ -621,6 +780,7 @@ export class OutboxProcessorService {
         lockedBy: null,
       },
     });
+    return retryUpdate.count === 1;
   }
 
   /**
@@ -632,10 +792,15 @@ export class OutboxProcessorService {
     event: OutboxEvent,
     reason: string,
     outcome: 'failed' | 'uncertain' | 'cancelled',
+    attemptToken?: string,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await tx.outboxEvent.updateMany({
-        where: { id: event.id, status: { in: ['pending', 'sending', 'failed'] } },
+        where: {
+          id: event.id,
+          status: { in: ['pending', 'sending', 'failed'] },
+          ...(attemptToken ? { sendAttemptToken: attemptToken } : {}),
+        },
         data: {
           status: 'dead_lettered',
           lastError: reason,
@@ -655,6 +820,61 @@ export class OutboxProcessorService {
             AND tenant_id = ${event.tenantId}::uuid
         `;
       }
+    });
+  }
+
+  /**
+   * Durable fence written immediately before the external provider call.
+   *
+   * The update is conditional on `wamid IS NULL AND send_attempted_at IS NULL`,
+   * so exactly one execution can cross the boundary. If it returns null another
+   * execution already did (possibly crashing afterwards), and the caller must
+   * reconcile instead of sending again.
+   */
+  private async beginSendAttempt(outboxEventId: string): Promise<{ token: string } | null> {
+    const token = randomUUID();
+    const result = await this.prisma.outboxEvent.updateMany({
+      where: { id: outboxEventId, wamid: null, sendAttemptedAt: null },
+      data: { sendAttemptedAt: new Date(), sendAttemptToken: token },
+    });
+    return result.count === 1 ? { token } : null;
+  }
+
+  /** Clears the fence only for a definitive pre-acceptance failure. */
+  private async clearSendAttempt(outboxEventId: string, token: string): Promise<void> {
+    await this.prisma.outboxEvent.updateMany({
+      where: { id: outboxEventId, sendAttemptToken: token, wamid: null },
+      data: { sendAttemptedAt: null, sendAttemptToken: null },
+    });
+  }
+
+  /**
+   * Historical-path quarantine: the row stays owned by nobody (tenant NULL),
+   * but it is never resent. The correlated message (if any) is marked uncertain.
+   */
+  private async quarantineUnresolvedAttempt(
+    outboxEventId: string,
+    correlationId: string,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.outboxEvent.updateMany({
+        where: { id: outboxEventId, wamid: null },
+        data: {
+          status: 'dead_lettered',
+          lastError: 'OUTBOX_SEND_ATTEMPT_UNRESOLVED:UNCERTAIN',
+          nextRetryAt: null,
+          lockedAt: null,
+          lockedBy: null,
+        },
+      });
+      await tx.$executeRaw`
+        UPDATE messages
+        SET meta = jsonb_set(
+          jsonb_set(meta, '{deliveryState}', to_jsonb('uncertain'::text)),
+          '{deliveryErrorCode}', to_jsonb('OUTBOX_SEND_ATTEMPT_UNRESOLVED'::text)
+        )
+        WHERE idempotency_key = ${correlationId}
+      `;
     });
   }
 

@@ -180,10 +180,74 @@ describe('2.4C messaging child integrity — real PostgreSQL', () => {
         fileSizeBytes: 10,
         messageId: messageA,
         citizenId: citizenA,
+        tenantId: tenantA,
       },
     });
     attachmentIds.push(attachment.id);
     expect(attachment.messageId).toBe(messageA);
+    expect(attachment.tenantId).toBe(tenantA);
+  });
+
+  it('rejects a tenant-owned attachment bound to another tenant message', async () => {
+    await expect(
+      prisma.attachment.create({
+        data: {
+          storageKey: `conversations/test/${randomUUID()}.bin`,
+          mimeType: 'application/octet-stream',
+          fileSizeBytes: 10,
+          messageId: messageB,
+          tenantId: tenantA,
+        },
+      }),
+    ).rejects.toThrow(/attachment tenant does not own message/);
+  });
+
+  it('rejects reassigning or clearing an attachment owner', async () => {
+    const unbound = await prisma.attachment.create({
+      data: {
+        storageKey: `conversations/test/${randomUUID()}.bin`,
+        mimeType: 'application/octet-stream',
+        fileSizeBytes: 10,
+        tenantId: tenantA,
+      },
+    });
+    attachmentIds.push(unbound.id);
+
+    await expect(
+      prisma.attachment.update({ where: { id: unbound.id }, data: { tenantId: tenantB } }),
+    ).rejects.toThrow(/immutable/);
+    await expect(
+      prisma.attachment.update({ where: { id: unbound.id }, data: { tenantId: null } }),
+    ).rejects.toThrow(/immutable/);
+  });
+
+  it('rejects binding an unowned-history attachment to a tenant message', async () => {
+    const historical = await prisma.attachment.create({
+      data: {
+        storageKey: `conversations/test/${randomUUID()}.bin`,
+        mimeType: 'application/octet-stream',
+        fileSizeBytes: 10,
+      },
+    });
+    attachmentIds.push(historical.id);
+
+    await expect(
+      prisma.attachment.update({ where: { id: historical.id }, data: { messageId: messageA } }),
+    ).rejects.toThrow(/attachment tenant does not own message/);
+  });
+
+  it('rejects a tenant-owned attachment bound to another tenant citizen', async () => {
+    await expect(
+      prisma.attachment.create({
+        data: {
+          storageKey: `conversations/test/${randomUUID()}.bin`,
+          mimeType: 'application/octet-stream',
+          fileSizeBytes: 10,
+          citizenId: citizenB,
+          tenantId: tenantA,
+        },
+      }),
+    ).rejects.toThrow(/attachment tenant does not own citizen/);
   });
 
   it('rejects a read cursor from a user without membership of the owner tenant', async () => {

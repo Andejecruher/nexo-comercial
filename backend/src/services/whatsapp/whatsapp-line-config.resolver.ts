@@ -11,6 +11,12 @@ export interface WhatsAppLineContext {
   lineId?: string;
   lineExternalIdentifier?: string;
   allowDefault?: boolean;
+  /**
+   * Security-sensitive operations (tenant-owned sends, media downloads, HMAC
+   * verification) set this so a deactivated line or rotated credential is
+   * never used from a still-valid cache entry.
+   */
+  bypassCache?: boolean;
 }
 
 export interface WhatsAppLineRuntimeConfig {
@@ -48,8 +54,12 @@ export class WhatsAppLineConfigResolver {
   }
 
   private async resolveLine(input: WhatsAppLineContext, allowDefault: boolean): Promise<RawLine> {
+    const cacheOptions = input.bypassCache ? { bypassCache: true } : {};
     if (input.lineId) {
-      const byLineId = await getCommunicationLineCached(this.prisma, { lineId: input.lineId });
+      const byLineId = await getCommunicationLineCached(this.prisma, {
+        lineId: input.lineId,
+        ...cacheOptions,
+      });
       if (byLineId) {
         return byLineId;
       }
@@ -58,6 +68,7 @@ export class WhatsAppLineConfigResolver {
     if (input.lineExternalIdentifier) {
       const byExternalIdentifier = await getCommunicationLineCached(this.prisma, {
         externalIdentifier: input.lineExternalIdentifier,
+        ...cacheOptions,
       });
       if (byExternalIdentifier) {
         return byExternalIdentifier;
@@ -86,6 +97,7 @@ export class WhatsAppLineConfigResolver {
 
     const cachedDefaultLine = await getCommunicationLineCached(this.prisma, {
       lineId: defaultLine.id,
+      ...cacheOptions,
     });
     if (!cachedDefaultLine) {
       throw new Error('Default WhatsApp communication line could not be loaded');

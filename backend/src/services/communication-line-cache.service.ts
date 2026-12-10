@@ -37,13 +37,25 @@ function decryptOrRaw(value: unknown): string | null {
 
 export async function getCommunicationLineCached(
   prisma: PrismaClient,
-  opts: { lineId?: string; id?: string; externalIdentifier?: string; ttlMs?: number },
+  opts: {
+    lineId?: string;
+    id?: string;
+    externalIdentifier?: string;
+    ttlMs?: number;
+    /**
+     * Security-sensitive callers (tenant sends, media downloads, HMAC
+     * verification) must observe line deactivation and credential rotation
+     * immediately. When true the cached entry is never served; the row is read
+     * from PostgreSQL and the cache is refreshed with that authoritative value.
+     */
+    bypassCache?: boolean;
+  },
 ): Promise<CachedCommunicationLine | null> {
   const key = makeKey(opts);
   const now = Date.now();
 
   const entry = cache.get(key);
-  if (entry && entry.expiresAt > now) return entry.value;
+  if (!opts.bypassCache && entry && entry.expiresAt > now) return entry.value;
   if (inflight.has(key)) return inflight.get(key)!;
 
   const p = (async () => {
@@ -135,11 +147,29 @@ export function setCommunicationLineCache(
   cache.set(key, { value, expiresAt: Date.now() + (ttlMs ?? DEFAULT_TTL_MS) });
 }
 
+/**
+ * Drops every alias that resolves to the given line id. The cache stores the
+ * same line under `line:<id>`, `ext:<externalIdentifier>` and
+ * `id:<phoneNumberId>`, so deleting only `line:<id>` leaves the other two
+ * serving stale credentials.
+ */
 export function invalidateCommunicationLineCacheById(id: string): void {
-  cache.delete(`line:${id}`);
-  cache.delete(`id:${id}`);
+  for (const [key, entry] of cache) {
+    const value = entry.value;
+    if (key === `line:${id}` || (value && value.id === id)) cache.delete(key);
+  }
+  inflight.clear();
 }
 
 export function invalidateCommunicationLineCacheByExternalIdentifier(ext: string): void {
+  const entry = cache.get(`ext:${ext}`);
   cache.delete(`ext:${ext}`);
+  const lineId = entry?.value?.id;
+  if (typeof lineId === 'string') invalidateCommunicationLineCacheById(lineId);
+}
+
+/** Test/ops helper: drops the whole in-process cache. */
+export function clearCommunicationLineCache(): void {
+  cache.clear();
+  inflight.clear();
 }

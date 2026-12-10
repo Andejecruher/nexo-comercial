@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { PrismaClient, TenantMembershipStatus, TenantStatus } from '@prisma/client';
 import type { Application } from 'express';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { createTenantMessagingRouter } from '../../routes/tenant-messaging.routes';
+import { TenantCapabilityService } from '../../services/tenants/tenant-capability.service';
 import { ensureTenantOwnerAccess } from '../../repositories/tenant-membership.repository';
 import type { PrismaService } from '../../services/prisma.service';
 import { TenantContextService } from '../../services/tenants/tenant-context.service';
@@ -31,6 +32,13 @@ const SEND = 'tenant.messaging.send';
 
 let db: PrismaClient;
 let app: Application;
+const mediaStorage = {
+  getSignedUrl: jest.fn(async () => ({
+    url: 'https://storage.example.test/authorized-object',
+    expiresAt: '2026-12-10T23:00:00Z',
+  })),
+};
+const attachments: Record<string, string> = {};
 
 interface Actor {
   id: string;
@@ -166,10 +174,20 @@ beforeAll(async () => {
   const contexts = new TenantContextService(db as PrismaService, {
     publicUrl: (key: string) => `https://assets.example.test/${key}`,
   });
+  const capabilities = new TenantCapabilityService(db as PrismaService, {
+    // The global send gate is exercised by the controller in this suite; the
+    // capability here only represents the per-tenant row.
+    messaging_outbound: () => true,
+  });
   app = createTestApp((_app, router) => {
     router.use(
       '/api/v1/tenant/messaging',
-      createTenantMessagingRouter({ contexts, prisma: db as PrismaService }),
+      createTenantMessagingRouter({
+        contexts,
+        prisma: db as PrismaService,
+        capabilities,
+        mediaStorage,
+      }),
     );
   });
 
@@ -196,6 +214,23 @@ beforeAll(async () => {
   await grant(tenants.C, actors.ownerC.id, [READ, MANAGE]);
   await makeUser('historicalAdmin', ['SUPER_ADMIN']);
 
+  // Module availability is explicit and separate from RBAC. A and B are
+  // enabled for this suite; C stays suspended and without capabilities.
+  await db.tenantCapability.createMany({
+    data: [
+      ...(['messaging_read', 'messaging_outbound', 'messaging_media'] as const).flatMap(
+        (capability) =>
+          [tenants.A, tenants.B].map((tenantId) => ({
+            tenantId,
+            capability,
+            enabled: true,
+            enabledAt: new Date(),
+            enabledBy: actors.ownerA.id,
+          })),
+      ),
+    ],
+  });
+
   await makeConversation('convA', tenants.A);
   await makeConversation('convB', tenants.B);
   await makeConversation('legacy', null);
@@ -207,6 +242,46 @@ beforeAll(async () => {
     },
   });
   lineBId = lineB.id;
+  const messageA = await db.message.findFirstOrThrow({
+    where: { conversationId: conversations.convA },
+  });
+  const messageB = await db.message.findFirstOrThrow({
+    where: { conversationId: conversations.convB },
+  });
+  const stored = (tenantId: string, conversationId: string, messageId: string, key?: string) =>
+    db.attachment.create({
+      data: {
+        messageId,
+        tenantId,
+        storageKey: key ?? `tenants/${tenantId}/messages/${conversationId}/${randomUUID()}-file.txt`,
+        mimeType: 'text/plain',
+        fileSizeBytes: 12,
+        processingState: 'stored',
+        // uploadedBy is deliberately a foreign user: it is never ownership.
+        uploadedBy: actors.readerA.id,
+      },
+    });
+  attachments.ownA = (await stored(tenants.A, conversations.convA, messageA.id)).id;
+  attachments.ownB = (await stored(tenants.B, conversations.convB, messageB.id)).id;
+  attachments.crossUploaderA = (
+    await stored(tenants.A, conversations.convA, messageA.id)
+  ).id;
+  attachments.wrongNamespace = (
+    await stored(
+      tenants.A,
+      conversations.convA,
+      messageA.id,
+      `tenants/${tenants.B}/messages/${conversations.convA}/${randomUUID()}-file.txt`,
+    )
+  ).id;
+  attachments.legacyNamespace = (
+    await stored(
+      tenants.A,
+      conversations.convA,
+      messageA.id,
+      `conversations/line/x/${randomUUID()}-file.txt`,
+    )
+  ).id;
 }, 120_000);
 
 afterAll(async () => {
@@ -261,6 +336,127 @@ describe('2.4D HTTP matrix — authentication and workspace context (1-8)', () =
     const res = await get(BASE, actors.ownerA, tenants.A);
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+  });
+
+  describe('attachment delivery matrix', () => {
+    const contentPath = (conversationId: string, attachmentId: string) =>
+      `${BASE}/${conversationId}/attachments/${attachmentId}/content`;
+
+    it('serves an authorized tenant attachment through a short-lived signed URL', async () => {
+      mediaStorage.getSignedUrl.mockClear();
+      const res = await get(
+        contentPath(conversations.convA, attachments.ownA),
+        actors.readerA,
+        tenants.A,
+      );
+      expect(res.status).toBe(307);
+      expect(res.headers.location).toBe('https://storage.example.test/authorized-object');
+      expect(res.headers['cache-control']).toBe('private, no-store');
+      expect(mediaStorage.getSignedUrl).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns an opaque 404 for a foreign tenant UUID or a foreign conversation', async () => {
+      mediaStorage.getSignedUrl.mockClear();
+      const foreignAttachment = await get(
+        contentPath(conversations.convA, attachments.ownB),
+        actors.readerA,
+        tenants.A,
+      );
+      expect(foreignAttachment.status).toBe(404);
+      const foreignConversation = await get(
+        contentPath(conversations.convB, attachments.ownB),
+        actors.readerA,
+        tenants.A,
+      );
+      expect(foreignConversation.status).toBe(404);
+      expect(mediaStorage.getSignedUrl).not.toHaveBeenCalled();
+    });
+
+    it('does not mix contexts for a dual-membership user', async () => {
+      const cross = await get(
+        contentPath(conversations.convA, attachments.ownA),
+        actors.dual,
+        tenants.B,
+      );
+      expect(cross.status).toBe(404);
+      const own = await get(
+        contentPath(conversations.convB, attachments.ownB),
+        actors.dual,
+        tenants.B,
+      );
+      expect(own.status).toBe(307);
+    });
+
+    it('does not treat uploadedBy as ownership', async () => {
+      mediaStorage.getSignedUrl.mockClear();
+      // readerA uploaded both files but is not a member of tenant B.
+      const res = await get(
+        contentPath(conversations.convA, attachments.crossUploaderA),
+        actors.readerA,
+        tenants.B,
+      );
+      expect(res.status).toBe(403);
+      expect(mediaStorage.getSignedUrl).not.toHaveBeenCalled();
+    });
+
+    it('rejects a storage namespace inconsistent with the owner', async () => {
+      mediaStorage.getSignedUrl.mockClear();
+      const wrongTenant = await get(
+        contentPath(conversations.convA, attachments.wrongNamespace),
+        actors.readerA,
+        tenants.A,
+      );
+      expect(wrongTenant.status).toBe(404);
+      const legacy = await get(
+        contentPath(conversations.convA, attachments.legacyNamespace),
+        actors.readerA,
+        tenants.A,
+      );
+      expect(legacy.status).toBe(404);
+      expect(mediaStorage.getSignedUrl).not.toHaveBeenCalled();
+    });
+
+    it('denies a suspended membership or a suspended tenant', async () => {
+      const suspendedMembership = await get(
+        contentPath(conversations.convA, attachments.ownA),
+        actors.suspendedA,
+        tenants.A,
+      );
+      expect(suspendedMembership.status).toBe(403);
+      const suspendedTenant = await get(
+        contentPath(conversations.convB, attachments.ownB),
+        actors.ownerC,
+        tenants.C,
+      );
+      expect(suspendedTenant.status).toBe(403);
+    });
+
+    it('denies when the media capability is disabled', async () => {
+      await db.tenantCapability.update({
+        where: {
+          tenantId_capability: { tenantId: tenants.A, capability: 'messaging_media' },
+        },
+        data: { enabled: false, enabledAt: null },
+      });
+      try {
+        mediaStorage.getSignedUrl.mockClear();
+        const res = await get(
+          contentPath(conversations.convA, attachments.ownA),
+          actors.readerA,
+          tenants.A,
+        );
+        expect(res.status).toBe(403);
+        expect(res.body.code).toBe('TENANT_CAPABILITY_DISABLED');
+        expect(mediaStorage.getSignedUrl).not.toHaveBeenCalled();
+      } finally {
+        await db.tenantCapability.update({
+          where: {
+            tenantId_capability: { tenantId: tenants.A, capability: 'messaging_media' },
+          },
+          data: { enabled: true, enabledAt: new Date(), enabledBy: actors.ownerA.id },
+        });
+      }
+    });
   });
 });
 
@@ -475,4 +671,6 @@ describe('2.4D HTTP matrix — outbound stays disabled (28)', () => {
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
   });
+
+
 });

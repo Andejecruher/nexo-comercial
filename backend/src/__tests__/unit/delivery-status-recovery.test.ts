@@ -4,6 +4,7 @@ const receipt = {
   recipientPhone: '',
   status: 'delivered' as const,
   timestamp: '1700000000',
+  phoneNumberId: '1000000001',
 };
 it('retains an unmatched receipt and recovers after provider id binding', async () => {
   const log: any = {
@@ -14,6 +15,9 @@ it('retains an unmatched receipt and recovers after provider id binding', async 
     webhookEventLog: {
       findMany: jest.fn().mockResolvedValue([log]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    communicationLine: {
+      findFirst: jest.fn().mockResolvedValue({ id: 'line', tenantId: null, isActive: true }),
     },
     $transaction: jest.fn(async (fn: any) => fn({})),
   };
@@ -51,7 +55,12 @@ it('retains an unmatched receipt and recovers after provider id binding', async 
   );
 });
 it('does not emit another notification for a duplicate receipt', async () => {
-  const prisma: any = { $transaction: async (fn: any) => fn({}) };
+  const prisma: any = {
+    communicationLine: {
+      findFirst: jest.fn().mockResolvedValue({ id: 'line', tenantId: null, isActive: true }),
+    },
+    $transaction: async (fn: any) => fn({}),
+  };
   const repository: any = {
     upsertStatusInTransaction: jest.fn().mockResolvedValue({ created: false }),
   };

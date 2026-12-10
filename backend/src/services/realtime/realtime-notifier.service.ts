@@ -16,6 +16,9 @@ export type RealtimePrismaTransactionClient = {
     create(args: {
       data: {
         id: string;
+        tenantId?: string | null;
+        conversationId?: string | null;
+        communicationLineId?: string | null;
         eventType: string;
         socketEventName: string;
         payload: Prisma.InputJsonValue;
@@ -59,14 +62,23 @@ export class RealtimeNotifier {
         ? await db.conversation.update({
             where: { id: event.conversationId },
             data: { realtimeVersion: { increment: 1 } },
-            select: { realtimeVersion: true, meta: { select: { communicationLineId: true } } },
+            select: {
+              realtimeVersion: true,
+              tenantId: true,
+              meta: { select: { communicationLineId: true } },
+            },
           })
         : undefined;
     const communicationLineId =
       event.communicationLineId ?? version?.meta?.communicationLineId ?? undefined;
+    // Ownership is derived from the persisted conversation row, never from the
+    // event payload or the caller. Historical/infrastructure events stay NULL.
+    const tenantId = version?.tenantId ?? undefined;
     const envelope = {
-      ...(communicationLineId ? { communicationLineId } : {}),
       ...event,
+      // Derived ownership always wins over anything carried by the event.
+      ...(tenantId ? { tenantId } : {}),
+      ...(communicationLineId ? { communicationLineId } : {}),
       ...(event.notificationPatch && communicationLineId
         ? { notificationPatch: { ...event.notificationPatch, communicationLineId } }
         : {}),
@@ -78,6 +90,9 @@ export class RealtimeNotifier {
     await tx.realtimeOutboxEvent.create({
       data: {
         id: event.eventId,
+        tenantId: tenantId ?? null,
+        conversationId: event.conversationId,
+        communicationLineId: communicationLineId ?? null,
         eventType: event.eventType,
         socketEventName: event.socketEventName,
         payload: envelope,

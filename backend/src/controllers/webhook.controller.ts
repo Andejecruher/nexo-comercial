@@ -119,6 +119,7 @@ export class WebhookController {
                 wamid: s.wamid,
                 status: s.status,
                 timestamp: s.timestamp,
+                phoneNumberId: s.phoneNumberId,
                 ...(s.errorCode !== undefined ? { errorCode: s.errorCode } : {}),
                 ...(s.errorTitle ? { errorTitle: s.errorTitle.slice(0, 255) } : {}),
               })),

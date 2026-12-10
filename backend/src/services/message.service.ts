@@ -204,6 +204,8 @@ export class MessageService {
             fileSizeBytes: BigInt(file.buffer.length),
             originalFilename: file.filename,
             uploadedBy: input.senderId,
+            // Ownership from the authorized conversation context, never the uploader.
+            tenantId: conv.tenantId,
           },
         });
         await tx.outboxEvent.create({
@@ -304,7 +306,12 @@ export class MessageService {
       { lineId: input.lineId },
     );
     await new PrivateMediaStore().put(uploaded.id, file.buffer, input.lineId);
-    // Reuse Attachment as a private, user-owned upload receipt. No public sharing.
+    // The line is the authorized owner of the upload; the uploader is not.
+    const line = await this.prisma.communicationLine.findUnique({
+      where: { id: input.lineId },
+      select: { tenantId: true },
+    });
+    // Reuse Attachment as a private, tenant-owned upload receipt. No public sharing.
     const attachment = await this.prisma.attachment.create({
       data: {
         storageKey: uploaded.id,
@@ -312,6 +319,7 @@ export class MessageService {
         fileSizeBytes: BigInt(file.buffer.length),
         originalFilename: file.filename,
         uploadedBy: input.senderId,
+        tenantId: line?.tenantId ?? null,
       },
     });
     return { attachmentId: attachment.id, filename: file.filename };
@@ -457,8 +465,15 @@ export class MessageService {
           },
         });
         if (attachment) {
+          // The tenant must match too: an attachment of another tenant (or an
+          // unowned historical one) can never be bound from this context.
           const bound = await tx.attachment.updateMany({
-            where: { id: attachment.id, messageId: null, uploadedBy: input.senderId },
+            where: {
+              id: attachment.id,
+              messageId: null,
+              uploadedBy: input.senderId,
+              tenantId: conv.tenantId,
+            },
             data: { messageId: created.id },
           });
           if (!bound.count) throw AppError.conflict('El adjunto ya fue utilizado');
@@ -842,6 +857,7 @@ export class MessageService {
     },
     conv: {
       id: string;
+      tenantId?: string | null;
       citizen: { phone: string };
       meta?: { communicationLineId?: string | null } | null;
     },
@@ -873,6 +889,7 @@ export class MessageService {
             processingState: 'pending',
             messageId: message.id,
             uploadedBy: params.senderId,
+            tenantId: conv.tenantId ?? null,
           },
         });
       await tx.outboxEvent.create({

@@ -37,6 +37,8 @@ type ClaimedRow = {
   id: string;
   payload: Record<string, unknown>;
   attempts: number;
+  tenantId?: string | null;
+  conversationId?: string | null;
 };
 
 type UpdateManyArgs = {
@@ -133,6 +135,29 @@ describe('RealtimeOutboxRelay', () => {
       expect.any(Number),
       expect.objectContaining({ status: 'published' }),
     );
+  });
+
+  it('never publishes a payload whose tenant disagrees with the persisted owner', async () => {
+    const event = buildDurableEvent();
+    const row: ClaimedRow = {
+      id: event.eventId,
+      payload: { ...event, tenantId: '550e8400-e29b-41d4-a716-4466554400bb' },
+      attempts: 0,
+      tenantId: '550e8400-e29b-41d4-a716-4466554400aa',
+      conversationId: event.conversationId,
+    };
+    queryRawMock.mockResolvedValueOnce([row]);
+
+    const relay = new RealtimeOutboxRelay(createPrisma(), createTransport(), {
+      instanceId: 'relay-test-1',
+      metrics: createMetrics(),
+    });
+    await relay.runCycle();
+
+    expect(publishMock).not.toHaveBeenCalled();
+    const updateArgs = getUpdateArgs(0);
+    expect(updateArgs.data.status).toBe(RealtimeOutboxStatus.dead_lettered);
+    expect(updateArgs.data.lastError).toBe('Invalid durable realtime payload schema');
   });
 
   it('increments attempts and schedules nextRetryAt on publish failure', async () => {

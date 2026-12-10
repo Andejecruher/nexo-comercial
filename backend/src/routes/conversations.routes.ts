@@ -117,7 +117,9 @@ export function createConversationsRouter(
         const attachment = await prisma.attachment.findFirst({
           where: { id: ids.attachmentId, message: { conversationId: ids.id } },
         });
-        if (!attachment || attachment.processingState !== 'stored') {
+        // This legacy platform route has no TenantContext. Tenant-owned files are
+        // never served here: a global panel permission is not tenant authorization.
+        if (!attachment || attachment.tenantId || attachment.processingState !== 'stored') {
           res.status(404).json({ error: 'Archivo no disponible' });
           return;
         }
@@ -160,6 +162,8 @@ export function createConversationsRouter(
         });
         if (
           !attachment ||
+          // No TenantContext on this legacy route: never expose tenant files.
+          attachment.tenantId ||
           attachment.processingState !== 'stored' ||
           (!isGcsMediaKey(attachment.storageKey) && !attachment.driveFileId)
         ) {

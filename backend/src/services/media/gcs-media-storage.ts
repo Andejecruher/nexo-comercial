@@ -24,16 +24,35 @@ export class GcsMediaStorage {
     private readonly urlSigner: GcsUrlSigner = gcsUrlSigner,
   ) {}
 
-  key(lineId: string, conversationId: string, attachmentId: string, filename: string): string {
+  /**
+   * Server-generated object name. Tenant-owned media is namespaced by tenant;
+   * historical media keeps its legacy path so no real file is moved.
+   */
+  key(
+    lineId: string,
+    conversationId: string,
+    attachmentId: string,
+    filename: string,
+    tenantId?: string | null,
+  ): string {
+    const name = `${attachmentId}-${safeFilename(filename)}`;
     return assertObjectPath(
-      `conversations/${lineId}/${conversationId}/${attachmentId}-${safeFilename(filename)}`,
+      tenantId
+        ? `tenants/${tenantId}/messages/${conversationId}/${name}`
+        : `conversations/${lineId}/${conversationId}/${name}`,
     );
   }
 
   objectName(key: string): string {
     const prefix = `gs://${this.bucketName}/`;
     const name = key.startsWith(prefix) ? key.slice(prefix.length) : key;
-    if (!name.startsWith('messages/') && !/^conversations\/[^/]+\/[^/]+\/[^/]+$/.test(name))
+    if (
+      !name.startsWith('messages/') &&
+      !/^conversations\/[^/]+\/[^/]+\/[^/]+$/.test(name) &&
+      !/^tenants\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages\/[^/]+\/[^/]+$/i.test(
+        name,
+      )
+    )
       throw new Error('MEDIA_STORAGE_KEY_REJECTED');
     try {
       return assertObjectPath(name);

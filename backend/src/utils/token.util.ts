@@ -25,14 +25,21 @@ function getRefreshSecret(): string {
 
 // ── Access token ──────────────────────────────────────────────────────────────
 
-/** Genera un access token firmado para el usuario */
-export function signAccessToken(user: AuthenticatedUser): string {
+/**
+ * Genera un access token firmado para el usuario.
+ *
+ * `sessionId` es el `jti` de la sesión de refresh asociada: las conexiones
+ * persistentes lo usan para detectar la revocación de esa sesión antes de la
+ * expiración natural del access token.
+ */
+export function signAccessToken(user: AuthenticatedUser, sessionId?: string): string {
   const payload: Omit<AccessTokenPayload, 'iat' | 'exp'> = {
     sub: user.id,
     email: user.email,
     fullName: user.fullName,
     roles: user.roles,
     type: 'access',
+    ...(sessionId ? { sid: sessionId } : {}),
   };
 
   const accessToken = sign(payload, env.JWT_SECRET, {

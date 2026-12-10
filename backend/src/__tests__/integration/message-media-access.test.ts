@@ -132,8 +132,7 @@ it('streams private documents as downloads with no-store and nosniff headers', a
   expect(response.headers['x-content-type-options']).toBe('nosniff');
   expect(download).toHaveBeenCalledWith('drive-id');
 });
-it('does not serve an attachment while storage is still pending', async () => {
-  const { app, prisma, download } = setup();
+it('does not serve an attachment while storage is still pending', async () => {  const { app, prisma, download } = setup();
   prisma.attachment.findFirst.mockResolvedValue({
     processingState: 'pending',
     driveFileId: 'reserved-id',
@@ -181,4 +180,31 @@ it('issues signed URLs only for stored GCS objects bound to the authorized conve
     .expect(404);
   expect(sign).not.toHaveBeenCalled();
   sign.mockRestore();
+});
+
+it('never serves a tenant-owned attachment through the legacy platform routes', async () => {
+  const { app, prisma, download } = setup();
+  prisma.attachment.findFirst.mockResolvedValue({
+    processingState: 'stored',
+    storageKey: 'tenants/550e8400-e29b-41d4-a716-4466554400aa/messages/c/att-file.pdf',
+    mimeType: 'application/pdf',
+    tenantId: '550e8400-e29b-41d4-a716-4466554400aa',
+  });
+  const sign = jest.spyOn(GcsMediaStorage.prototype, 'getSignedUrl');
+  try {
+    await request(app)
+      .get(`/conversations/${conversationId}/attachments/${attachmentId}/content`)
+      .set('x-test-user', 'fixture')
+      .set('x-test-permission', 'view')
+      .expect(404);
+    await request(app)
+      .get(`/conversations/${conversationId}/attachments/${attachmentId}/signed-url`)
+      .set('x-test-user', 'fixture')
+      .set('x-test-permission', 'view')
+      .expect(404);
+    expect(sign).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
+  } finally {
+    sign.mockRestore();
+  }
 });

@@ -10,7 +10,7 @@ jest.mock('../../../utils/token.util', () => ({
   verifyAccessToken: jest.fn(() => ({
     sub: '550e8400-e29b-41d4-a716-446655440010',
     email: 'admin@example.test',
-    roles: ['admin'],
+    roles: ['SUPER_ADMIN'],
     type: 'access',
   })),
 }));

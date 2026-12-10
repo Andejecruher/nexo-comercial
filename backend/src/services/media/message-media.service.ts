@@ -5,6 +5,8 @@ import { GcsMediaStorage } from './gcs-media-storage';
 import { GoogleConfigurationError, GoogleProviderError } from '../ine/google-auth';
 import type { WhatsAppProvider } from '../whatsapp/whatsapp.provider';
 import { MEDIA_POLICY, safeFilename } from '../whatsapp/media-policy';
+import { TENANT_CAPABILITY } from '../tenants/tenant-capability.catalog';
+import type { TenantCapabilityService } from '../tenants/tenant-capability.service';
 import { PrivateMediaStore } from '../whatsapp/private-media.store';
 import { startExclusiveInterval } from '../../utils/exclusive-interval';
 import { eventBus } from '../events/event-bus.service';
@@ -23,6 +25,7 @@ export class MessageMediaService {
     private readonly notifier?: RealtimeNotifier,
     private readonly storage = new GcsMediaStorage(),
     private readonly cache: Pick<PrivateMediaStore, 'delete'> = new PrivateMediaStore(),
+    private readonly capabilities?: TenantCapabilityService,
   ) {}
 
   start(): () => void {
@@ -74,6 +77,25 @@ export class MessageMediaService {
       });
       if (!claimed.count) continue;
       const lease = { id: row.id, processingState: 'processing', lockedAt };
+      // Module availability: park (never fail or lose) the work when the
+      // tenant media capability is disabled. Ownership checks still run when
+      // it is enabled again.
+      const tenantId = row.message?.tenantId ?? row.tenantId;
+      if (
+        this.capabilities &&
+        tenantId &&
+        !(await this.capabilities.isEnabledForTenant(tenantId, TENANT_CAPABILITY.messagingMedia))
+      ) {
+        await this.prisma.attachment.updateMany({
+          where: lease,
+          data: {
+            processingState: 'pending',
+            lockedAt: null,
+            nextAttemptAt: new Date(Date.now() + MEDIA_POLICY.pollMs),
+          },
+        });
+        continue;
+      }
       const finish = async (data: Prisma.AttachmentUpdateManyMutationInput): Promise<void> => {
         await withRealtimeTransaction(this.prisma, this.notifier, async (tx) => {
           const updated = await tx.attachment.updateMany({
@@ -109,13 +131,33 @@ export class MessageMediaService {
       try {
         const message = row.message;
         if (!message || !row.providerMediaId) throw new Error('MEDIA_REFERENCE_MISSING');
-        const lineId = row.communicationLineId ?? message.conversation.meta?.communicationLineId;
+        const conversationLineId = message.conversation.meta?.communicationLineId ?? null;
+        // The attachment records the line that received the provider media id;
+        // a later conversation reassignment must not change where the bytes
+        // came from. Tenant consistency is still enforced below.
+        const lineId = row.communicationLineId ?? conversationLineId;
         if (!lineId) throw new Error('MEDIA_LINE_MISSING');
+        // Ownership is rebuilt from persisted rows, never from the job payload.
+        const line = await this.prisma.communicationLine.findFirst({
+          where: { id: lineId },
+          select: { id: true, tenantId: true, isActive: true },
+        });
+        if (!line || !line.isActive) throw new Error('MEDIA_LINE_INACTIVE');
+        const messageTenant = message.tenantId ?? message.conversation.tenantId ?? null;
+        if (
+          (message.tenantId &&
+            message.conversation.tenantId &&
+            message.tenantId !== message.conversation.tenantId) ||
+          (messageTenant && line.tenantId !== messageTenant) ||
+          (row.tenantId && messageTenant && row.tenantId !== messageTenant)
+        )
+          throw new Error('MEDIA_OWNERSHIP_MISMATCH');
         const key = this.storage.key(
           lineId,
           message.conversationId,
           row.id,
           row.originalFilename ?? message.messageType,
+          messageTenant,
         );
         // Deterministic object names recover a completed upload even if the DB commit
         // failed and the original Meta download URL has since expired.
@@ -128,8 +170,12 @@ export class MessageMediaService {
         const stream = await this.provider.downloadMediaStream(
           row.providerMediaId,
           row.providerPhoneNumberId
-            ? { lineExternalIdentifier: row.providerPhoneNumberId, allowDefault: false }
-            : { lineId: lineId!, allowDefault: false },
+            ? {
+                lineExternalIdentifier: row.providerPhoneNumberId,
+                allowDefault: false,
+                bypassCache: true,
+              }
+            : { lineId: lineId!, allowDefault: false, bypassCache: true },
         );
         const stored = await this.storage.put({
           key,
@@ -157,7 +203,7 @@ export class MessageMediaService {
             !error.retryable &&
             !error.code.endsWith('_FAILED')) ||
           (error as { statusCode?: number }).statusCode === 400 ||
-          /MEDIA_HTTP_(400|401|403|404)|REJECTED|REFERENCE_MISSING|LINE_MISSING|SIZE_EXCEEDED|HASH_MISMATCH/.test(
+          /MEDIA_HTTP_(400|401|403|404)|REJECTED|REFERENCE_MISSING|LINE_MISSING|LINE_INACTIVE|OWNERSHIP_MISMATCH|SIZE_EXCEEDED|HASH_MISMATCH/.test(
             code,
           );
         await this.prisma.attachment.updateMany({

@@ -83,8 +83,10 @@ export function createMetaSignatureMiddleware(prisma: PrismaClient): RequestHand
       }
       const otherLine = await getCommunicationLineCached(prisma, {
         externalIdentifier: identifier,
+        bypassCache: true,
       });
       if (
+        otherLine?.isActive === false ||
         !otherLine?.whatsappAppSecret ||
         !validateHmacSignature(reqWithRawBody.rawBody, signature, otherLine.whatsappAppSecret)
       ) {
@@ -139,9 +141,10 @@ export function createMetaSignatureMiddleware(prisma: PrismaClient): RequestHand
     }
     const line = await getCommunicationLineCached(prisma, {
       externalIdentifier: extId,
+      bypassCache: true,
     });
 
-    const appSecret = line?.whatsappAppSecret;
+    const appSecret = line?.isActive === false ? undefined : line?.whatsappAppSecret;
 
     if (!appSecret) {
       res.status(401).json({ error: 'App secret not configured' });

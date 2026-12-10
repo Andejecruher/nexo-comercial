@@ -165,6 +165,7 @@ export class MessageRepository {
 
   async findConversationWithCitizenPhone(conversationId: string): Promise<{
     id: string;
+    tenantId: string | null;
     citizen: { phone: string };
     meta?: { communicationLineId?: string | null } | null;
   } | null> {
@@ -233,6 +234,7 @@ export class MessageRepository {
                   providerMediaId: inboundMedia.id,
                   communicationLineId: line?.communicationLineId,
                   providerPhoneNumberId: inboundMedia.phoneNumberId,
+                  tenantId: this.tenantId,
                   mimeType:
                     inboundMedia.mimeType ?? inboundMedia.mime_type ?? 'application/octet-stream',
                   fileSizeBytes: BigInt(0),
@@ -276,6 +278,8 @@ export class MessageRepository {
         originalFilename: params.originalFilename,
         cdnUrl: params.cdnUrl,
         uploadedBy: params.uploadedBy,
+        // Scope-derived owner; the message was already verified in this tenant.
+        tenantId: this.tenantId,
       },
     });
   }
@@ -341,6 +345,7 @@ export class MessageRepository {
     timestamp: Date;
     errorCode?: number;
     errorTitle?: string;
+    communicationLineId?: string;
   }): Promise<MessageStatusOutcome | null> {
     return this.prisma.$transaction((tx) => this.upsertStatusInTransaction(tx, params));
   }
@@ -353,14 +358,32 @@ export class MessageRepository {
       timestamp: Date;
       errorCode?: number;
       errorTitle?: string;
+      /**
+       * Line that received the receipt. When present the message's
+       * conversation must belong to that same line, so a webhook for line A
+       * cannot mutate a message of line B (even in the same tenant).
+       */
+      communicationLineId?: string;
     },
   ): Promise<MessageStatusOutcome | null> {
     requireMessagingWrite(this.scope);
     const msg = await tx.message.findFirst({
       where: { externalMessageId: params.wamid, tenantId: this.tenantId },
+      select: {
+        id: true,
+        conversationId: true,
+        conversation: { select: { communicationLineId: true } },
+      },
     });
 
     if (!msg) return null; // mensaje no encontrado — ignorar status
+    if (
+      params.communicationLineId &&
+      msg.conversation.communicationLineId !== params.communicationLineId
+    ) {
+      // A receipt is only valid for the line that delivered it.
+      return null;
+    }
 
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'delivery:' + params.wamid}, 0))`;
     const existing = await tx.messageStatus.findMany({
@@ -369,7 +392,12 @@ export class MessageRepository {
     });
     const maxRank = existing.reduce((max, row) => Math.max(max, statusRank(row.status)), 0);
 
-    if (statusRank(params.status) <= maxRank) {
+    // `read` is a terminal positive state: a late failure receipt must not
+    // degrade an already-read message. Lower/equal ranks are also ignored.
+    if (
+      statusRank(params.status) <= maxRank ||
+      (params.status === 'failed' && maxRank >= statusRank('read'))
+    ) {
       return {
         created: false,
         messageId: msg.id,

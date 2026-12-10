@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { createTenantMessagingRouter } from '../../routes/tenant-messaging.routes';
 import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
+import { TenantCapabilityService } from '../../services/tenants/tenant-capability.service';
 import { TenantOutboundMessagingGate } from '../../services/tenants/tenant-messaging-availability';
 import {
   TenantOutboundMessagingService,
@@ -12,6 +13,7 @@ import {
 import { TenantContextService, type TenantContext } from '../../services/tenants/tenant-context.service';
 import type { PrismaService } from '../../services/prisma.service';
 import { signAccessToken } from '../../utils/token.util';
+import { MetaApiError } from '../../utils/meta-error-parser';
 import { createTestApp } from '../setup/test-app';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
 
@@ -32,6 +34,7 @@ const SEND = 'tenant.messaging.send';
 
 let db: PrismaClient;
 let contexts: TenantContextService;
+let capabilities: TenantCapabilityService;
 
 interface Actor {
   id: string;
@@ -166,6 +169,7 @@ function makeProvider(): { calls: ProviderCall[]; provider: FakeProvider } {
 function makeProcessor(provider: FakeProvider, enabled = true): OutboxProcessorService {
   return new OutboxProcessorService(db as unknown as PrismaService, provider as never, undefined, {
     tenantOutboundEnabled: () => enabled,
+    tenantCapabilities: capabilities,
   });
 }
 
@@ -211,6 +215,11 @@ beforeAll(async () => {
   contexts = new TenantContextService(db as unknown as PrismaService, {
     publicUrl: (key: string) => `https://assets.example.test/${key}`,
   });
+  capabilities = new TenantCapabilityService(db as unknown as PrismaService, {
+    // The global send gate is asserted separately; this suite tests the
+    // per-tenant capability row and worker ownership.
+    messaging_outbound: () => true,
+  });
 
   await makeTenant('A', TenantStatus.active);
   await makeTenant('B', TenantStatus.active);
@@ -222,6 +231,18 @@ beforeAll(async () => {
   await grant(tenants.B, actors.senderB.id, [READ, MANAGE, SEND]);
   await makeUser('readerA');
   await grant(tenants.A, actors.readerA.id, [READ]);
+
+  await db.tenantCapability.createMany({
+    data: (['messaging_read', 'messaging_outbound'] as const).flatMap((capability) =>
+      [tenants.A, tenants.B].map((tenantId) => ({
+        tenantId,
+        capability,
+        enabled: true,
+        enabledAt: new Date(),
+        enabledBy: actors.senderA.id,
+      })),
+    ),
+  });
   await makeUser('suspendedMember');
   await grant(tenants.A, actors.suspendedMember.id, [READ, MANAGE, SEND], TenantMembershipStatus.suspended);
   await makeUser('senderC');
@@ -761,7 +782,7 @@ describe('2.4F tenant worker context', () => {
     const intent = await send(service, 'senderA', conversations.convA, 'retry', 'worker-30');
     const sendMock = jest
       .fn<() => Promise<unknown>>()
-      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockRejectedValueOnce(new MetaApiError('provider busy', 500, undefined, true))
       .mockResolvedValueOnce({ messages: [{ id: 'wamid-retried' }] });
     const processor = makeProcessor({ send: sendMock });
     await processor.processEventById(intent.outboxEventId);
@@ -823,6 +844,7 @@ describe('2.4F HTTP outbound boundary', () => {
         createTenantMessagingRouter({
           contexts,
           prisma: db as unknown as PrismaService,
+          capabilities,
           outbound: {
             gate: new TenantOutboundMessagingGate(gateEnabled),
             service,

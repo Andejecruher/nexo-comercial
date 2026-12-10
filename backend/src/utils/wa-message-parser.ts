@@ -21,6 +21,8 @@ export interface ParsedWebhookStatus {
   timestamp: string;
   errorCode?: number;
   errorTitle?: string;
+  /** Meta phone number id of the receiving line (webhook metadata). */
+  phoneNumberId: string;
 }
 
 /**
@@ -133,6 +135,7 @@ export function parseWebhookPayload(payload: WaWebhookPayload): ParsedWebhookRes
           timestamp: status.timestamp,
           errorCode: status.errors?.[0]?.code,
           errorTitle: status.errors?.[0]?.title,
+          phoneNumberId,
         });
       }
     }

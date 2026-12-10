@@ -189,6 +189,21 @@ blocked for tenant-owned data. They may not reach the new send path indirectly.
 - Independent security review is still unavailable; the review here is
   non-independent.
 - Exactly-once provider delivery is not claimed.
-- The line credential cache is TTL-based.
+- The line credential cache is TTL-based for ordinary reads; security-sensitive
+  paths (HMAC verification, tenant send, media download) bypass it and re-read
+  the line, and invalidation clears every alias.
 - Commercial operation stays disabled until the remaining security and rollout
   checkpoints are complete.
+
+## Phase 2.4G update
+
+- Recovered leases are fenced by `send_attempted_at`/`send_attempt_token`
+  (migration 69). A worker that recovers a lease whose previous attempt may have
+  reached the provider quarantines it as uncertain; it does not resend.
+- A definitive provider rejection still follows the bounded retry policy; an
+  ambiguous transport error does not.
+- The wamid checkpoint remains before the final transaction.
+- Delivery/read receipts are now contextualized by line and tenant, closing the
+  loop opened in 2.4F (provider acceptance is not delivery).
+- Per-tenant enablement is not implemented; the strategy is in `ROLLOUT_PLAN.md`.
+
