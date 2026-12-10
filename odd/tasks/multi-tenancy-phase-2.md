@@ -1,0 +1,188 @@
+# Phase 2 — Multi-tenant isolation
+
+Objective: implement the authorized Phase 2 incrementally; no operational isolation is assumed. Branch: `develop`, baseline `4ff5f20`.
+Delivery: `ask-on-risk`, local checkpoints only, no publishing or branch changes. Forecast: substantially over 400 authored lines. Runners: backend Jest, real PostgreSQL Jest, frontend Vitest; existing package scripts.
+
+## Specs
+
+- S1: "Esta tarea debe producir cambios funcionales en el repositorio, no limitarse a generar recomendaciones o documentación."
+- S2: "Trabajar sobre la rama actual." "No sobrescribir cambios del usuario." "No realizar push, merge ni despliegues sin autorización." "No aplicar migraciones en producción."
+- S3: "Verificar el estado real de estas implementaciones antes de comenzar." "Obtener el inventario real desde el repositorio." "Crear una matriz completa con todos los modelos existentes."
+- S4: "Implementar TenantMembership como relación entre User y Tenant si todavía no existe." "La membresía será la fuente de verdad para determinar si un usuario tiene acceso a un tenant." "Un usuario podrá pertenecer a múltiples tenants."
+- S5: "El Owner registrado en las fases anteriores deberá disponer de una membresía asociada." "No eliminar ownerId sin diseñar una migración y verificar su uso." "El Owner de una empresa nunca deberá convertirse automáticamente en superusuario global."
+- S6: "No crear un sistema RBAC paralelo sin necesidad." "Los roles operativos deberán pertenecer al tenant correspondiente." "Un usuario no puede recibir roles de otra empresa."
+- S7: "Implementar una estrategia incremental de tipo expand, migrate, validate, contract." "No modificar migraciones previamente aplicadas." "No utilizar prisma migrate reset." "No utilizar prisma db push como sustituto de migraciones."
+- S8: "Crear un mecanismo de backfill:" "Explícito." "Repetible." "Idempotente." "Auditable." "Con modo dry-run." "Capaz de reportar registros sin propietario definido." "No inventar propietarios, correos electrónicos ni asociaciones."
+- S9: "No es suficiente agregar una clave foránea hacia Tenant." "Las relaciones entre entidades operativas deben impedir referencias cruzadas entre empresas."
+- S10: "Implementar un mecanismo centralizado para resolver el contexto de cada operación." "Nunca confiar directamente en un tenantId proporcionado por el cliente." "No utilizar variables globales mutables." "No utilizar el tenant inicial como fallback para solicitudes sin contexto."
+- S11: "La selección de un tenant mediante slug, encabezado HTTP o parámetro de ruta únicamente será una solicitud de contexto." "El servidor deberá comprobar la pertenencia real del usuario." "Utilizar una política de denegación por defecto."
+- S12: "Reutilizar el sistema JWT actual." "Evitar que un refresh token permita recuperar privilegios revocados." "Separar la administración de plataforma de la operación de una empresa."
+- S13: "Auditar todos los repositorios." "No permitir que filtros enviados por el usuario sobrescriban tenantId." "No confiar exclusivamente en una extensión automática como frontera de seguridad."
+- S14: "No considerar terminado un módulo hasta validar sus rutas, repositorios, relaciones y procesamiento asíncrono."
+- S15: "No procesar eventos asociados a líneas desconocidas utilizando un tenant predeterminado." "Conservar el comportamiento actual de la integración con WhatsApp y de las campañas comerciales."
+- S16: "Los workers no deben depender del contexto HTTP." "Evitar que un job de una empresa utilice credenciales, archivos o recursos de otra."
+- S17: "Los canales, rooms y eventos deben impedir suscripciones cruzadas." "No permitir que un cliente se una a una room únicamente proporcionando su nombre."
+- S18: "La clave de almacenamiento debe generarse desde el contexto autorizado." "No mover o eliminar archivos reales sin un plan verificable de migración."
+- S19: "Las herramientas ejecutadas por agentes de IA deben heredar el TenantContext." "No permitir que un agente proporcione arbitrariamente otro tenantId para acceder a datos."
+- S20: "Los endpoints públicos que correspondan a información de una empresa deben resolver el tenant de manera explícita." "Mantener la landing comercial global de Nexo Comercial."
+- S21: "Evaluar la implementación de RLS como defensa adicional." "No declarar RLS implementado hasta verificarlo."
+- S22: "No permitir impersonación silenciosa." "Mantener las restricciones de acceso administrativo."
+- S23: "Al registrar una empresa, aprovisionar de forma consistente:" "Tenant." "TenantBranding." "Owner." "TenantMembership." "Roles iniciales." "Asignación del rol Owner." "Configuraciones mínimas necesarias." "Invitación de activación."
+- S24: "No crear otro sistema de invitaciones si UserInvitation puede evolucionar de forma segura." "Distinguir activación global de cuenta y aceptación de membresía."
+- S25: "Adaptar el frontend existente sin reconstruirlo." "El frontend debe obtener el tenant activo desde una respuesta autorizada del backend."
+- S26: "Al cambiar de tenant:" "Validar el acceso en el backend." "Invalidar datos y caché de la empresa anterior." "Evitar que aparezcan temporalmente datos de la empresa anterior."
+- S27: "Aplicar el branding registrado en TenantBranding al espacio de trabajo autenticado." "No modificar globalmente la marca de la landing." "Garantizar contraste accesible."
+- S28: "Toda caché de información operativa debe incorporar el alcance del tenant y, cuando corresponda, del usuario."
+- S29: "No retirar esas restricciones antes de garantizar el aislamiento." "Un tenant solamente podrá utilizar los módulos cuya adaptación multi-tenant esté verificada." "No cambiar automáticamente todos los tenants a active."
+- S30: "Aplicar una política de denegación por defecto." "No devolver información sensible al indicar que un recurso pertenece a otro tenant."
+- S31: "Incorporar tenantId en los eventos operativos cuando corresponda." "No registrar:" "Contraseñas." "Tokens JWT." "Tokens de invitación." "Access tokens de WhatsApp." "Secretos."
+- S32: "Las pruebas negativas de aislamiento son obligatorias." "Debe demostrarse que rechaza operaciones sobre otras empresas."
+- S33: "Utilizar PostgreSQL de pruebas." "No declarar exitoso el backfill de datos reales si solamente se verificó con datos sintéticos."
+- S34: "TypeScript estricto." "Utilizar undefined para valores no definidos." "Respetar los requisitos explícitos de Prisma para operaciones sobre columnas nullable." "Evitar any." "No modificar pruebas para ocultar regresiones."
+- S35: "Crear documentación bajo:" "docs/saas/multi-tenancy/" "Incluir diagramas Mermaid:" "Actualizar Swagger/OpenAPI."
+- S36: "No realizar una modificación masiva de todos los archivos sin establecer checkpoints verificables." "No limitarse a agregar tenant_id al esquema Prisma."
+- S37: "Si algún módulo no cumple los criterios de aislamiento, mantenerlo deshabilitado para nuevos tenants y reportarlo como pendiente."
+- S38: "No afirmar que una prueba pasó si no fue ejecutada." "Documentar errores preexistentes y nuevas regresiones por separado."
+- S39: "Al finalizar, entregar:" "Resultados reales de pruebas." "Matriz de aislamiento." "Riesgos." "Bloqueos." "Limitaciones." "Instrucciones de validación manual." "Plan de habilitación progresiva."
+- S40: "No implementar todavía:" "Suscripciones comerciales." "Stripe." "Mercado Pago." "Facturación." "Planes comerciales." "Inventario." "Catálogo digital." "Dominios personalizados." "Nuevos módulos ajenos a esta fase." "Microservicios." "Bases de datos independientes por tenant." "No reincorporar módulos electorales eliminados anteriormente."
+- S41: "No reinicies el proyecto, no repitas checkpoints completados y no reemplaces las implementaciones existentes sin una justificación técnica."
+- S42: "Reanudar la verificación independiente de seguridad si el agente correspondiente está disponible."
+- S43: "Si continúa indisponible, realizar una revisión técnica y pruebas negativas reproducibles, identificándolas explícitamente como una revisión no independiente."
+- S44: "Mantener restringida la habilitación operativa de nuevos tenants."
+- S45: "Utilizar un contexto tipado, centralizado y seguro." "No representar todos los contextos mediante un objeto ambiguo con propiedades opcionales."
+- S46: "La identificación enviada por el cliente debe tratarse únicamente como una solicitud de contexto." "El servidor debe comprobar la membresía, el estado del usuario, el tenant solicitado y su estado antes de construir TenantContext."
+- S47: "No confiar en permisos serializados en JWT durante toda su vigencia si ello permite mantener privilegios revocados."
+- S48: "Seleccionar la alternativa con menor riesgo de regresión y mayor claridad de seguridad." "No duplicar innecesariamente el catálogo de permisos."
+- S49: "No habilitar nuevos módulos operativos dentro de este checkpoint."
+- S50: "Si la revisión independiente de seguridad continúa pendiente, identificar el checkpoint como implementado pero pendiente de aprobación de seguridad."
+- S51: "No declarar la fase 2 completa."
+- S52: "Seleccionar una estrategia principal y documentarla."
+- S53: "La existencia de un permiso no deberá habilitar automáticamente un módulo operativo todavía no aislado."
+- S54: "Los nuevos Owners no deben obtener privilegios globales."
+- S55: "Ningún permiso o rol enviado por el cliente debe alterar el alcance autorizado."
+- S56: "Una membresía suspendida debe bloquear las capacidades correspondientes aunque el usuario tenga una sesión JWT válida."
+- S57: "No permitir que una sesión refrescada recupere privilegios revocados."
+- S58: "Crear un ADR que documente:" "Estrategia de TenantContext." "Resolución del tenant." "Estrategia JWT." "Modelo RBAC seleccionado." "Compatibilidad con roles globales." "Política de denegación por defecto." "Restricciones temporales de módulos operativos."
+- S59: "Los contextos concurrentes están aislados."
+- S60: "Actualizar Swagger/OpenAPI si se incorporan o modifican endpoints."
+- S61: "Dado que este checkpoint modifica autenticación y autorización, los fixtures antiguos relacionados con contraseñas deben revisarse cuidadosamente."
+- S62: "Si corresponde corregirlos:" "Mantener la intención original de cada prueba." "Proporcionar los datos actualmente requeridos." "No debilitar las validaciones." "No eliminar expectativas de seguridad." "Documentar las modificaciones por separado."
+- S63: "No modificar pruebas de frontend ajenas al alcance, salvo que exista una dependencia directa y justificada."
+- S64: "No declarar que toda la suite está aprobada mientras existan fallos."
+- S65: "Completar y verificar el aislamiento del CRM antes de comenzar la adaptación de mensajería y WhatsApp." "No reinicies el proyecto ni repitas implementaciones previamente realizadas."
+- S66: "No realizar commit, push, merge ni despliegue sin autorización." "No ejecutar migraciones sobre bases de datos reales." "No ejecutar operaciones destructivas." "No utilizar prisma migrate reset." "No modificar pruebas únicamente para conseguir resultados favorables."
+- S67: "Preservar el onboarding restaurado" "No volver a introducir un campo obligatorio de contraseña en el formulario público." "No cambiar invitationStatus a not_required para evitar el envío de correo." "Nunca enviar contraseñas temporales por correo ni incluirlas en logs o respuestas HTTP."
+- S68: "Las operaciones tenant-scoped deberán requerir un contexto autorizado." "No permitir que undefined, parámetros ausentes o filtros vacíos provoquen consultas globales." "No permitir filtros del cliente que sobrescriban tenantId." "No utilizar un tenant predeterminado como fallback."
+- S69: "Reutilizar TenantContext" "No crear un segundo mecanismo de contexto." "No construir contextos autorizados directamente desde el body, query parameters o encabezados no verificados."
+- S70: "Validar la restricción compuesta tenantId + phone." "Revisar la semántica de unicidad cuando tenantId sea nullable." "Demostrar mediante PostgreSQL que:" "Tenant A y Tenant B pueden registrar el mismo teléfono." "Un mismo tenant no puede duplicar un teléfono cuando la regla de negocio lo impida." "Las búsquedas no recuperan contactos de otro tenant." "Los registros históricos sin asignación no son visibles para nuevos tenants."
+- S71: "Impedir que:" "Un Citizen de Tenant A reciba un Tag de Tenant B." "Un usuario consulte etiquetas de otra empresa." "Una eliminación masiva afecte etiquetas de otro tenant." "Una relación Prisma connect o nested write omita la validación de pertenencia." "Las restricciones deben impedir referencias cruzadas directamente en PostgreSQL."
+- S72: "Determinar qué representa funcionalmente Neighborhood." "No mantener una semántica ambigua de tenantId opcional que permita exponer datos privados como catálogo global." "Documentar la decisión y las pruebas correspondientes."
+- S73: "Completar la clasificación y aislamiento de:" "Department." "DepartmentSchedule." "DepartmentScheduleInterval." "DepartmentScheduleException." "DepartmentExceptionInterval." "Los departamentos operativos deben pertenecer a la empresa correspondiente." "No existen relaciones cruzadas."
+- S74: "No declarar aislado el CRM si un consumidor externo todavía puede acceder a sus datos sin autorización." "Adaptar dependencias mínimas cuando sea seguro." "En los demás casos, mantener bloqueados los caminos inseguros para nuevos tenants."
+- S75: "Crear únicamente migraciones nuevas y aditivas cuando sean necesarias." "No editar migraciones aplicadas." "No utilizar Prisma validate como única evidencia de que PostgreSQL dispone de las restricciones necesarias." "Ejecutar las pruebas contra PostgreSQL real en un entorno desechable."
+- S76: "Diseñar o completar el backfill de entidades CRM." "Dry-run por defecto." "Explícito." "Idempotente." "Auditable." "No asignar automáticamente todos los registros al primer tenant." "No determinar pertenencia mediante teléfonos, correos o nombres." "No ejecutar el backfill sobre información real."
+- S77: "No habilitar el CRM automáticamente para Owners." "No ampliar tenant.workspace.read para permitir acceso a datos operativos." "La política de denegación por defecto debe mantenerse."
+- S78: "No utilizar únicamente mocks de Prisma para demostrar restricciones reales de PostgreSQL." "Crear fixtures con:" "Tenant A." "Tenant B." "Owner A." "Owner B." "Usuario con membresía en ambos tenants." "Usuario sin membresía." "Usuario con membresía suspendida." "Administrador global autorizado." "Datos históricos sin asignar."
+- S79: "Investigar los 22 fallos reportados." "Corregir los fallos directamente relacionados con onboarding, CRM o seguridad." "No desactivar pruebas ni debilitar assertions."
+- S80: "Solicitar una revisión independiente mediante el agente o herramienta de seguridad disponible." "La revisión no debe limitarse a revisar los nuevos archivos." "Corregir los hallazgos críticos y altos." "No afirmar que la revisión independiente fue completada." "No habilitar operación comercial mientras la revisión requerida continúe pendiente."
+- S81: "No declarar exitosas validaciones no ejecutadas." "Distinguir expresamente:" "Implementación técnica." "Validación de PostgreSQL." "Revisión independiente." "Migración de datos históricos." "Autorización de habilitación operativa." "No declarar completa la fase 2 general."
+- S82: "No comenzar la implementación de Phase 2.4 dentro de esta tarea." "Implementar los cambios necesarios; no limitarse a generar un informe."
+
+## Tasks
+
+- T1 [S2,S3,S35,S36,S38] inline; done; refreshed audit, exact 61-model classification and access-surface map; baseline `4ff5f20`; read-only exploration delegated. No commit.
+- T2A [S4,S5,S7,S8,S23,S32-S34,S42-S44,S50] inline; implemented, pending independent security approval; parent non-independent review plus 11 PostgreSQL negative/transaction tests and 37 relevant auth/RBAC tests passed; no production data. Independent verifier failed again at launch from exhausted runtime usage. Risk: items 1,2,3. No commit.
+- T3 [S10-S12,S22,S29,S30,S32,S41,S45-S47,S49,S53,S56,S59] inline; in progress; TenantContext, active membership resolution, onboarding/operational discrimination and fail-closed request context; keep unadapted operations disabled. Risk: items 2,3.
+- T4 [S6,S13,S23,S48,S52,S54,S55,S58] inline; in progress; ADR-001 selects membership-scoped tenant role assignments with the existing Permission catalogue; platform Role/UserRole/JWT remain platform-only. No platform-role grant to Owners. Risk: items 1,2,3.
+- T9 [S12,S15,S22,S24,S41,S47,S57,S61,S62] inline; in progress; contextual selection endpoints, active session/refresh revalidation, platform separation and owner onboarding membership checks. Risk: items 2,3.
+- T10 [S14,S17,S20,S32,S37,S49-S51,S58,S60,S63,S64] inline; in progress; route-level negative tests, fail-closed rollout, API docs/ADR, focused corrections to directly-related stale registration fixtures, and non-independent security evidence without claiming approval. Risk: items 2,3.
+- T5 [S15-S19,S31,S32] blocked by T2; workers/webhooks/realtime/storage/AI remain global and unisolated.
+- T6 [S20,S25-S28,S32] blocked by T2; frontend workspace switching/cache/branding not implemented; frontend results are baseline only.
+- T7 [S7-S9,S21,S33] partial evidence: synthetic empty-schema migration and prior-schema upgrade verified; no real-data backfill, contract migration or RLS. Real-data contract requires confirmed ownership evidence. Risk: items 1,2.
+- T8 [S1-S40] incomplete; full Phase 2 acceptance not met. Backend/frontend baseline failures, isolation gaps and unavailable independent verifier are documented; no push, merge, production migration or deployment.
+- T11 [S3,S38,S65-S67,S79] delegated baseline test action plus inline audit; in progress; independently reproduce current results and classify every failure; preserve invitation onboarding. Risk: items 2,3. No commit authorized.
+- T12 [S7,S9,S70-S73,S75] inline; pending; additive CRM schema/migration, definitive Neighborhood classification, department/schedule isolation and cross-tenant database constraints. Risk: items 1,2,3.
+- T13 [S10,S13,S68,S69,S71,S74,S77] inline; pending; mandatory authorized repository scope and minimal safe indirect-consumer adaptations or fail-closed blocks. Risk: items 2,3,4.
+- T14 [S8,S33,S76] inline; pending; explicit idempotent dry-run-first CRM backfill with authorized mappings and synthetic-data proof only. Risk: items 1,2.
+- T15 [S32-S34,S70-S75,S78] inline; pending; disposable PostgreSQL migration/upgrade and negative two-tenant isolation suites. Risk: items 1,2,4,6.
+- T16 [S67,S79] inline; pending; fix only reproduced onboarding/CRM/security-related existing failures without weakening assertions. Risk: items 2,3.
+- T17 [S42,S43,S50,S80] delegated independent read-only security verification after implementation checks; pending; full diff and all security boundaries. Risk: items 1,2,3,4.
+- T18 [S35,S38,S39,S60,S64,S81,S82] inline; pending; final real validation matrix, documentation, blockers and Phase 2.4 recommendations without implementing Phase 2.4. Risk: items 2,3.
+
+## Log
+
+- L1: Original authorized request: "# Nexo Comercial — Phase 2: Multi-Tenant Architecture & Data Isolation". Full original request remains in the root conversation; Engram prompt `2162` exposes only a truncated copy. Specs above preserve exact selected requirements, not a claim of full verbatim archival.
+- L2: User correction: "Retoma la tarea pero realiza la exploracion nuevamente porque la rama estaba desactualizada".
+- L3: User continuation: "Intenta de nuevo".
+- L4: Initial exploration at `147edec` is obsolete. Fresh baseline is `4ff5f20` on `develop`; preserve modified `opencode.jsonc` and untracked `.gentle-ai-default-agent.json`. New verified count: 60 models, 39 enums, 62 migrations. Tenant/branding/owner registration exist; membership and operational tenant isolation do not.
+- L5: Current signup creates an active password-authenticated Owner and pending tenant. Preserve this newer flow; do not reintroduce inactive-account expectations just because old tests/docs are stale. Reproduce failures before changing expectations.
+- L6: Read-only mapping completed by `gentle-ai-explore`, with project skills loaded. Recommended role enum is rejected: membership state and existing RBAC must remain distinct, with no parallel role authority.
+- L7: RDD last observed globally disabled. Recheck before closure; do not enable automatically. No production data or external credentials inspected. Earlier isolated PostgreSQL scratch was stopped and removed.
+- L8: Membership RED 3 failed/1 passed; first GREEN 6/6. After independently suggested boundaries were reproduced, a single correction batch fixed ignored dry-run `expectedOwnerId` and partial writes from an explicitly supplied full Prisma client. Final focused PostgreSQL suite: GREEN 9/9; concurrent applies yielded `created` + `preserved`, one row.
+- L9: Backend typecheck, lint and build passed after that correction. Full backend Jest: 1793 passed, 10 failed, 2 skipped; all 10 failures reproduced on `4ff5f20`: 6 provisioning unit, 4 tenants-route integration.
+- L10: Full PostgreSQL suite: after applying 63 local migrations to the explicitly disposable database, 13/14 suites and 83/87 tests passed; the three failures in `tenant-management.postgres.test.ts` (password-less fixtures) reproduced on an exact 62-migration `4ff5f20` baseline DB. Do not hide them by weakening tests.
+- L11: Upgrade proof: synthetic User/Tenant/Branding survived an actual baseline62→current63 migration with row counts unchanged; migration added exactly the membership table/FKs/indexes. CLI dry-run then exact-owner apply created one synthetic active membership. No real data inspected.
+- L12: Independent verifier was launched and reported its scratch copy lacked dependency runtime files; parent repaired the same scratch and proved all 62 baseline migrations. Its continuation then failed with runtime usage exhaustion before probes; no independent behavioral verdict exists. A read-only second verifier was denied by runtime policy earlier. T2 remains partial; dependent T3-T6 are not runnable.
+- L13: Frontend baseline captured in scratch with no Phase 2 frontend edits: build/typecheck pass; lint fails (200 Prettier errors + 2 warnings), structure test fails (register→registro import), Vitest fails 2 stale password tests. No frontend defect is attributed to this change.
+- L14: Final user request: "Retoma la tarea y conluye con ella". Conclude honestly with the verified foundation and remaining Phase 2 blockers; do not label multi-tenant isolation complete.
+- L15: Follow-up request: "# Nexo Comercial — Phase 2 Continuation: Tenant Context, Authentication & RBAC". Preserve the completed membership checkpoint, implement 2A-2E incrementally, keep the operational modules disabled, and choose a low-regression RBAC design. The exact full prompt remains in this conversation.
+- L16: Independent verifier was retried for T2A and again hit the runtime usage limit before returning a report. As explicitly authorized in S43, the parent performed a non-independent technical review. Current PostgreSQL membership suite passed 11/11, including roleless Owner denial by the panel guard, restrictive user deletion, and tenant-delete membership cascade; current auth/authorization/scope suites passed 37/37. No T2 source change; added two regression tests only. Mark T2A implemented, pending independent approval.
+- L17: CodeGraph CLI reported its existing index is truncated. `codegraph sync -q` did not rebuild it; used source-level filesystem inspection only after that failure. No administrative/destructive index command was run. SDD registry/artifact discovery found no SDD implementation; continue the existing ODD feature log.
+- L18: User authorized Phase 2 Continuation specifically for Tenant Context, Authentication and RBAC, with checkpoint 2A followed by 2B-2E; exact full prompt remains in this conversation. Scope excludes operational-module isolation, RLS and production data.
+- L19: Non-independent checkpoint 2A review: current membership suite 11/11 PostgreSQL tests passed (adds panel-only Owner denial, user-delete restrict and tenant cascade); auth/authorization/scope suites 37/37 passed. Code inspection confirms existing operational route families use `requirePanelRole` or global `requirePermissions`; Owners receive no global `UserRole`. Independent review remains unavailable, so approval is pending, not independently complete.
+- L20: SDD discovery: `.atl/skill-registry.md` contains no SDD entry and no `openspec/`, `.sdd/` or `changes/` artifacts exist; continue this feature's ODD tracker.
+- L21: Phase-2-continuation verifier launch again failed with runtime usage exhaustion before returning a report. Parent review remains explicitly non-independent. Current test runs: membership/security PostgreSQL 11/11; auth, authorization, scope and permission-management Jest 37/37.
+- L22: ADR-001 selects membership-scoped `TenantRole` plus tenant membership assignments and the existing global `Permission` catalogue. Global `Role`, `UserRole`, JWT role claims and platform guards remain platform-only to prevent tenant-to-platform privilege contamination. Only the safe workspace-context permission will be provisioned; operational permissions/modules remain disabled.
+- L23: New RED tests exposed that the backend returned invitationStatus `sent` without delivering an invitation, and the password-authenticated signup page did not expose its required password field. The form/parser/API fixtures and frontend tests are being updated to accurately represent the existing password-based active-account flow while keeping tenant status pending.
+- L24: The additional valid password fixture exposed a multipart parts limit of 9, too small for the 10 supported registration fields plus an optional logo. It was increased to 11; public/admin multipart routes then pass their existing integration cases.
+- L25: T9/T10 remain in progress. Keep the Tenant Context permission separate from the platform RolePermission path, and never enable CRM, messaging, campaigns or other unisolated routes.
+- L26: User authorized "# Nexo Comercial — Phase 2.3.1: CRM Hardening & Security Verification" twice in the current conversation. The complete request is preserved there; S65-S82 quote its selected requirements verbatim. Implement and verify CRM hardening only; no Phase 2.4 work, no commits/publishing/deployment, no real-data migrations or destructive operations.
+- L27: Initial Phase 2.3.1 reconciliation on `develop`: CodeGraph index is present and `codegraph sync -q` succeeded. Repository has 64 migration directories, while the reported Citizen/Neighborhood/Tag tenant columns have no migration 65 yet. Existing acceptance report still describes the superseded password-required registration and must be corrected. The actual invitation-based provisioning source and current tests remain the authority. Engram mirror 3605 is older than this file; this file is the source and will refresh the mirror at task transitions.
+
+## Phase 2.4 — Messaging & Inbound Tenant Isolation (checkpoint, partial)
+
+Objective: continue Phase 2.4 (2.4B/2.4C/2.4D/2.4E) on `develop`, preserve
+existing changes, no commits/publishing/deployments, no real-data migrations.
+Deliver an evidence-based report without declaring Phase 2.4 complete.
+
+- T2.4B [S7,S9,S32,S33] done; messaging ownership columns, RESTRICT tenant FKs,
+  tenant-immutability trigger, composite FKs + consistency triggers in migrations
+  65/66. Verified on a fresh disposable PostgreSQL database.
+- T2.4E [S15,S31,S32] done; line resolver + inbound derivation, inbox
+  tenant/line persistence, fail-closed retry semantics, explicit tenant-aware AI
+  block. Verified by real-PostgreSQL tests.
+- T2.4C [S10,S13,S14,S29,S30] pending; HTTP still uses historical CRM scope,
+  `tenantCrmScope` not wired into the request pipeline. Operational messaging
+  remains blocked.
+- T2.4D [S13,S14] pending; messaging repositories still expose unscoped reads.
+- T2.4 backfill [S8] not performed; no trustworthy ownership source, historical
+  rows stay `NULL`.
+- T2.4 independent review [S44] unavailable; review is non-independent.
+
+Evidence:
+- `prisma validate`: passed. Fresh `phase24_verify`: 66/66 migrations applied.
+- PostgreSQL Jest: 16/16 suites, 110 passed, 1 skipped. New
+  `messaging-tenant-isolation.postgres.test.ts` covers equal phones across
+  tenants, unique `whatsapp_phone_number_id`, cross-tenant FK/trigger rejection,
+  tenant-clear rejection, inbound derivation, retry tenant immutability and
+  unambiguous line resolution.
+- Unit Jest: 182/182 suites, 1807 passed, 2 skipped.
+- `tsc --noEmit` and `tsc --noEmit -p tsconfig.test.json` passed; `npm run build`
+  passed; `npm run lint` 0 errors (3 pre-existing warnings).
+- Reported failures were stale mocks, not product bugs: `citizen-repository`
+  P2002 now mocks `findFirst`; `tagCitizen` mocks `findFirst` + `tag.create`;
+  orchestrator/multimodal suites mock `resolveInboundLine`.
+
+- L28: Phase 2.4 checkpoint implemented messaging ownership (migration 66) and
+  corrected migration 65 in place. Decided `(channel, external_identifier)` stays
+  the global provider routing identity; `whatsapp_phone_number_id` is the webhook
+  routing key and is unique. Tenant is derived from the resolved line, never from
+  the payload. Raw composite FKs + triggers are kept as DB-only defense in depth
+  (same accepted pattern as migration 64); `prisma migrate diff` zero-drift is not
+  a gate because pre-existing introspection drift already exists.
+- L29: Phase 2.4 is partial. 2.4B and 2.4E are implemented and verified on real
+  PostgreSQL. 2.4C (HTTP `tenantCrmScope` flow) and 2.4D (full repository scope)
+  remain pending, and tenant-owned inbound AI is intentionally blocked. Do not
+  mark Phase 2.4 complete; operational messaging, campaigns and workers stay
+  disabled for tenant-owned data.
+
