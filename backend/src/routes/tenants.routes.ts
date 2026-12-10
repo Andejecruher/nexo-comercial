@@ -1,4 +1,5 @@
 import { raw, Router, type ErrorRequestHandler, type RequestHandler } from 'express';
+import { z } from 'zod';
 import { paginate } from '../middlewares/pagination';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { createIpWindowRateLimitMiddleware } from '../middlewares/public-ip-rate-limit.middleware';
@@ -11,6 +12,7 @@ import { TENANT_LOGO_MAX_BYTES } from '../services/tenants/tenant-logo.image';
 import type { TenantLogoService } from '../services/tenants/tenant-logo.service';
 import type { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
 import type { TenantService } from '../services/tenants/tenant.service';
+import type { TenantCapabilityService } from '../services/tenants/tenant-capability.service';
 import {
   LocalTenantLogoStorage,
   tenantLogoKey,
@@ -34,6 +36,7 @@ type TenantModule = {
   brandingService: TenantBrandingService;
   logoService: TenantLogoService;
   audit: AuditService;
+  capabilities?: TenantCapabilityService;
 };
 
 // ── Public: tenant registration ──────────────────────────────────────────────
@@ -205,6 +208,47 @@ export function createTenantsRouter(options: TenantModule): Router {
   router.patch('/:id/branding', controller.updateBranding);
   router.put('/:id/branding/logo', raw(MULTIPART_OPTIONS), controller.uploadLogo);
   router.delete('/:id/branding/logo', controller.deleteLogo);
+
+  // ── Per-tenant capabilities (ADR-002) ──────────────────────────────────────
+  // Platform-admin only: a tenant Owner can never enable a commercial
+  // capability. These endpoints expose capability state, never tenant data.
+  const capabilities = options.capabilities;
+  const requireCapabilityAdmin = (): TenantCapabilityService => {
+    if (!capabilities) {
+      throw new AppError('Capability administration unavailable', 503, 'CAPABILITY_ADMIN_UNAVAILABLE');
+    }
+    return capabilities;
+  };
+
+  router.get('/:id/capabilities', (req, res, next) => {
+    void (async () => {
+      const tenantId = z.string().uuid().parse(req.params.id);
+      res.json({ capabilities: await requireCapabilityAdmin().listForTenant(tenantId) });
+    })().catch(next);
+  });
+
+  router.put('/:id/capabilities/:capability', (req, res, next) => {
+    void (async () => {
+      const { id, capability } = z
+        .object({ id: z.string().uuid(), capability: z.string().min(1).max(64) })
+        .parse(req.params);
+      const body = z
+        .object({ enabled: z.boolean(), reason: z.string().trim().max(500).optional() })
+        .strict()
+        .parse(req.body);
+      if (!req.user) throw AppError.unauthorized();
+      res.json(
+        await requireCapabilityAdmin().setEnabled({
+          tenantId: id,
+          capability,
+          enabled: body.enabled,
+          actorUserId: req.user.id,
+          ...(body.reason ? { reason: body.reason } : {}),
+        }),
+      );
+    })().catch(next);
+  });
+
   router.use(multipartError);
   return router;
 }

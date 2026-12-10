@@ -8,6 +8,11 @@ import {
 } from '../../repositories/tenant-membership.repository';
 import type { PrismaService } from '../prisma.service';
 import { TENANT_DEFAULT_PRIMARY_COLOR, TENANT_DEFAULT_SECONDARY_COLOR } from './tenant.contract';
+import type { TenantCapabilityService } from './tenant-capability.service';
+import {
+  disabledCapabilitySnapshot,
+  type TenantCapabilitySnapshot,
+} from './tenant-capability.catalog';
 
 const membershipContextSelect = {
   id: true,
@@ -63,6 +68,9 @@ export interface TenantWorkspaceSummary {
   permissions: string[];
   selectable: boolean;
   operationalModulesEnabled: false;
+  /// Effective module availability (global gate AND tenant capability).
+  /// Availability is not authorization: `permissions` still decides actions.
+  capabilities: TenantCapabilitySnapshot;
   branding: {
     primaryColor: string;
     secondaryColor: string;
@@ -81,6 +89,7 @@ interface TenantContextBase {
   roles: TenantContextRole[];
   permissions: string[];
   operationalModulesEnabled: false;
+  capabilities: TenantCapabilitySnapshot;
   branding: TenantWorkspaceSummary['branding'];
 }
 
@@ -128,6 +137,7 @@ export class TenantContextService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly logo: TenantLogoPublicUrl,
+    private readonly capabilities?: TenantCapabilityService,
   ) {}
 
   async listForUser(userId: string): Promise<TenantWorkspaceSummary[]> {
@@ -142,26 +152,29 @@ export class TenantContextService {
       select: membershipContextSelect,
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
-    return memberships.map((membership) => {
-      const { roles, permissions } = rolesAndPermissions(membership);
-      return {
-        id: membership.tenant.id,
-        name: membership.tenant.name,
-        slug: membership.tenant.slug,
-        status: membership.tenant.status,
-        membershipId: membership.id,
-        membershipStatus: membership.status,
-        roles,
-        permissions,
-        selectable:
-          user.isActive &&
-          membership.status === TenantMembershipStatus.active &&
-          this.supportsContext(membership.tenant.status) &&
-          permissions.includes(TENANT_WORKSPACE_PERMISSION_SLUG),
-        operationalModulesEnabled: false,
-        branding: this.branding(membership),
-      };
-    });
+    return Promise.all(
+      memberships.map(async (membership) => {
+        const { roles, permissions } = rolesAndPermissions(membership);
+        return {
+          id: membership.tenant.id,
+          name: membership.tenant.name,
+          slug: membership.tenant.slug,
+          status: membership.tenant.status,
+          membershipId: membership.id,
+          membershipStatus: membership.status,
+          roles,
+          permissions,
+          selectable:
+            user.isActive &&
+            membership.status === TenantMembershipStatus.active &&
+            this.supportsContext(membership.tenant.status) &&
+            permissions.includes(TENANT_WORKSPACE_PERMISSION_SLUG),
+          operationalModulesEnabled: false as const,
+          capabilities: await this.capabilitiesFor(membership.tenant.id),
+          branding: this.branding(membership),
+        };
+      }),
+    );
   }
 
   async resolveForUser(userId: string, tenantId: string): Promise<TenantContext> {
@@ -187,6 +200,7 @@ export class TenantContextService {
       roles,
       permissions,
       operationalModulesEnabled: false,
+      capabilities: await this.capabilitiesFor(membership.tenant.id),
       branding: this.branding(membership),
     };
     if (membership.tenant.status === TenantStatus.pending) {
@@ -197,6 +211,11 @@ export class TenantContextService {
 
   private supportsContext(status: TenantStatus): boolean {
     return status === TenantStatus.pending || status === TenantStatus.active;
+  }
+
+  private async capabilitiesFor(tenantId: string): Promise<TenantCapabilitySnapshot> {
+    if (!this.capabilities) return disabledCapabilitySnapshot();
+    return this.capabilities.resolveSnapshot(tenantId);
   }
 
   private branding(record: MembershipContextRecord): TenantWorkspaceSummary['branding'] {
