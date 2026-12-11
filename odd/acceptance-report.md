@@ -431,4 +431,52 @@ Phase 2 is not declared complete. Phase 2.5 was not started.
 | Historical backfill | Not executed | n/a | Intentionally not done | Requires trustworthy mapping |
 | Commercial authorization | Not granted | n/a | CRM/messaging remain disabled for tenants | Requires review + approval |
 
-Phase 2.4 is not declared complete; Phase 2.5 was not started.
+Phase 2.4 is not declared complete. Phase 2.5A (ticket domain audit) and 2.5B
+(ticket data ownership) were completed afterwards; see the section below.
+
+## Phase 2.5B addendum
+
+| Criterion | Implementation | Evidence | Status |
+| --- | --- | --- | --- |
+| Explicit Ticket owner | `tickets.tenant_id`, FK RESTRICT, immutable | migration 74, `ticket-tenant-integrity` | Implemented and verified |
+| Ticket/Citizen/Conversation agreement | Composite FKs + trigger | `ticket-tenant-integrity` | Implemented and verified |
+| Department ownership | Composite FK to departments | `ticket-tenant-integrity` | Implemented and verified |
+| Assignee membership | Active-membership trigger | `ticket-tenant-integrity` | Implemented and verified (write time) |
+| TicketMessage integrity | Trigger on ticket/message/conversation | `ticket-tenant-integrity` | Implemented and verified |
+| Message.ticketId | Composite FK RESTRICT + clearing guard | `ticket-tenant-integrity` | Implemented and verified |
+| Conversation.activeTicketId | Same tenant/conversation trigger | `ticket-tenant-integrity` | Implemented and verified |
+| Notification ownership | `tenant_id`, immutable, composite FK | `ticket-tenant-integrity` | Implemented and verified |
+| Folio uniqueness | Per tenant + partial historical | `ticket-tenant-integrity` | Implemented and verified |
+| Historical separation | Nullable owner, NOT VALID constraints, read-only report | `ticket-tenant-upgrade` | Implemented and verified |
+| Legacy containment | Historical-only reads, mutation guards | containment unit suite, PG repository case | Implemented and verified |
+| Fresh and upgrade | Empty chain and 73→74 with fixtures | full PG suite | Verified |
+| Scoped repository/service | `TicketRepositoryScope` | none | Pending (2.5C) |
+| Tenant ticket HTTP/capability | Tenant router + `tickets` capability | none | Pending (2.5D) |
+| Independent review | External reviewer | unavailable | Blocked |
+
+Full PostgreSQL suite: **27/27 suites, 290 passed, 1 skipped**. Unit suite:
+**187 suites passed + 1 skipped, 1866 passed, 2 skipped**. Phase 2.5 is not
+complete and no tenant is enabled.
+
+## Phase 2.5C addendum
+
+| Criterion | Evidence | Status |
+| --- | --- | --- |
+| Mandatory `TicketRepositoryScope` | `ticket-scope.ts`, typecheck | Implemented and verified |
+| Runtime validation and immutability | Brand + freeze + unit tests | Implemented and verified |
+| No implicit historical fallback | Explicit scope at every construction site | Implemented and verified |
+| Scoped reads, counts and pagination | `ticket-scoped-repository` 01–08 | Implemented and verified |
+| Scoped mutations and creation | `ticket-scoped-repository` 09–15 | Implemented and verified |
+| Message association coherence | Repository pre-checks + shared transaction | Implemented and verified |
+| Folio concurrency | Per-tenant unique + bounded retry; PG case 17 | Implemented and verified |
+| Cache isolation and invalidation | Partition key + unit test | Implemented and verified |
+| Historical inconsistency containment | Migration 75 + feed predicate; PG 19–21 | Implemented and verified |
+| Legacy consumers adapted or blocked | Consumer inventory | Implemented and verified |
+| Tenant ticket HTTP, permissions, capability | none | Pending (2.5D) |
+| Assignee revalidation after suspension | none | Pending (2.5E) |
+| Tenant-aware AI/worker/notifications | none | Pending (2.5F) |
+| Independent review | unavailable | Blocked |
+
+Full PostgreSQL suite: **28/28, 307 passed, 1 skipped**. Unit suite:
+**187 suites passed + 1 skipped, 1871 passed, 2 skipped**. Phase 2.5 is not
+complete, no tenant is enabled and the `tickets` capability does not exist.

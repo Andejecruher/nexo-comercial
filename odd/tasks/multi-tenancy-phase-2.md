@@ -118,6 +118,40 @@ Delivery: `ask-on-risk`, local checkpoints only, no publishing or branch changes
 - L5: Current signup creates an active password-authenticated Owner and pending tenant. Preserve this newer flow; do not reintroduce inactive-account expectations just because old tests/docs are stale. Reproduce failures before changing expectations.
 - L6: Read-only mapping completed by `gentle-ai-explore`, with project skills loaded. Recommended role enum is rejected: membership state and existing RBAC must remain distinct, with no parallel role authority.
 - L7: RDD last observed globally disabled. Recheck before closure; do not enable automatically. No production data or external credentials inspected. Earlier isolated PostgreSQL scratch was stopped and removed.
+
+## Phase 2.5A — Ticket and customer-service domain audit
+
+Status: audit complete; design only. No functional change, migration, commit,
+push or deployment. No tenant enabled.
+
+Deliverables:
+
+- [Ticket domain audit](../../docs/saas/multi-tenancy/TICKET_DOMAIN_AUDIT.md)
+- [Ticket isolation plan](../../docs/saas/multi-tenancy/TICKET_ISOLATION_PLAN.md)
+- [Ticket security matrix and test plan](../../docs/saas/multi-tenancy/TICKET_SECURITY_MATRIX.md)
+
+Verified findings:
+
+- 65 models, 41 enums and 74 migrations in the repository.
+- Ticket domain models: `Ticket` and `TicketMessage`; adjacent ticket links in
+  `Conversation.activeTicketId`, `Message.ticketId` and `Notification.ticketId`.
+- No ticket category, SLA, history, transfer, attachment, automation or worker
+  model exists. SLA is only an in-memory analytics heuristic.
+- Neither `tickets` nor `ticket_messages` has a tenant column. Ownership is
+  indirect through nullable `conversations`/`citizens` parents with no
+  agreement constraint.
+- `GET /tickets`, `GET /tickets/:id`, `GET /conversations/:id/tickets`, ticket
+  mutations by id, analytics and the notification feed are tenant-blind.
+- 17 confirmed defects and 6 potential risks are recorded in the audit.
+
+Checkpoints: 2.5B data ownership and PostgreSQL integrity; 2.5C scoped
+repositories and services; 2.5D HTTP authorization and capabilities; 2.5E
+assignments, departments and scheduling; 2.5F notifications and async
+processing; 2.5G security verification and acceptance.
+
+Blockers: independent security review unavailable; no authorization to backfill
+real ownership; disposable PostgreSQL required; bulk actions lack tenant
+context; `tickets` capability must stay disabled.
 - L8: Membership RED 3 failed/1 passed; first GREEN 6/6. After independently suggested boundaries were reproduced, a single correction batch fixed ignored dry-run `expectedOwnerId` and partial writes from an explicitly supplied full Prisma client. Final focused PostgreSQL suite: GREEN 9/9; concurrent applies yielded `created` + `preserved`, one row.
 - L9: Backend typecheck, lint and build passed after that correction. Full backend Jest: 1793 passed, 10 failed, 2 skipped; all 10 failures reproduced on `4ff5f20`: 6 provisioning unit, 4 tenants-route integration.
 - L10: Full PostgreSQL suite: after applying 63 local migrations to the explicitly disposable database, 13/14 suites and 83/87 tests passed; the three failures in `tenant-management.postgres.test.ts` (password-less fixtures) reproduced on an exact 62-migration `4ff5f20` baseline DB. Do not hide them by weakening tests.
@@ -397,3 +431,73 @@ remains `false`.
 - Pub/Sub distributed suites blocked: `pubsub-emulator` gcloud component is
   missing and the component manager is disabled.
 - Independent security review still pending; no tenant enabled; no commit.
+
+## Phase 2.5B — Ticket data ownership and PostgreSQL integrity
+
+Status: implemented and verified in disposable PostgreSQL. No tenant enabled,
+no real-data backfill, no commit/push/deploy.
+
+Deliverables:
+
+- Migration `00000000000074_ticket_tenant_ownership`.
+- [Ticket data ownership](../../docs/saas/multi-tenancy/TICKET_DATA_OWNERSHIP.md).
+- Updated ticket audit, isolation plan, security matrix, classification,
+  security matrix, legacy audit and testing docs.
+
+Implemented:
+
+- `tickets.tenant_id` and `notifications.tenant_id` (nullable historical
+  partition, FK RESTRICT, immutable).
+- Composite FKs: ticket/conversation, ticket/citizen, ticket/department,
+  message/ticket, notification/ticket.
+- Triggers: owner consistency, owner immutability, ownership-link immutability,
+  assignee membership, ticket message agreement, message ticket guard,
+  conversation active ticket, notification ticket agreement.
+- Folio uniqueness per tenant plus partial historical uniqueness.
+- Legacy containment: historical-only reads, owned-ticket mutation guards,
+  partitioned total cache, historical analytics and notification feed.
+- Read-only ownership report (`pnpm tickets:ownership-report`).
+
+Verified:
+
+- Fresh migration chain: PASS.
+- Real upgrade 73 → 74 with fixtures: 3/3.
+- Ticket integrity suite: 32/32.
+- Legacy containment unit suite: 6/6.
+- Full PostgreSQL suite on a disposable DB: 27/27 suites, 290 passed, 1 skipped.
+- Backend typecheck/test typecheck/lint/build: PASS.
+- Backend unit suite: 187 suites passed + 1 skipped, 1866 passed, 2 skipped.
+
+Pending: `TicketRepositoryScope` (2.5C), tenant ticket HTTP and `tickets`
+capability (2.5D), assignment/department service rules (2.5E), async producer
+context (2.5F), independent security acceptance (2.5G).
+
+## Phase 2.5C — Scoped ticket repositories and services
+
+Status: implemented and verified in disposable PostgreSQL. No tenant enabled,
+no ticket capability, no commit/push/deploy.
+
+Deliverables:
+
+- `TicketRepositoryScope` with runtime-validated, frozen, branded contexts
+  (tenant, verified-tenant, platform-historical, infrastructure).
+- Scoped `TicketRepository` and `TicketService`; no constructor without scope
+  and no implicit historical fallback.
+- Explicit historical scope at every legacy construction site; verified tenant
+  scopes in inbound ingestion and the message service.
+- Partitioned ticket total cache with per-partition invalidation.
+- Shared transaction for `TicketMessage` + `messages.ticket_id`.
+- Migration `00000000000075_notification_ticket_relation` (the 74 relation was
+  insufficient to exclude inconsistent historical notifications).
+- [Ticket scoped repositories](../../docs/saas/multi-tenancy/TICKET_SCOPED_REPOSITORIES.md).
+
+Verified:
+
+- `ticket-scoped-repository`: 16/16 (23 required cases grouped).
+- Full PostgreSQL suite on a disposable DB: 28/28 suites, 307 passed, 1 skipped.
+- Backend unit suite: 187 suites passed + 1 skipped; 1871 passed, 2 skipped.
+- Typecheck, test typecheck, lint (0 errors) and build: PASS.
+
+Pending: tenant ticket HTTP/RBAC/capability (2.5D), assignment and department
+service rules (2.5E), tenant-aware AI/worker/notifications (2.5F), independent
+security acceptance (2.5G).
