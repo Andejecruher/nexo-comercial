@@ -10,6 +10,7 @@
 
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import {
   TicketStatus,
   TicketPriority,
@@ -54,6 +55,7 @@ function makePrismaMock() {
     },
     message: {
       updateMany: asyncMock(),
+      findFirst: asyncMock(),
     },
     conversation: {
       findUnique: asyncMock(),
@@ -75,8 +77,14 @@ describe('TicketService — integración con tools', () => {
 
   beforeEach(() => {
     prisma = makePrismaMock();
+    prisma.$transaction.mockImplementation(async (fn: unknown) =>
+      (fn as (tx: typeof prisma) => Promise<unknown>)(prisma),
+    );
 
-    service = new TicketService(prisma as any);
+    service = new TicketService(
+      prisma as any,
+      historicalPlatformTicketScope('test.ticket-tools', 'write'),
+    );
     jest.clearAllMocks();
   });
 
@@ -89,7 +97,12 @@ describe('TicketService — integración con tools', () => {
       const ticket = makeTicketMock();
       // findFirst para idempotencia → no existe aún
       prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
-      prisma.ticket.findUnique.mockResolvedValue(ticket as never);
+      prisma.ticket.findFirst.mockResolvedValue(ticket as never);
+      prisma.message.findFirst.mockResolvedValue({
+        id: 'msg-uuid-1',
+        tenantId: null,
+        conversationId: CONVERSATION_ID,
+      } as never);
       const tm = {
         id: 'tm-1',
         ticketId: 'ticket-uuid-1',
@@ -129,6 +142,7 @@ describe('TicketService — integración con tools', () => {
   describe('assignDepartment integration: assignTicket', () => {
     it('asigna departmentSlug al ticket activo', async () => {
       const updated = makeTicketMock({ departmentSlug: 'obras-publicas' });
+      prisma.ticket.findFirst.mockResolvedValue(makeTicketMock() as never);
       prisma.ticket.update.mockResolvedValue(updated as never);
 
       const result = await service.assignTicket('ticket-uuid-1', {
@@ -157,7 +171,7 @@ describe('TicketService — integración con tools', () => {
   describe('escalateToHuman integration: updateStatus → IN_PROGRESS', () => {
     it('transiciona ticket a IN_PROGRESS al escalar', async () => {
       const current = makeTicketMock({ status: TicketStatus.OPEN });
-      prisma.ticket.findUnique.mockResolvedValue(current as never);
+      prisma.ticket.findFirst.mockResolvedValue(current as never);
       const updated = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
       prisma.ticket.update.mockResolvedValue(updated as never);
 
@@ -174,6 +188,7 @@ describe('TicketService — integración con tools', () => {
   describe('closeConversation integration: closeTicket', () => {
     it('cierra el ticket cuando se cierra la conversación', async () => {
       const closed = makeTicketMock({ status: TicketStatus.CLOSED, closedAt: new Date() });
+      prisma.ticket.findFirst.mockResolvedValue(makeTicketMock() as never);
       prisma.ticket.update.mockResolvedValue(closed as never);
 
       const result = await service.closeTicket('ticket-uuid-1');

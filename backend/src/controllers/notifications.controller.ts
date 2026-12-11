@@ -1,4 +1,4 @@
-import type { Notification } from '@prisma/client';
+import type { Notification, Prisma } from '@prisma/client';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import type { PrismaService } from '../services/prisma.service';
@@ -35,8 +35,7 @@ export interface NotificationApi {
   assignedUserId?: string;
 }
 
-function toApi(row: Notification): NotificationApi {
-  return {
+function toApi(row: Notification): NotificationApi {  return {
     id: row.id,
     eventId: row.eventId,
     createdAt: row.createdAt.toISOString(),
@@ -61,6 +60,18 @@ function toApi(row: Notification): NotificationApi {
  * `GET /admin/notifications?replay=1&cursor=<checkpoint>` al reconectar.
  * El parámetro `since` se conserva para clientes anteriores.
  */
+/**
+ * Historical feed predicate. A row with no owner is not authorization by
+ * itself: if its ticket is private, it is excluded instead of being shown or
+ * arbitrarily reassigned. Migration 75 provides the ticket relation.
+ */
+export function historicalNotificationWhere(): Prisma.NotificationWhereInput {
+  return {
+    tenantId: null,
+    OR: [{ ticketId: null }, { ticket: { tenantId: null } }],
+  };
+}
+
 const cursorSchema = z.object({ at: z.string().datetime(), id: z.string().uuid() });
 function decodeCursor(cursor: string) {
   try {
@@ -83,7 +94,12 @@ export class NotificationsController {
       const { since, limit, replay, cursor, after, until } = listQuerySchema.parse(req.query);
       if (!replay) {
         const rows = await this.prisma.notification.findMany({
-          ...(since ? { where: { occurredAt: { gt: new Date(since) } } } : {}),
+          // 2.5B containment: the platform feed is historical-only. Private
+          // tenant notifications are not delivered globally until 2.5F.
+          where: {
+            ...historicalNotificationWhere(),
+            ...(since ? { occurredAt: { gt: new Date(since) } } : {}),
+          },
           orderBy: { occurredAt: 'desc' },
           take: limit,
         });
@@ -98,7 +114,7 @@ export class NotificationsController {
       const checkpoint = encodeCursor(upper, '00000000-0000-0000-0000-000000000000');
       if (!cursor && !after) {
         const seed = await this.prisma.notification.findMany({
-          where: { createdAt: { lte: upper } },
+          where: { ...historicalNotificationWhere(), createdAt: { lte: upper } },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: limit,
         });
@@ -113,6 +129,7 @@ export class NotificationsController {
       const lower = decodeCursor(after ?? cursor!);
       const rows = await this.prisma.notification.findMany({
         where: {
+          ...historicalNotificationWhere(),
           AND: [
             { createdAt: { lte: upper } },
             after

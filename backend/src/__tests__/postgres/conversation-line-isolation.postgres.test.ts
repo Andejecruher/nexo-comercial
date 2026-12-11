@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import { InboundIngestionService } from '../../services/ingress/inbound-ingestion.service';
 import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
 import { TicketService } from '../../services/tickets/ticket.service';
@@ -23,7 +24,11 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
     historicalPlatformMessagingScope('test.line-isolation', 'write'),
   );
   const notifier = new RealtimeNotifier(undefined, true);
-  const ingestion = new InboundIngestionService(db, notifier, new TicketService(db));
+  const ingestion = new InboundIngestionService(
+    db,
+    notifier,
+    new TicketService(db, historicalPlatformTicketScope('test.line-isolation', 'write')),
+  );
   const phone = `521${Date.now()}`;
   const createdPhones = [phone];
   const lineIds: string[] = [];

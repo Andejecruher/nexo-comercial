@@ -16,6 +16,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import {
   CreateTicketInput,
   TicketPriority,
@@ -62,6 +63,7 @@ function makePrismaMock() {
     },
     message: {
       updateMany: asyncMock(),
+      findFirst: asyncMock(),
     },
     conversation: {
       findUnique: asyncMock(),
@@ -87,7 +89,10 @@ describe('TicketService', () => {
       return (fn as (tx: typeof prisma) => Promise<unknown>)(prisma);
     });
 
-    service = new TicketService(prisma as any);
+    service = new TicketService(
+      prisma as any,
+      historicalPlatformTicketScope('test.ticket-service', 'write'),
+    );
     jest.clearAllMocks();
   });
 
@@ -104,10 +109,10 @@ describe('TicketService', () => {
           citizenId: 'citizen-uuid-1',
         });
         prisma.citizen.findUnique.mockResolvedValue({ id: 'citizen-uuid-1' });
-        prisma.ticket.findFirst.mockResolvedValue(null);
-        prisma.ticket.findUnique
-          .mockResolvedValueOnce(makeTicketMock())
-          .mockResolvedValueOnce(null);
+        prisma.ticket.findFirst
+          .mockResolvedValueOnce(null) // no active ticket
+          .mockResolvedValueOnce(makeTicketMock()) // first folio is taken
+          .mockResolvedValueOnce(null); // second folio is free
         prisma.ticket.create.mockResolvedValue(makeTicketMock());
         // Prisma's transaction client has no nested $transaction method.
         const tx = { ...prisma, $transaction: undefined };
@@ -288,7 +293,12 @@ describe('TicketService', () => {
   describe('attachMessageToTicket', () => {
     it('asocia un mensaje al ticket correctamente', async () => {
       prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
-      prisma.ticket.findUnique.mockResolvedValue(makeTicketMock() as never);
+      prisma.ticket.findFirst.mockResolvedValue(makeTicketMock() as never);
+      prisma.message.findFirst.mockResolvedValue({
+        id: 'msg-uuid-1',
+        tenantId: null,
+        conversationId: CONVERSATION_ID,
+      } as never);
       const ticketMessage = {
         id: 'tm-uuid-1',
         ticketId: 'ticket-uuid-1',
@@ -322,7 +332,7 @@ describe('TicketService', () => {
 
     it('lanza error si el ticket no existe', async () => {
       prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
-      prisma.ticket.findUnique.mockResolvedValue(null as never);
+      prisma.ticket.findFirst.mockResolvedValue(null as never);
 
       await expect(service.attachMessageToTicket('invalid-ticket', 'msg-uuid-1')).rejects.toThrow(
         'Ticket no encontrado',
@@ -337,6 +347,7 @@ describe('TicketService', () => {
   describe('assignTicket', () => {
     it('asigna usuario y departamento al ticket', async () => {
       const updated = makeTicketMock({ assignedUserId: 'user-uuid-1', departmentSlug: 'obras' });
+      prisma.ticket.findFirst.mockResolvedValue(makeTicketMock() as never);
       prisma.ticket.update.mockResolvedValue(updated as never);
 
       const result = await service.assignTicket('ticket-uuid-1', {
@@ -350,6 +361,7 @@ describe('TicketService', () => {
 
     it('asigna solo departamento si no se provee userId', async () => {
       const updated = makeTicketMock({ departmentSlug: 'salud' });
+      prisma.ticket.findFirst.mockResolvedValue(makeTicketMock() as never);
       prisma.ticket.update.mockResolvedValue(updated as never);
 
       const result = await service.assignTicket('ticket-uuid-1', { departmentSlug: 'salud' });
@@ -365,6 +377,7 @@ describe('TicketService', () => {
   describe('closeTicket', () => {
     it('cierra un ticket activo correctamente', async () => {
       const closed = makeTicketMock({ status: TicketStatus.CLOSED, closedAt: new Date() });
+      prisma.ticket.findFirst.mockResolvedValue(makeTicketMock() as never);
       prisma.ticket.update.mockResolvedValue(closed as never);
 
       const result = await service.closeTicket('ticket-uuid-1');
@@ -381,7 +394,7 @@ describe('TicketService', () => {
   describe('updateStatus', () => {
     it('transiciona OPEN → IN_PROGRESS correctamente', async () => {
       const current = makeTicketMock({ status: TicketStatus.OPEN });
-      prisma.ticket.findUnique.mockResolvedValue(current as never);
+      prisma.ticket.findFirst.mockResolvedValue(current as never);
       const updated = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
       prisma.ticket.update.mockResolvedValue(updated as never);
 
@@ -392,7 +405,7 @@ describe('TicketService', () => {
 
     it('transiciona IN_PROGRESS → RESOLVED correctamente', async () => {
       const current = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
-      prisma.ticket.findUnique.mockResolvedValue(current as never);
+      prisma.ticket.findFirst.mockResolvedValue(current as never);
       const updated = makeTicketMock({ status: TicketStatus.RESOLVED });
       prisma.ticket.update.mockResolvedValue(updated as never);
 
@@ -403,7 +416,7 @@ describe('TicketService', () => {
 
     it('transiciona RESOLVED → CLOSED correctamente', async () => {
       const current = makeTicketMock({ status: TicketStatus.RESOLVED });
-      prisma.ticket.findUnique.mockResolvedValue(current as never);
+      prisma.ticket.findFirst.mockResolvedValue(current as never);
       const updated = makeTicketMock({ status: TicketStatus.CLOSED, closedAt: new Date() });
       prisma.ticket.update.mockResolvedValue(updated as never);
 
@@ -414,7 +427,7 @@ describe('TicketService', () => {
 
     it('lanza error en transición inválida OPEN → CLOSED (saltear pasos)', async () => {
       const current = makeTicketMock({ status: TicketStatus.OPEN });
-      prisma.ticket.findUnique.mockResolvedValue(current as never);
+      prisma.ticket.findFirst.mockResolvedValue(current as never);
 
       await expect(service.updateStatus('ticket-uuid-1', TicketStatus.CLOSED)).rejects.toThrow(
         'Transición de estado inválida',
@@ -423,7 +436,7 @@ describe('TicketService', () => {
 
     it('lanza error en transición inválida CLOSED → OPEN (regresión)', async () => {
       const current = makeTicketMock({ status: TicketStatus.CLOSED });
-      prisma.ticket.findUnique.mockResolvedValue(current as never);
+      prisma.ticket.findFirst.mockResolvedValue(current as never);
 
       await expect(service.updateStatus('ticket-uuid-1', TicketStatus.OPEN)).rejects.toThrow(
         'Transición de estado inválida',
@@ -431,7 +444,7 @@ describe('TicketService', () => {
     });
 
     it('lanza error si el ticket no existe', async () => {
-      prisma.ticket.findUnique.mockResolvedValue(null as never);
+      prisma.ticket.findFirst.mockResolvedValue(null as never);
 
       await expect(service.updateStatus('nonexistent', TicketStatus.IN_PROGRESS)).rejects.toThrow(
         'Ticket no encontrado',

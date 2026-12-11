@@ -9,6 +9,7 @@ import {
   type RealtimePrismaTransactionClient,
 } from '../../../services/realtime/realtime-notifier.service';
 import { TicketService } from '../../../services/tickets/ticket.service';
+import { historicalPlatformTicketScope } from '../../../repositories/ticket-scope';
 import { TicketPriority, TicketSource, TicketStatus } from '../../../services/tickets/ticket.types';
 
 const asyncMock = <T = unknown>() => jest.fn<() => Promise<T>>();
@@ -31,7 +32,7 @@ function makeClosedTicket() {
     closedAt: new Date('2024-01-02T03:04:05Z'),
     createdAt: new Date('2024-01-01'),
     updatedAt: new Date('2024-01-02T03:04:05Z'),
-  } as never;
+  };
 }
 
 function makeDurableHarness() {
@@ -46,8 +47,10 @@ function makeDurableHarness() {
     },
   };
   const prisma: any = {
+    ticket: { findFirst: asyncMock<Record<string, unknown>>() },
     $transaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(tx)),
   };
+  prisma.ticket.findFirst.mockResolvedValue({ ...makeClosedTicket(), status: TicketStatus.OPEN });
   const notifier = new RealtimeNotifier(undefined, true, {});
   return { tx, prisma, notifier };
 }
@@ -63,13 +66,18 @@ describe('TicketService.closeTicket (modo durable)', () => {
     const { tx, prisma, notifier } = makeDurableHarness();
     tx.ticket.update.mockResolvedValue(makeClosedTicket());
     tx.realtimeOutboxEvent.create.mockResolvedValue({ id: 'outbox-1' });
-    service = new TicketService(prisma, notifier, prisma);
+    service = new TicketService(
+      prisma,
+      historicalPlatformTicketScope('test.ticket-close-durable', 'write'),
+      notifier,
+      prisma,
+    );
 
     const result = await service.closeTicket('ticket-uuid-1', { reason: 'resolved' });
 
     expect(result.id).toBe('ticket-uuid-1');
     expect(tx.ticket.update).toHaveBeenCalledWith({
-      where: { id: 'ticket-uuid-1' },
+      where: { id: 'ticket-uuid-1', tenantId: null },
       data: expect.objectContaining({ status: TicketStatus.CLOSED }),
     });
 
@@ -90,13 +98,18 @@ describe('TicketService.closeTicket (modo durable)', () => {
 
   it('conserva la ruta legacy (sin outbox) cuando realtime está deshabilitado', async () => {
     const prisma: any = {
-      ticket: { update: asyncMock<Record<string, unknown>>() },
+      ticket: { findFirst: asyncMock<Record<string, unknown>>(), update: asyncMock<Record<string, unknown>>() },
       conversation: { update: asyncMock<Record<string, unknown>>() },
       realtimeOutboxEvent: { create: asyncMock<Record<string, unknown>>() },
     };
+    prisma.ticket.findFirst.mockResolvedValue({ ...makeClosedTicket(), status: TicketStatus.OPEN });
     prisma.ticket.update.mockResolvedValue(makeClosedTicket());
     const notifier = new RealtimeNotifier(undefined, false, {});
-    service = new TicketService(prisma, notifier);
+    service = new TicketService(
+      prisma,
+      historicalPlatformTicketScope('test.ticket-close-durable', 'write'),
+      notifier,
+    );
 
     const result = await service.closeTicket('ticket-uuid-1', { reason: 'resolved' });
 

@@ -13,6 +13,7 @@ import { ConversationFlowState, PrismaClient, TicketStatus } from '@prisma/clien
 import { randomUUID } from 'crypto';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import { ConversationStateMachine } from '../../services/orchestrator/conversation-state-machine';
 import { TicketService } from '../../services/tickets/ticket.service';
 
@@ -43,7 +44,10 @@ describe('conversation-cycle — real PostgreSQL', () => {
       historicalPlatformMessagingScope('test.conversation-cycle', 'write'),
     );
     stateMachine = new ConversationStateMachine(repo);
-    ticketService = new TicketService(prisma as never);
+    ticketService = new TicketService(
+      prisma as never,
+      historicalPlatformTicketScope('test.conversation-cycle', 'write'),
+    );
   });
 
   afterAll(async () => {

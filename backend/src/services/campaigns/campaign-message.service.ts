@@ -6,6 +6,7 @@ import { ConversationRepository } from '../../repositories/conversation.reposito
 import { TicketRepository } from '../../repositories/ticket.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import { PrismaService } from '../prisma.service';
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import {
@@ -18,6 +19,10 @@ import { record, textValue } from '../message-content';
 
 const historicalCrmScope = historicalPlatformCrmScope('campaign-message.legacy-worker');
 const historicalMessagingScope = historicalPlatformMessagingScope(
+  'campaign-message.legacy-worker',
+  'write',
+);
+const historicalTicketScope = historicalPlatformTicketScope(
   'campaign-message.legacy-worker',
   'write',
 );
@@ -61,10 +66,10 @@ export class CampaignMessageService {
             row.campaign.lineId,
           );
         const ticket = (
-          await new TicketService(new TicketRepository(db)).getOrCreateActiveTicket(
-            conversation.id,
-            citizen.id,
-          )
+          await new TicketService(
+            new TicketRepository(db, historicalTicketScope),
+            historicalTicketScope,
+          ).getOrCreateActiveTicket(conversation.id, citizen.id)
         ).ticket;
         const snapshot = record(row.campaign.templateSnapshot);
         const components = Array.isArray(snapshot.components)

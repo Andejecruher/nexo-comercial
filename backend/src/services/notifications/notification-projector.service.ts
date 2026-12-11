@@ -5,6 +5,7 @@ export type NotificationPrismaClient = Pick<PrismaService, 'notification'>;
 
 export interface ProjectedNotification {
   communicationLineId?: string;
+  tenantId?: string;
   eventId: string;
   ticketId?: string;
   type: string;
@@ -29,6 +30,9 @@ export interface ProjectedNotification {
 export function deriveNotification(event: RealtimeDurableEvent): ProjectedNotification | null {
   const base = {
     ...(event.communicationLineId ? { communicationLineId: event.communicationLineId } : {}),
+    // Ownership is derived from the durable envelope (conversation row), never
+    // from the notification payload.
+    ...(event.tenantId ? { tenantId: event.tenantId } : {}),
     eventId: event.eventId,
     ticketId: event.notificationPatch?.ticketId ?? event.ticketPatch?.id,
     conversationId: event.conversationId,

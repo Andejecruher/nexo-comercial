@@ -5,6 +5,7 @@ import { errorHandler } from '../../middlewares/errorHandler';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 import { TicketRepository } from '../../repositories/ticket.repository';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 
 const uuid = '550e8400-e29b-41d4-a716-446655440000';
 
@@ -22,7 +23,10 @@ function repositories() {
     prisma as never,
     historicalPlatformMessagingScope('test.uuid-validation', 'write'),
   );
-  const tickets = new TicketRepository(prisma as never);
+  const tickets = new TicketRepository(
+    prisma as never,
+    historicalPlatformTicketScope('test.conversation-uuid', 'read'),
+  );
   const reads = [
     (id: string) => conversations.getConversationContext(id),
     (id: string) => conversations.getConversationContextInTransaction(transaction as never, id),

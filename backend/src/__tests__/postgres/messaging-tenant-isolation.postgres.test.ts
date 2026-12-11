@@ -6,6 +6,7 @@ import { infrastructureMessagingScope } from '../../repositories/messaging-scope
 import { InboundIngestionService } from '../../services/ingress/inbound-ingestion.service';
 import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import type { ParsedWebhookMessage } from '../../utils/wa-message-parser';
 
 /**
@@ -19,7 +20,11 @@ describe('Messaging tenant isolation — real PostgreSQL', () => {
   const prisma = new PrismaClient();
   const db = prisma as never;
   const notifier = new RealtimeNotifier(undefined, true);
-  const ingestion = new InboundIngestionService(db, notifier, new TicketService(db));
+  const ingestion = new InboundIngestionService(
+    db,
+    notifier,
+    new TicketService(db, historicalPlatformTicketScope('test.messaging-isolation', 'write')),
+  );
   const repo = new ConversationRepository(
     db,
     infrastructureMessagingScope('test.inbound-line-resolution'),
@@ -81,6 +86,9 @@ describe('Messaging tenant isolation — real PostgreSQL', () => {
     });
     await prisma.message.deleteMany({ where: { conversationId: { in: conversationIds } } });
     await prisma.assignment.deleteMany({ where: { conversationId: { in: conversationIds } } });
+    await prisma.notification.deleteMany({
+      where: { conversationId: { in: conversationIds } },
+    });
     await prisma.ticket.deleteMany({ where: { conversationId: { in: conversationIds } } });
     await prisma.conversationMeta.deleteMany({
       where: { conversationId: { in: conversationIds } },

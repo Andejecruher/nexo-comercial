@@ -6,6 +6,7 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
 import { RealtimeOutboxRelay } from '../../services/realtime/realtime-outbox-relay.service';
 import { InboundIngestionService } from '../../services/ingress/inbound-ingestion.service';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import { TicketRepository } from '../../repositories/ticket.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { OutboxMessageRepository } from '../../repositories/outbox-message.repository';
@@ -37,7 +38,12 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
   const publish = jest.fn<RealtimeTransport['publish']>().mockResolvedValue(undefined);
   const transport: RealtimeTransport = { publish, dispose: async () => undefined };
   const notifier = new RealtimeNotifier(transport, true, { prisma });
-  const tickets = new TicketService(new TicketRepository(prisma), notifier, prisma);
+  const tickets = new TicketService(
+    new TicketRepository(prisma, historicalPlatformTicketScope('test.realtime-ingress', 'write')),
+    historicalPlatformTicketScope('test.realtime-ingress', 'write'),
+    notifier,
+    prisma,
+  );
   const ingress = new InboundIngestionService(prisma, notifier, tickets);
   let phone: string;
   const externalLine = `realtime-${randomUUID()}`;
@@ -505,7 +511,15 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
           ensureTopic: false,
         });
         const realNotifier = new RealtimeNotifier(realTransport, true, { prisma });
-        const realTickets = new TicketService(new TicketRepository(prisma), realNotifier, prisma);
+        const realTickets = new TicketService(
+          new TicketRepository(
+            prisma,
+            historicalPlatformTicketScope('test.realtime-ingress.full', 'write'),
+          ),
+          historicalPlatformTicketScope('test.realtime-ingress.full', 'write'),
+          realNotifier,
+          prisma,
+        );
         const committed = await new InboundIngestionService(
           prisma,
           realNotifier,

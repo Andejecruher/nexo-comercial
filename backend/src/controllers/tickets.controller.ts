@@ -189,6 +189,12 @@ export class TicketsController {
     res.setHeader('Cache-Control', 'private, no-store');
     try {
       const { ticketId } = TicketIdParam.parse(req.params);
+      // 2.5B containment: legacy message view is historical-only.
+      const ticket = await this.ticketService.getTicketById(ticketId);
+      if (!ticket) {
+        res.status(404).json({ error: 'Ticket no encontrado' });
+        return;
+      }
       const { cursor, limit } = req.pagination;
       const { items, hasNextPage } = await this.messageRepo.listByTicket({
         ticketId,

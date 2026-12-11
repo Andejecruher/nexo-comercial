@@ -6,6 +6,7 @@ import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import { TicketRepository } from '../../repositories/ticket.repository';
 import { OutboxProcessorService } from '../events/outbox-processor.service';
 import { ConversationLeaseLock } from '../fsm-lock.service';
@@ -97,9 +98,11 @@ export class AiRuntimeFactory {
     const { AIService } = await import('../../ai/services/ai.service');
     const { DEFAULT_FSM_GUARDRAILS } = await import('../../ai/fsm/fsm-guards');
 
-    const ticketRepository = new TicketRepository(this.deps.prisma);
+    const ticketScope = historicalPlatformTicketScope('ai-runtime', 'write');
+    const ticketRepository = new TicketRepository(this.deps.prisma, ticketScope);
     const ticketService = new TicketService(
       ticketRepository,
+      ticketScope,
       this.deps.realtimeNotifier,
       this.deps.prisma,
     );

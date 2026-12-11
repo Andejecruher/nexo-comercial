@@ -4,7 +4,15 @@ import {
   PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
 } from '../database/transaction-options';
 import { PrismaService } from '../services/prisma.service';
+import {
+  TicketRepositoryScope,
+  assertTicketRepositoryScope,
+  requireTicketRead,
+  requireTicketWrite,
+  ticketScopeTenantId,
+} from './ticket-scope';
 import { assertConversationId } from '../utils/conversation-id';
+import { AppError } from '../utils/app-error';
 import {
   Ticket,
   TicketActorType,
@@ -37,11 +45,13 @@ export interface TicketPrismaLike {
   };
   message: {
     updateMany: (args: unknown) => Promise<unknown>;
+    findFirst: (args: unknown) => Promise<{ id: string; tenantId?: string | null; conversationId?: string } | null>;
   };
   conversation: {
     findUnique: (args: unknown) => Promise<{
       id: string;
       citizenId: string;
+      tenantId?: string | null;
       activeTicketId?: string | null;
       citizen?: { phone: string | null } | null;
       meta?: { communicationLine?: { phoneNumber: string | null } | null } | null;
@@ -49,7 +59,7 @@ export interface TicketPrismaLike {
     update: (args: unknown) => Promise<unknown>;
   };
   citizen: {
-    findUnique: (args: unknown) => Promise<{ id: string } | null>;
+    findUnique: (args: unknown) => Promise<{ id: string; tenantId?: string | null } | null>;
   };
 }
 
@@ -102,11 +112,23 @@ const TICKET_RELATIONS_INCLUDE = {
 /**
  * WHERE compartido por el listado cursor-based (legacy) y el offset-based.
  * Centralizarlo evita que ambas rutas diverjan en filtros.
+ *
+ * 2.5B containment: until TicketRepositoryScope exists (2.5C), every legacy
+ * read is restricted to the historical partition. A ticket with an owner is
+ * never returned by an unscoped consumer.
  */
-function buildTicketListWhere(filters: ListTicketFilters): Prisma.TicketWhereInput {
+function buildTicketListWhere(
+  filters: ListTicketFilters,
+  tenantId: string | null,
+): Prisma.TicketWhereInput {
   const search = filters.search?.trim();
 
   return {
+    tenantId,
+    // Existing cross-linked rows must not leak a private parent through the
+    // historical surface either.
+    conversation: { tenantId },
+    citizen: { tenantId },
     ...(filters.status ? { status: filters.status } : {}),
     ...(filters.priority ? { priority: filters.priority } : {}),
     ...(filters.departmentSlug ? { departmentSlug: filters.departmentSlug } : {}),
@@ -155,7 +177,21 @@ function buildTicketOrderBy(
 }
 
 export class TicketRepository {
-  constructor(private readonly prisma: PrismaService | TicketPrismaLike) {}
+  private readonly tenantId: string | null;
+
+  constructor(
+    private readonly prisma: PrismaService | TicketPrismaLike,
+    private readonly scope: TicketRepositoryScope,
+  ) {
+    assertTicketRepositoryScope(scope);
+    // Infrastructure scopes only resolve routing metadata; every record method
+    // rejects them, so they never get a usable tenant filter.
+    this.tenantId = scope.kind === 'infrastructure' ? null : ticketScopeTenantId(scope);
+  }
+
+  withScope(scope: TicketRepositoryScope): TicketRepository {
+    return new TicketRepository(this.prisma, scope);
+  }
 
   transactionClient(): TicketPrismaLike {
     return this.prisma as TicketPrismaLike;
@@ -166,7 +202,7 @@ export class TicketRepository {
     if (transaction) {
       return transaction.call(
         this.prisma,
-        (tx: TicketPrismaLike) => fn(new TicketRepository(tx)),
+        (tx: TicketPrismaLike) => fn(new TicketRepository(tx, this.scope)),
         PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
       ) as Promise<T>;
     }
@@ -175,18 +211,23 @@ export class TicketRepository {
 
   async findConversationById(
     conversationId: string,
-  ): Promise<{ id: string; citizenId: string } | null> {
+  ): Promise<{ id: string; citizenId: string; tenantId: string | null } | null> {
+    requireTicketRead(this.scope);
     assertConversationId(conversationId);
-    return this.prisma.conversation.findUnique({ where: { id: conversationId } }) as Promise<{
-      id: string;
-      citizenId: string;
-    } | null>;
+    const row = (await this.prisma.conversation.findUnique({
+      where: { id: conversationId, tenantId: this.tenantId },
+      select: { id: true, citizenId: true, tenantId: true },
+    })) as { id: string; citizenId: string; tenantId: string | null } | null;
+    return row ? { id: row.id, citizenId: row.citizenId, tenantId: row.tenantId ?? null } : null;
   }
 
-  findCitizenById(citizenId: string): Promise<{ id: string } | null> {
-    return this.prisma.citizen.findUnique({ where: { id: citizenId } }) as Promise<{
-      id: string;
-    } | null>;
+  async findCitizenById(citizenId: string): Promise<{ id: string; tenantId: string | null } | null> {
+    requireTicketRead(this.scope);
+    const row = (await this.prisma.citizen.findUnique({
+      where: { id: citizenId, tenantId: this.tenantId },
+      select: { id: true, tenantId: true },
+    })) as { id: string; tenantId: string | null } | null;
+    return row ? { id: row.id, tenantId: row.tenantId ?? null } : null;
   }
 
   /**
@@ -194,9 +235,10 @@ export class TicketRepository {
    * y teléfono de la línea de plataforma (vía conversation_meta.communication_line).
    */
   async findConversationContact(conversationId: string): Promise<ConversationContact | null> {
+    requireTicketRead(this.scope);
     assertConversationId(conversationId);
     const row = (await this.prisma.conversation.findUnique({
-      where: { id: conversationId },
+      where: { id: conversationId, tenantId: this.tenantId },
       select: {
         id: true,
         citizenId: true,
@@ -223,46 +265,55 @@ export class TicketRepository {
     conversationId: string,
     tx?: Prisma.TransactionClient,
   ): Promise<Ticket | null> {
+    requireTicketRead(this.scope);
     assertConversationId(conversationId);
     const conv = tx
       ? await tx.conversation.findUnique({
-          where: { id: conversationId },
+          where: { id: conversationId, tenantId: this.tenantId },
           select: { activeTicketId: true },
         })
       : ((await this.prisma.conversation.findUnique({
-          where: { id: conversationId },
+          where: { id: conversationId, tenantId: this.tenantId },
           select: { activeTicketId: true },
         })) as { activeTicketId?: string | null } | null);
 
     if (conv?.activeTicketId) {
       const byId = tx
         ? ((await tx.ticket.findUnique({
-            where: { id: conv.activeTicketId },
+            where: {
+              id: conv.activeTicketId,
+              tenantId: this.tenantId,
+              conversationId,
+            },
           })) as unknown as Ticket | null)
         : ((await this.prisma.ticket.findUnique({
-            where: { id: conv.activeTicketId },
+            where: {
+              id: conv.activeTicketId,
+              tenantId: this.tenantId,
+              conversationId,
+            },
           })) as Ticket | null);
       if (byId && (byId.status === TicketStatus.OPEN || byId.status === TicketStatus.IN_PROGRESS)) {
         return byId;
       }
     }
 
+    const activeWhere = {
+      conversationId,
+      tenantId: this.tenantId,
+      conversation: { tenantId: this.tenantId },
+      status: { in: [TicketStatus.OPEN, TicketStatus.IN_PROGRESS] },
+    };
     return tx
       ? (tx.ticket.findFirst({
-          where: {
-            conversationId,
-            status: { in: [TicketStatus.OPEN, TicketStatus.IN_PROGRESS] },
-          },
+          where: activeWhere,
         }) as unknown as Promise<Ticket | null>)
       : (this.prisma.ticket.findFirst({
-          where: {
-            conversationId,
-            status: { in: [TicketStatus.OPEN, TicketStatus.IN_PROGRESS] },
-          },
+          where: activeWhere,
         }) as Promise<Ticket | null>);
   }
 
-  createTicket(data: {
+  async createTicket(data: {
     conversationId: string;
     citizenId: string;
     folio: string;
@@ -272,15 +323,28 @@ export class TicketRepository {
     title?: string;
     description?: string;
     departmentSlug?: string;
+    tenantId?: string | null;
     createdAt?: Date;
   }): Promise<Ticket> {
-    return this.prisma.ticket.create({ data }) as Promise<Ticket>;
+    requireTicketWrite(this.scope);
+    const { tenantId: requestedTenant, ...rest } = data;
+    if (requestedTenant !== undefined && (requestedTenant ?? null) !== this.tenantId) {
+      throw new AppError(
+        'Ticket owner does not match the authorized scope',
+        403,
+        'TICKET_SCOPE_OWNERSHIP_MISMATCH',
+      );
+    }
+    return (await this.prisma.ticket.create({
+      data: { ...rest, tenantId: this.tenantId },
+    })) as Ticket;
   }
 
   /** Marca el ticket activo de la conversación (o lo limpia con null). */
   setConversationActiveTicket(conversationId: string, ticketId: string | null): Promise<unknown> {
+    requireTicketWrite(this.scope);
     return this.prisma.conversation.update({
-      where: { id: conversationId },
+      where: { id: conversationId, tenantId: this.tenantId },
       data: { activeTicketId: ticketId },
     }) as Promise<unknown>;
   }
@@ -290,40 +354,75 @@ export class TicketRepository {
    * mensajes históricos a un ticket nuevo.
    */
   setMessageTicketId(messageId: string, ticketId: string): Promise<unknown> {
+    requireTicketWrite(this.scope);
     return this.prisma.message.updateMany({
-      where: { id: messageId, ticketId: null },
+      where: { id: messageId, ticketId: null, tenantId: this.tenantId },
       data: { ticketId },
     }) as Promise<unknown>;
   }
 
   findTicketMessage(ticketId: string, messageId: string): Promise<TicketMessage | null> {
+    requireTicketRead(this.scope);
     return this.prisma.ticketMessage.findFirst({
-      where: { ticketId, messageId },
+      where: { ticketId, messageId, ticket: { tenantId: this.tenantId } },
     }) as Promise<TicketMessage | null>;
   }
 
   findTicketById(ticketId: string): Promise<Ticket | null> {
-    return this.prisma.ticket.findUnique({ where: { id: ticketId } }) as Promise<Ticket | null>;
+    requireTicketRead(this.scope);
+    return this.prisma.ticket.findFirst({
+      where: { id: ticketId, tenantId: this.tenantId },
+    }) as Promise<Ticket | null>;
   }
 
   findRecentByCitizen(citizenId: string, limit: number): Promise<Ticket[]> {
+    requireTicketRead(this.scope);
     return this.prisma.ticket.findMany({
-      where: { citizenId },
+      where: { citizenId, tenantId: this.tenantId, citizen: { tenantId: this.tenantId } },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
       take: limit,
     }) as Promise<Ticket[]>;
   }
 
-  createTicketMessage(data: {
+  async createTicketMessage(data: {
     ticketId: string;
     messageId: string;
     actorType: TicketActorType;
   }): Promise<TicketMessage> {
+    requireTicketWrite(this.scope);
+    const [ticket, message] = await Promise.all([
+      this.findTicketById(data.ticketId),
+      this.prisma.message.findFirst({
+        where: { id: data.messageId, tenantId: this.tenantId },
+      }),
+    ]);
+    if (
+      !ticket ||
+      !message ||
+      (message.conversationId && message.conversationId !== ticket.conversationId)
+    ) {
+      throw new AppError(
+        'Ticket or message not found in the authorized scope',
+        404,
+        'TICKET_SCOPE_RESOURCE_NOT_FOUND',
+      );
+    }
     return this.prisma.ticketMessage.create({ data }) as Promise<TicketMessage>;
   }
 
-  updateTicket(ticketId: string, data: Record<string, unknown>): Promise<Ticket> {
-    return this.prisma.ticket.update({ where: { id: ticketId }, data }) as Promise<Ticket>;
+  async updateTicket(ticketId: string, data: Record<string, unknown>): Promise<Ticket> {
+    requireTicketWrite(this.scope);
+    try {
+      return (await this.prisma.ticket.update({
+        where: { id: ticketId, tenantId: this.tenantId },
+        data,
+      })) as Ticket;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw AppError.notFound('Ticket no encontrado');
+      }
+      throw error;
+    }
   }
 
   async closeActiveByConversation(
@@ -348,8 +447,14 @@ export class TicketRepository {
   }
 
   listByConversation(conversationId: string, limit = 50): Promise<Ticket[]> {
+    requireTicketRead(this.scope);
     return this.prisma.ticket.findMany({
-      where: { conversationId },
+      where: {
+        conversationId,
+        tenantId: this.tenantId,
+        conversation: { tenantId: this.tenantId },
+        citizen: { tenantId: this.tenantId },
+      },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
       take: limit,
       include: { _count: { select: { ticketMessages: true } } },
@@ -367,8 +472,9 @@ export class TicketRepository {
   async listTickets(
     filters: ListTicketFilters,
   ): Promise<{ rows: TicketWithRelations[]; hasNextPage: boolean }> {
+    requireTicketRead(this.scope);
     const rows = (await this.prisma.ticket.findMany({
-      where: buildTicketListWhere(filters),
+      where: buildTicketListWhere(filters, this.tenantId),
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
       take: filters.limit + 1,
       ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}),
@@ -396,7 +502,8 @@ export class TicketRepository {
     filters: PageTicketFilters,
     knownTotal?: number,
   ): Promise<{ rows: TicketWithRelations[]; totalItems: number }> {
-    const where = buildTicketListWhere(filters);
+    requireTicketRead(this.scope);
+    const where = buildTicketListWhere(filters, this.tenantId);
     const skip = (filters.page - 1) * filters.limit;
 
     const [rows, totalItems] = await Promise.all([
@@ -415,13 +522,20 @@ export class TicketRepository {
 
   /** Total de tickets que matchean el WHERE del listado. */
   countTickets(where: Prisma.TicketWhereInput): Promise<number> {
-    return this.prisma.ticket.count({ where });
+    requireTicketRead(this.scope);
+    return this.prisma.ticket.count({ where: { ...where, tenantId: this.tenantId } });
   }
 
   /** Detalle de un ticket con ciudadano y conversación resueltos. */
   async findTicketWithRelations(ticketId: string): Promise<TicketWithRelations | null> {
-    return (await this.prisma.ticket.findUnique({
-      where: { id: ticketId },
+    requireTicketRead(this.scope);
+    return (await this.prisma.ticket.findFirst({
+      where: {
+        id: ticketId,
+        tenantId: this.tenantId,
+        conversation: { tenantId: this.tenantId },
+        citizen: { tenantId: this.tenantId },
+      },
       include: TICKET_RELATIONS_INCLUDE,
     })) as unknown as TicketWithRelations | null;
   }

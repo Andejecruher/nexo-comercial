@@ -895,6 +895,10 @@ model RealtimeOutboxEvent {
 /// Pub/Sub no duplican filas.
 model Notification {
   communicationLineId String?  @map("communication_line_id") @db.Uuid
+  /// Owner of the notification. NULL is the explicit historical/platform
+  /// partition. Derived from the durable event's conversation, never from the
+  /// payload or client input.
+  tenantId            String?  @map("tenant_id") @db.Uuid
   ticketId            String?  @map("ticket_id") @db.Uuid
   id                  String   @id @default(uuid()) @db.Uuid
   eventId             String   @unique @map("event_id") @db.Uuid
@@ -911,8 +915,13 @@ model Notification {
   occurredAt          DateTime @map("occurred_at") @db.Timestamptz(6)
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  ticket Ticket? @relation("NotificationTicket", fields: [ticketId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
   @@index([occurredAt])
   @@index([createdAt, id])
+  @@index([ticketId])
+  @@index([tenantId, occurredAt, id], map: "notifications_tenant_id_occurred_at_id_idx")
   @@map("notifications")
 }
 
@@ -1511,11 +1520,16 @@ model NewsletterSubscriber {
 /// Message <-> Ticket se modela vía TicketMessage (aislamiento por ticket).
 model Ticket {
   id               String         @id @default(uuid()) @db.Uuid
+  /// Persistent owner. NULL is the explicit historical partition; it is never
+  /// a fallback for a missing tenant. Set once from the conversation owner and
+  /// immutable afterwards (SQL trigger).
+  tenantId         String?        @map("tenant_id") @db.Uuid
   conversationId   String         @map("conversation_id") @db.Uuid
   citizenId        String         @map("citizen_id") @db.Uuid
-  /// Folio legible único: YYYYMMDDHHMMSS_XXXX_YYYY (timestamp UTC + últimos 4 de
+  /// Folio legible: YYYYMMDDHHMMSS_XXXX_YYYY (timestamp UTC + últimos 4 de
   /// la línea de plataforma + últimos 4 del teléfono del ciudadano).
-  folio            String         @unique(map: "uq_tickets_folio") @db.VarChar(32)
+  /// Uniqueness is per tenant; historical rows use a partial unique index in SQL.
+  folio            String         @db.VarChar(32)
   status           TicketStatus   @default(OPEN)
   priority         TicketPriority @default(MEDIUM)
   source           TicketSource   @default(WHATSAPP)
@@ -1533,13 +1547,23 @@ model Ticket {
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   citizen      Citizen      @relation(fields: [citizenId], references: [id], onDelete: Cascade)
   assignedUser User?        @relation("TicketAssignedUser", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  tenant       Tenant?      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   ticketMessages TicketMessage[]
   messages       Message[]       @relation("MessageTicket")
+  notifications  Notification[]  @relation("NotificationTicket")
 
   /// Conversaciones que tienen este ticket como activo (a lo sumo una).
   activeInConversation Conversation[] @relation("ConversationActiveTicket")
 
+  @@unique([tenantId, id], map: "uq_tickets_tenant_id_id")
+  @@unique([tenantId, folio], map: "uq_tickets_tenant_folio")
+  @@index([tenantId])
+  @@index([tenantId, status, updatedAt, id], map: "tickets_tenant_id_status_updated_at_id_idx")
+  @@index([tenantId, assignedUserId, updatedAt, id], map: "tickets_tenant_id_assigned_user_id_updated_at_id_idx")
+  @@index([tenantId, departmentSlug, updatedAt, id], map: "tickets_tenant_id_department_slug_updated_at_id_idx")
+  @@index([tenantId, citizenId], map: "tickets_tenant_id_citizen_id_idx")
+  @@index([tenantId, conversationId, status], map: "tickets_tenant_id_conversation_id_status_idx")
   @@index([conversationId, status])
   @@index([citizenId])
   @@index([assignedUserId])
@@ -1834,6 +1858,8 @@ model Tenant {
   conversations  Conversation[]
   attachments    Attachment[]
   capabilities   TenantCapability[]
+  tickets        Ticket[]
+  notifications  Notification[]
 
   @@index([status])
   @@index([createdAt])

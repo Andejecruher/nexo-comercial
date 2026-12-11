@@ -18,6 +18,13 @@ import {
 } from '../../repositories/ticket.repository';
 import { AppError } from '../../utils/app-error';
 import { PrismaService } from '../prisma.service';
+import {
+  TicketRepositoryScope,
+  assertTicketRepositoryScope,
+  requireTicketRead,
+  requireTicketWrite,
+  ticketScopeTenantId,
+} from '../../repositories/ticket-scope';
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import { buildTicketClosedEvent } from '../realtime/ticket-event.builder';
 import { buildFolio } from './folio.generator';
@@ -38,7 +45,7 @@ import {
   type ListTicketFilters,
   type PageTicketFilters,
 } from './ticket.types';
-import { getCachedTotal, setCachedTotal, totalCacheKey } from './ticket-total-cache';
+import { getCachedTotal, invalidateTotalCache, setCachedTotal, totalCacheKey } from './ticket-total-cache';
 
 // ─── Logger estructurado ──────────────────────────────────────────────────────
 
@@ -79,6 +86,26 @@ export interface PaginatedTickets {
   hasPrevPage: boolean;
 }
 
+/**
+ * Ownership is derived from persisted parents, never from request input.
+ * Both parents must agree; a partial match is ambiguous and never silently
+ * becomes a historical ticket.
+ */
+export function resolveTicketOwnerTenant(
+  conversationTenant: string | null | undefined,
+  citizenTenant: string | null | undefined,
+): string | null {
+  const conversation = conversationTenant ?? null;
+  const citizen = citizenTenant ?? null;
+  if (conversation === null && citizen === null) return null;
+  if (conversation !== null && citizen !== null && conversation === citizen) return conversation;
+  throw new AppError(
+    'Ticket ownership cannot be resolved unambiguously',
+    409,
+    'TICKET_OWNERSHIP_AMBIGUOUS',
+  );
+}
+
 // ─── TicketService ────────────────────────────────────────────────────────────
 
 export class TicketService {
@@ -88,17 +115,40 @@ export class TicketService {
 
   constructor(
     repositoryOrPrisma: TicketRepository | TicketPrismaLike,
+    private readonly scope: TicketRepositoryScope,
     realtimeNotifier?: RealtimeNotifier,
     prisma?: PrismaService,
     private readonly inExistingTransaction = false,
     private readonly transactionCorrelationId?: string,
   ) {
+    // Runtime validation: a plain object cannot impersonate an authorized scope.
+    assertTicketRepositoryScope(scope);
     this.repository =
       repositoryOrPrisma instanceof TicketRepository
         ? repositoryOrPrisma
-        : new TicketRepository(repositoryOrPrisma);
+        : new TicketRepository(repositoryOrPrisma, scope);
     this.realtimeNotifier = realtimeNotifier;
     this.prisma = prisma;
+  }
+
+  /** New service for another authorized partition; the receiver is unchanged. */
+  forScope(scope: TicketRepositoryScope): TicketService {
+    return new TicketService(
+      this.repository.withScope(scope),
+      scope,
+      this.realtimeNotifier,
+      this.prisma,
+      this.inExistingTransaction,
+      this.transactionCorrelationId,
+    );
+  }
+
+  private tenantId(): string | null {
+    return ticketScopeTenantId(this.scope);
+  }
+
+  private invalidateTotals(): void {
+    invalidateTotalCache(this.tenantId() ?? 'historical');
   }
 
   private async runInTransaction<T>(fn: (repo: TicketRepository) => Promise<T>): Promise<T> {
@@ -110,7 +160,7 @@ export class TicketService {
       return withRealtimeTransaction(
         this.prisma,
         this.realtimeNotifier,
-        (tx) => fn(new TicketRepository(tx as unknown as TicketPrismaLike)),
+        (tx) => fn(new TicketRepository(tx as unknown as TicketPrismaLike, this.scope)),
         PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
       );
     }
@@ -119,7 +169,8 @@ export class TicketService {
 
   inTransaction(tx: Prisma.TransactionClient, correlationId?: string): TicketService {
     return new TicketService(
-      new TicketRepository(tx as unknown as TicketPrismaLike),
+      new TicketRepository(tx as unknown as TicketPrismaLike, this.scope),
+      this.scope,
       this.realtimeNotifier,
       tx as unknown as PrismaService,
       true,
@@ -160,7 +211,9 @@ export class TicketService {
 
     return (
       code === 'P2002' &&
-      (message.includes('uq_tickets_folio') ||
+      (message.includes('uq_tickets_tenant_folio') ||
+        message.includes('uq_tickets_historical_folio') ||
+        message.includes('uq_tickets_folio') ||
         message.includes('folio') ||
         targetStr.toLowerCase().includes('folio'))
     );
@@ -172,16 +225,29 @@ export class TicketService {
    * Genera un folio único (reintenta con timestamp +1s ante colisión).
    */
   async createTicket(input: CreateTicketInput): Promise<Ticket> {
+    requireTicketWrite(this.scope);
     // Keep validation reads outside the interactive transaction. On Cloud SQL
     // these round-trips can collectively exceed Prisma's transaction timeout.
     const conversation = await this.repository.findConversationById(input.conversationId);
     if (!conversation) {
-      throw new Error(`Conversación no encontrada: ${input.conversationId}`);
+      throw AppError.notFound(`Conversación no encontrada: ${input.conversationId}`);
     }
 
     const citizen = await this.repository.findCitizenById(input.citizenId);
     if (!citizen) {
-      throw new Error(`Ciudadano no encontrado: ${input.citizenId}`);
+      throw AppError.notFound(`Ciudadano no encontrado: ${input.citizenId}`);
+    }
+
+    // Ownership comes from the persisted parents. A mismatch is never turned
+    // into a historical ticket. Derivation does not replace authorization: the
+    // result must be exactly the partition authorized by the scope.
+    const tenantId = resolveTicketOwnerTenant(conversation.tenantId, citizen.tenantId);
+    if (tenantId !== this.tenantId()) {
+      throw new AppError(
+        'Ticket owner does not match the authorized scope',
+        403,
+        'TICKET_SCOPE_OWNERSHIP_MISMATCH',
+      );
     }
 
     const activeTicket = await this.repository.findActiveTicketByConversation(input.conversationId);
@@ -207,7 +273,9 @@ export class TicketService {
       // The unique index still handles races; ingress retries the whole TX.
       if (
         this.inExistingTransaction &&
-        (await this.repository.transactionClient().ticket.findUnique({ where: { folio } }))
+        (await this.repository
+          .transactionClient()
+          .ticket.findFirst({ where: { folio, tenantId } }))
       ) {
         continue;
       }
@@ -220,6 +288,7 @@ export class TicketService {
           const created = await repo.createTicket({
             conversationId: input.conversationId,
             citizenId: input.citizenId,
+            tenantId,
             folio,
             status: TicketStatus.OPEN,
             priority: input.priority ?? TicketPriority.MEDIUM,
@@ -264,6 +333,7 @@ export class TicketService {
           folio: ticket.folio,
         });
 
+        this.invalidateTotals();
         return ticket;
       } catch (err: unknown) {
         if (
@@ -289,12 +359,14 @@ export class TicketService {
     conversationId: string,
     tx?: Prisma.TransactionClient,
   ): Promise<Ticket | undefined> {
+    requireTicketRead(this.scope);
     const ticket = await this.repository.findActiveTicketByConversation(conversationId, tx);
     return ticket ?? undefined;
   }
 
-  /** Retorna el detalle de un ticket por id, o undefined si no existe. */
+  /** Retorna el detalle de un ticket por id, o undefined si no existe en el scope. */
   async getTicketById(ticketId: string): Promise<Ticket | undefined> {
+    requireTicketRead(this.scope);
     const ticket = await this.repository.findTicketById(ticketId);
     return ticket ?? undefined;
   }
@@ -306,6 +378,7 @@ export class TicketService {
   async listTickets(
     filters: ListTicketFilters,
   ): Promise<{ rows: TicketWithRelations[]; hasNextPage: boolean }> {
+    requireTicketRead(this.scope);
     const limit = Math.min(Math.max(Math.trunc(filters.limit), 1), 100);
     return this.repository.listTickets({ ...filters, limit });
   }
@@ -322,10 +395,13 @@ export class TicketService {
    * "0 resultados" sobre una lista que sí tiene datos.
    */
   async listTicketsPage(filters: PageTicketFilters): Promise<PaginatedTickets> {
+    requireTicketRead(this.scope);
     const itemsPerPage = Math.min(Math.max(Math.trunc(filters.limit), 1), MAX_PAGE_SIZE);
     const requestedPage = Math.min(Math.max(Math.trunc(filters.page), 1), MAX_PAGE);
 
-    const cacheKey = totalCacheKey(filters);
+    // The partition is part of the key: a tenant never reads another tenant's
+    // total, and the historical partition is independent.
+    const cacheKey = totalCacheKey(this.tenantId() ?? 'historical', filters);
     const cachedTotal = getCachedTotal(cacheKey);
 
     const { rows, totalItems: freshTotal } = await this.repository.listTicketsPage(
@@ -356,6 +432,7 @@ export class TicketService {
 
   /** Detalle CRM de un ticket (con ciudadano y conversación), o undefined. */
   async getTicketDetail(ticketId: string): Promise<TicketWithRelations | undefined> {
+    requireTicketRead(this.scope);
     const row = await this.repository.findTicketWithRelations(ticketId);
     return row ?? undefined;
   }
@@ -372,8 +449,16 @@ export class TicketService {
     conversationId: string,
     citizenId: string,
   ): Promise<{ ticket: Ticket; created: boolean }> {
+    requireTicketWrite(this.scope);
     const existing = await this.getActiveTicketByConversation(conversationId);
     if (existing) {
+      if ((existing.tenantId ?? null) !== this.tenantId()) {
+        throw new AppError(
+          'Active ticket ownership does not match the authorized scope',
+          409,
+          'TICKET_OWNERSHIP_MISMATCH',
+        );
+      }
       return { ticket: existing, created: false };
     }
 
@@ -397,28 +482,44 @@ export class TicketService {
    * sin reasignar mensajes que ya tienen ticket.
    */
   async attachMessageToTicket(ticketId: string, messageId: string): Promise<TicketMessage> {
+    requireTicketWrite(this.scope);
+    // Both association mechanisms are written together. Callers already inside
+    // a transaction keep it; standalone callers get one shared transaction.
+    if (this.inExistingTransaction) {
+      return this.attachMessageInRepository(this.repository, ticketId, messageId);
+    }
+    return this.repository.runInTransaction((repo) =>
+      this.attachMessageInRepository(repo, ticketId, messageId),
+    );
+  }
+
+  private async attachMessageInRepository(
+    repository: TicketRepository,
+    ticketId: string,
+    messageId: string,
+  ): Promise<TicketMessage> {
     // 1. Verificar idempotencia
-    const existing = await this.repository.findTicketMessage(ticketId, messageId);
+    const existing = await repository.findTicketMessage(ticketId, messageId);
     if (existing) {
-      await this.repository.setMessageTicketId(messageId, ticketId);
+      await repository.setMessageTicketId(messageId, ticketId);
       return existing;
     }
 
-    // 2. Verificar que el ticket existe
-    const ticket = await this.repository.findTicketById(ticketId);
+    // 2. Verificar que el ticket existe en el scope
+    const ticket = await repository.findTicketById(ticketId);
     if (!ticket) {
-      throw new Error(`Ticket no encontrado: ${ticketId}`);
+      throw AppError.notFound(`Ticket no encontrado: ${ticketId}`);
     }
 
     // 3. Crear asociación
-    const ticketMessage = await this.repository.createTicketMessage({
+    const ticketMessage = await repository.createTicketMessage({
       ticketId,
       messageId,
       actorType: TicketActorType.CITIZEN,
     });
 
     // 4. Fijar messages.ticket_id (no-op si ya estaba seteado).
-    await this.repository.setMessageTicketId(messageId, ticketId);
+    await repository.setMessageTicketId(messageId, ticketId);
 
     return ticketMessage;
   }
@@ -427,6 +528,12 @@ export class TicketService {
    * Asigna un usuario y/o departamento al ticket.
    */
   async assignTicket(ticketId: string, input: AssignTicketInput): Promise<Ticket> {
+    requireTicketWrite(this.scope);
+    const current = await this.repository.findTicketById(ticketId);
+    if (!current) {
+      throw AppError.notFound('Ticket no encontrado');
+    }
+
     const ticket = await this.repository.updateTicket(ticketId, {
       ...(input.userId !== undefined && { assignedUserId: input.userId }),
       ...(input.departmentSlug !== undefined && { departmentSlug: input.departmentSlug }),
@@ -438,6 +545,7 @@ export class TicketService {
       departmentSlug: input.departmentSlug,
     });
 
+    this.invalidateTotals();
     return ticket;
   }
 
@@ -447,8 +555,16 @@ export class TicketService {
    * Limpia `conversations.active_ticket_id`. No reabre tickets.
    */
   async closeTicket(ticketId: string, options?: CloseTicketOptions): Promise<Ticket> {
+    requireTicketWrite(this.scope);
+    const current = await this.repository.findTicketById(ticketId);
+    if (!current) {
+      throw AppError.notFound('Ticket no encontrado');
+    }
+
     if (this.realtimeNotifier?.isEnabled()) {
-      return this.closeTicketDurable(ticketId, options);
+      const closed = await this.closeTicketDurable(ticketId, options);
+      this.invalidateTotals();
+      return closed;
     }
 
     const ticket = await this.repository.updateTicket(ticketId, {
@@ -466,6 +582,7 @@ export class TicketService {
       ...(options?.reason !== undefined && { reason: options.reason }),
     });
 
+    this.invalidateTotals();
     return ticket;
   }
 
@@ -477,6 +594,7 @@ export class TicketService {
     ref: CloseTicketRef,
     options?: CloseTicketOptions,
   ): Promise<CloseTicketResult> {
+    requireTicketWrite(this.scope);
     if (!ref.ticketId && !ref.conversationId) {
       throw AppError.badRequest('Se requiere ticketId o conversationId');
     }
@@ -523,8 +641,9 @@ export class TicketService {
       this.realtimeNotifier,
       async (tx) => {
         const closedAt = new Date();
+        const tenantId = this.tenantId();
         const ticket = await tx.ticket.update({
-          where: { id: ticketId },
+          where: { id: ticketId, tenantId },
           data: {
             status: TicketStatus.CLOSED,
             closedAt,
@@ -534,7 +653,7 @@ export class TicketService {
         });
 
         await tx.conversation.updateMany({
-          where: { activeTicketId: ticketId },
+          where: { activeTicketId: ticketId, tenantId },
           data: { activeTicketId: null },
         });
 
@@ -567,10 +686,11 @@ export class TicketService {
     newStatus: TicketStatus,
     options?: { escalationReason?: string },
   ): Promise<Ticket> {
+    requireTicketWrite(this.scope);
     // 1. Leer estado actual
     const current = await this.repository.findTicketById(ticketId);
     if (!current) {
-      throw new Error(`Ticket no encontrado: ${ticketId}`);
+      throw AppError.notFound(`Ticket no encontrado: ${ticketId}`);
     }
 
     // 2. Validar transición
@@ -600,11 +720,13 @@ export class TicketService {
       to: newStatus,
     });
 
+    this.invalidateTotals();
     return updated;
   }
 
   /** Últimos tickets del ciudadano, más recientes primero (máximo 5). */
   async listRecentByCitizen(citizenId: string, limit = 5): Promise<Ticket[]> {
+    requireTicketRead(this.scope);
     const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 5);
     return this.repository.findRecentByCitizen(citizenId, safeLimit);
   }
@@ -617,6 +739,7 @@ export class TicketService {
     conversationId: string,
     limit = 50,
   ): Promise<ConversationTicketSummary[]> {
+    requireTicketRead(this.scope);
     const conversation = await this.repository.findConversationById(conversationId);
     if (!conversation) {
       throw new AppError('Conversación no encontrada', 404);

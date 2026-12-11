@@ -57,6 +57,9 @@ import { ConversationRepository } from '../repositories/conversation.repository'
 import { MessageRepository } from '../repositories/message.repository';
 import { historicalPlatformMessagingScope } from '../repositories/messaging-scope';
 import { TicketRepository } from '../repositories/ticket.repository';
+import {
+  historicalPlatformTicketScope,
+} from '../repositories/ticket-scope';
 import { AnalyticsService } from '../services/analytics/analytics.service';
 import { AttendanceService } from '../services/attendance.service';
 import { AuditService } from '../services/audit.service';
@@ -299,8 +302,16 @@ export function registerRoutes(
 
   // ── Realtime durable wiring (API process) ──────────────────────────────────
   // ── TicketService (construido antes que MessageService para adjuntar tickets) ─
-  const ticketRepository = new TicketRepository(deps.prisma);
-  const ticketService = new TicketService(ticketRepository, realtimeNotifier, deps.prisma);
+  // Legacy HTTP and workers are historical-only until a tenant ticket route
+  // exists (2.5D). Tenant-aware producers build a verified scope explicitly.
+  const legacyTicketScope = historicalPlatformTicketScope('routes.legacy-tickets', 'write');
+  const ticketRepository = new TicketRepository(deps.prisma, legacyTicketScope);
+  const ticketService = new TicketService(
+    ticketRepository,
+    legacyTicketScope,
+    realtimeNotifier,
+    deps.prisma,
+  );
 
   // ── MessageService ─────────────────────────────────────────────────────────
   const messageService = new MessageService(

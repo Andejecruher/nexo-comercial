@@ -1,6 +1,9 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import type { Request, Response } from 'express';
-import { NotificationsController } from '../../../controllers/notifications.controller';
+import {
+  NotificationsController,
+  historicalNotificationWhere,
+} from '../../../controllers/notifications.controller';
 import type { PrismaService } from '../../../services/prisma.service';
 
 const upper = new Date('2026-10-13T10:05:00.000Z');
@@ -31,6 +34,7 @@ describe('notification replay checkpoints', () => {
     expect(h.next).not.toHaveBeenCalled();
     expect(h.findMany).toHaveBeenCalledWith({
       where: {
+        ...historicalNotificationWhere(),
         AND: [
           { createdAt: { lte: upper } },
           { createdAt: { gte: new Date('2026-10-13T09:59:00.000Z') } },
@@ -55,6 +59,7 @@ describe('notification replay checkpoints', () => {
     expect(h.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          ...historicalNotificationWhere(),
           AND: [
             { createdAt: { lte: upper } },
             {

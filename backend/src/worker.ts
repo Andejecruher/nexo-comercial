@@ -12,6 +12,7 @@ import { ConversationsService } from './services/conversations.service';
 import { MessageService } from './services/message.service';
 import { MessageRepository } from './repositories/message.repository';
 import { historicalPlatformMessagingScope } from './repositories/messaging-scope';
+import { historicalPlatformTicketScope } from './repositories/ticket-scope';
 import {
   DepartmentRepository,
   HistoricalDepartmentSource,
@@ -157,7 +158,13 @@ async function startWorker(): Promise<void> {
     prisma,
     historicalPlatformMessagingScope('worker.bulk', 'write'),
   );
-  const bulkTickets = new TicketService(new TicketRepository(prisma), realtimeNotifier, prisma);
+  const bulkTicketScope = historicalPlatformTicketScope('worker.bulk', 'write');
+  const bulkTickets = new TicketService(
+    new TicketRepository(prisma, bulkTicketScope),
+    bulkTicketScope,
+    realtimeNotifier,
+    prisma,
+  );
   const bulkWorker = new BulkActionWorker(
     prisma,
     new ConversationsService(

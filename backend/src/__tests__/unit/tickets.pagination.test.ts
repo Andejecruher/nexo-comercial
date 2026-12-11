@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { TicketRepository } from '../../repositories/ticket.repository';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import { MAX_PAGE_SIZE, TicketService } from '../../services/tickets/ticket.service';
 import { clearTotalCache } from '../../services/tickets/ticket-total-cache';
 import { TicketPriority, TicketStatus } from '../../services/tickets/ticket.types';
@@ -25,8 +26,14 @@ function buildService() {
     findMany: asyncMock(),
     count: asyncMock<number>(),
   };
-  const service = new TicketService({ ticket } as never);
-  const repo = new TicketRepository({ ticket } as never);
+  const service = new TicketService(
+    { ticket } as never,
+    historicalPlatformTicketScope('test.tickets.pagination', 'read'),
+  );
+  const repo = new TicketRepository(
+    { ticket } as never,
+    historicalPlatformTicketScope('test.tickets.pagination', 'read'),
+  );
   return { service, repo, ticket };
 }
 

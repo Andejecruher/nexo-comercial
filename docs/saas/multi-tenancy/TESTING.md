@@ -325,3 +325,46 @@ Parked events are never deleted by the policy: expired or over-quota rows move
 to `dead_lettered` with `PARKED_EVENT_RETENTION_EXPIRED` /
 `PARKED_EVENT_QUOTA_EXCEEDED`, keeping tenant, line and payload. Final values
 require approval.
+
+## Phase 2.5B ticket ownership and integrity
+
+Environment: a disposable database created from the local PostgreSQL server,
+migrated with every migration, and dropped afterwards. The shared
+`nexocomercial` database was not migrated or modified.
+
+| Validation | Command | Result |
+| --- | --- | --- |
+| Prisma validate / generate | `npx prisma validate`, `npx prisma generate` | PASS |
+| Fresh migration chain | `prisma migrate deploy` on an empty database | PASS |
+| Real upgrade 73 → 74 | `ticket-tenant-upgrade.postgres.test.ts` | 3/3 |
+| Ticket integrity suite | `ticket-tenant-integrity.postgres.test.ts` | 32/32 |
+| Legacy containment unit suite | `ticket-ownership-containment.test.ts` | 6/6 |
+| Full PostgreSQL suite | `DATABASE_URL=<disposable> pnpm test:postgres` | 27/27 suites, 290 passed, 1 skipped |
+| Backend typecheck (code/tests) | `npx tsc --noEmit`, `npx tsc --noEmit -p tsconfig.test.json` | PASS / PASS |
+| Backend lint | `pnpm lint` | 0 errors (pre-existing warnings) |
+| Backend build | `pnpm build` | PASS |
+| Backend unit suite | `pnpm test` | 187 suites passed + 1 skipped; 1866 passed, 2 skipped |
+
+The two new PostgreSQL suites are `ticket-tenant-integrity` and
+`ticket-tenant-upgrade`. The direct-connection PostgreSQL suites must run with
+`DATABASE_URL` pointing at a disposable, fully migrated database; the shared
+local database is intentionally stale.
+
+The read-only ownership report is `pnpm tickets:ownership-report`
+(`--json` for machine output). It rejects `--apply`.
+
+## Phase 2.5C ticket scoped repositories
+
+Disposable PostgreSQL database, migrated and dropped in the same run.
+
+| Validation | Result |
+| --- | --- |
+| `ticket-scoped-repository.postgres.test.ts` | 16/16 (covers the 23 required cases) |
+| `ticket-tenant-integrity.postgres.test.ts` | 33/33 (2.5B guarantees preserved) |
+| `ticket-tenant-upgrade.postgres.test.ts` | 3/3 (now includes migration 75 and the notification regression) |
+| Full PostgreSQL suite | 28/28 suites, 307 passed, 1 skipped |
+| Backend unit suite | 187 suites passed + 1 skipped; 1871 passed, 2 skipped |
+| Backend typecheck / test typecheck / lint / build | PASS / PASS / 0 errors (3 pre-existing warnings) / PASS |
+
+Migration count is now 76 directories (74 baseline + ticket ownership +
+notification relation).

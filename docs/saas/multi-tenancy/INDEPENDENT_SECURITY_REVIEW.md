@@ -99,3 +99,35 @@ Current evidence is parent-produced (non-independent). The Pub/Sub distributed
 suites are blocked by the missing emulator component. Status: **implemented but
 pending independent security approval**; no tenant is enabled and
 `TENANT_OUTBOUND_MESSAGING_ENABLED` stays `false`.
+
+## Phase 2.5B ticket ownership package
+
+Additional scope for an independent reviewer: migration
+`00000000000074_ticket_tenant_ownership`, the ownership/immutability/consistency
+triggers, the folio uniqueness change, the legacy ticket containment in
+`TicketService`/`TicketRepository`, notification ownership projection, and the
+new PostgreSQL suites (`ticket-tenant-integrity`, `ticket-tenant-upgrade`).
+
+Reviewer stance: attempt to break it. Prioritize cross-tenant ticket bridging,
+owner clearing/reassignment, assignee membership bypass, active-ticket pointer
+cross-links, message/ticket divergence, folio oracle/collision, and legacy paths
+that still return owned rows.
+
+Status: **no independent reviewer available in this checkpoint.** The review was
+not performed and is not represented as approved. This is a non-independent
+technical verification. No ticket capability exists and no tenant is enabled.
+
+## Phase 2.5C ticket scoped repositories package
+
+Additional scope: `ticket-scope.ts`, the scoped `TicketRepository` and
+`TicketService`, `forScope`/transaction propagation, consumer construction
+sites, cache partitioning, migration 75 (notification/ticket relation), and the
+new `ticket-scoped-repository` PostgreSQL suite.
+
+Reviewer stance: attempt to break it. Prioritize scope forgery/tampering,
+filter override, cross-tenant UUID/folio access, creation with foreign parents,
+message association, active-ticket pointer, concurrency, partial writes,
+historical inconsistency and implicit historical fallback.
+
+Status: **no independent reviewer available.** Not performed and not represented
+as approved. No tenant is enabled and no ticket capability exists.

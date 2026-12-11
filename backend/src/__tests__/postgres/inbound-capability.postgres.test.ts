@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { InboundIngestionService } from '../../services/ingress/inbound-ingestion.service';
 import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import type { PrismaService } from '../../services/prisma.service';
 import { TenantCapabilityService } from '../../services/tenants/tenant-capability.service';
 import type { ParsedWebhookMessage } from '../../utils/wa-message-parser';
@@ -93,7 +94,7 @@ beforeAll(async () => {
   ingestion = new InboundIngestionService(
     db as unknown as PrismaService,
     new RealtimeNotifier(undefined, true),
-    new TicketService(db as never),
+    new TicketService(db as never, historicalPlatformTicketScope('test.inbound-capability', 'write')),
     capabilities,
   );
   tenantA = await makeTenant('a', 'active');

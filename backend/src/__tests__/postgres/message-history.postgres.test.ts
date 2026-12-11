@@ -1,5 +1,6 @@
 import { CampaignMessageService } from '../../services/campaigns/campaign-message.service';
 import { TicketRepository } from '../../repositories/ticket.repository';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { MessageType, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
@@ -234,7 +235,10 @@ describe('Message history: real PostgreSQL', () => {
     const service = new InboundIngestionService(
       db,
       new RealtimeNotifier(undefined, false),
-      new TicketService(new TicketRepository(db)),
+      new TicketService(
+        new TicketRepository(db, historicalPlatformTicketScope('test.message-history', 'write')),
+        historicalPlatformTicketScope('test.message-history', 'write'),
+      ),
     );
     const first = await service.ingest(input, randomUUID());
     const message = await prisma.message.findUniqueOrThrow({
@@ -283,7 +287,10 @@ describe('Message history: real PostgreSQL', () => {
       undefined,
       db,
       undefined,
-      new TicketService(new TicketRepository(db)),
+      new TicketService(
+        new TicketRepository(db, historicalPlatformTicketScope('test.message-history', 'write')),
+        historicalPlatformTicketScope('test.message-history', 'write'),
+      ),
     );
     const input = {
       conversationId: conv.id,

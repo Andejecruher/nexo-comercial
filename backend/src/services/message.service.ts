@@ -46,6 +46,12 @@ import {
 } from './realtime/realtime-event.contracts';
 import { buildInboxMessagePreview } from './realtime/inbox-preview.util';
 import { TicketService } from './tickets/ticket.service';
+import {
+  historicalPlatformTicketScope,
+  verifiedTenantTicketScope,
+  type TicketAccess,
+  type TicketRepositoryScope,
+} from '../repositories/ticket-scope';
 import { AudioTranscoder, FfmpegAudioTranscoder } from './whatsapp/audio-transcoder';
 import { WhatsAppProvider } from './whatsapp/whatsapp.provider';
 import { formatPhoneForMeta } from '../utils/phone-normalizer';
@@ -156,7 +162,7 @@ export class MessageService {
         ...(kind === 'document' ? { filename: file.filename } : {}),
       },
     };
-    const ticketId = await this.resolveActiveTicketId(input.conversationId);
+    const ticketId = await this.resolveActiveTicketId(input.conversationId, conv.tenantId);
     const message = await withRealtimeTransaction(
       this.prisma,
       this.realtimeNotifier,
@@ -438,6 +444,7 @@ export class MessageService {
         const ticket = this.ticketService
           ? (
               await this.ticketService
+                .forScope(this.ticketScope(conv.tenantId, 'write'))
                 .inTransaction(tx, input.idempotencyKey)
                 .getOrCreateActiveTicket(conv.id, conv.citizenId)
             ).ticket
@@ -523,14 +530,28 @@ export class MessageService {
    * Resuelve el ticket activo de la conversación para adjuntarlo al mensaje
    * saliente. Best-effort: si no hay servicio de tickets o no hay ticket activo,
    * retorna undefined (el mensaje queda sin ticket).
+   *
+   * The conversation owner is already persisted and verified by the caller;
+   * it is never taken from the request body.
    */
-  private async resolveActiveTicketId(conversationId: string): Promise<string | undefined> {
+  private ticketScope(tenantId: string | null, access: TicketAccess): TicketRepositoryScope {
+    return tenantId
+      ? verifiedTenantTicketScope(tenantId, 'message-service.ticket', access)
+      : historicalPlatformTicketScope('message-service.ticket', access);
+  }
+
+  private async resolveActiveTicketId(
+    conversationId: string,
+    tenantId: string | null,
+  ): Promise<string | undefined> {
     if (!this.ticketService) {
       return undefined;
     }
 
     try {
-      const activeTicket = await this.ticketService.getActiveTicketByConversation(conversationId);
+      const activeTicket = await this.ticketService
+        .forScope(this.ticketScope(tenantId, 'read'))
+        .getActiveTicketByConversation(conversationId);
       return activeTicket?.id;
     } catch {
       return undefined;
@@ -591,7 +612,7 @@ export class MessageService {
     await this.assertWindow(params.conversationId);
 
     // Ticket activo de la conversación (si existe) — se adjunta al mensaje saliente.
-    const ticketId = await this.resolveActiveTicketId(params.conversationId);
+    const ticketId = await this.resolveActiveTicketId(params.conversationId, conv.tenantId);
 
     const waPayload: WaTextOutbound = {
       messaging_product: 'whatsapp',
@@ -727,7 +748,7 @@ export class MessageService {
     if (!conv) throw AppError.notFound('Conversación no encontrada');
 
     await this.assertWindow(params.conversationId);
-    const ticketId = await this.resolveActiveTicketId(params.conversationId);
+    const ticketId = await this.resolveActiveTicketId(params.conversationId, conv.tenantId);
 
     const lineContext = conv.meta?.communicationLineId
       ? { lineId: conv.meta.communicationLineId }
@@ -1136,7 +1157,7 @@ export class MessageService {
     if (!conv?.meta?.communicationLineId)
       throw AppError.badRequest('Falta la línea de comunicación');
     if (messageType !== MessageType.template) await this.assertWindow(params.conversationId);
-    const ticketId = await this.resolveActiveTicketId(params.conversationId);
+    const ticketId = await this.resolveActiveTicketId(params.conversationId, conv.tenantId);
     const waPayload = { ...payload, to: conv.citizen.phone } as WaOutboundMessage;
     const context = { lineId: conv.meta.communicationLineId };
     try {

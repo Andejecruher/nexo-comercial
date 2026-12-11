@@ -21,15 +21,19 @@ interface CacheEntry {
 const store = new Map<string, CacheEntry>();
 
 /** Filtros que afectan el total. No incluye page/limit/sort: no cambian el count. */
-export function totalCacheKey(filters: {
-  status?: string;
-  priority?: string;
-  departmentSlug?: string;
-  assignedUserId?: string;
-  citizenId?: string;
-  search?: string;
-}): string {
+export function totalCacheKey(
+  partition: string,
+  filters: {
+    status?: string;
+    priority?: string;
+    departmentSlug?: string;
+    assignedUserId?: string;
+    citizenId?: string;
+    search?: string;
+  },
+): string {
   return JSON.stringify([
+    partition,
     filters.status ?? '',
     filters.priority ?? '',
     filters.departmentSlug ?? '',
@@ -64,4 +68,15 @@ export function setCachedTotal(key: string, total: number): void {
 /** Solo para tests. */
 export function clearTotalCache(): void {
   store.clear();
+}
+
+/**
+ * Removes only the entries of one partition. A mutation in tenant A must not
+ * invalidate or contaminate tenant B's totals.
+ */
+export function invalidateTotalCache(partition: string): void {
+  const prefix = JSON.stringify([partition]).slice(0, -1);
+  for (const key of store.keys()) {
+    if (key.startsWith(prefix)) store.delete(key);
+  }
 }

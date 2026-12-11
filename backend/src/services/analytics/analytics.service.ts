@@ -88,7 +88,9 @@ export class AnalyticsService {
   // ── Filtros → where clause ─────────────────────────────────────────────────
 
   private buildTicketWhere(filters: AnalyticsFilters) {
-    const where: Record<string, unknown> = {};
+    // 2.5B containment: the platform analytics surface is historical-only.
+    // Tenant-aware analytics requires an authorized context (2.5D).
+    const where: Record<string, unknown> = { tenantId: null };
 
     if (filters.from ?? filters.to) {
       where['createdAt'] = {

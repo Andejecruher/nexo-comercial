@@ -157,7 +157,7 @@ Source of truth: `backend/src/routes/index.ts`.
 | Conversations | `/api/v1/conversations` | PLATFORM_HISTORICAL |
 | Messages | `/api/v1/messages` | PLATFORM_HISTORICAL |
 | Handover | `/api/v1/handover` | PLATFORM_HISTORICAL |
-| Tickets | `/api/v1/tickets` | PLATFORM_HISTORICAL |
+| Tickets | `/api/v1/tickets` | PLATFORM_HISTORICAL (2.5B: owned tickets excluded) |
 | Campaigns | `/api/v1/campaigns` | PLATFORM_HISTORICAL |
 | Templates | `/api/v1/templates` | PLATFORM_HISTORICAL |
 | Analytics | `/api/v1/analytics` | PLATFORM_HISTORICAL |
@@ -172,3 +172,33 @@ Source of truth: `backend/src/routes/index.ts`.
 
 No insecure access found in the verified families was left uncorrected. This
 audit does not declare Phase 2.4 route isolation complete.
+
+## Phase 2.5B ticket containment
+
+The ticket family remains `PLATFORM_HISTORICAL`, now enforced instead of
+assumed:
+
+- `GET /tickets`, `GET /tickets/:ticketId`, `GET /conversations/:id/tickets`
+  and the per-ticket message view return only rows whose ticket, conversation
+  and citizen are historical (`tenant_id IS NULL`). An owned ticket resolves as
+  404 on these paths.
+- `assignTicket`, `closeTicket`, `updateStatus` and by-id reads reject owned
+  tickets with `TICKET_TENANT_SCOPE_REQUIRED`.
+- The ticket total cache is partitioned (`historical` today), analytics counts
+  only historical tickets, and the notification feed lists only historical
+  notifications.
+- AI tools and the bulk worker inherit the same mutation guard. The bulk worker
+  is not tenant-aware; tenant-owned items remain blocked.
+- This is temporary containment, not the tenant ticket API. `TicketRepositoryScope`
+  is 2.5C and the tenant HTTP surface is 2.5D. No ticket route is enabled for a
+  tenant.
+
+## Phase 2.5C scope update
+
+Legacy ticket consumers no longer rely on an implicit historical default: each
+construction site passes an explicit `platform-historical` scope. Tenant-aware
+producers (inbound ingestion, message service) build a verified tenant scope
+from the persisted owner. No tenant ticket route exists, so `/tickets`,
+`/conversations/:id/tickets`, analytics and the notification feed remain
+platform/historical surfaces and never return tenant-owned tickets. The
+`tickets` capability is still absent.

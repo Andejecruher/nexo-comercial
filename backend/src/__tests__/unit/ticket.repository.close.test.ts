@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { TicketRepository } from '../../repositories/ticket.repository';
+import { historicalPlatformTicketScope } from '../../repositories/ticket-scope';
 import { TicketStatus } from '../../services/tickets/ticket.types';
 
 const CONVERSATION_ID = '550e8400-e29b-41d4-a716-446655440000';
@@ -17,7 +18,10 @@ describe('TicketRepository.closeActiveByConversation', () => {
     findUnique: asyncMock(),
     update: asyncMock(),
   };
-  const repo = new TicketRepository({ ticket, conversation } as never);
+  const repo = new TicketRepository(
+    { ticket, conversation } as never,
+    historicalPlatformTicketScope('test.ticket-repository.close', 'write'),
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -43,7 +47,7 @@ describe('TicketRepository.closeActiveByConversation', () => {
 
     expect(closed).toEqual({ id: 'ticket-1', status: TicketStatus.CLOSED });
     expect(ticket.update).toHaveBeenCalledWith({
-      where: { id: 'ticket-1' },
+      where: { id: 'ticket-1', tenantId: null },
       data: expect.objectContaining({
         status: TicketStatus.CLOSED,
         closeReason: 'user_request',
@@ -58,7 +62,10 @@ describe('TicketRepository.findRecentByCitizen', () => {
   const ticket = {
     findMany: asyncMock(),
   };
-  const repo = new TicketRepository({ ticket } as never);
+  const repo = new TicketRepository(
+    { ticket } as never,
+    historicalPlatformTicketScope('test.ticket-repository.close', 'read'),
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -71,7 +78,7 @@ describe('TicketRepository.findRecentByCitizen', () => {
 
     expect(result).toEqual([{ id: 'ticket-1' }]);
     expect(ticket.findMany).toHaveBeenCalledWith({
-      where: { citizenId: 'citizen-1' },
+      where: { citizenId: 'citizen-1', tenantId: null, citizen: { tenantId: null } },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
       take: 5,
     });

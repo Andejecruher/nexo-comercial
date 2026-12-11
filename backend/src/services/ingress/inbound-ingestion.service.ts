@@ -26,6 +26,10 @@ import {
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import { withRealtimeTransaction } from '../realtime/realtime-transaction';
 import { TicketService } from '../tickets/ticket.service';
+import {
+  historicalPlatformTicketScope,
+  verifiedTenantTicketScope,
+} from '../../repositories/ticket-scope';
 import { TENANT_CAPABILITY } from '../tenants/tenant-capability.catalog';
 import type { TenantCapabilityService } from '../tenants/tenant-capability.service';
 
@@ -156,7 +160,10 @@ export class InboundIngestionService {
               tenantId,
             });
             const context = await conversations.getConversationContext(conversation.id);
-            const ticketService = this.tickets.inTransaction(tx, correlationId);
+            const ticketScope = tenantId
+              ? verifiedTenantTicketScope(tenantId, 'inbound-ingestion', 'write')
+              : historicalPlatformTicketScope('inbound-ingestion', 'write');
+            const ticketService = this.tickets.forScope(ticketScope).inTransaction(tx, correlationId);
             const { ticket } = await ticketService.getOrCreateActiveTicket(
               conversation.id,
               citizen.id,

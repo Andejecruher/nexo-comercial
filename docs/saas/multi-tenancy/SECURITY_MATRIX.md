@@ -121,3 +121,52 @@ This matrix covers Phases 2.4B–2.4G. It is not a Phase 2 completion statement.
 `X-Tenant-ID` is never an authorization, `tenant.workspace.read` never grants
 CRM, Owner roles receive no CRM permission automatically, and a `crm` capability
 never substitutes for RBAC.
+
+## Phase 2.5B ticket data ownership
+
+Status vocabulary as above. This section covers ownership and containment only;
+scoped ticket read/write is 2.5C/2.5D.
+
+| # | Threat | Control | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| 25B-1 | Ticket bridges conversation and citizen of different tenants | Composite FKs + owner-consistency trigger | `ticket-tenant-integrity` | IV |
+| 25B-2 | Ticket references a department of another tenant | Composite FK to `(department_tenant_id, slug)` | `ticket-tenant-integrity` | IV |
+| 25B-3 | Ticket assigned to a non-member or suspended member | Active-membership trigger at write time | `ticket-tenant-integrity` | IV |
+| 25B-4 | TicketMessage links two tenants | Trigger on ticket/message/conversation agreement | `ticket-tenant-integrity` | IV |
+| 25B-5 | Owned message loses its ticket link | Composite FK RESTRICT + clearing guard | `ticket-tenant-integrity` | IV |
+| 25B-6 | Conversation activates another tenant's ticket | Same-tenant/same-conversation trigger | `ticket-tenant-integrity` | IV |
+| 25B-7 | Notification references another tenant's ticket | Composite FK + consistency trigger | `ticket-tenant-integrity` | IV |
+| 25B-8 | Owner is cleared or reassigned to become historical | Immutability trigger (reused 2.4C function) | `ticket-tenant-integrity` | IV |
+| 25B-9 | Tenant deletion turns tickets into historical rows | `ON DELETE RESTRICT` | `ticket-tenant-integrity` | IV |
+| 25B-10 | Folio collides across tenants or duplicates inside one | Per-tenant unique + partial historical unique | `ticket-tenant-integrity`, concurrency case | IV |
+| 25B-11 | Legacy ticket routes expose owned tickets | Historical-only reads and mutation guards | `ticket-ownership-containment`, repository PG case | IV |
+| 25B-12 | Upgrade changes legacy data | Real 73→74 upgrade with raw fixtures | `ticket-tenant-upgrade` | IV |
+| 25B-13 | Scoped tenant ticket read/write | `TicketRepositoryScope` | none | P (2.5C) |
+| 25B-14 | Tenant ticket HTTP API and capability | Tenant router + `tickets` capability | none | P (2.5D) |
+| 25B-15 | Assignee membership suspended after assignment | Revalidation on use | none | P (2.5E) |
+| 25B-16 | Independent security review | External reviewer | unavailable | B |
+
+## Phase 2.5C ticket scoped repositories
+
+| # | Threat | Control | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| 25C-1 | Repository called without context | Scope is a required constructor argument | unit + typecheck | IV |
+| 25C-2 | Forged or tampered scope | Private brand, frozen object, runtime validation | `ticket-ownership-containment` | IV |
+| 25C-3 | Read scope writes | `requireTicketWrite` before every mutation | unit tests | IV |
+| 25C-4 | Infrastructure scope reads tickets | `requireScoped` rejects it | unit tests | IV |
+| 25C-5 | Caller filter overrides tenant | Tenant merged last | unit + PG case 08 | IV |
+| 25C-6 | Foreign UUID or folio grants access | Every read/write carries the scope tenant | PG cases 03–05 | IV |
+| 25C-7 | Cross-tenant creation with foreign parents | Scoped parent reads + derived-owner equality | PG case 09 | IV |
+| 25C-8 | Cross-tenant update/close/assign | Scoped `where` + 404 | PG cases 10–12 | IV |
+| 25C-9 | TicketMessage / Message.ticketId cross-link | Scoped pre-checks + DB triggers | PG cases 13–14 | IV |
+| 25C-10 | activeTicketId cross-tenant | Scoped conversation update + DB trigger | PG case 15 | IV |
+| 25C-11 | Concurrent active ticket duplication | Partial unique + get-or-create recovery | PG case 16 | IV |
+| 25C-12 | Concurrent folio duplication | Per-tenant unique + bounded retry | PG case 17 | IV |
+| 25C-13 | Partial association after failure | Shared transaction for both mechanisms | PG case 18 | IV |
+| 25C-14 | Historical scope recovers private data | Scope partition + parent filters | PG cases 19–20 | IV |
+| 25C-15 | Inconsistent historical notification leaks | Migration 75 relation + feed predicate | PG case 21, upgrade suite | IV |
+| 25C-16 | Legacy consumer silently gets historical default | Explicit scope at each construction site | code inventory | IV |
+| 25C-17 | Tenant ticket HTTP authorization | Router + permissions + capability | none | P (2.5D) |
+| 25C-18 | Assignee revalidation after suspension | Revalidate on use | none | P (2.5E) |
+| 25C-19 | Tenant-aware AI/worker | Verified context in each producer | none | P (2.5F) |
+| 25C-20 | Independent review | External reviewer | unavailable | B |

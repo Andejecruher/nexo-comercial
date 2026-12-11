@@ -72,6 +72,7 @@ export interface AssignTicketInput {
 
 export interface Ticket {
   id: string;
+  tenantId?: string | null;
   conversationId: string;
   citizenId: string;
   folio: string;
