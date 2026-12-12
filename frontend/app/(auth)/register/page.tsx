@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { RegisterForm } from '@/components/register/RegisterForm';
+import { RegisterForm } from '@/components/registro/RegisterForm';
 import { AuthPageShell } from '@/components/shared/auth-page-shell';
 
 export const metadata: Metadata = {
@@ -19,11 +19,13 @@ export default function RegisterPage() {
       sideItems={[
         {
           title: 'Entorno Multi-Tenant 100% aislado',
-          description: 'Los datos de cada empresa quedan separados por diseño, con acceso controlado por equipo.',
+          description:
+            'Los datos de cada empresa quedan separados por diseño, con acceso controlado por equipo.',
         },
         {
           title: 'Conexión directa con WhatsApp Cloud API',
-          description: 'Conecta conversaciones, seguimiento y automatización con IA en un solo flujo.',
+          description:
+            'Conecta conversaciones, seguimiento y automatización con IA en un solo flujo.',
         },
         {
           title: 'Personalización de marca y subdominio propio',
@@ -33,7 +35,10 @@ export default function RegisterPage() {
       footnote={
         <p>
           ¿Ya tienes un espacio de trabajo?{' '}
-          <Link href="/login" className="font-semibold text-emerald-400 transition-colors hover:text-emerald-300">
+          <Link
+            href="/login"
+            className="font-semibold text-emerald-400 transition-colors hover:text-emerald-300"
+          >
             Inicia sesión
           </Link>
         </p>
