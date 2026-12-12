@@ -7,6 +7,7 @@ import {
   TemplateStatusService,
 } from '../../services/templates/template-status.service';
 import { TemplateManagementService } from '../../services/templates/template-management.service';
+import { historicalPlatformTemplateScope } from '../../repositories/template-scope';
 import { WhatsAppLineConfigResolver } from '../../services/whatsapp/whatsapp-line-config.resolver';
 const base = {
   name: 'saludo',
@@ -151,6 +152,9 @@ describe('Durable status events', () => {
   it('serializes writes, deduplicates and propagates persistence failures', async () => {
     const tx = {
       $executeRaw: jest.fn().mockResolvedValue(0),
+      managedTemplate: { findUnique: jest.fn().mockResolvedValue(null) },
+      wabaOwnership: { findUnique: jest.fn().mockResolvedValue(null) },
+      communicationLine: { findMany: jest.fn().mockResolvedValue([]) },
       templateStatusEvent: { upsert: jest.fn().mockResolvedValue({}) },
     };
     const prisma = { $transaction: jest.fn((fn) => fn(tx)) };
@@ -172,7 +176,7 @@ describe('Durable status events', () => {
       '42',
     );
     expect(findMany).toHaveBeenCalledWith({
-      where: { wabaId: '998877', id: { gt: 42n } },
+      where: { tenantId: null, wabaId: '998877', id: { gt: 42n } },
       orderBy: { id: 'asc' },
       take: 100,
     });
@@ -199,9 +203,12 @@ describe('Meta management', () => {
         },
       }),
     });
-    const result = await new TemplateManagementService({
-      managedTemplate: { findMany: async () => [] },
-    } as never).list('line-1');
+    const result = await new TemplateManagementService(
+      {
+        managedTemplate: { findMany: async () => [], findFirst: async () => null },
+      } as never,
+      historicalPlatformTemplateScope('test'),
+    ).list('line-1');
     expect(mockFetch.mock.calls[0][1].headers.Authorization).toBe('Bearer server-only');
     expect(result).toEqual({
       data: [{ id: '123', createdAt: undefined, updatedAt: undefined }],
@@ -210,9 +217,12 @@ describe('Meta management', () => {
   });
   it('forwards a name filter and a bounded page without scanning other pages', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
-    await new TemplateManagementService({
-      managedTemplate: { findMany: async () => [] },
-    } as never).list('line-1', 'next-page', { name: 'aviso', limit: 25 });
+    await new TemplateManagementService(
+      {
+        managedTemplate: { findMany: async () => [], findFirst: async () => null },
+      } as never,
+      historicalPlatformTemplateScope('test'),
+    ).list('line-1', 'next-page', { name: 'aviso', limit: 25 });
     const query = new URL(mockFetch.mock.calls[0][0]).searchParams;
     expect(query.get('name')).toBe('aviso');
     expect(query.get('limit')).toBe('25');
@@ -222,15 +232,18 @@ describe('Meta management', () => {
   it('does not edit a template outside the selected WABA', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
     await expect(
-      new TemplateManagementService({
-        managedTemplate: { findMany: async () => [] },
-      } as never).edit('line-1', '999', templateInputSchema.parse(base)),
+      new TemplateManagementService(
+        {
+          managedTemplate: { findMany: async () => [], findFirst: async () => null },
+        } as never,
+        historicalPlatformTemplateScope('test'),
+      ).edit('line-1', '999', templateInputSchema.parse(base)),
     ).rejects.toThrow('no pertenece');
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
   it('deletes by encoded name under the resolved WABA', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
-    await new TemplateManagementService({} as never).remove('line-1', 'saludo');
+    await new TemplateManagementService({} as never, historicalPlatformTemplateScope('test')).remove('line-1', 'saludo');
     expect(mockFetch).toHaveBeenCalledWith(
       expect.stringContaining('/998877/message_templates?name=saludo'),
       expect.objectContaining({ method: 'DELETE' }),
@@ -245,7 +258,7 @@ describe('Meta management', () => {
     mockFetch
       .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 'upload:123' }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ h: '4::c2FtcGxl==' }) });
-    const result = await new TemplateManagementService({} as never).uploadSample('line-1', {
+    const result = await new TemplateManagementService({} as never, historicalPlatformTemplateScope('test')).uploadSample('line-1', {
       filename: 'sample.png',
       mimeType: 'image/png',
       buffer: validPng,
@@ -270,7 +283,7 @@ describe('Meta management', () => {
         .mockResolvedValueOnce({ ok: true, json: async () => ({ h }) });
 
       await expect(
-        new TemplateManagementService({} as never).uploadSample('line-1', {
+        new TemplateManagementService({} as never, historicalPlatformTemplateScope('test')).uploadSample('line-1', {
           filename: 'sample.png',
           mimeType: 'image/png',
           buffer: validPng,
@@ -286,7 +299,7 @@ describe('Meta management', () => {
     } as never);
 
     await expect(
-      new TemplateManagementService({} as never).uploadSample('line-1', {
+      new TemplateManagementService({} as never, historicalPlatformTemplateScope('test')).uploadSample('line-1', {
         filename: 'sample.png',
         mimeType: 'image/png',
         buffer: Buffer.from('not-a-png'),
@@ -310,7 +323,7 @@ describe('Meta management', () => {
       });
 
     await expect(
-      new TemplateManagementService({} as never).uploadSample('line-1', {
+      new TemplateManagementService({} as never, historicalPlatformTemplateScope('test')).uploadSample('line-1', {
         filename: 'sample.png',
         mimeType: 'image/png',
         buffer: validPng,
@@ -323,7 +336,7 @@ describe('Meta management', () => {
   });
   it('rejects unsupported media before contacting Meta', async () => {
     await expect(
-      new TemplateManagementService({} as never).uploadSample('line-1', {
+      new TemplateManagementService({} as never, historicalPlatformTemplateScope('test')).uploadSample('line-1', {
         filename: 'x.svg',
         mimeType: 'image/svg+xml',
         buffer: Buffer.from('sample'),

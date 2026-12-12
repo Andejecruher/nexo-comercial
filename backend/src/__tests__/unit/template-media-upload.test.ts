@@ -1,4 +1,5 @@
 import { TemplateManagementService } from '../../services/templates/template-management.service';
+import { historicalPlatformTemplateScope } from '../../repositories/template-scope';
 import { WhatsAppLineConfigResolver } from '../../services/whatsapp/whatsapp-line-config.resolver';
 import {
   buildTemplatePayload,
@@ -17,7 +18,7 @@ const reply = (data: unknown, status = 200) => ({
 });
 describe('Template sample upload boundary', () => {
   const fetchMock = jest.fn();
-  const service = new TemplateManagementService({} as never);
+  const service = new TemplateManagementService({} as never, historicalPlatformTemplateScope('test'));
   beforeEach(() => {
     jest.spyOn(WhatsAppLineConfigResolver.prototype, 'resolve').mockResolvedValue({
       businessAccountId: '998877',

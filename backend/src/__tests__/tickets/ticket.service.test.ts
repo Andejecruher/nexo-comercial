@@ -451,4 +451,53 @@ describe('TicketService', () => {
       );
     });
   });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // getOrCreateActiveTicketAndAttachMessage — una sola transacción
+  // ──────────────────────────────────────────────────────────────────────────
+
+  describe('getOrCreateActiveTicketAndAttachMessage', () => {
+    it('compone get-or-create y attach dentro de una única transacción', async () => {
+      prisma.ticket.findFirst.mockResolvedValue(makeTicketMock() as never);
+      prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
+      prisma.ticket.findUnique.mockResolvedValue(makeTicketMock() as never);
+      prisma.message.findFirst.mockResolvedValue({
+        id: 'msg-uuid-1',
+        conversationId: CONVERSATION_ID,
+      } as never);
+      prisma.ticketMessage.create.mockResolvedValue({ id: 'tm-1' } as never);
+      prisma.message.updateMany.mockResolvedValue({ count: 1 } as never);
+
+      const result = await service.getOrCreateActiveTicketAndAttachMessage(
+        CONVERSATION_ID,
+        'citizen-uuid-1',
+        'msg-uuid-1',
+      );
+
+      expect(result.ticket.id).toBe('ticket-uuid-1');
+      expect(result.ticketMessage.id).toBe('tm-1');
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('no abre una segunda transacción y propaga el fallo de attach', async () => {
+      prisma.ticket.findFirst.mockResolvedValue(makeTicketMock() as never);
+      prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
+      prisma.ticket.findUnique.mockResolvedValue(makeTicketMock() as never);
+      prisma.message.findFirst.mockResolvedValue({
+        id: 'msg-uuid-1',
+        conversationId: CONVERSATION_ID,
+      } as never);
+      prisma.ticketMessage.create.mockResolvedValue({ id: 'tm-1' } as never);
+      prisma.message.updateMany.mockRejectedValue(new Error('attach failed') as never);
+
+      await expect(
+        service.getOrCreateActiveTicketAndAttachMessage(
+          CONVERSATION_ID,
+          'citizen-uuid-1',
+          'msg-uuid-1',
+        ),
+      ).rejects.toThrow('attach failed');
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+  });
 });

@@ -42,12 +42,14 @@ describe('Ticket tenant ownership migration upgrade', () => {
     url.pathname = `/${database}`;
     url.searchParams.delete('schema');
 
-    // Build a migration chain that stops at 73.
+    // Build a migration chain that stops at 73, regardless of how many
+    // migrations were added later (74, 75, 76, 77, ...). Skipping a fixed list
+    // silently breaks when a new migration depends on an earlier skipped one.
     const migrationsSource = path.resolve(__dirname, '../../../prisma/migrations');
     const tempMigrations = path.join(schemaDir, 'migrations');
     fs.mkdirSync(tempMigrations, { recursive: true });
     for (const entry of fs.readdirSync(migrationsSource)) {
-      if (entry === '00000000000074_ticket_tenant_ownership') continue;
+      if (Number(entry.split('_')[0]) > 73) continue;
       fs.cpSync(path.join(migrationsSource, entry), path.join(tempMigrations, entry), {
         recursive: true,
       });

@@ -27,7 +27,10 @@ const CONVERSATION_B = '550e8400-e29b-41d4-a716-446655440001';
 
 const asyncMock = <T = unknown>() => jest.fn<() => Promise<T>>();
 
-function tenantContext(tenantId: string): TenantContext {
+function tenantContext(
+  tenantId: string,
+  permissions: string[] = ['tenant.tickets.read'],
+): TenantContext {
   return {
     kind: 'tenant',
     requestId: 'req',
@@ -39,7 +42,7 @@ function tenantContext(tenantId: string): TenantContext {
     tenantSlug: 'tenant',
     tenantStatus: 'active',
     roles: [],
-    permissions: [],
+    permissions,
     operationalModulesEnabled: false,
     capabilities: {} as never,
     branding: { primaryColor: '#000000', secondaryColor: '#ffffff' },
@@ -72,6 +75,16 @@ function makePrismaMock() {
     message: { updateMany: asyncMock(), findFirst: asyncMock() },
     conversation: { findUnique: asyncMock(), update: asyncMock() },
     citizen: { findUnique: asyncMock() },
+    department: {
+      findFirst: jest.fn(async () => ({
+        id: 'department-1',
+        slug: 'd',
+        name: 'Department',
+        isActive: true,
+        serviceSchedule: null,
+        tenant: { timezone: 'America/Mexico_City' },
+      })),
+    },
   };
 }
 
@@ -128,6 +141,27 @@ describe('TicketRepositoryScope', () => {
       ),
     ).toThrow(/active tenant context/);
   });
+
+  it('requires ticket RBAC: read never writes and manage implies read', () => {
+    expect(() => tenantTicketScope(tenantContext(TENANT_A, []), 'read')).toThrow(
+      /Ticket read permission/,
+    );
+    expect(() =>
+      tenantTicketScope(tenantContext(TENANT_A, ['tenant.tickets.read']), 'write'),
+    ).toThrow(/Ticket manage permission/);
+    expect(() =>
+      tenantTicketScope(tenantContext(TENANT_A, ['tenant.tickets.manage']), 'read'),
+    ).not.toThrow();
+    expect(() =>
+      tenantTicketScope(tenantContext(TENANT_A, ['tenant.tickets.manage']), 'write'),
+    ).not.toThrow();
+  });
+
+  it('does not let an unrelated workspace permission authorize tickets', () => {
+    expect(() =>
+      tenantTicketScope(tenantContext(TENANT_A, ['tenant.workspace.read']), 'read'),
+    ).toThrow(/Ticket read permission/);
+  });
 });
 
 describe('TicketService scoped behaviour', () => {
@@ -158,7 +192,11 @@ describe('TicketService scoped behaviour', () => {
       statusCode: 404,
     });
     expect(prisma.ticket.update).toHaveBeenCalledWith({
-      where: { id: 'ticket-a', tenantId: TENANT_A },
+      where: {
+        id: 'ticket-a',
+        tenantId: TENANT_A,
+        status: { not: TicketStatus.CLOSED },
+      },
       data: { departmentSlug: 'd' },
     });
   });

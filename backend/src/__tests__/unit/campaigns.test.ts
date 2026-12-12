@@ -17,6 +17,7 @@ import {
   retryDelay,
 } from '../../services/campaigns/campaign-worker.service';
 import { CampaignService } from '../../services/campaigns/campaign.service';
+import { historicalPlatformCampaignScope } from '../../repositories/campaign-scope';
 import { TemplateManagementService } from '../../services/templates/template-management.service';
 import { WebhookParserService } from '../../services/whatsapp/webhook-parser.service';
 import { WhatsAppLineConfigResolver } from '../../services/whatsapp/whatsapp-line-config.resolver';
@@ -143,10 +144,10 @@ describe('Campaign creation durability', () => {
       .spyOn(TemplateManagementService.prototype, 'assertOwnership')
       .mockResolvedValue({ ...template, components: [{ type: 'BODY', text: 'Hola' }] });
     let committed = false;
-    const create = jest.fn().mockResolvedValue({});
+    const create = jest.fn().mockResolvedValue({ id });
     const createMany = jest.fn().mockResolvedValue({ count: 1 });
     const prisma = {
-      campaign: { findUnique: jest.fn().mockResolvedValue(null) },
+      campaign: { findFirst: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn(async (fn) => {
         await fn({ campaign: { create }, campaignRecipient: { createMany } });
         committed = true;
@@ -156,7 +157,11 @@ describe('Campaign creation durability', () => {
       expect(committed).toBe(true);
       throw new Error('queue down');
     });
-    const result = await new CampaignService(prisma as never, { dispatchCampaign } as never).create(
+    const result = await new CampaignService(
+      prisma as never,
+      historicalPlatformCampaignScope('unit.campaign', 'write'),
+      { dispatchCampaign } as never,
+    ).create(
       input,
       id,
       id,
@@ -184,7 +189,7 @@ describe('Campaign creation durability', () => {
       audience: { source: 'citizen', citizenIds: [id] },
     });
     const prisma = {
-      campaign: { findUnique: jest.fn().mockResolvedValue(null) },
+      campaign: { findFirst: jest.fn().mockResolvedValue(null) },
       citizen: {
         findMany: jest.fn().mockResolvedValue([
           {
@@ -199,12 +204,15 @@ describe('Campaign creation durability', () => {
       },
       $transaction: jest.fn(async (fn) =>
         fn({
-          campaign: { create: jest.fn().mockResolvedValue({}) },
+          campaign: { create: jest.fn().mockResolvedValue({ id }) },
           campaignRecipient: { createMany },
         }),
       ),
     };
-    await new CampaignService(prisma as never).create(citizenInput, id, id);
+    await new CampaignService(
+      prisma as never,
+      historicalPlatformCampaignScope('unit.campaign', 'write'),
+    ).create(citizenInput, id, id);
     expect(createMany).toHaveBeenCalledWith({
       data: [expect.objectContaining({ campaignId: expect.any(String), phone: '5215512345678' })],
     });
@@ -215,10 +223,13 @@ describe('Campaign creation durability', () => {
       .spyOn(TemplateManagementService.prototype, 'assertOwnership')
       .mockResolvedValue({ ...template, components: [{ type: 'BODY', text: 'Hola' }] });
     const transaction = jest.fn();
-    const service = new CampaignService({
-      campaign: { findUnique: jest.fn().mockResolvedValue(null) },
-      $transaction: transaction,
-    } as never);
+    const service = new CampaignService(
+      {
+        campaign: { findFirst: jest.fn().mockResolvedValue(null) },
+        $transaction: transaction,
+      } as never,
+      historicalPlatformCampaignScope('unit.campaign', 'write'),
+    );
     const invalidInput = createCampaignSchema.parse({
       ...input,
       audience: { source: 'csv', phoneColumn: 'tel', rows: [{ tel: '' }] },
@@ -237,9 +248,14 @@ describe('Campaign creation durability', () => {
   });
   it('rejects reuse of an idempotency key with different content before doing external work', async () => {
     const prisma = {
-      campaign: { findUnique: jest.fn().mockResolvedValue({ requestHash: 'different' }) },
+      campaign: { findFirst: jest.fn().mockResolvedValue({ requestHash: 'different' }) },
     };
-    await expect(new CampaignService(prisma as never).create(input, id, id)).rejects.toMatchObject({
+    await expect(
+      new CampaignService(
+        prisma as never,
+        historicalPlatformCampaignScope('unit.campaign', 'write'),
+      ).create(input, id, id),
+    ).rejects.toMatchObject({
       statusCode: 409,
     });
   });

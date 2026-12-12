@@ -7,6 +7,7 @@ import {
   validateCampaignMedia,
 } from '../../services/campaigns/campaign-media.service';
 import { CampaignService } from '../../services/campaigns/campaign.service';
+import { historicalPlatformCampaignScope } from '../../repositories/campaign-scope';
 import { TemplateManagementService } from '../../services/templates/template-management.service';
 
 const id = '00000000-0000-4000-8000-000000000001';
@@ -65,6 +66,9 @@ describe('Campaign media', () => {
     expect(() => validateCampaignMedia({ ...file, buffer: large }, 'DOCUMENT')).toThrow('16 MB');
   });
   function fixture() {
+    jest
+      .spyOn(TemplateManagementService.prototype, 'config')
+      .mockResolvedValue({ phoneNumberId: '12345', tenantId: null } as never);
     jest.spyOn(TemplateManagementService.prototype, 'assertOwnership').mockResolvedValue(template);
     const create = jest.fn().mockImplementation(async ({ data }) => data);
     const storage = {
@@ -75,6 +79,7 @@ describe('Campaign media', () => {
     };
     const service = new CampaignMediaService(
       { campaignAttachment: { create } } as never,
+      historicalPlatformCampaignScope('campaign-media.legacy', 'write'),
       storage as never,
       'nexo_comercial_public',
     );
@@ -132,18 +137,21 @@ describe('Campaign attachment binding', () => {
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const findFirst = jest.fn().mockResolvedValue(attachment);
     const prisma = {
-      campaign: { findUnique: jest.fn().mockResolvedValue(null) },
+      campaign: { findFirst: jest.fn().mockResolvedValue(null) },
       campaignAttachment: { findFirst },
       $transaction: jest.fn(async (fn) =>
         fn({
-          campaign: { create: jest.fn().mockResolvedValue({}) },
+          campaign: { create: jest.fn().mockResolvedValue({ id }) },
           campaignRecipient: { createMany },
           campaignAttachment: { updateMany },
         }),
       ),
     };
     return {
-      service: new CampaignService(prisma as never),
+      service: new CampaignService(
+        prisma as never,
+        historicalPlatformCampaignScope('unit.campaign-media', 'write'),
+      ),
       prisma,
       createMany,
       updateMany,
@@ -154,9 +162,18 @@ describe('Campaign attachment binding', () => {
     for (const attachment of [null, { id, mediaType: 'IMAGE', url }]) {
       const { service, prisma, findFirst } = fixture(attachment);
       await expect(service.create(input, id, id)).rejects.toMatchObject({ statusCode: 400 });
-      expect(findFirst).toHaveBeenCalledWith({
-        where: { id, createdBy: id, lineId: id, templateId: '123', campaignId: null },
-      });
+      expect(findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id,
+            createdBy: id,
+            lineId: id,
+            templateId: '123',
+            campaignId: null,
+            tenantId: null,
+          },
+        }),
+      );
       expect(prisma.$transaction).not.toHaveBeenCalled();
     }
   });
@@ -173,7 +190,14 @@ describe('Campaign attachment binding', () => {
       ],
     });
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id, createdBy: id, campaignId: null },
+      where: {
+        id,
+        createdBy: id,
+        lineId: id,
+        templateId: '123',
+        campaignId: null,
+        tenantId: null,
+      },
       data: { campaignId: id },
     });
   });

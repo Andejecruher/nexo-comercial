@@ -84,6 +84,9 @@ describe('Template webhook integration', () => {
         if (fail) throw new Error('DB down');
         const result = await fn({
           $executeRaw: async () => 0,
+          managedTemplate: { findUnique: async () => null },
+          wabaOwnership: { findUnique: async () => null },
+          communicationLine: { findMany: async () => [] },
           templateStatusEvent: { upsert: async () => ({}) },
         });
         persisted = true;

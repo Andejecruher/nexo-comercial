@@ -17,9 +17,9 @@ jest.mock('../../middlewares/permission.middleware', () => ({
     () => (_req: express.Request, _res: express.Response, next: express.NextFunction) =>
       next(),
 }));
-function app() {
+function app(prisma: unknown = { communicationLine: { count: async () => 0 } }) {
   const a = express();
-  a.use('/templates', createTemplatesRouter({} as never));
+  a.use('/templates', createTemplatesRouter(prisma as never));
   a.use(errorHandler);
   return a;
 }
@@ -81,6 +81,15 @@ describe('Template SSE HTTP endpoint', () => {
       .get('/templates/stream?lineId=a&cursor=invalid')
       .set('Authorization', 'Bearer test')
       .expect(400);
+  });
+  it('denies a WABA shared with a tenant-owned line', async () => {
+    jest
+      .spyOn(TemplateManagementService.prototype, 'config')
+      .mockResolvedValue({ businessAccountId: '100' } as never);
+    await request(app({ communicationLine: { count: async () => 1 } }))
+      .get('/templates/stream?lineId=a&cursor=0')
+      .set('Authorization', 'Bearer test')
+      .expect(403);
   });
   it('emits named, WABA-scoped events with replay IDs and stops polling on disconnect', async () => {
     jest

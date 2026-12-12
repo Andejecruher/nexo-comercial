@@ -72,10 +72,13 @@ describe('default deny', () => {
     ).resolves.toBe(false);
     await expect(service.resolveSnapshot(tenantId)).resolves.toEqual({
       crm: false,
+      tickets: false,
       messagingRead: false,
       messagingInbound: false,
       messagingOutbound: false,
       messagingMedia: false,
+      campaigns: false,
+      templates: false,
       messagingRealtime: false,
     });
   });

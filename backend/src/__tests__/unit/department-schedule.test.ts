@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import {
+  isOpenInStructuredSchedule,
   normalizeIntervals,
   subtractIntervals,
   parseAvailabilityInstant,
@@ -163,5 +164,79 @@ describe('department exception recurrence utilities', () => {
       '2026-09-18',
     );
     expect(resolveExceptionPrecedence(applicable)?.recurrenceType).toBe('NONE');
+  });
+});
+
+describe('isOpenInStructuredSchedule', () => {
+  const monday = { dayOfWeek: 'MONDAY' as const, isOpen: true, intervals: [{ startTime: '09:00', endTime: '17:00' }] };
+  const schedules = [monday];
+
+  it('applies the regular weekly interval', () => {
+    expect(
+      isOpenInStructuredSchedule({
+        schedules,
+        exceptions: [],
+        at: new Date('2026-01-05T10:00:00.000Z'),
+        timezone: 'UTC',
+      }),
+    ).toBe(true);
+    expect(
+      isOpenInStructuredSchedule({
+        schedules,
+        exceptions: [],
+        at: new Date('2026-01-05T18:00:00.000Z'),
+        timezone: 'UTC',
+      }),
+    ).toBe(false);
+  });
+
+  it('lets a fully-closed exception close a normally open day', () => {
+    expect(
+      isOpenInStructuredSchedule({
+        schedules,
+        exceptions: [
+          {
+            type: 'FULLY_CLOSED',
+            recurrenceType: 'NONE',
+            startDate: '2026-01-05',
+            endDate: '2026-01-05',
+            intervals: [],
+          },
+        ],
+        at: new Date('2026-01-05T10:00:00.000Z'),
+        timezone: 'UTC',
+      }),
+    ).toBe(false);
+  });
+
+  it('lets a partially-open exception open a normally closed day', () => {
+    expect(
+      isOpenInStructuredSchedule({
+        schedules,
+        exceptions: [
+          {
+            type: 'PARTIALLY_OPEN',
+            recurrenceType: 'NONE',
+            startDate: '2026-01-06',
+            endDate: '2026-01-06',
+            intervals: [{ startTime: '08:00', endTime: '12:00' }],
+          },
+        ],
+        at: new Date('2026-01-06T09:00:00.000Z'),
+        timezone: 'UTC',
+      }),
+    ).toBe(true);
+  });
+
+  it('evaluates in the tenant timezone, not UTC', () => {
+    // 2026-01-05T16:00Z is 10:00 in America/Mexico_City (Monday).
+    expect(
+      isOpenInStructuredSchedule({
+        schedules,
+        exceptions: [],
+        at: new Date('2026-01-05T16:00:00.000Z'),
+        timezone: 'America/Mexico_City',
+      }),
+    ).toBe(true);
   });
 });

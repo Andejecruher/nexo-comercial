@@ -583,11 +583,10 @@ describe('MessageOrchestratorService', () => {
     it('despedida en BOT_FLOW (ciudadano registrado) cierra SOLO el ticket activo (conversación continua)', async () => {
       const activeTicket = { id: 'ticket-fare-1', status: 'OPEN' };
       const ticketService: any = {
-        getOrCreateActiveTicket: mockFn<unknown>().mockResolvedValue({
+        getOrCreateActiveTicketAndAttachMessage: mockFn<unknown>().mockResolvedValue({
           ticket: activeTicket,
-          created: false,
+          ticketMessage: {},
         }),
-        attachMessageToTicket: mockFn<unknown>().mockResolvedValue({}),
         getActiveTicketByConversation: mockFn<unknown>().mockResolvedValue(activeTicket),
         closeTicket: mockFn<unknown>().mockResolvedValue({ id: 'ticket-fare-1', status: 'CLOSED' }),
       };
@@ -620,11 +619,10 @@ describe('MessageOrchestratorService', () => {
         }),
       };
       const ticketService: any = {
-        getOrCreateActiveTicket: mockFn<unknown>().mockResolvedValue({
+        getOrCreateActiveTicketAndAttachMessage: mockFn<unknown>().mockResolvedValue({
           ticket: { id: 't-1' },
-          created: false,
+          ticketMessage: {},
         }),
-        attachMessageToTicket: mockFn<unknown>().mockResolvedValue({}),
         getActiveTicketByConversation: mockFn<unknown>().mockResolvedValue({
           id: 't-1',
           status: 'OPEN',
@@ -1008,11 +1006,11 @@ describe('MessageOrchestratorService.handleInboundBatch', () => {
       fsmRouter as never,
       'corr-batch-farewell',
       {
-        getOrCreateActiveTicket: jest.fn(
-          async () => ({ ticket: { id: 't-1' }, created: false }) as never,
+        getOrCreateActiveTicketAndAttachMessage: jest.fn(
+          async () =>
+            ({ ticket: { id: 't-1' }, ticketMessage: { id: 'tm-1' } }) as never,
         ),
         getActiveTicketByConversation: jest.fn(async () => null),
-        attachMessageToTicket: jest.fn(async () => ({ id: 'tm-1' }) as never),
       } as never,
     );
 

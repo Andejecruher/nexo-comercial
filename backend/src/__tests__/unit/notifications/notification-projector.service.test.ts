@@ -110,6 +110,48 @@ describe('deriveNotification', () => {
 });
 
 describe('NotificationProjector', () => {
+  const TENANT = '550e8400-e29b-41d4-a716-446655440010';
+  const TICKET = '550e8400-e29b-41d4-a716-446655440011';
+  const ASSIGNEE = '550e8400-e29b-41d4-a716-446655440012';
+
+  function ticketEvent(): RealtimeDurableEvent {
+    return buildDurableEvent({
+      tenantId: TENANT,
+      eventType: CriticalEventType.TicketAssigned,
+      socketEventName: SocketEventName.ConversationUpdated,
+      ticketPatch: { id: TICKET, status: 'OPEN' },
+      notificationPatch: { type: 'ticket.assigned', ticketId: TICKET, assignedUserId: ASSIGNEE },
+    });
+  }
+
+  function membership(status: 'active' | 'suspended', permission = 'tenant.tickets.read') {
+    return {
+      id: 'membership-1',
+      status,
+      user: { isActive: true },
+      tenantRoles: [{ tenantRole: { permissions: [{ permission: { slug: permission } }] } }],
+    };
+  }
+
+  function projectorWith(ticket: unknown, member: unknown) {
+    const createMany = jest
+      .fn<(...args: unknown[]) => Promise<{ count: number }>>()
+      .mockResolvedValue({ count: 1 });
+    const projector = new NotificationProjector({
+      notification: { createMany },
+      ticket: { findUnique: jest.fn<() => Promise<unknown>>().mockResolvedValue(ticket) },
+      tenantMembership: {
+        findUnique: jest.fn<() => Promise<unknown>>().mockResolvedValue(member),
+      },
+    } as never);
+    return { projector, createMany };
+  }
+
+  function projectedRecipient(createMany: jest.Mock): string | undefined {
+    const call = createMany.mock.calls[0][0] as { data: ProjectedNotification[] };
+    return (call.data[0] as ProjectedNotification & { recipientUserId?: string }).recipientUserId;
+  }
+
   it('persiste con skipDuplicates (idempotente ante redelivery)', async () => {
     const createMany = jest
       .fn<(...args: unknown[]) => Promise<{ count: number }>>()
@@ -138,5 +180,49 @@ describe('NotificationProjector', () => {
     );
 
     expect(createMany).not.toHaveBeenCalled();
+  });
+
+  it('direcciona una notificación de ticket al responsable activo con permiso', async () => {
+    const { projector, createMany } = projectorWith(
+      { tenantId: TENANT, assignedUserId: ASSIGNEE },
+      membership('active'),
+    );
+
+    await projector.project(ticketEvent());
+
+    expect(projectedRecipient(createMany)).toBe(ASSIGNEE);
+  });
+
+  it('no direcciona si la membresía del responsable está suspendida', async () => {
+    const { projector, createMany } = projectorWith(
+      { tenantId: TENANT, assignedUserId: ASSIGNEE },
+      membership('suspended'),
+    );
+
+    await projector.project(ticketEvent());
+
+    expect(projectedRecipient(createMany)).toBeUndefined();
+  });
+
+  it('no direcciona si el ticket pertenece a otro tenant', async () => {
+    const { projector, createMany } = projectorWith(
+      { tenantId: '550e8400-e29b-41d4-a716-446655440099', assignedUserId: ASSIGNEE },
+      membership('active'),
+    );
+
+    await projector.project(ticketEvent());
+
+    expect(projectedRecipient(createMany)).toBeUndefined();
+  });
+
+  it('no direcciona si el responsable perdió el permiso de tickets', async () => {
+    const { projector, createMany } = projectorWith(
+      { tenantId: TENANT, assignedUserId: ASSIGNEE },
+      membership('active', 'tenant.messaging.read'),
+    );
+
+    await projector.project(ticketEvent());
+
+    expect(projectedRecipient(createMany)).toBeUndefined();
   });
 });

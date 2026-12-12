@@ -122,15 +122,21 @@ describe('MessageOrchestratorService ticket.created (ciclo nuevo)', () => {
       created: true,
     });
     const ticketService = {
-      getOrCreateActiveTicket: jest.fn(async () => ({ ticket: { id: 't-new' }, created: true })),
-      attachMessageToTicket: jest.fn(async () => ({ id: 'tm-1' })),
+      getOrCreateActiveTicketAndAttachMessage: jest.fn(async () => ({
+        ticket: { id: 't-new' },
+        ticketMessage: { id: 'tm-1' },
+      })),
     };
     await makeOrchestrator(ticketService).handleInboundMessage(
       '521999888777',
       makeInboundText('hola'),
       'Ana',
     );
-    expect(ticketService.getOrCreateActiveTicket).toHaveBeenCalledWith('conv-new', 'cit-1');
+    expect(ticketService.getOrCreateActiveTicketAndAttachMessage).toHaveBeenCalledWith(
+      'conv-new',
+      'cit-1',
+      expect.any(String),
+    );
     expect(countTicketCreated()).toBe(0);
   });
 
@@ -139,14 +145,14 @@ describe('MessageOrchestratorService ticket.created (ciclo nuevo)', () => {
       ...makePersistedMessage(),
       ticketId: 'already-created',
     });
-    const ticketService = { getOrCreateActiveTicket: jest.fn(), attachMessageToTicket: jest.fn() };
+    const ticketService = { getOrCreateActiveTicketAndAttachMessage: jest.fn() };
     await makeOrchestrator(ticketService).handleInboundMessage(
       '521999888777',
       makeInboundText('hola'),
       'Ana',
     );
     expect(conversationRepo.findOrCreateCanonical).not.toHaveBeenCalled();
-    expect(ticketService.getOrCreateActiveTicket).not.toHaveBeenCalled();
+    expect(ticketService.getOrCreateActiveTicketAndAttachMessage).not.toHaveBeenCalled();
     expect(realtimeNotifier.notifyCritical).not.toHaveBeenCalled();
   });
 

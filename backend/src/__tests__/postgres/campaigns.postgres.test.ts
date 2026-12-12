@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import { CampaignStatusService } from '../../services/campaigns/campaign-status.service';
 import { CampaignWorkerService } from '../../services/campaigns/campaign-worker.service';
 import { CampaignService } from '../../services/campaigns/campaign.service';
+import { historicalPlatformCampaignScope } from '../../repositories/campaign-scope';
 import { WhatsAppLineConfigResolver } from '../../services/whatsapp/whatsapp-line-config.resolver';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
 
@@ -106,7 +107,10 @@ describe('campaigns — real PostgreSQL', () => {
     expect(row.status).toBe('read');
     expect(row.messageId).toBe(wamid);
     expect(row.dispatchState).toBe('accepted');
-    const metrics = await new CampaignService(prisma as never).detail(campaign.id, 1);
+    const metrics = await new CampaignService(
+      prisma as never,
+      historicalPlatformCampaignScope('campaigns.postgres'),
+    ).detail(campaign.id, 1);
     expect(metrics.counts).toEqual({ pending: 0, sent: 0, delivered: 0, read: 1, failed: 0 });
     expect(metrics.deliveredTotal).toBe(1);
   });

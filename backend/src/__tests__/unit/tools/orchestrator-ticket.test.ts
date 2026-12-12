@@ -24,8 +24,7 @@ function makeInboundText() {
 
 function makeTicketServiceMock() {
   return {
-    getOrCreateActiveTicket: asyncMock(),
-    attachMessageToTicket: asyncMock(),
+    getOrCreateActiveTicketAndAttachMessage: asyncMock(),
     getActiveTicketByConversation: asyncMock(),
     updateStatus: asyncMock(),
     createTicket: asyncMock(),
@@ -91,7 +90,7 @@ describe('MessageOrchestratorService — ticket integration', () => {
     redis.incr.mockResolvedValue(1 as never);
     redis.del.mockResolvedValue(undefined as never);
 
-    ticketService.getOrCreateActiveTicket.mockResolvedValue({
+    ticketService.getOrCreateActiveTicketAndAttachMessage.mockResolvedValue({
       ticket: {
         id: 'ticket-1',
         conversationId: 'conv-1',
@@ -102,29 +101,32 @@ describe('MessageOrchestratorService — ticket integration', () => {
         createdAt: new Date(),
         updatedAt: new Date(),
       },
-      created: false,
-    } as never);
-    ticketService.attachMessageToTicket.mockResolvedValue({
-      id: 'tm-1',
-      ticketId: 'ticket-1',
-      messageId: 'msg-inbound-1',
+      ticketMessage: {
+        id: 'tm-1',
+        ticketId: 'ticket-1',
+        messageId: 'msg-inbound-1',
+      },
     } as never);
   });
 
-  it('llama getOrCreateActiveTicket con conversationId y citizenId al recibir mensaje inbound', async () => {
+  it('crea o recupera el ticket y asocia el mensaje en una sola llamada', async () => {
     const orchestrator = makeOrchestrator();
     await orchestrator.handleInboundMessage('521999888777', makeInboundText());
 
     // eslint-disable-next-line @typescript-eslint/unbound-method
-    expect(ticketService.getOrCreateActiveTicket).toHaveBeenCalledWith('conv-1', 'cit-1');
+    expect(ticketService.getOrCreateActiveTicketAndAttachMessage).toHaveBeenCalledWith(
+      'conv-1',
+      'cit-1',
+      'msg-inbound-1',
+    );
   });
 
-  it('asocia el mensaje inbound al ticket activo', async () => {
+  it('no usa métodos separados de ticket y attach', async () => {
     const orchestrator = makeOrchestrator();
     await orchestrator.handleInboundMessage('521999888777', makeInboundText());
 
     // eslint-disable-next-line @typescript-eslint/unbound-method
-    expect(ticketService.attachMessageToTicket).toHaveBeenCalledWith('ticket-1', 'msg-inbound-1');
+    expect(ticketService.getOrCreateActiveTicketAndAttachMessage).toHaveBeenCalledTimes(1);
   });
 
   it('NO falla el flujo si ticketService no está configurado', async () => {
