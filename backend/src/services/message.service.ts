@@ -6,6 +6,11 @@ import type { Prisma } from '@prisma/client';
 import type { WaContact } from '../types/whatsapp.types';
 import { TemplateManagementService } from './templates/template-management.service';
 import {
+  historicalPlatformTemplateScope,
+  verifiedTenantTemplateScope,
+} from '../repositories/template-scope';
+import { PrivateTenantMediaStore } from './media/private-tenant-media.store';
+import {
   buildCampaignPayload,
   templateVariables,
   resolveVariables,
@@ -46,6 +51,8 @@ import {
 } from './realtime/realtime-event.contracts';
 import { buildInboxMessagePreview } from './realtime/inbox-preview.util';
 import { TicketService } from './tickets/ticket.service';
+import { TENANT_CAPABILITY } from './tenants/tenant-capability.catalog';
+import type { TenantCapabilityService } from './tenants/tenant-capability.service';
 import {
   historicalPlatformTicketScope,
   verifiedTenantTicketScope,
@@ -94,6 +101,7 @@ export class MessageService {
     private readonly whatsappProvider?: WhatsAppProvider,
     private readonly ticketService?: TicketService,
     private readonly audioTranscoder: AudioTranscoder = new FfmpegAudioTranscoder(),
+    private readonly tenantCapabilities?: TenantCapabilityService,
   ) {}
 
   async sendMedia(
@@ -288,6 +296,17 @@ export class MessageService {
       );
   }
 
+  /** Template scope mirrors the conversation partition; never a default. */
+  private templateService(tenantId: string | null): TemplateManagementService {
+    if (!this.prisma) throw AppError.badRequest('Servicio no disponible');
+    return new TemplateManagementService(
+      this.prisma,
+      tenantId === null
+        ? historicalPlatformTemplateScope('messaging.template', 'write')
+        : verifiedTenantTemplateScope(tenantId, 'messaging.template', 'write'),
+    );
+  }
+
   async uploadTemplateMedia(
     input: { conversationId: string; lineId: string; templateId: string; senderId: string },
     file: MultipartFilePart,
@@ -297,14 +316,77 @@ export class MessageService {
     if (!conv) throw AppError.notFound('Conversación no encontrada');
     if (conv.meta?.communicationLineId && conv.meta.communicationLineId !== input.lineId)
       throw AppError.badRequest('La plantilla debe usar la línea de la conversación');
-    const template = await new TemplateManagementService(this.prisma).assertOwnership(
-      input.lineId,
-      input.templateId,
-    );
+    const templates = this.templateService(conv.tenantId);
+    // config() proves the line belongs to the conversation tenant.
+    await templates.config(input.lineId);
+    const template = await templates.assertOwnership(input.lineId, input.templateId);
     templateVariables(template);
     const kind = campaignMediaType(template);
     if (!kind) throw AppError.badRequest('La plantilla no requiere medios');
     validateCampaignMedia(file, kind);
+
+    if (conv.tenantId) {
+      // New tenant media is private. Fail closed before any provider or storage
+      // call when the private bucket is not configured.
+      const media = new PrivateTenantMediaStore();
+      media.assertConfigured();
+      const attachmentId = randomUUID();
+      const storageKey = media.key(
+        conv.tenantId,
+        'templates',
+        attachmentId,
+        file.filename,
+      );
+      const uploaded = await this.whatsappProvider.uploadMedia(
+        file.buffer,
+        file.mimeType,
+        file.filename,
+        { lineId: input.lineId },
+      );
+      let stored = false;
+      try {
+        await new PrivateMediaStore().put(uploaded.id, file.buffer, input.lineId);
+        const object = await media.put({
+          tenantId: conv.tenantId,
+          category: 'templates',
+          attachmentId,
+          filename: file.filename,
+          mimeType: file.mimeType,
+          buffer: file.buffer,
+        });
+        stored = true;
+        const attachment = await this.prisma.attachment.create({
+          data: {
+            id: attachmentId,
+            storageKey: object.storageKey,
+            providerMediaId: uploaded.id,
+            mimeType: file.mimeType,
+            fileSizeBytes: object.size,
+            checksumSha256: object.sha256,
+            originalFilename: file.filename,
+            uploadedBy: input.senderId,
+            tenantId: conv.tenantId,
+            communicationLineId: input.lineId,
+            processingState: 'stored',
+            storedAt: new Date(),
+          },
+        });
+        return { attachmentId: attachment.id, filename: file.filename };
+      } catch (error) {
+        // Only the object this operation created is removed.
+        if (stored)
+          await media
+            .delete({
+              tenantId: conv.tenantId,
+              category: 'templates',
+              storageKey,
+              attachmentId,
+            })
+            .catch(() => undefined);
+        throw error;
+      }
+    }
+
     const uploaded = await this.whatsappProvider.uploadMedia(
       file.buffer,
       file.mimeType,
@@ -312,12 +394,7 @@ export class MessageService {
       { lineId: input.lineId },
     );
     await new PrivateMediaStore().put(uploaded.id, file.buffer, input.lineId);
-    // The line is the authorized owner of the upload; the uploader is not.
-    const line = await this.prisma.communicationLine.findUnique({
-      where: { id: input.lineId },
-      select: { tenantId: true },
-    });
-    // Reuse Attachment as a private, tenant-owned upload receipt. No public sharing.
+    // Historical upload receipt: no tenant owner and never reusable privately.
     const attachment = await this.prisma.attachment.create({
       data: {
         storageKey: uploaded.id,
@@ -325,7 +402,8 @@ export class MessageService {
         fileSizeBytes: BigInt(file.buffer.length),
         originalFilename: file.filename,
         uploadedBy: input.senderId,
-        tenantId: line?.tenantId ?? null,
+        tenantId: null,
+        communicationLineId: input.lineId,
       },
     });
     return { attachmentId: attachment.id, filename: file.filename };
@@ -357,7 +435,7 @@ export class MessageService {
     if (!conv?.citizen.phone) throw AppError.notFound('Conversación sin teléfono');
     if (conv.meta?.communicationLineId && conv.meta.communicationLineId !== input.lineId)
       throw AppError.badRequest('La plantilla debe usar la línea de la conversación');
-    const template = await new TemplateManagementService(this.prisma).assertOwnership(
+    const template = await this.templateService(conv.tenantId).assertOwnership(
       input.lineId,
       input.templateId,
     );
@@ -373,12 +451,29 @@ export class MessageService {
       {},
     );
     const kind = campaignMediaType(template);
+    // Ownership comes from the explicit tenant column, never from the UUID or
+    // the uploader. A tenant-owned template media also has to belong to the
+    // same line namespace.
     const attachment = input.attachmentId
       ? await this.prisma.attachment.findFirst({
-          where: { id: input.attachmentId, uploadedBy: input.senderId, messageId: null },
+          where: {
+            id: input.attachmentId,
+            messageId: null,
+            tenantId: conv.tenantId,
+            uploadedBy: input.senderId,
+            ...(conv.tenantId ? { communicationLineId: input.lineId } : {}),
+          },
         })
       : null;
-    if (kind && (!attachment || !/^\d+$/.test(attachment.storageKey)))
+    if (attachment && conv.tenantId && !/^\d+$/.test(attachment.storageKey)) {
+      new PrivateTenantMediaStore().assertKeyOwner(
+        conv.tenantId,
+        'templates',
+        attachment.storageKey,
+      );
+    }
+    const providerMediaId = attachment?.providerMediaId ?? attachment?.storageKey;
+    if (kind && (!attachment || !providerMediaId || !/^\d+$/.test(providerMediaId)))
       throw AppError.badRequest('Carga el encabezado requerido');
     if (attachment && !kind) throw AppError.badRequest('Esta plantilla no utiliza un adjunto');
     if (attachment && kind) {
@@ -391,7 +486,7 @@ export class MessageService {
       if (!allowed.includes(attachment.mimeType))
         throw AppError.badRequest('El archivo no corresponde al encabezado de la plantilla');
     }
-    if (attachment) values['header.media'] = attachment.storageKey;
+    if (attachment) values['header.media'] = providerMediaId!;
     const payload = buildCampaignPayload(
       template,
       values,
@@ -413,6 +508,7 @@ export class MessageService {
       (token, key: string) => values[`body.${key}`] ?? token,
     );
     const lineContext = { lineId: input.lineId };
+    const ticketsAvailable = await this.ticketsAvailable(conv.tenantId);
     const message = await withRealtimeTransaction(
       this.prisma,
       this.realtimeNotifier,
@@ -441,7 +537,7 @@ export class MessageService {
           create: { conversationId: conv.id, communicationLineId: input.lineId },
           update: { communicationLineId: input.lineId },
         });
-        const ticket = this.ticketService
+        const ticket = this.ticketService && ticketsAvailable
           ? (
               await this.ticketService
                 .forScope(this.ticketScope(conv.tenantId, 'write'))
@@ -480,6 +576,7 @@ export class MessageService {
               messageId: null,
               uploadedBy: input.senderId,
               tenantId: conv.tenantId,
+              ...(conv.tenantId ? { communicationLineId: input.lineId } : {}),
             },
             data: { messageId: created.id },
           });
@@ -540,11 +637,26 @@ export class MessageService {
       : historicalPlatformTicketScope('message-service.ticket', access);
   }
 
+  /**
+   * Ticket availability is a commercial capability. A tenant-owned
+   * conversation gets no automatic ticket when the capability is disabled, and
+   * a missing capability service is default-deny. Historical (unowned) rows keep
+   * their explicit historical scope; that is not a tenant module.
+   */
+  private async ticketsAvailable(tenantId: string | null): Promise<boolean> {
+    if (tenantId === null) return true;
+    if (!this.tenantCapabilities) return false;
+    return this.tenantCapabilities.isEnabledForTenant(tenantId, TENANT_CAPABILITY.tickets);
+  }
+
   private async resolveActiveTicketId(
     conversationId: string,
     tenantId: string | null,
   ): Promise<string | undefined> {
     if (!this.ticketService) {
+      return undefined;
+    }
+    if (!(await this.ticketsAvailable(tenantId))) {
       return undefined;
     }
 
@@ -1095,7 +1207,7 @@ export class MessageService {
     const conv = await this.messageRepo.findConversationWithCitizenPhone(params.conversationId);
     if (!conv?.meta?.communicationLineId)
       throw AppError.badRequest('Falta la línea de comunicación');
-    const definition = await new TemplateManagementService(this.prisma).assertOwnership(
+    const definition = await this.templateService(conv.tenantId).assertOwnership(
       conv.meta.communicationLineId,
       params.templateId,
     );

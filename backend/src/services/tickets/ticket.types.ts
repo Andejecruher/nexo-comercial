@@ -64,8 +64,23 @@ export interface CreateTicketInput {
 }
 
 export interface AssignTicketInput {
-  userId?: string;
+  /** Target user. `null` explicitly unassigns; `undefined` leaves it unchanged. */
+  userId?: string | null;
   departmentSlug?: string;
+}
+
+export interface TransferTicketInput {
+  departmentSlug: string;
+}
+
+export type AssigneeEligibilityReason =
+  | 'NOT_A_MEMBER'
+  | 'USER_INACTIVE'
+  | 'MEMBERSHIP_INACTIVE';
+
+export interface AssigneeEligibility {
+  eligible: boolean;
+  reason: AssigneeEligibilityReason | null;
 }
 
 // ─── Tipos de output (shaped como los modelos Prisma) ─────────────────────────

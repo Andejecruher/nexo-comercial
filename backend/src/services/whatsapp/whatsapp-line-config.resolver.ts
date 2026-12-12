@@ -21,6 +21,11 @@ export interface WhatsAppLineContext {
 
 export interface WhatsAppLineRuntimeConfig {
   lineId: string;
+  /**
+   * Local tenant owner of the line, when known. It is evidence of ownership, not
+   * an authorization by itself; callers must still enforce their own scope.
+   */
+  tenantId?: string | null;
   externalIdentifier: string;
   accessToken: string;
   appSecret: string;
@@ -35,6 +40,7 @@ export interface WhatsAppLineRuntimeConfig {
 type RawLine = {
   id?: string;
   isActive?: boolean;
+  tenantId?: string | null;
   externalIdentifier?: string | null;
   whatsappAccessToken?: string | null;
   whatsappAppSecret?: string | null;
@@ -125,6 +131,7 @@ export class WhatsAppLineConfigResolver {
 
     return {
       lineId: line.id,
+      tenantId: line.tenantId ?? null,
       externalIdentifier: line.externalIdentifier ?? phoneNumberId,
       accessToken,
       appSecret,

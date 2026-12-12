@@ -65,6 +65,7 @@ export const CriticalEventType = {
   TicketClosed: 'ticket.closed',
   TicketReopened: 'ticket.reopened',
   TicketAssigned: 'ticket.assigned',
+  TicketUpdated: 'ticket.updated',
   AdminNotification: 'admin.notification',
 } as const;
 

@@ -37,7 +37,7 @@ export async function reconcilePendingBackgroundTasks(
           reconcileType(
             (cursor, take) =>
               prisma.campaign.findMany({
-                where: { status: { in: ['queued', 'running', 'needs_review'] } },
+                where: { tenantId: null, status: { in: ['queued', 'running', 'needs_review'] } },
                 select: { id: true },
                 orderBy: { id: 'asc' },
                 take,

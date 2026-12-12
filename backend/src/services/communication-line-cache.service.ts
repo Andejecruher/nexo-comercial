@@ -82,6 +82,7 @@ export async function getCommunicationLineCached(
         metadata: true,
         createdAt: true,
         updatedAt: true,
+        tenantId: true,
         whatsappAppSecret: true,
         whatsappAccessToken: true,
         whatsappBusinessAccountId: true,

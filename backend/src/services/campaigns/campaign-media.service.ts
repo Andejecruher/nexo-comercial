@@ -5,6 +5,11 @@ import type { PrismaService } from '../prisma.service';
 import { GCSFileStorageProvider } from '../ine/gcs-file-storage.provider';
 import { safeFilename } from '../whatsapp/media-policy';
 import { TemplateManagementService } from '../templates/template-management.service';
+import {
+  historicalPlatformTemplateScope,
+  verifiedTenantTemplateScope,
+} from '../../repositories/template-scope';
+import { campaignScopeTenantId, type CampaignRepositoryScope } from '../../repositories/campaign-scope';
 import { templateVariables, campaignMediaType } from './campaign-contract';
 import type { MultipartFilePart } from '../../utils/multipart';
 import { AppError } from '../../utils/app-error';
@@ -43,6 +48,7 @@ export function validateCampaignMedia(file: MultipartFilePart, kind: string): vo
 export class CampaignMediaService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly scope: CampaignRepositoryScope,
     private readonly storage = new GCSFileStorageProvider(undefined, publicBucketName()),
     private readonly publicBucket = publicBucketName(),
   ) {}
@@ -52,10 +58,19 @@ export class CampaignMediaService {
     userId: string,
     file: MultipartFilePart,
   ): Promise<Pick<CampaignAttachment, 'id' | 'filename' | 'mediaType' | 'url' | 'viewUrl'>> {
-    const template = await new TemplateManagementService(this.prisma).assertOwnership(
-      input.lineId,
-      input.templateId,
+    const tenantId = campaignScopeTenantId(this.scope);
+    const templates = new TemplateManagementService(
+      this.prisma,
+      tenantId === null
+        ? historicalPlatformTemplateScope('campaign.media', 'write')
+        : verifiedTenantTemplateScope(tenantId, 'campaign.media', 'write'),
     );
+    const config = await templates.config(input.lineId);
+    // Containment: campaign media is still a public, unowned surface. A
+    // tenant-owned file must go to private storage, which belongs to 2.6F.
+    if (config.tenantId || tenantId !== null)
+      throw AppError.forbidden('La carga de archivos de campaña para empresas no está habilitada');
+    const template = await templates.assertOwnership(input.lineId, input.templateId);
     templateVariables(template);
     const kind = campaignMediaType(template);
     if (!kind) throw AppError.badRequest('La plantilla no requiere un adjunto');
@@ -79,6 +94,7 @@ export class CampaignMediaService {
       return await this.prisma.campaignAttachment.create({
         data: {
           id,
+          tenantId: null,
           createdBy: userId,
           lineId: input.lineId,
           templateId: input.templateId,

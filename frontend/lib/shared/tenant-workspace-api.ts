@@ -10,6 +10,9 @@ import { apiClient } from './api-client';
 
 export interface TenantCapabilities {
   crm: boolean;
+  tickets: boolean;
+  campaigns: boolean;
+  templates: boolean;
   messagingRead: boolean;
   messagingInbound: boolean;
   messagingOutbound: boolean;
@@ -63,6 +66,9 @@ export interface TenantWorkspaceContext {
 
 export const DISABLED_CAPABILITIES: Readonly<TenantCapabilities> = Object.freeze({
   crm: false,
+  tickets: false,
+  campaigns: false,
+  templates: false,
   messagingRead: false,
   messagingInbound: false,
   messagingOutbound: false,

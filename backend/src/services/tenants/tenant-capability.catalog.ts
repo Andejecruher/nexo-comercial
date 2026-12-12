@@ -12,6 +12,9 @@
  */
 export const TENANT_CAPABILITY_KEYS = [
   'crm',
+  'tickets',
+  'campaigns',
+  'templates',
   'messaging_read',
   'messaging_inbound',
   'messaging_outbound',
@@ -23,6 +26,9 @@ export type TenantCapabilityKey = (typeof TENANT_CAPABILITY_KEYS)[number];
 
 export const TENANT_CAPABILITY = {
   crm: 'crm',
+  tickets: 'tickets',
+  campaigns: 'campaigns',
+  templates: 'templates',
   messagingRead: 'messaging_read',
   messagingInbound: 'messaging_inbound',
   messagingOutbound: 'messaging_outbound',
@@ -36,6 +42,9 @@ export const TENANT_CAPABILITY = {
  */
 export interface TenantCapabilitySnapshot {
   crm: boolean;
+  tickets: boolean;
+  campaigns: boolean;
+  templates: boolean;
   messagingRead: boolean;
   messagingInbound: boolean;
   messagingOutbound: boolean;
@@ -45,6 +54,9 @@ export interface TenantCapabilitySnapshot {
 
 export const DISABLED_TENANT_CAPABILITIES: Readonly<TenantCapabilitySnapshot> = Object.freeze({
   crm: false,
+  tickets: false,
+  campaigns: false,
+  templates: false,
   messagingRead: false,
   messagingInbound: false,
   messagingOutbound: false,
@@ -57,6 +69,9 @@ export const TENANT_CAPABILITY_SNAPSHOT_FIELDS: Readonly<
   Record<TenantCapabilityKey, keyof TenantCapabilitySnapshot>
 > = {
   crm: 'crm',
+  tickets: 'tickets',
+  campaigns: 'campaigns',
+  templates: 'templates',
   messaging_read: 'messagingRead',
   messaging_inbound: 'messagingInbound',
   messaging_outbound: 'messagingOutbound',

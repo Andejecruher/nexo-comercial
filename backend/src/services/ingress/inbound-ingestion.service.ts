@@ -160,17 +160,33 @@ export class InboundIngestionService {
               tenantId,
             });
             const context = await conversations.getConversationContext(conversation.id);
-            const ticketScope = tenantId
-              ? verifiedTenantTicketScope(tenantId, 'inbound-ingestion', 'write')
-              : historicalPlatformTicketScope('inbound-ingestion', 'write');
-            const ticketService = this.tickets.forScope(ticketScope).inTransaction(tx, correlationId);
-            const { ticket } = await ticketService.getOrCreateActiveTicket(
-              conversation.id,
-              citizen.id,
-            );
+            // Ticket availability is a commercial capability, independent from
+            // inbound messaging. When it is disabled (or no capability service
+            // is wired, which is default-deny) the message is still persisted
+            // with its tenant owner, but no ticket is created, attached or
+            // announced. Legacy lines without a tenant keep the historical
+            // behaviour: they are not a tenant's commercial module.
+            const ticketsAvailable =
+              tenantId === null ||
+              (this.capabilities !== undefined &&
+                (await this.capabilities.isEnabledForTenant(
+                  tenantId,
+                  TENANT_CAPABILITY.tickets,
+                )));
+            let ticketService: TicketService | undefined;
+            let ticketId: string | undefined;
+            if (ticketsAvailable) {
+              const ticketScope = tenantId
+                ? verifiedTenantTicketScope(tenantId, 'inbound-ingestion', 'write')
+                : historicalPlatformTicketScope('inbound-ingestion', 'write');
+              ticketService = this.tickets.forScope(ticketScope).inTransaction(tx, correlationId);
+              ticketId = (
+                await ticketService.getOrCreateActiveTicket(conversation.id, citizen.id)
+              ).ticket.id;
+            }
             const message = await messages.createInTransaction(tx, {
               conversationId: conversation.id,
-              ticketId: ticket.id,
+              ...(ticketId ? { ticketId } : {}),
               body: extractMessageText(input.message) ?? '',
               direction: 'inbound',
               messageType: this.messageType(input.message.type),
@@ -180,7 +196,9 @@ export class InboundIngestionService {
                 ...(line ? { lineId: line.id } : {}),
               },
             });
-            await ticketService.attachMessageToTicket(ticket.id, message.id);
+            if (ticketId && ticketService) {
+              await ticketService.attachMessageToTicket(ticketId, message.id);
+            }
             {
               const snapshot = {
                 contactName: citizen.name ?? undefined,
@@ -199,7 +217,9 @@ export class InboundIngestionService {
                 message.createdAt.toISOString(),
                 snapshot,
               );
-              received.notificationPatch = { ...received.notificationPatch!, ticketId: ticket.id };
+              if (ticketId) {
+                received.notificationPatch = { ...received.notificationPatch!, ticketId };
+              }
               await this.notifier.notifyCritical(tx, received);
               await this.notifier.notifyCritical(
                 tx,

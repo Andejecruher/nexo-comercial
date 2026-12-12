@@ -8,6 +8,12 @@ import {
   type WhatsAppLineRuntimeConfig,
 } from '../whatsapp/whatsapp-line-config.resolver';
 import { buildTemplatePayload, isMetaAssetHandle, type TemplateInput } from './template.schemas';
+import { TemplateRepository } from '../../repositories/template.repository';
+import {
+  canWriteTemplateScope,
+  templateScopeTenantId,
+  type TemplateRepositoryScope,
+} from '../../repositories/template-scope';
 
 // Keep template API version configurable without changing the existing message sender.
 const templateVersion = process.env.META_TEMPLATES_API_VERSION ?? 'v23.0';
@@ -77,12 +83,24 @@ interface TemplatePage {
 }
 export class TemplateManagementService {
   private readonly resolver: WhatsAppLineConfigResolver;
-  constructor(private readonly prisma: PrismaService) {
+  private readonly repository: TemplateRepository;
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly scope: TemplateRepositoryScope,
+  ) {
     this.resolver = new WhatsAppLineConfigResolver(prisma);
+    this.repository = new TemplateRepository(prisma, scope);
   }
   async lines(): Promise<TemplateLineSummary[]> {
+    // The scope decides the partition: historical routes never list a
+    // tenant-owned line and a private scope never lists another company's.
     const rows = await this.prisma.communicationLine.findMany({
-      where: { channel: 'whatsapp', isActive: true, whatsappBusinessAccountId: { not: null } },
+      where: {
+        channel: 'whatsapp',
+        isActive: true,
+        tenantId: templateScopeTenantId(this.scope),
+        whatsappBusinessAccountId: { not: null },
+      },
       select: { id: true, displayName: true, phoneNumber: true, whatsappBusinessAccountId: true },
       orderBy: { displayName: 'asc' },
     });
@@ -94,7 +112,25 @@ export class TemplateManagementService {
     }));
   }
   async config(lineId: string): Promise<WhatsAppLineRuntimeConfig> {
-    const config = await this.resolver.resolve({ lineId, allowDefault: false });
+    const config = await this.resolver.resolve({
+      lineId,
+      allowDefault: false,
+      // Sensitive operations must never use a deactivated line or a rotated
+      // credential from a still-valid cache entry.
+      bypassCache: true,
+    });
+    const tenantId = templateScopeTenantId(this.scope);
+    if (tenantId === null) {
+      // Legacy template management has no tenant context: it must never use a
+      // tenant-owned line (and that company's credentials).
+      if (config.tenantId)
+        throw AppError.forbidden(
+          'Las plantillas de una empresa todavía no están habilitadas en esta ruta',
+        );
+    } else if (config.tenantId !== tenantId) {
+      // A foreign line is indistinguishable from a missing one.
+      throw AppError.notFound('Línea inexistente');
+    }
     if (!config.businessAccountId || !/^\d+$/.test(config.businessAccountId))
       throw AppError.badRequest('Configura el WABA ID de la línea');
     return config;
@@ -161,9 +197,10 @@ export class TemplateManagementService {
       data: MetaTemplate[];
       paging?: { cursors?: { after?: string }; next?: string };
     }>(c.accessToken, `${c.businessAccountId}/message_templates?${query.toString()}`);
-    const metadata = await this.prisma.managedTemplate.findMany({
-      where: { wabaId: c.businessAccountId, templateId: { in: result.data.map((t) => t.id) } },
-    });
+    // Scoped metadata: a shared WABA never joins another tenant's registry.
+    const metadata = (await this.repository.listByWaba(c.businessAccountId!)).filter((row) =>
+      result.data.some((template) => template.id === row.templateId),
+    );
     return {
       data: result.data.map((t) => {
         const dates = metadata.find((m) => m.templateId === t.id);
@@ -184,25 +221,36 @@ export class TemplateManagementService {
       'POST',
       buildTemplatePayload(input),
     );
-    await this.prisma.managedTemplate.upsert({
-      where: { templateId: result.id },
-      create: {
-        templateId: result.id,
-        wabaId: c.businessAccountId!,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      update: {},
+    await this.repository.recordOwnership({
+      templateId: result.id,
+      wabaId: c.businessAccountId!,
     });
     return result;
   }
   async assertOwnership(lineId: string, templateId: string): Promise<MetaTemplate> {
     if (!/^\d+$/.test(templateId)) throw AppError.badRequest('ID de plantilla inválido');
+    const local = await this.repository.findOwned(templateId);
+    const config = await this.config(lineId);
     let after: string | undefined;
     do {
       const page = await this.list(lineId, after);
       const match = page.data.find((t) => t.id === templateId);
-      if (match) return match;
+      if (match) {
+        if (local && local.wabaId !== config.businessAccountId)
+          throw AppError.notFound('La plantilla no pertenece a la cuenta seleccionada');
+        // A provider-returned id is not ownership: the registry may already
+        // assign this external identity to another tenant (read scopes too).
+        if (!local && (await this.repository.isRegisteredToOtherOwner(templateId)))
+          throw AppError.notFound('La plantilla no pertenece a la cuenta seleccionada');
+        // A template returned by this line's own WABA is controllable evidence,
+        // but only a write scope may persist the registry row.
+        if (!local && this.repository.isPrivate() && canWriteTemplateScope(this.scope))
+          await this.repository.recordOwnership({
+            templateId,
+            wabaId: config.businessAccountId!,
+          });
+        return match;
+      }
       after = page.nextCursor;
     } while (after);
     throw AppError.notFound('La plantilla no pertenece a la cuenta seleccionada');
@@ -221,11 +269,7 @@ export class TemplateManagementService {
       category: payload.category,
       components: payload.components,
     });
-    await this.prisma.managedTemplate.upsert({
-      where: { templateId },
-      create: { templateId, wabaId: c.businessAccountId!, updatedAt: new Date() },
-      update: { updatedAt: new Date() },
-    });
+    await this.repository.recordOwnership({ templateId, wabaId: c.businessAccountId! });
     return result;
   }
   async remove(lineId: string, name: string): Promise<unknown> {

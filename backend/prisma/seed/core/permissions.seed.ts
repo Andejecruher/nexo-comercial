@@ -69,6 +69,22 @@ export const TENANT_CRM_PERMISSIONS: readonly PermissionDef[] = [
   },
 ];
 
+export const TENANT_TICKET_PERMISSIONS: readonly PermissionDef[] = [
+  {
+    name: 'Read tenant tickets',
+    slug: 'tenant.tickets.read',
+    module: 'tenant',
+    description: 'Read tickets and their messages inside the authorized tenant only.',
+  },
+  {
+    name: 'Manage tenant tickets',
+    slug: 'tenant.tickets.manage',
+    module: 'tenant',
+    description:
+      'Create, update the status of and close tickets inside the authorized tenant only.',
+  },
+];
+
 export const TENANT_MESSAGING_PERMISSIONS: readonly PermissionDef[] = [
   {
     name: 'Read tenant messaging',
@@ -89,6 +105,45 @@ export const TENANT_MESSAGING_PERMISSIONS: readonly PermissionDef[] = [
     module: 'tenant',
     description:
       'Create outbound messages for an authorized tenant member. Never granted automatically.',
+  },
+];
+
+export const TENANT_CAMPAIGN_PERMISSIONS: readonly PermissionDef[] = [
+  {
+    name: 'Read tenant campaigns',
+    slug: 'tenant.campaigns.read',
+    module: 'tenant',
+    description: 'Read campaigns and their private media inside the authorized tenant only.',
+  },
+  {
+    name: 'Manage tenant campaigns',
+    slug: 'tenant.campaigns.manage',
+    module: 'tenant',
+    description:
+      'Create campaigns and upload their private media inside the authorized tenant only.',
+  },
+  {
+    name: 'Execute tenant campaigns',
+    slug: 'tenant.campaigns.execute',
+    module: 'tenant',
+    description:
+      'Reserved for the future commercial execution of a campaign. It enables no send in Phase 2.6E.',
+  },
+];
+
+export const TENANT_TEMPLATE_PERMISSIONS: readonly PermissionDef[] = [
+  {
+    name: 'Read tenant templates',
+    slug: 'tenant.templates.read',
+    module: 'tenant',
+    description: 'Read the template catalogue and template media inside the authorized tenant only.',
+  },
+  {
+    name: 'Manage tenant templates',
+    slug: 'tenant.templates.manage',
+    module: 'tenant',
+    description:
+      'Create, edit, delete and upload samples for templates inside the authorized tenant only.',
   },
 ];
 
@@ -216,7 +271,10 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   ...MODULE_PERMISSIONS.flatMap((entry) => entry.permissions),
   TENANT_WORKSPACE_PERMISSION,
   ...TENANT_CRM_PERMISSIONS,
+  ...TENANT_TICKET_PERMISSIONS,
   ...TENANT_MESSAGING_PERMISSIONS,
+  ...TENANT_CAMPAIGN_PERMISSIONS,
+  ...TENANT_TEMPLATE_PERMISSIONS,
 ];
 
 /**

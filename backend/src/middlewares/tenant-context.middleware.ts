@@ -41,14 +41,23 @@ export function resolveTenantContext(contexts: TenantContextService): RequestHan
   };
 }
 
-export function requireTenantPermission(permission: string): RequestHandler {
+/**
+ * Requires at least one of the given tenant permissions.
+ *
+ * Passing a single slug keeps the original exact-match behavior. Passing an
+ * array expresses "any of": ticket reads accept `tenant.tickets.read` OR
+ * `tenant.tickets.manage`, because manage implies read for the same tenant.
+ * It never grants a write: write routes still require the manage slug alone.
+ */
+export function requireTenantPermission(permission: string | readonly string[]): RequestHandler {
+  const accepted = Array.isArray(permission) ? permission : [permission];
   return (req: Request, _res: Response, next: NextFunction): void => {
     const context = req.tenantContext;
     if (!context) {
       next(new AppError('Workspace context required', 403, 'TENANT_CONTEXT_REQUIRED'));
       return;
     }
-    if (!context.permissions.includes(permission)) {
+    if (!accepted.some((slug) => context.permissions.includes(slug))) {
       next(new AppError('Workspace access denied', 403, 'TENANT_ACCESS_DENIED'));
       return;
     }

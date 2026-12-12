@@ -177,6 +177,7 @@ async function start(): Promise<void> {
         canSubscribeToConversation(prisma, user.userId, conversationId, tenantCapabilities),
       metrics: createRealtimeMetrics('api'),
       prisma,
+      capabilities: tenantCapabilities,
       pubsubAdapter: {
         enabled: env.SOCKETIO_PUBSUB_ADAPTER_ENABLED,
         projectId: env.GCP_PROJECT_ID || env.GOOGLE_CLOUD_PROJECT_ID,

@@ -39,6 +39,9 @@ export class CampaignMessageService {
         include: { campaign: true },
       });
       if (!row?.messageId) return;
+      // Containment: never project a tenant-owned campaign into the historical
+      // platform conversation/ticket/message scope (2.6F/G own the tenant path).
+      if (row.campaign.tenantId) return;
       const idempotencyKey = `campaign:${row.id}`;
       const existing = await tx.message.findUnique({ where: { idempotencyKey } });
       const db = tx as unknown as PrismaService;

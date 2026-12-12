@@ -291,6 +291,44 @@ export function recurrenceSpecificity(type: DepartmentExceptionRecurrenceType | 
   return { NONE: 4, YEARLY: 3, WEEKLY: 2, SPECIFIC_WEEKDAYS: 1 }[type ?? 'NONE'];
 }
 
+export type StructuredScheduleDay = {
+  dayOfWeek: DepartmentDayOfWeek;
+  isOpen: boolean;
+  intervals: TimeInterval[];
+};
+
+export type StructuredScheduleException = RecurringExceptionLike & {
+  type: DepartmentScheduleExceptionType;
+  intervals: TimeInterval[];
+};
+
+/**
+ * Evaluates the authoritative structured schedule (weekly rows + exceptions)
+ * at an instant. Mirrors the precedence used by DepartmentsService.availability
+ * so ticket assignment cannot disagree with the CRM availability endpoint.
+ */
+export function isOpenInStructuredSchedule(input: {
+  schedules: StructuredScheduleDay[];
+  exceptions: StructuredScheduleException[];
+  at: Date;
+  timezone: string;
+}): boolean {
+  const instant = parseAvailabilityInstant(input.at.toISOString(), input.timezone);
+  const exception = resolveExceptionPrecedence(
+    getApplicableExceptions(input.exceptions, instant.localDate),
+  );
+  const regular = input.schedules.find((day) => day.dayOfWeek === instant.dayOfWeek);
+  const regularIntervals = regular?.isOpen ? regular.intervals : [];
+  if (exception?.type === 'FULLY_CLOSED') return false;
+  if (exception?.type === 'PARTIALLY_OPEN')
+    return exception.intervals.some((interval) => containsMinute(interval, instant.minute));
+  if (exception?.type === 'PARTIALLY_CLOSED')
+    return subtractIntervals(regularIntervals, exception.intervals).some((interval) =>
+      containsMinute(interval, instant.minute),
+    );
+  return regularIntervals.some((interval) => containsMinute(interval, instant.minute));
+}
+
 export function getApplicableExceptions<T extends RecurringExceptionLike>(
   exceptions: T[],
   localDate: string,

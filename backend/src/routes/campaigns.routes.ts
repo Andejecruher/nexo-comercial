@@ -5,6 +5,7 @@ import { requirePermissions } from '../middlewares/permission.middleware';
 import { createCampaignSchema } from '../services/campaigns/campaign-contract';
 import { CampaignMediaService } from '../services/campaigns/campaign-media.service';
 import { CampaignService } from '../services/campaigns/campaign.service';
+import { historicalPlatformCampaignScope } from '../repositories/campaign-scope';
 import { PrismaService } from '../services/prisma.service';
 import { createBackgroundTaskDispatcher } from '../services/tasks/cloud-tasks-dispatcher.service';
 import { AppError } from '../utils/app-error';
@@ -24,12 +25,17 @@ const pageNumber = (value: unknown) => {
 
 export function createCampaignsRouter(prisma: PrismaService): Router {
   const router = Router();
-  const service = new CampaignService(prisma, createBackgroundTaskDispatcher());
+  // Legacy surface: explicit platform-historical scope. It can never see or
+  // mutate a tenant-owned campaign. Tenant routes arrive in Phase 2.6E.
+  const readScope = historicalPlatformCampaignScope('campaigns.legacy-route', 'read');
+  const writeScope = historicalPlatformCampaignScope('campaigns.legacy-route', 'write');
+  const readService = new CampaignService(prisma, readScope);
+  const writeService = new CampaignService(prisma, writeScope, createBackgroundTaskDispatcher());
   router.use(authMiddleware, requirePermissions(prisma, 'campanas_whatsapp.view'));
   router.get(
     '/',
     route(async (req, res) => {
-      res.json(await service.list(pageNumber(req.query.page)));
+      res.json(await readService.list(pageNumber(req.query.page)));
     }),
   );
   router.post(
@@ -51,7 +57,11 @@ export function createCampaignsRouter(prisma: PrismaService): Router {
       res
         .status(201)
         .json(
-          await new CampaignMediaService(prisma).upload(input.data, req.user!.id, form.files.file),
+          await new CampaignMediaService(prisma, writeScope).upload(
+            input.data,
+            req.user!.id,
+            form.files.file,
+          ),
         );
     }),
   );
@@ -73,7 +83,7 @@ export function createCampaignsRouter(prisma: PrismaService): Router {
       ) {
         throw AppError.forbidden('Necesitas permiso para consultar ciudadanos');
       }
-      res.status(202).json(await service.create(parsed.data, req.user!.id, key.data));
+      res.status(202).json(await writeService.create(parsed.data, req.user!.id, key.data));
     }),
   );
   router.get(
@@ -81,7 +91,7 @@ export function createCampaignsRouter(prisma: PrismaService): Router {
     route(async (req, res) => {
       if (!z.string().uuid().safeParse(req.params.id).success)
         throw AppError.badRequest('ID inválido');
-      res.json(await service.detail(req.params.id, pageNumber(req.query.page)));
+      res.json(await readService.detail(req.params.id, pageNumber(req.query.page)));
     }),
   );
   return router;

@@ -126,6 +126,10 @@ import { createUsersRouter, createUserProfileRouter } from './users.routes';
 import { createTemplatesRouter } from './templates.routes';
 import { createTenantMessagingRouter } from './tenant-messaging.routes';
 import { createTenantCrmRouter } from './tenant-crm.routes';
+import { createTenantTicketsRouter } from './tenant-tickets.routes';
+import { createTenantNotificationsRouter } from './tenant-notifications.routes';
+import { createTenantCampaignsRouter } from './tenant-campaigns.routes';
+import { createTenantTemplatesRouter } from './tenant-templates.routes';
 import { createWebhookRouter } from './webhook.routes';
 
 type RouteDependencies = {
@@ -321,6 +325,8 @@ export function registerRoutes(
     deps.prisma,
     whatsappProvider,
     ticketService,
+    undefined,
+    tenantCapabilities,
   );
 
   // ── Controllers ────────────────────────────────────────────────────────────
@@ -405,6 +411,39 @@ export function registerRoutes(
   apiRouter.use(
     '/tenant/crm',
     createTenantCrmRouter({
+      contexts: tenantContextService,
+      prisma: deps.prisma,
+      capabilities: tenantCapabilities,
+    }),
+  );
+  apiRouter.use(
+    '/tenant/tickets',
+    createTenantTicketsRouter({
+      contexts: tenantContextService,
+      prisma: deps.prisma,
+      capabilities: tenantCapabilities,
+      realtimeNotifier,
+    }),
+  );
+  apiRouter.use(
+    '/tenant/notifications',
+    createTenantNotificationsRouter({
+      contexts: tenantContextService,
+      prisma: deps.prisma,
+      capabilities: tenantCapabilities,
+    }),
+  );
+  apiRouter.use(
+    '/tenant/campaigns',
+    createTenantCampaignsRouter({
+      contexts: tenantContextService,
+      prisma: deps.prisma,
+      capabilities: tenantCapabilities,
+    }),
+  );
+  apiRouter.use(
+    '/tenant/templates',
+    createTenantTemplatesRouter({
       contexts: tenantContextService,
       prisma: deps.prisma,
       capabilities: tenantCapabilities,

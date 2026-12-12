@@ -82,6 +82,7 @@ export const RealtimeDurableEventType = {
   TicketClosed: 'ticket.closed',
   TicketReopened: 'ticket.reopened',
   TicketAssigned: 'ticket.assigned',
+  TicketUpdated: 'ticket.updated',
   AdminNotification: 'admin.notification',
 } as const;
 
@@ -217,6 +218,7 @@ export const realtimeDurableEventPayloadSchema = z.object({
     'ticket.closed',
     'ticket.reopened',
     'ticket.assigned',
+    'ticket.updated',
     'admin.notification',
   ]),
   socketEventName: z.enum([

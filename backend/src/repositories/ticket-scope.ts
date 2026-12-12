@@ -1,5 +1,9 @@
 import type { TenantContext } from '../services/tenants/tenant-context.service';
 import { AppError } from '../utils/app-error';
+import {
+  TENANT_TICKETS_MANAGE_PERMISSION_SLUG,
+  TENANT_TICKETS_READ_PERMISSION_SLUG,
+} from './tenant-membership.repository';
 
 /**
  * Authorized scope for the ticket repositories and services.
@@ -8,9 +12,10 @@ import { AppError } from '../utils/app-error';
  * CrmRepositoryScope: a branded, runtime-validated object with no optional
  * tenant id and no default. TypeScript alone is not the boundary.
  *
- *  - `tenant`: issued from a resolved TenantContext. It proves workspace
- *    membership, not ticket RBAC: the `tickets` capability and the ticket
- *    permissions are Phase 2.5D, and no tenant ticket route is mounted yet.
+ *  - `tenant`: issued from a resolved TenantContext plus an explicit ticket
+ *    access (`read`/`write`). It proves workspace membership AND ticket RBAC
+ *    (`tenant.tickets.read`/`tenant.tickets.manage`); the `tickets` capability
+ *    is enforced by the HTTP boundary and by internal producers, not here.
  *  - `verified-tenant`: issued by trusted server code that already resolved the
  *    tenant from a persisted row (verified inbound line, queued event, worker
  *    loading an owned record). Never built from request input.
@@ -96,6 +101,22 @@ function assertAccess(access: unknown): TicketAccess {
   return access;
 }
 
+/**
+ * A manage grant implies read for the same tenant: mutations perform internal
+ * reads (reload after update, existence checks) with the same scope. The
+ * reverse is never true: read never authorizes a write.
+ */
+function assertTenantTicketPermission(context: Extract<TenantContext, { kind: 'tenant' }>, access: TicketAccess): void {
+  const permissions = Array.isArray(context.permissions) ? context.permissions : [];
+  const canRead =
+    permissions.includes(TENANT_TICKETS_READ_PERMISSION_SLUG) ||
+    permissions.includes(TENANT_TICKETS_MANAGE_PERMISSION_SLUG);
+  if (!canRead) throw scopeDenied('Ticket read permission is required');
+  if (access === 'write' && !permissions.includes(TENANT_TICKETS_MANAGE_PERMISSION_SLUG)) {
+    throw scopeDenied('Ticket manage permission is required');
+  }
+}
+
 /** Runtime validation: a plain object or JSON payload cannot impersonate a scope. */
 export function assertTicketRepositoryScope(
   scope: unknown,
@@ -109,6 +130,7 @@ export function assertTicketRepositoryScope(
       if (context.tenantStatus !== 'active') throw scopeDenied('Tenant is not active');
       assertTenantId(context.tenantId);
       assertAccess(scope.access);
+      assertTenantTicketPermission(context, scope.access);
       return;
     }
     case 'verified-tenant': {
@@ -183,7 +205,8 @@ export function ticketParentFilter(scope: TicketRepositoryScope): { tenantId: st
 
 export function tenantTicketScope(context: TenantContext, access: TicketAccess): TenantTicketScope {
   if (context.kind !== 'tenant') throw scopeDenied('An active tenant context is required');
-  const scope: TenantTicketScope = { kind: 'tenant', context, access: assertAccess(access) };
+  assertTenantTicketPermission(context, assertAccess(access));
+  const scope: TenantTicketScope = { kind: 'tenant', context, access };
   const branded = brand(scope);
   assertTicketRepositoryScope(branded);
   return branded;

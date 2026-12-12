@@ -9,18 +9,43 @@ export const TENANT_OWNER_ROLE = {
 export const TENANT_WORKSPACE_PERMISSION_SLUG = 'tenant.workspace.read';
 export const TENANT_CRM_READ_PERMISSION_SLUG = 'tenant.crm.read';
 export const TENANT_CRM_WRITE_PERMISSION_SLUG = 'tenant.crm.write';
+/** Read the tickets (cases) of the authorized tenant: list, detail and messages. */
+export const TENANT_TICKETS_READ_PERMISSION_SLUG = 'tenant.tickets.read';
+/** Mutate tickets: create, status transitions, close and (later) assignments. */
+export const TENANT_TICKETS_MANAGE_PERMISSION_SLUG = 'tenant.tickets.manage';
 /** Base read capability for the tenant messaging boundary. */
 export const TENANT_MESSAGING_READ_PERMISSION_SLUG = 'tenant.messaging.read';
 export const TENANT_CONVERSATIONS_MANAGE_PERMISSION_SLUG = 'tenant.conversations.manage';
 /** Authorizes an outbound commercial send. Never granted automatically. */
 export const TENANT_MESSAGING_SEND_PERMISSION_SLUG = 'tenant.messaging.send';
+/** Read the campaigns of the authorized tenant: list, detail and owned media. */
+export const TENANT_CAMPAIGNS_READ_PERMISSION_SLUG = 'tenant.campaigns.read';
+/** Create campaigns and manage their private media inside the authorized tenant. */
+export const TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG = 'tenant.campaigns.manage';
+/**
+ * Reserved for the future commercial execution of a campaign. It is a
+ * catalogue row only in Phase 2.6E: it enables no send path, no worker task and
+ * no provider call.
+ */
+export const TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG = 'tenant.campaigns.execute';
+/** Read the template catalogue and template media of the authorized tenant. */
+export const TENANT_TEMPLATES_READ_PERMISSION_SLUG = 'tenant.templates.read';
+/** Create, edit, delete and upload samples for the authorized tenant templates. */
+export const TENANT_TEMPLATES_MANAGE_PERMISSION_SLUG = 'tenant.templates.manage';
 export const TENANT_ASSIGNABLE_PERMISSION_SLUGS: readonly string[] = [
   TENANT_WORKSPACE_PERMISSION_SLUG,
   TENANT_CRM_READ_PERMISSION_SLUG,
   TENANT_CRM_WRITE_PERMISSION_SLUG,
+  TENANT_TICKETS_READ_PERMISSION_SLUG,
+  TENANT_TICKETS_MANAGE_PERMISSION_SLUG,
   TENANT_MESSAGING_READ_PERMISSION_SLUG,
   TENANT_CONVERSATIONS_MANAGE_PERMISSION_SLUG,
   TENANT_MESSAGING_SEND_PERMISSION_SLUG,
+  TENANT_CAMPAIGNS_READ_PERMISSION_SLUG,
+  TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG,
+  TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG,
+  TENANT_TEMPLATES_READ_PERMISSION_SLUG,
+  TENANT_TEMPLATES_MANAGE_PERMISSION_SLUG,
 ];
 
 export interface TenantOwnerAccess {

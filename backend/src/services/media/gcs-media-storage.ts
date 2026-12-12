@@ -49,7 +49,7 @@ export class GcsMediaStorage {
     if (
       !name.startsWith('messages/') &&
       !/^conversations\/[^/]+\/[^/]+\/[^/]+$/.test(name) &&
-      !/^tenants\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages\/[^/]+\/[^/]+$/i.test(
+      !/^tenants\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(messages|templates|campaigns)\/[^/]+\/[^/]+$/i.test(
         name,
       )
     )
@@ -154,6 +154,15 @@ export class GcsMediaStorage {
       // Also close a source when setup fails before pipeline can own it.
       input.stream.destroy();
       throw error;
+    }
+  }
+
+  /** Deletes exactly one validated object; used only for compensated uploads. */
+  async delete(key: string): Promise<void> {
+    try {
+      await this.file(key).delete({ ignoreNotFound: true });
+    } catch (error) {
+      throw new Error(`MEDIA_DELETE_FAILED: ${String((error as { code?: unknown }).code)}`);
     }
   }
 

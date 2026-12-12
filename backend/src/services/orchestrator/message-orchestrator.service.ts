@@ -243,15 +243,14 @@ export class MessageOrchestratorService {
       });
     }
 
-    // 4b. Ticket: crear/recuperar ticket activo y asociar mensaje inbound
-    // TODO: mover ticket attachment dentro de la transacción de tiempo real durable
-    // cuando TicketService soporte transaction clients.
+    // 4b. Ticket: crear/recuperar ticket activo y asociar mensaje inbound en
+    // una única transacción (la asociación no puede quedar huérfana).
     if (this.ticketService && !persistedMessage.ticketId) {
-      const { ticket } = await this.ticketService.getOrCreateActiveTicket(
+      await this.ticketService.getOrCreateActiveTicketAndAttachMessage(
         conversation.id,
         citizen.id,
+        persistedMessage.id,
       );
-      await this.ticketService.attachMessageToTicket(ticket.id, persistedMessage.id);
     }
 
     // 4c. Salvaguarda de despedida: si el ciudadano ya está registrado y detectamos
@@ -503,11 +502,11 @@ export class MessageOrchestratorService {
       persistedMessages.push(persistedMessage);
 
       if (this.ticketService && !persistedMessage.ticketId) {
-        const { ticket } = await this.ticketService.getOrCreateActiveTicket(
+        await this.ticketService.getOrCreateActiveTicketAndAttachMessage(
           conversation.id,
           citizen.id,
+          persistedMessage.id,
         );
-        await this.ticketService.attachMessageToTicket(ticket.id, persistedMessage.id);
       }
     }
 

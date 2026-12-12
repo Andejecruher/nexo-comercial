@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import type { PrismaService } from '../prisma.service';
 
@@ -70,17 +71,52 @@ export class TemplateStatusService {
     await this.prisma.$transaction(async (tx) => {
       // Serialize event ID allocation/commit so replay cursors cannot skip concurrent commits.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(748212031)`;
-      for (const data of updates)
+      for (const data of updates) {
+        // Ownership comes from the local registry, never from the webhook body.
+        const tenantId = await this.resolveOwner(tx, data);
         await tx.templateStatusEvent.upsert({
           where: { dedupeKey: data.dedupeKey },
-          create: data,
+          create: { ...data, tenantId },
           update: {},
         });
+      }
     });
   }
+  /**
+   * The local managed-template owner wins. Otherwise the WABA owner is used
+   * only when every line sharing it agrees and none is historical; an
+   * ambiguous WABA stays NULL and is contained from tenant reads.
+   */
+  private async resolveOwner(
+    tx: Prisma.TransactionClient,
+    data: ParsedTemplateUpdate,
+  ): Promise<string | null> {
+    const template = await tx.managedTemplate.findUnique({
+      where: { templateId: data.templateId },
+      select: { tenantId: true },
+    });
+    if (template?.tenantId) return template.tenantId;
+    // The ownership row is the concurrency-safe WABA authority. A NULL owner
+    // means the WABA was seen on historical lines: ambiguous, never delivered
+    // to a tenant.
+    const ownership = await tx.wabaOwnership.findUnique({
+      where: { wabaId: data.wabaId },
+      select: { tenantId: true },
+    });
+    if (ownership) return ownership.tenantId;
+    const lines = await tx.communicationLine.findMany({
+      where: { whatsappBusinessAccountId: data.wabaId },
+      select: { tenantId: true },
+    });
+    if (lines.some((line) => line.tenantId === null)) return null;
+    const owners = new Set(lines.map((line) => line.tenantId).filter(Boolean));
+    return owners.size === 1 ? ([...owners][0] as string) : null;
+  }
   async cursor(wabaId: string): Promise<string> {
+    // Legacy stream: historical events only. Private WABAs are contained by the
+    // route guard in 2.6B and by this predicate as defense in depth.
     const last = await this.prisma.templateStatusEvent.findFirst({
-      where: { wabaId },
+      where: { tenantId: null, wabaId },
       orderBy: { id: 'desc' },
       select: { id: true },
     });
@@ -88,7 +124,7 @@ export class TemplateStatusService {
   }
   async since(wabaId: string, cursor: string): Promise<TemplateStreamEvent[]> {
     const rows = await this.prisma.templateStatusEvent.findMany({
-      where: { wabaId, id: { gt: BigInt(cursor) } },
+      where: { tenantId: null, wabaId, id: { gt: BigInt(cursor) } },
       orderBy: { id: 'asc' },
       take: 100,
     });

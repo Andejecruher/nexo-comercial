@@ -1,4 +1,9 @@
-import { Prisma } from '@prisma/client';
+import {
+  Prisma,
+  type DepartmentDayOfWeek,
+  type DepartmentExceptionRecurrenceType,
+  type DepartmentScheduleExceptionType,
+} from '@prisma/client';
 import {
   InteractiveTransactionOptions,
   PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
@@ -13,6 +18,10 @@ import {
 } from './ticket-scope';
 import { assertConversationId } from '../utils/conversation-id';
 import { AppError } from '../utils/app-error';
+import {
+  resolveTenantMemberAuthorization,
+  type TenantMemberAuthorization,
+} from './tenant-membership.repository';
 import {
   Ticket,
   TicketActorType,
@@ -31,6 +40,7 @@ type TicketTransaction = <T>(
 
 export interface TicketPrismaLike {
   $transaction?: TicketTransaction;
+  $queryRawUnsafe?: (query: string, ...values: unknown[]) => Promise<unknown>;
   ticket: {
     create: (args: unknown) => Promise<Ticket>;
     findFirst: (args: unknown) => Promise<Ticket | null>;
@@ -60,6 +70,27 @@ export interface TicketPrismaLike {
   };
   citizen: {
     findUnique: (args: unknown) => Promise<{ id: string; tenantId?: string | null } | null>;
+  };
+  /** Assignment eligibility directory (2.5E). Optional for narrow mocks. */
+  tenantMembership?: {
+    findUnique: (args: unknown) => Promise<{
+      id: string;
+      status: string;
+      user: { isActive: boolean };
+      tenantRoles: Array<{
+        tenantRole: { permissions: Array<{ permission: { slug: string } }> };
+      }>;
+    } | null>;
+  };
+  department?: {
+    findFirst: (args: unknown) => Promise<{
+      id: string;
+      slug: string;
+      name: string;
+      isActive: boolean;
+      serviceSchedule?: unknown;
+      tenant?: { timezone: string | null } | null;
+    } | null>;
   };
 }
 
@@ -420,6 +451,209 @@ export class TicketRepository {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw AppError.notFound('Ticket no encontrado');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Serializes assignment/transfer operations on one ticket row.
+   *
+   * Two concurrent operations must not interleave the ticket and conversation
+   * updates (which would leave `tickets.department_slug` and
+   * `conversations.assigned_dept` disagreeing). The row lock is taken inside
+   * the caller's transaction. Narrow mocks without raw SQL simply skip it.
+   */
+  async lockTicketForAssignment(ticketId: string): Promise<void> {
+    requireTicketWrite(this.scope);
+    const raw = this.prisma.$queryRawUnsafe;
+    if (!raw) return;
+    if (this.tenantId === null) {
+      await raw.call(
+        this.prisma,
+        'SELECT id FROM tickets WHERE id = $1::uuid AND tenant_id IS NULL FOR UPDATE',
+        ticketId,
+      );
+      return;
+    }
+    await raw.call(
+      this.prisma,
+      'SELECT id FROM tickets WHERE id = $1::uuid AND tenant_id = $2::uuid FOR UPDATE',
+      ticketId,
+      this.tenantId,
+    );
+  }
+
+  /**
+   * Minimal tenant-scoped department projection used only to decide whether a
+   * ticket may be assigned/transferred. It does not expose CRM fields and does
+   * not require `tenant.crm.read`: the ticket module reads exactly what it
+   * needs from its own authorized tenant partition.
+   */
+  async findDepartmentAssignmentTarget(slug: string): Promise<{
+    id: string;
+    slug: string;
+    name: string;
+    isActive: boolean;
+    serviceSchedule: unknown;
+    tenantTimezone: string | null;
+    schedules: Array<{
+      dayOfWeek: DepartmentDayOfWeek;
+      isOpen: boolean;
+      intervals: Array<{ startTime: string; endTime: string }>;
+    }>;
+    scheduleExceptions: Array<{
+      type: DepartmentScheduleExceptionType;
+      recurrenceType: DepartmentExceptionRecurrenceType;
+      startDate: Date | null;
+      endDate: Date | null;
+      recurrenceStartsOn: Date | null;
+      recurrenceEndsOn: Date | null;
+      yearlyStartMonth: number | null;
+      yearlyStartDay: number | null;
+      yearlyEndMonth: number | null;
+      yearlyEndDay: number | null;
+      weeklyAnchorDate: Date | null;
+      weekdays: DepartmentDayOfWeek[];
+      intervals: Array<{ startTime: string; endTime: string }>;
+    }>;
+  } | null> {
+    requireTicketRead(this.scope);
+    if (this.tenantId === null || !this.prisma.department) return null;
+    const row = await this.prisma.department.findFirst({
+      where: { tenantId: this.tenantId, slug },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        isActive: true,
+        serviceSchedule: true,
+        tenant: { select: { timezone: true } },
+      },
+    });
+    if (!row) return null;
+    // Authoritative structured schedule: the ticket assignment must apply the
+    // same exception precedence as the CRM availability endpoint. Narrow the
+    // union client; stubs without these delegates simply have no schedule.
+    const structured = this.prisma as Partial<
+      Pick<PrismaService, 'departmentSchedule' | 'departmentScheduleException'>
+    >;
+    const [schedules, scheduleExceptions] = await Promise.all([
+      structured.departmentSchedule
+        ? structured.departmentSchedule.findMany({
+            where: { departmentId: row.id, tenantId: this.tenantId },
+            select: {
+              dayOfWeek: true,
+              isOpen: true,
+              intervals: { select: { startTime: true, endTime: true } },
+            },
+          })
+        : [],
+      structured.departmentScheduleException
+        ? structured.departmentScheduleException.findMany({
+            where: { departmentId: row.id, tenantId: this.tenantId },
+            select: {
+              type: true,
+              recurrenceType: true,
+              startDate: true,
+              endDate: true,
+              recurrenceStartsOn: true,
+              recurrenceEndsOn: true,
+              yearlyStartMonth: true,
+              yearlyStartDay: true,
+              yearlyEndMonth: true,
+              yearlyEndDay: true,
+              weeklyAnchorDate: true,
+              weekdays: true,
+              intervals: { select: { startTime: true, endTime: true } },
+            },
+          })
+        : [],
+    ]);
+    return {
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      isActive: row.isActive,
+      serviceSchedule: row.serviceSchedule,
+      tenantTimezone: row.tenant?.timezone ?? null,
+      schedules: schedules.map((schedule) => ({
+        dayOfWeek: schedule.dayOfWeek,
+        isOpen: schedule.isOpen,
+        intervals: schedule.intervals.map((interval) => ({
+          startTime: interval.startTime,
+          endTime: interval.endTime,
+        })),
+      })),
+      scheduleExceptions: scheduleExceptions.map((exception) => ({
+        type: exception.type,
+        recurrenceType: exception.recurrenceType,
+        startDate: exception.startDate,
+        endDate: exception.endDate,
+        recurrenceStartsOn: exception.recurrenceStartsOn,
+        recurrenceEndsOn: exception.recurrenceEndsOn,
+        yearlyStartMonth: exception.yearlyStartMonth,
+        yearlyStartDay: exception.yearlyStartDay,
+        yearlyEndMonth: exception.yearlyEndMonth,
+        yearlyEndDay: exception.yearlyEndDay,
+        weeklyAnchorDate: exception.weeklyAnchorDate,
+        weekdays: exception.weekdays,
+        intervals: exception.intervals.map((interval) => ({
+          startTime: interval.startTime,
+          endTime: interval.endTime,
+        })),
+      })),
+    };
+  }
+
+  /**
+   * Rebuilds the target user's effective authorization in the ticket tenant
+   * from persisted rows. Returns null when there is no membership at all.
+   */
+  async findAssigneeAuthorization(userId: string): Promise<TenantMemberAuthorization | null> {
+    requireTicketRead(this.scope);
+    if (this.tenantId === null || !this.prisma.tenantMembership) return null;
+    return resolveTenantMemberAuthorization(
+      this.prisma as Parameters<typeof resolveTenantMemberAuthorization>[0],
+      this.tenantId,
+      userId,
+    );
+  }
+
+  /**
+   * Conditional assignment update: the FSM terminal state is enforced in the
+   * same statement as the write, so an assignment racing a close can never
+   * resurrect a CLOSED ticket.
+   */
+  async updateTicketForAssignment(
+    ticketId: string,
+    data: Record<string, unknown>,
+  ): Promise<Ticket> {
+    requireTicketWrite(this.scope);
+    try {
+      return (await this.prisma.ticket.update({
+        where: { id: ticketId, tenantId: this.tenantId, status: { not: TicketStatus.CLOSED } },
+        data,
+      })) as Ticket;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new AppError('Ticket is closed or not found', 409, 'TICKET_CLOSED');
+      }
+      throw error;
+    }
+  }
+
+  /** Keeps the conversation department projection aligned with the ticket. */
+  async setConversationDepartment(conversationId: string, departmentSlug: string): Promise<void> {
+    requireTicketWrite(this.scope);
+    try {
+      await this.prisma.conversation.update({
+        where: { id: conversationId, tenantId: this.tenantId },
+        data: { assignedDept: departmentSlug },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw AppError.notFound('Conversación no encontrada');
       }
       throw error;
     }

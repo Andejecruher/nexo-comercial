@@ -50,9 +50,11 @@ export class CampaignStatusService {
           );
           if (!phoneCandidates.length) continue;
           // The callback is sent before HTTP, closing the webhook-before-response race.
+          // Containment: a tenant-owned campaign is never updated by this
+          // legacy, unauthenticated-tenant webhook path (2.6G owns the full fix).
           const row = await this.prisma.campaignRecipient.findFirst({
             where: {
-              campaign: { phoneNumberId },
+              campaign: { phoneNumberId, tenantId: null },
               phone: { in: phoneCandidates },
               OR: [
                 { messageId: status.id },

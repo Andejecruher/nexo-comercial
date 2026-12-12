@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, TenantMembershipStatus } from '@prisma/client';
 import { buildTicketCreatedEvent } from '../realtime/message-event.builder';
 import { withRealtimeTransaction } from '../realtime/realtime-transaction';
 /**
@@ -26,7 +26,11 @@ import {
   ticketScopeTenantId,
 } from '../../repositories/ticket-scope';
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
-import { buildTicketClosedEvent } from '../realtime/ticket-event.builder';
+import {
+  buildTicketAssignedEvent,
+  buildTicketClosedEvent,
+  buildTicketUpdatedEvent,
+} from '../realtime/ticket-event.builder';
 import { buildFolio } from './folio.generator';
 import {
   AssignTicketInput,
@@ -41,11 +45,22 @@ import {
   TicketPriority,
   TicketSource,
   TicketStatus,
+  TransferTicketInput,
   VALID_TICKET_TRANSITIONS,
+  type AssigneeEligibility,
+  type AssigneeEligibilityReason,
   type ListTicketFilters,
   type PageTicketFilters,
 } from './ticket.types';
 import { getCachedTotal, invalidateTotalCache, setCachedTotal, totalCacheKey } from './ticket-total-cache';
+import {
+  DEFAULT_DEPARTMENT_TIMEZONE,
+  isOpenInStructuredSchedule,
+  type StructuredScheduleDay,
+  type StructuredScheduleException,
+} from '../../utils/department-schedule';
+import { isOpenAt, parseServiceSchedule } from '../../utils/department-hours';
+import type { TenantMemberAuthorization } from '../../repositories/tenant-membership.repository';
 
 // ─── Logger estructurado ──────────────────────────────────────────────────────
 
@@ -104,6 +119,46 @@ export function resolveTicketOwnerTenant(
     409,
     'TICKET_OWNERSHIP_AMBIGUOUS',
   );
+}
+
+/**
+ * Derives assignee eligibility from persisted authorization. A ticket may keep
+ * an assigned user whose membership was later suspended (traceability), but
+ * that user is reported as ineligible and never receives new assignments.
+ */
+export function evaluateAssigneeEligibility(
+  authorization: TenantMemberAuthorization | null,
+): AssigneeEligibility {
+  let reason: AssigneeEligibilityReason | null = null;
+  if (authorization === null) reason = 'NOT_A_MEMBER';
+  else if (!authorization.userActive) reason = 'USER_INACTIVE';
+  else if (authorization.status !== TenantMembershipStatus.active) reason = 'MEMBERSHIP_INACTIVE';
+  return { eligible: reason === null, reason };
+}
+
+function assertAssigneeEligible(
+  authorization: TenantMemberAuthorization | null,
+  role: 'target' | 'current',
+): void {
+  const eligibility = evaluateAssigneeEligibility(authorization);
+  if (eligibility.eligible) return;
+  if (role === 'current') {
+    throw new AppError(
+      'The current assignee is no longer eligible; reassign or unassign before transferring',
+      409,
+      'TICKET_CURRENT_ASSIGNEE_INELIGIBLE',
+      { reason: eligibility.reason },
+    );
+  }
+  const code =
+    eligibility.reason === 'NOT_A_MEMBER'
+      ? 'TICKET_ASSIGNEE_NOT_MEMBER'
+      : eligibility.reason === 'USER_INACTIVE'
+        ? 'TICKET_ASSIGNEE_USER_INACTIVE'
+        : 'TICKET_ASSIGNEE_MEMBERSHIP_INACTIVE';
+  throw new AppError('The target assignee is not eligible for this tenant', 409, code, {
+    reason: eligibility.reason,
+  });
 }
 
 // ─── TicketService ────────────────────────────────────────────────────────────
@@ -165,6 +220,24 @@ export class TicketService {
       );
     }
     return this.repository.runInTransaction(fn);
+  }
+
+  /**
+   * Writes a ticket durable event in the caller's transaction. The realtime
+   * envelope derives its tenant from the conversation row; the notification
+   * recipient is resolved from the persisted ticket assignee by the projector.
+   * No event is written when no notifier is wired (tests/legacy composition).
+   */
+  private async emitTicketEvent(
+    repository: TicketRepository,
+    event: Parameters<RealtimeNotifier['notifyCritical']>[1],
+  ): Promise<void> {
+    if (!this.realtimeNotifier?.isEnabled()) return;
+    const tx = repository.transactionClient() as unknown as Prisma.TransactionClient;
+    await this.realtimeNotifier.notifyCritical(
+      tx as unknown as Parameters<RealtimeNotifier['notifyCritical']>[0],
+      event,
+    );
   }
 
   inTransaction(tx: Prisma.TransactionClient, correlationId?: string): TicketService {
@@ -252,8 +325,10 @@ export class TicketService {
 
     const activeTicket = await this.repository.findActiveTicketByConversation(input.conversationId);
     if (activeTicket) {
-      throw new Error(
+      throw new AppError(
         `Ya existe un ticket activo (${activeTicket.id}) en la conversación ${input.conversationId}`,
+        409,
+        'TICKET_ALREADY_ACTIVE',
       );
     }
 
@@ -476,6 +551,44 @@ export class TicketService {
   }
 
   /**
+   * Atomic composition of "get or create the active ticket" and "attach the
+   * message". Both writes represent one intention, so standalone callers get a
+   * single transaction: a failed attach rolls back a ticket created by this
+   * call, and a retry is idempotent (active-ticket uniqueness + ticket/message
+   * association uniqueness).
+   *
+   * Callers already inside a transaction keep it; the method never opens a
+   * nested interactive transaction.
+   */
+  async getOrCreateActiveTicketAndAttachMessage(
+    conversationId: string,
+    citizenId: string,
+    messageId: string,
+  ): Promise<{ ticket: Ticket; ticketMessage: TicketMessage }> {
+    requireTicketWrite(this.scope);
+    if (this.inExistingTransaction) {
+      const { ticket } = await this.getOrCreateActiveTicket(conversationId, citizenId);
+      const ticketMessage = await this.attachMessageToTicket(ticket.id, messageId);
+      return { ticket, ticketMessage };
+    }
+
+    return this.runInTransaction(async (repository) => {
+      // The transaction client owns every write: no nested $transaction.
+      const scoped = new TicketService(
+        repository,
+        this.scope,
+        this.realtimeNotifier,
+        repository.transactionClient() as unknown as PrismaService,
+        true,
+        this.transactionCorrelationId,
+      );
+      const { ticket } = await scoped.getOrCreateActiveTicket(conversationId, citizenId);
+      const ticketMessage = await scoped.attachMessageToTicket(ticket.id, messageId);
+      return { ticket, ticketMessage };
+    });
+  }
+
+  /**
    * Asocia un mensaje al ticket.
    * Idempotente: si ya existe la asociación, retorna el registro existente.
    * Además fija `messages.ticket_id` (fuente de lectura del detalle por ticket)
@@ -525,28 +638,184 @@ export class TicketService {
   }
 
   /**
-   * Asigna un usuario y/o departamento al ticket.
+   * Assigns or reassigns a user and/or department to a ticket.
+   *
+   * Tenant-scoped operations verify the target user is active AND has an
+   * active membership in the ticket tenant, and that the department belongs to
+   * that same tenant and is active/open. Historical scopes keep their previous
+   * behavior: a historical ticket has no tenant to validate against.
    */
   async assignTicket(ticketId: string, input: AssignTicketInput): Promise<Ticket> {
     requireTicketWrite(this.scope);
-    const current = await this.repository.findTicketById(ticketId);
-    if (!current) {
-      throw AppError.notFound('Ticket no encontrado');
+    if (input.userId === undefined && input.departmentSlug === undefined) {
+      throw AppError.badRequest('Se requiere userId o departmentSlug');
     }
 
-    const ticket = await this.repository.updateTicket(ticketId, {
-      ...(input.userId !== undefined && { assignedUserId: input.userId }),
-      ...(input.departmentSlug !== undefined && { departmentSlug: input.departmentSlug }),
-    });
+    return this.repository.runInTransaction(async (repository) => {
+      await repository.lockTicketForAssignment(ticketId);
+      const current = await repository.findTicketById(ticketId);
+      if (!current) {
+        throw AppError.notFound('Ticket no encontrado');
+      }
+      if (current.status === TicketStatus.CLOSED) {
+        throw new AppError('Ticket is closed', 409, 'TICKET_CLOSED');
+      }
 
-    log('info', 'ticket.assigned', {
-      ticketId,
-      userId: input.userId,
-      departmentSlug: input.departmentSlug,
-    });
+      const tenantScoped = ticketScopeTenantId(this.scope) !== null;
+      if (tenantScoped) {
+        if (input.departmentSlug !== undefined) {
+          const department = await repository.findDepartmentAssignmentTarget(input.departmentSlug);
+          if (!department) {
+            throw new AppError('Department not found', 404, 'DEPARTMENT_NOT_FOUND');
+          }
+          if (!department.isActive) {
+            throw new AppError('Department is inactive', 409, 'DEPARTMENT_INACTIVE');
+          }
+          this.assertDepartmentOpen(department);
+        }
+        if (input.userId) {
+          assertAssigneeEligible(await repository.findAssigneeAuthorization(input.userId), 'target');
+        }
+      }
 
-    this.invalidateTotals();
-    return ticket;
+      const ticket = await repository.updateTicketForAssignment(ticketId, {
+        ...(input.userId !== undefined && { assignedUserId: input.userId }),
+        ...(input.departmentSlug !== undefined && { departmentSlug: input.departmentSlug }),
+      });
+      if (input.departmentSlug !== undefined) {
+        await repository.setConversationDepartment(current.conversationId, input.departmentSlug);
+      }
+
+      await this.emitTicketEvent(
+        repository,
+        buildTicketAssignedEvent(
+          ticket,
+          `ticket-assign-${ticketId}-${Date.now()}`,
+          new Date().toISOString(),
+          'ticket.service',
+        ),
+      );
+
+      log('info', 'ticket.assigned', {
+        ticketId,
+        userId: input.userId,
+        departmentSlug: input.departmentSlug,
+      });
+
+      this.invalidateTotals();
+      return ticket;
+    });
+  }
+
+  /**
+   * Moves a ticket to another department of the same tenant.
+   *
+   * Policy for a no-longer-eligible assignee: the transfer is REJECTED
+   * (`TICKET_CURRENT_ASSIGNEE_INELIGIBLE`). Traceability is preserved and the
+   * actor must explicitly reassign or unassign first; nothing is cleared
+   * silently. The ticket and its conversation are updated in one transaction.
+   */
+  async transferTicket(ticketId: string, input: TransferTicketInput): Promise<Ticket> {
+    requireTicketWrite(this.scope);
+
+    return this.repository.runInTransaction(async (repository) => {
+      await repository.lockTicketForAssignment(ticketId);
+      const current = await repository.findTicketById(ticketId);
+      if (!current) {
+        throw AppError.notFound('Ticket no encontrado');
+      }
+      if (current.status === TicketStatus.CLOSED) {
+        throw new AppError('Ticket is closed', 409, 'TICKET_CLOSED');
+      }
+
+      if (ticketScopeTenantId(this.scope) !== null) {
+        const department = await repository.findDepartmentAssignmentTarget(input.departmentSlug);
+        if (!department) {
+          throw new AppError('Department not found', 404, 'DEPARTMENT_NOT_FOUND');
+        }
+        if (!department.isActive) {
+          throw new AppError('Department is inactive', 409, 'DEPARTMENT_INACTIVE');
+        }
+        this.assertDepartmentOpen(department);
+        if (current.assignedUserId) {
+          assertAssigneeEligible(
+            await repository.findAssigneeAuthorization(current.assignedUserId),
+            'current',
+          );
+        }
+      }
+
+      const ticket = await repository.updateTicketForAssignment(ticketId, {
+        departmentSlug: input.departmentSlug,
+      });
+      await repository.setConversationDepartment(current.conversationId, input.departmentSlug);
+
+      await this.emitTicketEvent(
+        repository,
+        buildTicketUpdatedEvent(
+          ticket,
+          `ticket-transfer-${ticketId}-${Date.now()}`,
+          new Date().toISOString(),
+          'ticket.service',
+          'transfer',
+        ),
+      );
+
+      log('info', 'ticket.transferred', {
+        ticketId,
+        fromDepartment: current.departmentSlug,
+        toDepartment: input.departmentSlug,
+      });
+
+      this.invalidateTotals();
+      return ticket;
+    });
+  }
+
+  /**
+   * Derived (not persisted) eligibility of the current assignee. Used by the
+   * detail projection so a suspended member is visible without granting them
+   * any access: appearing as `assignedUserId` is never an authorization.
+   */
+  async getAssigneeEligibility(ticketId: string): Promise<AssigneeEligibility | null> {
+    requireTicketRead(this.scope);
+    if (ticketScopeTenantId(this.scope) === null) return null;
+    const ticket = await this.repository.findTicketById(ticketId);
+    if (!ticket?.assignedUserId) return null;
+    return evaluateAssigneeEligibility(
+      await this.repository.findAssigneeAuthorization(ticket.assignedUserId),
+    );
+  }
+
+  private assertDepartmentOpen(department: {
+    name: string;
+    serviceSchedule: unknown;
+    tenantTimezone: string | null;
+    schedules?: StructuredScheduleDay[];
+    scheduleExceptions?: StructuredScheduleException[];
+  }): void {
+    const fallbackTimezone = department.tenantTimezone ?? DEFAULT_DEPARTMENT_TIMEZONE;
+    // The structured rows are authoritative when configured; the legacy JSON
+    // mirror never carries exceptions, so it is only a fallback.
+    let open: boolean;
+    if (department.schedules && department.schedules.length > 0) {
+      open = isOpenInStructuredSchedule({
+        schedules: department.schedules,
+        exceptions: department.scheduleExceptions ?? [],
+        at: new Date(),
+        timezone: fallbackTimezone,
+      });
+    } else {
+      const schedule = parseServiceSchedule(department.serviceSchedule);
+      open = isOpenAt(schedule, new Date(), schedule?.timezone ?? fallbackTimezone);
+    }
+    if (!open) {
+      throw new AppError(
+        `Department "${department.name}" is outside its service hours`,
+        409,
+        'DEPARTMENT_OUTSIDE_HOURS',
+      );
+    }
   }
 
   /**
@@ -687,37 +956,64 @@ export class TicketService {
     options?: { escalationReason?: string },
   ): Promise<Ticket> {
     requireTicketWrite(this.scope);
-    // 1. Leer estado actual
-    const current = await this.repository.findTicketById(ticketId);
-    if (!current) {
-      throw AppError.notFound(`Ticket no encontrado: ${ticketId}`);
-    }
+    const updated = await this.runInTransaction(async (repository) => {
+      // 1. Leer estado actual
+      const current = await repository.findTicketById(ticketId);
+      if (!current) {
+        throw AppError.notFound(`Ticket no encontrado: ${ticketId}`);
+      }
 
-    // 2. Validar transición
-    const allowedTargets = VALID_TICKET_TRANSITIONS[current.status] ?? [];
-    if (!allowedTargets.includes(newStatus)) {
-      throw new Error(
-        `Transición de estado inválida: ${current.status} → ${newStatus}. Permitidas: ${allowedTargets.join(', ') || 'ninguna'}`,
+      // 2. Validar transición
+      const allowedTargets = VALID_TICKET_TRANSITIONS[current.status] ?? [];
+      if (!allowedTargets.includes(newStatus)) {
+        throw new AppError(
+          `Transición de estado inválida: ${current.status} → ${newStatus}. Permitidas: ${allowedTargets.join(', ') || 'ninguna'}`,
+          409,
+          'INVALID_TICKET_TRANSITION',
+        );
+      }
+
+      // 3. Aplicar
+      const ticket = await repository.updateTicket(ticketId, {
+        status: newStatus,
+        ...(newStatus === TicketStatus.CLOSED && { closedAt: new Date() }),
+        ...(options?.escalationReason !== undefined && {
+          escalationReason: options.escalationReason,
+        }),
+      });
+
+      if (newStatus === TicketStatus.CLOSED) {
+        await repository.setConversationActiveTicket(current.conversationId, null);
+      }
+
+      // 4. Evento durable en la misma transacción: el estado y su intención
+      // de notificación no pueden divergir. Sin notifier no se escribe nada.
+      const occurredAt = new Date().toISOString();
+      await this.emitTicketEvent(
+        repository,
+        newStatus === TicketStatus.CLOSED
+          ? buildTicketClosedEvent(
+              ticket,
+              `ticket-status-close-${ticketId}-${Date.now()}`,
+              occurredAt,
+              'ticket.service',
+            )
+          : buildTicketUpdatedEvent(
+              ticket,
+              `ticket-status-${ticketId}-${Date.now()}`,
+              occurredAt,
+              'ticket.service',
+              'status',
+            ),
       );
-    }
 
-    // 3. Aplicar
-    const updated = await this.repository.updateTicket(ticketId, {
-      status: newStatus,
-      ...(newStatus === TicketStatus.CLOSED && { closedAt: new Date() }),
-      ...(options?.escalationReason !== undefined && {
-        escalationReason: options.escalationReason,
-      }),
-    });
+      log('info', 'ticket.status_updated', {
+        ticketId,
+        from: current.status,
+        to: newStatus,
+      });
 
-    if (newStatus === TicketStatus.CLOSED) {
-      await this.repository.setConversationActiveTicket(current.conversationId, null);
-    }
-
-    log('info', 'ticket.status_updated', {
-      ticketId,
-      from: current.status,
-      to: newStatus,
+      return ticket;
     });
 
     this.invalidateTotals();

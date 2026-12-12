@@ -4,7 +4,7 @@ import { Server as HttpServer } from 'http';
 import { Socket, Server as SocketIOServer } from 'socket.io';
 import { verifyAccessToken } from '../../utils/token.util';
 import { hasPanelAccess } from '../../middlewares/panel-role.middleware';
-import { TENANT_MESSAGING_READ_PERMISSION_SLUG } from '../../repositories/tenant-membership.repository';
+import { TENANT_MESSAGING_READ_PERMISSION_SLUG, TENANT_TICKETS_MANAGE_PERMISSION_SLUG, TENANT_TICKETS_READ_PERMISSION_SLUG } from '../../repositories/tenant-membership.repository';
 import {
   ConversationHandoverEvent,
   ConversationTypingEvent,
@@ -33,6 +33,14 @@ const PRESENCE_HEARTBEAT_MS = 20_000;
 const AUTHORIZATION_REVALIDATE_MS = 60_000;
 const PLATFORM_ADMIN_ROOM = 'platform:admin';
 
+/**
+ * Minimal capability resolver. The real TenantCapabilityService is injected at
+ * composition; a missing resolver means "disabled" (fail closed).
+ */
+export interface RealtimeCapabilityResolver {
+  isEnabledForTenant(tenantId: string, capability: 'tickets'): Promise<boolean>;
+}
+
 type AdminSocketData = {
   userId: string;
   email: string;
@@ -54,6 +62,14 @@ function conversationRoom(conversationId: string): string {
 
 function tenantRoom(tenantId: string): string {
   return `tenant:${tenantId}`;
+}
+
+/**
+ * Ticket events have their own room family so membership in the messaging room
+ * never implies access to ticket payloads (and vice versa).
+ */
+function ticketRoom(tenantId: string): string {
+  return `tenant:${tenantId}:tickets`;
 }
 
 function userRoom(userId: string): string {
@@ -117,6 +133,7 @@ export class WebsocketGatewayService {
   private readonly legacyCriticalEventBusBridgeEnabled: boolean;
   private readonly authorizeSubscribe?: SubscribeAuthorizer;
   private readonly prisma?: import('../prisma.service').PrismaService;
+  private readonly capabilities?: RealtimeCapabilityResolver;
   private readonly metrics: RealtimeMetrics;
   private readonly connectedUsers = new Map<string, number>();
   private readonly connectedSockets = new Map<string, { socket: Socket; userId: string }>();
@@ -182,6 +199,7 @@ export class WebsocketGatewayService {
       authorizeSubscribe?: SubscribeAuthorizer;
       metrics?: RealtimeMetrics;
       prisma?: import('../prisma.service').PrismaService;
+      capabilities?: RealtimeCapabilityResolver;
     } = {},
   ) {
     this.io = io;
@@ -189,6 +207,7 @@ export class WebsocketGatewayService {
     this.authorizeSubscribe = options.authorizeSubscribe;
     this.metrics = options.metrics ?? noopRealtimeMetrics;
     this.prisma = options.prisma;
+    this.capabilities = options.capabilities;
     this.configureNamespace();
     this.bindEventBus();
   }
@@ -253,7 +272,10 @@ export class WebsocketGatewayService {
       return;
     }
     const tenantIds = this.prisma ? await this.authorizedTenantIds(user.userId) : [];
-    if (!panelAccess && tenantIds.length === 0) {
+    const ticketTenantIds = this.prisma
+      ? await this.authorizedTicketTenantIds(user.userId)
+      : [];
+    if (!panelAccess && tenantIds.length === 0 && ticketTenantIds.length === 0) {
       // Authenticated but not authorized for any workspace.
       socket.disconnect(true);
       return;
@@ -261,6 +283,7 @@ export class WebsocketGatewayService {
 
     if (panelAccess) await socket.join(PLATFORM_ADMIN_ROOM);
     for (const tenantId of tenantIds) await socket.join(tenantRoom(tenantId));
+    for (const tenantId of ticketTenantIds) await socket.join(ticketRoom(tenantId));
     await socket.join(userRoom(user.userId));
     this.connectedSockets.set(socket.id, { socket, userId: user.userId });
     this.trackUserConnection(user.userId, 1);
@@ -309,6 +332,53 @@ export class WebsocketGatewayService {
   }
 
   /**
+   * Ticket room authorization: active membership + tenant.tickets.read|manage
+   * + the `tickets` capability. It is resolved independently from the
+   * messaging room; holding one domain permission never subscribes a socket to
+   * the other domain.
+   */
+  private async authorizedTicketTenantIds(userId: string): Promise<string[]> {
+    if (!this.prisma) return [];
+    const memberships = await this.prisma.tenantMembership.findMany({
+      where: {
+        userId,
+        status: 'active',
+        tenant: { status: 'active' },
+        user: { isActive: true },
+        tenantRoles: {
+          some: {
+            tenantRole: {
+              permissions: {
+                some: {
+                  permission: {
+                    slug: {
+                      in: [
+                        TENANT_TICKETS_READ_PERMISSION_SLUG,
+                        TENANT_TICKETS_MANAGE_PERMISSION_SLUG,
+                      ],
+                    },
+                    isActive: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      select: { tenantId: true },
+    });
+    if (!this.capabilities) return [];
+    const unique = [...new Set(memberships.map((membership) => membership.tenantId))];
+    const enabled = await Promise.all(
+      unique.map(
+        async (tenantId) =>
+          [tenantId, await this.capabilities!.isEnabledForTenant(tenantId, 'tickets')] as const,
+      ),
+    );
+    return enabled.filter(([, isEnabled]) => isEnabled).map(([tenantId]) => tenantId);
+  }
+
+  /**
    * Session revocation check. An access token can outlive the session that
    * issued it (logout, rotation, admin revocation), so the socket revalidates
    * the session row and the user's current status. A missing token session id
@@ -351,13 +421,19 @@ export class WebsocketGatewayService {
       return;
     }
     if (!this.prisma) return;
-    const allowed = new Set(
+    const allowedMessaging = new Set(
       (await this.authorizedTenantIds(userId)).map((tenantId) => tenantRoom(tenantId)),
     );
+    const allowedTickets = new Set(
+      (await this.authorizedTicketTenantIds(userId)).map((tenantId) => ticketRoom(tenantId)),
+    );
     for (const room of [...socket.rooms]) {
-      if (room.startsWith('tenant:') && !allowed.has(room)) await socket.leave(room);
+      if (!room.startsWith('tenant:')) continue;
+      const allowed = room.endsWith(':tickets') ? allowedTickets : allowedMessaging;
+      if (!allowed.has(room)) await socket.leave(room);
     }
-    for (const room of allowed) await socket.join(room);
+    for (const room of allowedMessaging) await socket.join(room);
+    for (const room of allowedTickets) await socket.join(room);
 
     if (!this.authorizeSubscribe) return;
     for (const room of [...socket.rooms]) {
@@ -552,12 +628,21 @@ export class WebsocketGatewayService {
       event.conversationPatch?.assignedUserId ??
       event.notificationPatch?.assignedUserId;
     const tenantId = event.tenantId;
+    // Ticket events are routed to the ticket room family only. A messaging
+    // member without ticket permission must never receive a ticket payload,
+    // and a ticket member must not depend on messaging_realtime.
+    const isTicketEvent =
+      event.eventType.startsWith('ticket.') ||
+      (event.socketEventName === SocketEventName.AdminNotification &&
+        event.notificationPatch?.type.startsWith('ticket.') === true);
     // Tenant-owned events go only to the authorized tenant room. Historical
     // events (tenant NULL) go to the legacy platform room, never the whole
     // namespace. A global admin role is not operational authorization.
     const emitTenantScoped = (eventName: string): void => {
       const target = tenantId
-        ? namespace.to(tenantRoom(tenantId))
+        ? isTicketEvent
+          ? namespace.to(ticketRoom(tenantId))
+          : namespace.to(tenantRoom(tenantId))
         : namespace.to(PLATFORM_ADMIN_ROOM);
       target.emit(eventName, event);
     };
@@ -698,6 +783,7 @@ export class WebsocketGatewayService {
       authorizeSubscribe?: SubscribeAuthorizer;
       metrics?: RealtimeMetrics;
       prisma?: import('../prisma.service').PrismaService;
+      capabilities?: RealtimeCapabilityResolver;
       pubsubAdapter?: {
         enabled: boolean;
         projectId?: string;
@@ -722,6 +808,7 @@ export class WebsocketGatewayService {
       authorizeSubscribe: config.authorizeSubscribe,
       metrics: config.metrics,
       prisma: config.prisma,
+      capabilities: config.capabilities,
     });
     gateway.startPresenceHeartbeat();
     gateway.startAuthorizationHeartbeat();

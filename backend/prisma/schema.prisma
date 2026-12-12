@@ -137,6 +137,7 @@ model User {
   assignedConversations   Conversation[]              @relation("ConversationAssignedUser")
   assignedCitizenTags     CitizenTag[]                @relation("CitizenTagAssignedBy")
   uploadedAttachments     Attachment[]                @relation("AttachmentUploadedBy")
+  campaignAttachments     CampaignAttachment[]        @relation("CampaignAttachmentCreatedBy")
   assignments             Assignment[]                @relation("AssignmentUser")
   organizedEvents         Event[]                     @relation("EventOrganizer")
   eventCheckins           EventCheckin[]              @relation("EventCheckinByUser")
@@ -144,6 +145,7 @@ model User {
   sentMessages            Message[]                   @relation("MessageSendBy")
   conversationReads       ConversationRead[]          @relation("ConversationReadUser")
   notificationPreferences UserNotificationPreference? @relation("UserNotificationPreferences")
+  receivedNotifications   Notification[]              @relation("NotificationRecipient")
 
   @@index([email])
   @@map("users")
@@ -330,24 +332,24 @@ model Neighborhood {
 }
 
 model Citizen {
-  id                  String          @id @default(uuid()) @db.Uuid
-  tenantId            String?         @map("citizen_tenant_id") @db.Uuid
-  tenant              Tenant?         @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  phone               String?         @db.VarChar(30)
-  voterKeyFingerprint String?         @map("voter_key_fingerprint") @db.VarChar(32)
-  curpFingerprint     String?         @map("curp_fingerprint") @db.VarChar(32)
-  name                String?         @db.VarChar(255)
-  lastName            String?         @map("last_name") @db.VarChar(255)
-  email               String?         @db.VarChar(255)
-  sourceChannel       SourceChannel   @default(whatsapp) @map("source_channel")
-  leadStatus          LeadStatus      @default(new) @map("lead_status")
-  consentGiven        Boolean         @default(false) @map("consent_given")
-  consentAt           DateTime?       @map("consent_at") @db.Timestamptz(6)
-  neighborhood        String?         @db.VarChar(255)
-  neighborhoodId      String?         @map("neighborhood_id") @db.Uuid
-  interests           String[]        @default([]) @db.Text
-  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                  String        @id @default(uuid()) @db.Uuid
+  tenantId            String?       @map("citizen_tenant_id") @db.Uuid
+  tenant              Tenant?       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  phone               String?       @db.VarChar(30)
+  voterKeyFingerprint String?       @map("voter_key_fingerprint") @db.VarChar(32)
+  curpFingerprint     String?       @map("curp_fingerprint") @db.VarChar(32)
+  name                String?       @db.VarChar(255)
+  lastName            String?       @map("last_name") @db.VarChar(255)
+  email               String?       @db.VarChar(255)
+  sourceChannel       SourceChannel @default(whatsapp) @map("source_channel")
+  leadStatus          LeadStatus    @default(new) @map("lead_status")
+  consentGiven        Boolean       @default(false) @map("consent_given")
+  consentAt           DateTime?     @map("consent_at") @db.Timestamptz(6)
+  neighborhood        String?       @db.VarChar(255)
+  neighborhoodId      String?       @map("neighborhood_id") @db.Uuid
+  interests           String[]      @default([]) @db.Text
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   neighborhoodRef Neighborhood? @relation(fields: [neighborhoodId], references: [id], onDelete: SetNull)
 
@@ -370,6 +372,7 @@ model Citizen {
   @@index([tenantId])
   @@map("citizens")
 }
+
 model Conversation {
   /// Indexed conversation scope; synchronized with meta by a database trigger.
   communicationLineId String?             @map("communication_line_id") @db.Uuid
@@ -411,7 +414,7 @@ model Conversation {
   tickets     Ticket[]
   reads       ConversationRead[] @relation("ConversationReadConversation")
 
-  tenant  Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([tenantId, id], map: "uq_conversations_tenant_id_id")
   @@index([transferredAt])
@@ -747,25 +750,25 @@ model MessageStatus {
 
 /// Eventos entrantes del webhook de Meta — inbox queue persistente.
 model InboxEvent {
-  batchGeneration Int?             @map("batch_generation")
-  ingestedAt      DateTime?        @map("ingested_at") @db.Timestamptz(6)
-  messageId       String?          @map("message_id") @db.Uuid
-  tenantId        String?          @map("tenant_id") @db.Uuid
-  communicationLineId String?      @map("communication_line_id") @db.Uuid
-  correlationId   String?          @map("correlation_id") @db.VarChar(255)
-  id              String           @id @default(uuid()) @db.Uuid
-  wamid           String           @unique @map("wamid") @db.VarChar(255) // dedupe key
-  phone           String           @db.VarChar(30)
-  payload         Json             @db.JsonB
-  status          InboxEventStatus @default(pending)
-  retryCount      Int              @default(0) @map("retry_count")
-  lastErrorAt     DateTime?        @map("last_error_at") @db.Timestamptz(6)
-  lastError       String?          @map("last_error") @db.Text
-  lockedAt        DateTime?        @map("locked_at") @db.Timestamptz(6)
-  lockedBy        String?          @map("locked_by") @db.VarChar(255)
-  idempotencyKey  String?          @map("idempotency_key") @db.VarChar(255)
-  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  processedAt     DateTime?        @map("processed_at") @db.Timestamptz(6)
+  batchGeneration     Int?             @map("batch_generation")
+  ingestedAt          DateTime?        @map("ingested_at") @db.Timestamptz(6)
+  messageId           String?          @map("message_id") @db.Uuid
+  tenantId            String?          @map("tenant_id") @db.Uuid
+  communicationLineId String?          @map("communication_line_id") @db.Uuid
+  correlationId       String?          @map("correlation_id") @db.VarChar(255)
+  id                  String           @id @default(uuid()) @db.Uuid
+  wamid               String           @unique @map("wamid") @db.VarChar(255) // dedupe key
+  phone               String           @db.VarChar(30)
+  payload             Json             @db.JsonB
+  status              InboxEventStatus @default(pending)
+  retryCount          Int              @default(0) @map("retry_count")
+  lastErrorAt         DateTime?        @map("last_error_at") @db.Timestamptz(6)
+  lastError           String?          @map("last_error") @db.Text
+  lockedAt            DateTime?        @map("locked_at") @db.Timestamptz(6)
+  lockedBy            String?          @map("locked_by") @db.VarChar(255)
+  idempotencyKey      String?          @map("idempotency_key") @db.VarChar(255)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  processedAt         DateTime?        @map("processed_at") @db.Timestamptz(6)
 
   @@index([phone])
   @@index([createdAt])
@@ -841,8 +844,8 @@ model OutboxEvent {
   /// call and cleared only on a definitive pre-acceptance failure. A recovered
   /// lease with an attempt recorded and no provider id is quarantined as
   /// uncertain instead of being resent.
-  sendAttemptedAt    DateTime?         @map("send_attempted_at") @db.Timestamptz(6)
-  sendAttemptToken   String?           @map("send_attempt_token") @db.VarChar(64)
+  sendAttemptedAt     DateTime?         @map("send_attempted_at") @db.Timestamptz(6)
+  sendAttemptToken    String?           @map("send_attempt_token") @db.VarChar(64)
   idempotencyKey      String            @map("idempotency_key") @db.VarChar(255)
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   sentAt              DateTime?         @map("sent_at") @db.Timestamptz(6)
@@ -860,25 +863,25 @@ model OutboxEvent {
 /// Ensures the event is persisted in the same transaction as the domain change
 /// and that the relay delivers it at least once via Redis/Socket.IO.
 model RealtimeOutboxEvent {
-  id              String               @id @default(uuid()) @db.Uuid
+  id                  String               @id @default(uuid()) @db.Uuid
   /// Persistent owner of the event. Derived by the notifier from the
   /// conversation row (never from client input) and immutable afterwards.
   /// NULL means historical/infrastructure traffic.
-  tenantId        String?              @map("tenant_id") @db.Uuid
-  conversationId  String?              @map("conversation_id") @db.Uuid
-  communicationLineId String?          @map("communication_line_id") @db.Uuid
-  eventType       String               @map("event_type") @db.VarChar(100)
-  socketEventName String               @map("socket_event_name") @db.VarChar(100)
-  payload         Json                 @db.JsonB
-  status          RealtimeOutboxStatus @default(pending)
-  attempts        Int                  @default(0)
-  nextRetryAt     DateTime?            @map("next_retry_at") @db.Timestamptz(6)
-  lockedAt        DateTime?            @map("locked_at") @db.Timestamptz(6)
-  lockedBy        String?              @map("locked_by") @db.VarChar(255)
-  publishedAt     DateTime?            @map("published_at") @db.Timestamptz(6)
-  lastError       String?              @map("last_error") @db.Text
-  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenantId            String?              @map("tenant_id") @db.Uuid
+  conversationId      String?              @map("conversation_id") @db.Uuid
+  communicationLineId String?              @map("communication_line_id") @db.Uuid
+  eventType           String               @map("event_type") @db.VarChar(100)
+  socketEventName     String               @map("socket_event_name") @db.VarChar(100)
+  payload             Json                 @db.JsonB
+  status              RealtimeOutboxStatus @default(pending)
+  attempts            Int                  @default(0)
+  nextRetryAt         DateTime?            @map("next_retry_at") @db.Timestamptz(6)
+  lockedAt            DateTime?            @map("locked_at") @db.Timestamptz(6)
+  lockedBy            String?              @map("locked_by") @db.VarChar(255)
+  publishedAt         DateTime?            @map("published_at") @db.Timestamptz(6)
+  lastError           String?              @map("last_error") @db.Text
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@index([status, nextRetryAt])
   @@index([eventType])
@@ -894,34 +897,44 @@ model RealtimeOutboxEvent {
 /// `admin.notification`. Idempotente por `eventId` — los redeliveries de
 /// Pub/Sub no duplican filas.
 model Notification {
-  communicationLineId String?  @map("communication_line_id") @db.Uuid
+  communicationLineId String?   @map("communication_line_id") @db.Uuid
   /// Owner of the notification. NULL is the explicit historical/platform
   /// partition. Derived from the durable event's conversation, never from the
   /// payload or client input.
-  tenantId            String?  @map("tenant_id") @db.Uuid
-  ticketId            String?  @map("ticket_id") @db.Uuid
-  id                  String   @id @default(uuid()) @db.Uuid
-  eventId             String   @unique @map("event_id") @db.Uuid
-  type                String   @db.VarChar(100)
-  conversationId      String?  @map("conversation_id") @db.Uuid
-  contactName         String?  @map("contact_name") @db.Text
-  phone               String?  @db.Text
-  messagePreview      String?  @map("message_preview") @db.Text
-  flowState           String?  @map("flow_state") @db.Text
-  channel             String?  @db.Text
-  priority            String?  @db.Text
-  departmentSlug      String?  @map("department_slug") @db.Text
-  assignedUserId      String?  @map("assigned_user_id") @db.Uuid
-  occurredAt          DateTime @map("occurred_at") @db.Timestamptz(6)
-  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenantId            String?   @map("tenant_id") @db.Uuid
+  ticketId            String?   @map("ticket_id") @db.Uuid
+  /// Addressed recipient. NULL means the notification is retained for history
+  /// but is delivered to no user feed. It never widens authorization: the
+  /// recipient must still be an active member with the domain permission when
+  /// the notification is read.
+  recipientUserId     String?   @map("recipient_user_id") @db.Uuid
+  /// Per-recipient read marker. Only the addressed recipient can set it.
+  readAt              DateTime? @map("read_at") @db.Timestamptz(6)
+  id                  String    @id @default(uuid()) @db.Uuid
+  eventId             String    @unique @map("event_id") @db.Uuid
+  type                String    @db.VarChar(100)
+  conversationId      String?   @map("conversation_id") @db.Uuid
+  contactName         String?   @map("contact_name") @db.Text
+  phone               String?   @db.Text
+  messagePreview      String?   @map("message_preview") @db.Text
+  flowState           String?   @map("flow_state") @db.Text
+  channel             String?   @db.Text
+  priority            String?   @db.Text
+  departmentSlug      String?   @map("department_slug") @db.Text
+  assignedUserId      String?   @map("assigned_user_id") @db.Uuid
+  occurredAt          DateTime  @map("occurred_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  ticket Ticket? @relation("NotificationTicket", fields: [ticketId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  tenant    Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  ticket    Ticket? @relation("NotificationTicket", fields: [ticketId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  recipient User?   @relation("NotificationRecipient", fields: [recipientUserId], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([occurredAt])
   @@index([createdAt, id])
   @@index([ticketId])
   @@index([tenantId, occurredAt, id], map: "notifications_tenant_id_occurred_at_id_idx")
+  @@index([tenantId, recipientUserId, readAt, occurredAt])
+  @@index([recipientUserId, readAt])
   @@map("notifications")
 }
 
@@ -1254,10 +1267,11 @@ model CommunicationLine {
   agent         AiAgent? @relation("CommunicationLineAgent", fields: [agentId], references: [id], onDelete: SetNull)
   legacyAiAgent AiAgent? @relation("CommunicationLineLegacyAgent", fields: [aiAgentId], references: [id], onDelete: SetNull)
 
-  conversationMetas ConversationMeta[]
-  aiRuns            AiRun[]
+  conversationMetas   ConversationMeta[]
+  aiRuns              AiRun[]
+  campaignAttachments CampaignAttachment[]
 
-  tenant  Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([tenantId, id], map: "uq_communication_lines_tenant_id_id")
   @@unique([channel, externalIdentifier], map: "uq_communication_lines_channel_external")
@@ -1669,6 +1683,9 @@ model IdentityLockout {
 model TemplateStatusEvent {
   id           BigInt   @id @default(autoincrement())
   dedupeKey    String   @unique @map("dedupe_key") @db.VarChar(64)
+  /// Explicit owner derived from the local template/line registry, never from
+  /// the webhook payload alone. NULL means historical/ambiguous.
+  tenantId     String?  @map("tenant_id") @db.Uuid
   wabaId       String   @map("waba_id") @db.VarChar(100)
   templateId   String   @map("template_id") @db.VarChar(100)
   templateName String   @map("template_name") @db.VarChar(512)
@@ -1677,17 +1694,45 @@ model TemplateStatusEvent {
   occurredAt   DateTime @map("occurred_at") @db.Timestamptz(6)
   receivedAt   DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
 
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
   @@index([wabaId, id])
+  @@index([tenantId, wabaId, id])
   @@map("template_status_events")
+}
+
+/// Private ownership of a WhatsApp Business Account (WABA).
+///
+/// A WABA has at most one owner. Rows with `tenant_id = NULL` record a WABA
+/// observed only on historical lines: they are ambiguous and never authorize a
+/// private claim. The row is claimed with an upsert, so two concurrent claims
+/// for different tenants serialize on the primary key instead of racing a
+/// trigger's SELECT.
+model WabaOwnership {
+  wabaId    String   @id @map("waba_id") @db.VarChar(100)
+  tenantId  String?  @map("tenant_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([tenantId])
+  @@map("waba_ownerships")
 }
 
 model ManagedTemplate {
   templateId String    @id @map("template_id") @db.VarChar(100)
+  /// Explicit owner of the provider template registry entry. The provider
+  /// template id remains a globally unique external identity.
+  tenantId   String?   @map("tenant_id") @db.Uuid
   wabaId     String    @map("waba_id") @db.VarChar(100)
   createdAt  DateTime? @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime? @map("updated_at") @db.Timestamptz(6)
 
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
   @@index([wabaId])
+  @@index([tenantId, wabaId])
   @@map("managed_templates")
 }
 
@@ -1717,6 +1762,9 @@ enum CampaignDispatchState {
 model Campaign {
   attachment         CampaignAttachment?
   id                 String              @id @default(uuid()) @db.Uuid
+  /// Explicit tenant owner. NULL is reserved for historical/ambiguous rows and
+  /// is never inferred from createdBy. Immutable once set (DB trigger).
+  tenantId           String?             @map("tenant_id") @db.Uuid
   name               String              @db.VarChar(160)
   purpose            String              @db.VarChar(1000)
   lineId             String              @map("line_id") @db.Uuid
@@ -1736,10 +1784,18 @@ model Campaign {
   recipients         CampaignRecipient[]
   creator            User                @relation(fields: [createdBy], references: [id], onDelete: Restrict)
   line               CommunicationLine   @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  tenant             Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
-  @@unique([createdBy, idempotencyKey])
+  // Uniqueness is partitioned by PostgreSQL partial indexes, which Prisma
+  // cannot express: (tenant_id, created_by, idempotency_key) for tenant rows
+  // and (created_by, idempotency_key) for historical rows. There is no global
+  // unique constraint; see migration 79 and CAMPAIGN_SCOPED_REPOSITORIES.md.
+  @@unique([tenantId, id], map: "uq_campaigns_tenant_id_id")
   @@index([createdAt, id])
   @@index([status, createdAt])
+  @@index([tenantId])
+  @@index([tenantId, createdAt, id], map: "campaigns_tenant_id_created_at_id_idx")
+  @@index([tenantId, status, createdAt], map: "campaigns_tenant_id_status_created_at_idx")
   @@map("campaigns")
 }
 
@@ -1775,22 +1831,31 @@ model CampaignRecipient {
 
 // Uploads are owned and scoped before campaign creation; only this file is public.
 model CampaignAttachment {
-  id         String    @id @default(uuid()) @db.Uuid
-  createdBy  String    @map("created_by") @db.Uuid
-  lineId     String    @map("line_id") @db.Uuid
-  templateId String    @map("template_id") @db.VarChar(100)
-  fileId     String    @unique @map("file_id") @db.Text
-  folderId   String    @map("folder_id") @db.Text
-  filename   String    @db.VarChar(255)
-  mimeType   String    @map("mime_type") @db.VarChar(100)
-  mediaType  String    @map("media_type") @db.VarChar(20)
-  url        String    @db.Text
-  viewUrl    String    @map("view_url") @db.Text
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  campaignId String?   @unique @map("campaign_id") @db.Uuid
-  campaign   Campaign? @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  id         String            @id @default(uuid()) @db.Uuid
+  /// Explicit owner of the uploaded file. `createdBy` is audit only: a user may
+  /// belong to several tenants. NULL is historical and never reusable.
+  tenantId   String?           @map("tenant_id") @db.Uuid
+  createdBy  String            @map("created_by") @db.Uuid
+  lineId     String            @map("line_id") @db.Uuid
+  templateId String            @map("template_id") @db.VarChar(100)
+  fileId     String            @unique @map("file_id") @db.Text
+  folderId   String            @map("folder_id") @db.Text
+  filename   String            @db.VarChar(255)
+  mimeType   String            @map("mime_type") @db.VarChar(100)
+  mediaType  String            @map("media_type") @db.VarChar(20)
+  url        String            @db.Text
+  viewUrl    String            @map("view_url") @db.Text
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  campaignId String?           @unique @map("campaign_id") @db.Uuid
+  campaign   Campaign?         @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  creator    User              @relation("CampaignAttachmentCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  line       CommunicationLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  tenant     Tenant?           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([createdBy, createdAt])
+  @@index([tenantId])
+  @@index([tenantId, lineId])
+  @@index([tenantId, campaignId])
   @@map("campaign_attachments")
 }
 
@@ -1834,32 +1899,37 @@ enum TenantStatus {
 }
 
 model Tenant {
-  id           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name         String             @db.VarChar(150)
-  slug         String             @unique(map: "uq_tenants_slug") @db.VarChar(100)
-  contactEmail String             @map("contact_email") @db.VarChar(254)
-  contactPhone String?            @map("contact_phone") @db.VarChar(30)
-  timezone     String             @db.VarChar(64)
-  currency     String             @db.VarChar(3)
+  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                 String                @db.VarChar(150)
+  slug                 String                @unique(map: "uq_tenants_slug") @db.VarChar(100)
+  contactEmail         String                @map("contact_email") @db.VarChar(254)
+  contactPhone         String?               @map("contact_phone") @db.VarChar(30)
+  timezone             String                @db.VarChar(64)
+  currency             String                @db.VarChar(3)
   /// Nullable only for historical tenants created before owner provisioning.
   /// Every tenant created through the application requires an owner.
-  ownerId      String?            @map("owner_id") @db.Uuid
-  status       TenantStatus       @default(pending)
-  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
-  branding     TenantBranding?
-  owner        User?              @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  memberships  TenantMembership[]
-  tenantRoles  TenantRole[]
-  citizens     Citizen[]
-  tags         Tag[]
-  departments  Department[]
-  communicationLines CommunicationLine[]
-  conversations  Conversation[]
-  attachments    Attachment[]
-  capabilities   TenantCapability[]
-  tickets        Ticket[]
-  notifications  Notification[]
+  ownerId              String?               @map("owner_id") @db.Uuid
+  status               TenantStatus          @default(pending)
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  branding             TenantBranding?
+  owner                User?                 @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  memberships          TenantMembership[]
+  tenantRoles          TenantRole[]
+  citizens             Citizen[]
+  tags                 Tag[]
+  departments          Department[]
+  communicationLines   CommunicationLine[]
+  conversations        Conversation[]
+  attachments          Attachment[]
+  capabilities         TenantCapability[]
+  tickets              Ticket[]
+  notifications        Notification[]
+  campaigns            Campaign[]
+  campaignAttachments  CampaignAttachment[]
+  managedTemplates     ManagedTemplate[]
+  templateStatusEvents TemplateStatusEvent[]
+  wabaOwnerships       WabaOwnership[]
 
   @@index([status])
   @@index([createdAt])
@@ -1885,6 +1955,9 @@ model TenantBranding {
 /// authorizes the specific action.
 enum TenantCapabilityKey {
   crm
+  tickets
+  campaigns
+  templates
   messaging_read
   messaging_inbound
   messaging_outbound

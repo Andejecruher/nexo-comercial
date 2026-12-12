@@ -44,6 +44,10 @@ export class CampaignWorkerService {
   async processBatch(id: string): Promise<BackgroundTaskResult> {
     const campaign = await this.prisma.campaign.findUnique({ where: { id } });
     if (!campaign) return 'not_found';
+    // Phase 2.6B containment: a tenant-owned campaign has no verified tenant
+    // context in this legacy worker. Do not claim, send, project or mutate it;
+    // the durable row stays recoverable for the tenant-aware worker (2.6F).
+    if (campaign.tenantId) return 'noop';
     // Never replay an HTTP call whose outcome may already exist at Meta.
     await this.prisma.campaignRecipient.updateMany({
       where: {
@@ -202,7 +206,7 @@ export class CampaignWorkerService {
         WHEN EXISTS (SELECT 1 FROM campaign_recipients r WHERE r.campaign_id = c.id AND r.dispatch_state IN ('queued', 'sending')) THEN 'running'::"CampaignStatus"
         WHEN EXISTS (SELECT 1 FROM campaign_recipients r WHERE r.campaign_id = c.id AND r.dispatch_state = 'uncertain') THEN 'needs_review'::"CampaignStatus"
         ELSE 'completed'::"CampaignStatus" END, updated_at = NOW()
-      WHERE c.id = ${id}::uuid`;
+      WHERE c.id = ${id}::uuid AND c.tenant_id IS NULL`;
   }
 
   start(): () => void {
@@ -211,7 +215,10 @@ export class CampaignWorkerService {
     const tick = async () => {
       try {
         const campaigns = await this.prisma.campaign.findMany({
-          where: { status: { in: ['queued', 'running', 'needs_review'] } },
+          where: {
+            tenantId: null,
+            status: { in: ['queued', 'running', 'needs_review'] },
+          },
           orderBy: { updatedAt: 'asc' },
           take: 10,
           select: { id: true },

@@ -82,6 +82,9 @@ export const tenantSchemas = {
   TenantCapabilities: object(
     {
       crm: { type: 'boolean' },
+      tickets: { type: 'boolean' },
+      campaigns: { type: 'boolean' },
+      templates: { type: 'boolean' },
       messagingRead: { type: 'boolean' },
       messagingInbound: { type: 'boolean' },
       messagingOutbound: { type: 'boolean' },
@@ -90,6 +93,9 @@ export const tenantSchemas = {
     },
     [
       'crm',
+      'tickets',
+      'campaigns',
+      'templates',
       'messagingRead',
       'messagingInbound',
       'messagingOutbound',
@@ -103,6 +109,9 @@ export const tenantSchemas = {
         type: 'string',
         enum: [
           'crm',
+          'tickets',
+          'campaigns',
+          'templates',
           'messaging_read',
           'messaging_inbound',
           'messaging_outbound',
@@ -257,6 +266,64 @@ export const tenantSchemas = {
       isReplay: { type: 'boolean' },
     },
     ['messageId', 'outboxEventId', 'isReplay'],
+  ),
+  TenantTicket: object(
+    {
+      id: uuid,
+      folio: { type: 'string' },
+      conversationId: uuid,
+      citizenId: uuid,
+      citizenName: { type: 'string', nullable: true },
+      citizenPhone: { type: 'string', nullable: true },
+      channel: { type: 'string', nullable: true },
+      flowState: { type: 'string', nullable: true },
+      conversationStatus: { type: 'string', nullable: true },
+      status: { type: 'string', enum: ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] },
+      priority: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] },
+      source: { type: 'string', enum: ['WHATSAPP', 'WEB', 'OTHER'] },
+      departmentSlug: { type: 'string', nullable: true },
+      assignedUserId: { ...uuid, nullable: true },
+      assigneeEligibility: {
+        type: 'object',
+        nullable: true,
+        description:
+          'Derived on read from the current membership/user state. Never stored, and never an authorization: a suspended assignee remains visible for traceability but is ineligible.',
+        properties: {
+          eligible: { type: 'boolean' },
+          reason: {
+            type: 'string',
+            nullable: true,
+            enum: ['NOT_A_MEMBER', 'USER_INACTIVE', 'MEMBERSHIP_INACTIVE'],
+          },
+        },
+        required: ['eligible'],
+      },
+      title: { type: 'string', nullable: true },
+      description: { type: 'string', nullable: true },
+      closeReason: { type: 'string', nullable: true },
+      closeSummary: { type: 'string', nullable: true },
+      closedAt: { ...dateTime, nullable: true },
+      createdAt: dateTime,
+      updatedAt: dateTime,
+    },
+    ['id', 'folio', 'conversationId', 'citizenId', 'status', 'priority', 'source', 'createdAt', 'updatedAt'],
+  ),
+  TenantTicketPage: object(
+    {
+      data: { type: 'array', items: ref('TenantTicket') },
+      pagination: object(
+        {
+          totalItems: { type: 'integer', minimum: 0 },
+          totalPages: { type: 'integer', minimum: 1 },
+          currentPage: { type: 'integer', minimum: 1 },
+          itemsPerPage: { type: 'integer', minimum: 1 },
+          hasNextPage: { type: 'boolean' },
+          hasPrevPage: { type: 'boolean' },
+        },
+        ['totalItems', 'totalPages', 'currentPage', 'itemsPerPage', 'hasNextPage', 'hasPrevPage'],
+      ),
+    },
+    ['data', 'pagination'],
   ),
 };
 
@@ -778,6 +845,673 @@ export const tenantPaths = {
         200: jsonResponse('Shared catalog page', object({ items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } }, ['items', 'meta'])),
         401: error('Authentication required'),
         403: error('Tenant context, CRM permission or crm capability denied'),
+      },
+    },
+  },
+  '/api/v1/tenant/tickets': {
+    get: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List tickets of the authorized tenant',
+      description:
+        'Requires tenant.tickets.read and the tickets capability. X-Tenant-ID is a ' +
+        'context request only; membership, tenant status, capability and permission ' +
+        'are revalidated server-side. Search, filters, sorting and pagination only ' +
+        'narrow the authorized partition. Totals are cached per tenant partition.',
+      parameters: [
+        ...tenantHeader,
+        { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 500, default: 1 } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 50, default: 25 } },
+        { name: 'sortBy', in: 'query', required: false, schema: { type: 'string', enum: ['updatedAt', 'createdAt', 'priority'] } },
+        { name: 'sort', in: 'query', required: false, schema: { type: 'string', enum: ['asc', 'desc'] } },
+        { name: 'citizenId', in: 'query', required: false, schema: uuid },
+        { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] } },
+        { name: 'priority', in: 'query', required: false, schema: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] } },
+        { name: 'departmentSlug', in: 'query', required: false, schema: { type: 'string', maxLength: 100 } },
+        { name: 'assignedUserId', in: 'query', required: false, schema: uuid },
+        { name: 'search', in: 'query', required: false, schema: { type: 'string', maxLength: 255 } },
+      ],
+      responses: {
+        200: jsonResponse('Tenant tickets', ref('TenantTicketPage')),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+      },
+    },
+    post: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Create a ticket in the authorized tenant',
+      description:
+        'Requires tenant.tickets.manage and the tickets capability. Conversation, ' +
+        'citizen and department must belong to the authorized tenant; ownership is ' +
+        'derived from persisted rows and the scope, never from the body. A tenantId ' +
+        'in the body is ignored. One active ticket per conversation is preserved.',
+      parameters: tenantHeader,
+      requestBody: body(
+        json(
+          object(
+            {
+              conversationId: uuid,
+              citizenId: uuid,
+              title: { type: 'string', maxLength: 255 },
+              description: { type: 'string', maxLength: 10000 },
+              priority: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] },
+              source: { type: 'string', enum: ['WHATSAPP', 'WEB', 'OTHER'] },
+              departmentSlug: { type: 'string', maxLength: 100 },
+            },
+            ['conversationId', 'citizenId'],
+          ),
+        ),
+      ),
+      responses: {
+        201: jsonResponse('Created ticket', object({ ticket: ref('TenantTicket') }, ['ticket'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+        404: error('Conversation, citizen or department not found in the authorized tenant'),
+        409: error('The conversation already has an active ticket'),
+      },
+    },
+  },
+  '/api/v1/tenant/tickets/{ticketId}': {
+    parameters: [
+      { name: 'ticketId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    get: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Read one ticket of the authorized tenant',
+      description:
+        'Requires tenant.tickets.read and the tickets capability. A ticket of ' +
+        'another tenant is indistinguishable from an absent one (opaque 404).',
+      responses: {
+        200: jsonResponse('Ticket detail', object({ ticket: ref('TenantTicket') }, ['ticket'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+        404: error('Ticket not found in the authorized tenant'),
+      },
+    },
+    delete: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Blocked: physical ticket deletion',
+      description:
+        'Tickets are traceability records. Physical deletion is not part of the domain ' +
+        'contract and always returns 409 with no write.',
+      responses: {
+        409: error('TICKET_OPERATION_BLOCKED'),
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+      },
+    },
+  },
+  '/api/v1/tenant/tickets/{ticketId}/messages': {
+    parameters: [
+      { name: 'ticketId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    get: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List messages associated with an owned ticket',
+      description:
+        'Requires tenant.tickets.read and the tickets capability. The ticket is ' +
+        'resolved inside the ticket scope before any message is read; messages are ' +
+        'then filtered by the same tenant. A foreign ticket returns 404.',
+      parameters: [
+        { name: 'cursor', in: 'query', required: false, schema: uuid },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+      ],
+      responses: {
+        200: jsonResponse('Ticket messages', object({ items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } }, ['items', 'meta'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+        404: error('Ticket not found in the authorized tenant'),
+      },
+    },
+  },
+  '/api/v1/tenant/tickets/{ticketId}/status': {
+    parameters: [
+      { name: 'ticketId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    patch: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Apply an FSM status transition',
+      description:
+        'Requires tenant.tickets.manage and the tickets capability. Only transitions ' +
+        'allowed by the existing FSM are accepted; closing clears the conversation ' +
+        'active-ticket pointer for the same tenant.',
+      requestBody: body(
+        json(
+          object(
+            {
+              status: { type: 'string', enum: ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] },
+              escalationReason: { type: 'string', maxLength: 500 },
+            },
+            ['status'],
+          ),
+        ),
+      ),
+      responses: {
+        200: jsonResponse('Updated ticket', object({ ticket: ref('TenantTicket') }, ['ticket'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+        404: error('Ticket not found in the authorized tenant'),
+        409: error('Invalid ticket transition'),
+      },
+    },
+  },
+  '/api/v1/tenant/tickets/{ticketId}/close': {
+    parameters: [
+      { name: 'ticketId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    post: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Close an owned ticket',
+      description:
+        'Requires tenant.tickets.manage and the tickets capability. The ticket must ' +
+        'exist in the authorized tenant and must not already be closed.',
+      requestBody: body(
+        json(
+          object({
+            reason: { type: 'string', maxLength: 50 },
+            summary: { type: 'string', maxLength: 2000 },
+          }),
+        ),
+      ),
+      responses: {
+        200: jsonResponse('Closed ticket', object({ ticket: { type: 'object' } }, ['ticket'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+        404: error('Ticket not found in the authorized tenant'),
+        409: error('Ticket is already closed'),
+      },
+    },
+  },
+  '/api/v1/tenant/tickets/{ticketId}/assign': {
+    parameters: [
+      { name: 'ticketId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    post: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Assign, reassign or unassign a ticket',
+      description:
+        'Requires tenant.tickets.manage and the tickets capability. The target user must be ' +
+        'active and have an active membership in the ticket tenant; a department must belong ' +
+        'to that tenant, be active and be inside its service schedule. `userId: null` ' +
+        'unassigns. A read grant never authorizes this write.',
+      requestBody: body(
+        json(
+          object({
+            userId: { ...uuid, nullable: true },
+            departmentSlug: { type: 'string', maxLength: 100 },
+          }),
+        ),
+      ),
+      responses: {
+        200: jsonResponse('Assigned ticket', object({ ticket: ref('TenantTicket') }, ['ticket'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+        404: error('Ticket or department not found in the authorized tenant'),
+        409: error(
+          'Assignee not eligible, department inactive/closed, or ticket closed',
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/tickets/{ticketId}/transfer': {
+    parameters: [
+      { name: 'ticketId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    post: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Transfer a ticket to another department',
+      description:
+        'Requires tenant.tickets.manage and the tickets capability. The destination department ' +
+        'must belong to the same tenant, be active and be inside its service schedule. The ' +
+        'ticket and its conversation keep their owner and are updated in one transaction. If ' +
+        'the current assignee is no longer eligible the transfer is rejected; reassign or ' +
+        'unassign explicitly first.',
+      requestBody: body(json(object({ departmentSlug: { type: 'string', maxLength: 100 } }, [
+        'departmentSlug',
+      ]))),
+      responses: {
+        200: jsonResponse('Transferred ticket', object({ ticket: ref('TenantTicket') }, ['ticket'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+        404: error('Ticket or department not found in the authorized tenant'),
+        409: error(
+          'Department inactive/closed, current assignee ineligible, or ticket closed',
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/tickets/{ticketId}/reopen': {
+    parameters: [
+      { name: 'ticketId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    post: {
+      tags: ['Tenant tickets'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Blocked: reopen',
+      description: 'The ticket FSM has no regressions. Always returns 409 and performs no write.',
+      responses: {
+        409: error('TICKET_OPERATION_BLOCKED'),
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+      },
+    },
+  },
+  '/api/v1/tenant/notifications': {
+    get: {
+      tags: ['Tenant notifications'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List the authenticated recipient ticket notifications',
+      description:
+        'Requires tenant.tickets.read|manage and the tickets capability. The tenant comes ' +
+        'from X-Tenant-ID through TenantContext and the recipient from the JWT. Rows are ' +
+        'revalidated on every request: the ticket must still belong to the tenant and be ' +
+        'assigned to the user. Another recipient, another tenant or a reassigned ticket is ' +
+        'excluded; a foreign id is an opaque 404.',
+      parameters: [
+        ...tenantHeader,
+        { name: 'cursor', in: 'query', required: false, schema: { type: 'string', maxLength: 1024 } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 50, default: 25 } },
+      ],
+      responses: {
+        200: jsonResponse(
+          'Recipient notifications',
+          object(
+            {
+              data: { type: 'array', items: ref('TenantNotification') },
+              meta: object(
+                {
+                  nextCursor: { type: 'string', nullable: true },
+                  hasNextPage: { type: 'boolean' },
+                },
+                ['nextCursor', 'hasNextPage'],
+              ),
+            },
+            ['data', 'meta'],
+          ),
+        ),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+      },
+    },
+  },
+  '/api/v1/tenant/notifications/unread-count': {
+    get: {
+      tags: ['Tenant notifications'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Count unread ticket notifications for the recipient',
+      description:
+        'Same authorization and revalidation as the feed. Counters never cross recipients or tenants.',
+      parameters: tenantHeader,
+      responses: {
+        200: jsonResponse(
+          'Unread count',
+          object({ data: object({ unread: { type: 'integer', minimum: 0 } }, ['unread']) }, [
+            'data',
+          ]),
+        ),
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+      },
+    },
+  },
+  '/api/v1/tenant/notifications/read-all': {
+    post: {
+      tags: ['Tenant notifications'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Mark every visible notification of the recipient as read',
+      description:
+        'Updates only rows that pass the recipient, owner and revalidation predicates of the feed.',
+      parameters: tenantHeader,
+      responses: {
+        200: jsonResponse(
+          'Updated rows',
+          object({ data: object({ updated: { type: 'integer', minimum: 0 } }, ['updated']) }, [
+            'data',
+          ]),
+        ),
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+      },
+    },
+  },
+  '/api/v1/tenant/notifications/{notificationId}/read': {
+    parameters: [
+      { name: 'notificationId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    post: {
+      tags: ['Tenant notifications'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Mark one owned notification as read',
+      description:
+        'Idempotent for an already read row. A row of another recipient or tenant returns the ' +
+        'same opaque 404 as a missing one and is never modified.',
+      responses: {
+        200: jsonResponse(
+          'Read marker',
+          object({ data: object({ id: uuid, readAt: dateTime }, ['id', 'readAt']) }, ['data']),
+        ),
+        401: error('Authentication required'),
+        403: error('Tenant context, ticket permission or tickets capability denied'),
+        404: error('Notification not found for this recipient and tenant'),
+      },
+    },
+  },
+  '/api/v1/tenant/campaigns': {
+    get: {
+      tags: ['Tenant campaigns'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List campaigns of the authorized tenant',
+      description:
+        'Requires tenant.campaigns.read (or manage) and the campaigns capability. ' +
+        'X-Tenant-ID is a context request only. The scope tenant is merged last, so ' +
+        'filters cannot widen the partition and another tenant is never returned.',
+      parameters: [
+        ...tenantHeader,
+        { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100000, default: 1 } },
+      ],
+      responses: {
+        200: jsonResponse('Tenant campaign page', object({ rows: { type: 'array', items: { type: 'object' } }, total: { type: 'integer' }, page: { type: 'integer' }, pageSize: { type: 'integer' } }, ['rows', 'total', 'page', 'pageSize'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, campaign permission or campaigns capability denied'),
+      },
+    },
+    post: {
+      tags: ['Tenant campaigns'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Create a private campaign without executing it',
+      description:
+        'Requires tenant.campaigns.manage and the campaigns capability. Line, WABA, ' +
+        'template, attachment and audience ownership are proven server-side; a body ' +
+        'tenantId/createdBy is rejected. Citizen audiences additionally require the ' +
+        'crm capability and tenant.crm.read. The campaign is persisted queued and is ' +
+        'never dispatched to Cloud Tasks or the provider in Phase 2.6E.',
+      parameters: [
+        ...tenantHeader,
+        { name: 'Idempotency-Key', in: 'header', required: true, schema: uuid },
+      ],
+      requestBody: body(json(object({}, []))),
+      responses: {
+        202: jsonResponse('Persisted campaign', object({ id: uuid, total: { type: 'integer' }, status: { type: 'string' } }, ['id', 'total', 'status'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, campaign permission, campaigns/crm capability or CRM permission denied'),
+        404: error('Line or template not found in the authorized tenant'),
+        409: error('Idempotency key reused with a different request hash'),
+      },
+    },
+  },
+  '/api/v1/tenant/campaigns/{campaignId}': {
+    parameters: [
+      { name: 'campaignId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    get: {
+      tags: ['Tenant campaigns'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Read one campaign of the authorized tenant',
+      description:
+        'Requires tenant.campaigns.read (or manage) and the campaigns capability. ' +
+        'A campaign of another tenant or a historical campaign is an opaque 404.',
+      responses: {
+        200: jsonResponse('Campaign detail with owned recipients', object({ id: uuid, counts: { type: 'object' }, recipients: { type: 'array', items: { type: 'object' } } }, ['id', 'counts', 'recipients'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, campaign permission or campaigns capability denied'),
+        404: error('Campaign not found in the authorized tenant'),
+      },
+    },
+  },
+  '/api/v1/tenant/campaigns/media': {
+    post: {
+      tags: ['Tenant campaigns'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Upload private campaign media',
+      description:
+        'Requires tenant.campaigns.manage and the campaigns capability. The file is ' +
+        'validated (MIME, signature, size), written under a server-generated tenant ' +
+        'namespace and persisted with explicit ownership. It never starts a send and ' +
+        'never calls Meta. On persistence failure only the exact created object is ' +
+        'compensated.',
+      parameters: tenantHeader,
+      requestBody: body({
+        required: true,
+        content: {
+          'multipart/form-data': {
+            schema: object(
+              { lineId: uuid, templateId: { type: 'string', pattern: '^\\d+$' }, file: { type: 'string', format: 'binary' } },
+              ['lineId', 'templateId', 'file'],
+            ),
+          },
+        },
+      }),
+      responses: {
+        201: jsonResponse('Owned private attachment', object({ id: uuid, filename: { type: 'string' }, mediaType: { type: 'string' } }, ['id', 'filename', 'mediaType'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, campaign permission or campaigns capability denied'),
+        404: error('Line or template not found in the authorized tenant'),
+        502: error('Private storage or metadata persistence failed'),
+        503: error('Private media storage is not configured'),
+      },
+    },
+  },
+  '/api/v1/tenant/campaigns/media/{attachmentId}': {
+    parameters: [
+      { name: 'attachmentId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    get: {
+      tags: ['Tenant campaigns'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Sign a private campaign attachment',
+      description:
+        'Requires tenant.campaigns.read (or manage) and the campaigns capability. ' +
+        'Row ownership, tenant namespace and the claiming campaign are rechecked before ' +
+        'signing. Foreign and historical rows return an opaque 404. An already issued ' +
+        'URL remains valid until its 15-minute expiry; revocation stops new signatures only.',
+      responses: {
+        200: jsonResponse('Signed URL', object({ id: uuid, url: { type: 'string' }, expiresAt: dateTime }, ['id', 'url', 'expiresAt'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, campaign permission or campaigns capability denied'),
+        404: error('Attachment not found in the authorized tenant'),
+        503: error('Private media storage is not configured'),
+      },
+    },
+  },
+  '/api/v1/tenant/templates/lines': {
+    get: {
+      tags: ['Tenant templates'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List authorized WhatsApp lines of the tenant',
+      description:
+        'Requires tenant.templates.read (or manage) and the templates capability. ' +
+        'Only active lines of the authorized tenant with a WABA are returned.',
+      parameters: tenantHeader,
+      responses: {
+        200: jsonResponse('Authorized lines', { type: 'array', items: object({ id: uuid, name: { type: 'string' }, phone: { type: 'string', nullable: true }, wabaId: { type: 'string', nullable: true } }, ['id', 'name', 'phone', 'wabaId']) }),
+        401: error('Authentication required'),
+        403: error('Tenant context, template permission or templates capability denied'),
+      },
+    },
+  },
+  '/api/v1/tenant/templates/stream': {
+    get: {
+      tags: ['Tenant templates'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Blocked: private template status stream',
+      description:
+        'An authorized initial subscription does not prove authorization for the whole connection ' +
+        'and no verifiable revalidation strategy exists yet. Always returns 409 with no stream.',
+      parameters: tenantHeader,
+      responses: {
+        409: error('TEMPLATE_OPERATION_BLOCKED'),
+        401: error('Authentication required'),
+        403: error('Tenant context, template permission or templates capability denied'),
+      },
+    },
+  },
+  '/api/v1/tenant/templates/{lineId}': {
+    parameters: [
+      { name: 'lineId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    get: {
+      tags: ['Tenant templates'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List templates of an authorized line',
+      description:
+        'Requires tenant.templates.read (or manage) and the templates capability. The ' +
+        'line must belong to the tenant; its WABA and credentials are resolved server-side.',
+      parameters: [
+        { name: 'after', in: 'query', required: false, schema: { type: 'string' } },
+        { name: 'name', in: 'query', required: false, schema: { type: 'string', maxLength: 512 } },
+        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100 } },
+      ],
+      responses: {
+        200: jsonResponse('Template page', object({ data: { type: 'array', items: { type: 'object' } }, nextCursor: { type: 'string', nullable: true } }, ['data'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, template permission or templates capability denied'),
+        404: error('Line not found in the authorized tenant'),
+        502: error('Provider rejected the operation'),
+      },
+    },
+    post: {
+      tags: ['Tenant templates'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Create a template on an authorized line',
+      description:
+        'Requires tenant.templates.manage and the templates capability. This is template ' +
+        'administration, not a message send. Ownership is recorded only for the authorized WABA.',
+      requestBody: body(json(object({ name: { type: 'string' }, language: { type: 'string' }, category: { type: 'string' }, body: { type: 'string' } }, ['name', 'language', 'category', 'body']))),
+      responses: {
+        201: jsonResponse('Created template', object({ id: { type: 'string' }, status: { type: 'string' } }, ['id', 'status'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, template permission or templates capability denied'),
+        404: error('Line not found in the authorized tenant'),
+        502: error('Provider rejected the operation'),
+      },
+    },
+    delete: {
+      tags: ['Tenant templates'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Delete a template by name on an authorized line',
+      description: 'Requires tenant.templates.manage and the templates capability.',
+      parameters: [
+        { name: 'name', in: 'query', required: true, schema: { type: 'string', pattern: '^[a-z0-9_]+$' } },
+      ],
+      responses: {
+        200: jsonResponse('Provider result', { type: 'object' }),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, template permission or templates capability denied'),
+        404: error('Line not found in the authorized tenant'),
+        502: error('Provider rejected the operation'),
+      },
+    },
+  },
+  '/api/v1/tenant/templates/{lineId}/samples': {
+    parameters: [
+      { name: 'lineId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    post: {
+      tags: ['Tenant templates'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Upload a template sample through an authorized line',
+      description:
+        'Requires tenant.templates.manage and the templates capability. MIME, signature and ' +
+        'size are validated before the provider session is created with the line credentials.',
+      requestBody: body({
+        required: true,
+        content: {
+          'multipart/form-data': {
+            schema: object({ file: { type: 'string', format: 'binary' } }, ['file']),
+          },
+        },
+      }),
+      responses: {
+        200: jsonResponse('Provider sample handle', object({ handle: { type: 'string' } }, ['handle'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, template permission or templates capability denied'),
+        404: error('Line not found in the authorized tenant'),
+        502: error('Provider rejected the operation'),
+      },
+    },
+  },
+  '/api/v1/tenant/templates/{lineId}/{templateId}': {
+    parameters: [
+      { name: 'lineId', in: 'path', required: true, schema: uuid },
+      { name: 'templateId', in: 'path', required: true, schema: { type: 'string', pattern: '^\\d+$' } },
+      ...tenantHeader,
+    ],
+    post: {
+      tags: ['Tenant templates'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Edit an owned template',
+      description:
+        'Requires tenant.templates.manage and the templates capability. Name, language and ' +
+        'parameter format are immutable; a foreign template id is an opaque 404.',
+      requestBody: body(json(object({}, []))),
+      responses: {
+        200: jsonResponse('Provider result', { type: 'object' }),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, template permission or templates capability denied'),
+        404: error('Line or template not found in the authorized tenant'),
+        502: error('Provider rejected the operation'),
+      },
+    },
+  },
+  '/api/v1/tenant/templates/{lineId}/{templateId}/analytics': {
+    parameters: [
+      { name: 'lineId', in: 'path', required: true, schema: uuid },
+      { name: 'templateId', in: 'path', required: true, schema: { type: 'string', pattern: '^\\d+$' } },
+      ...tenantHeader,
+    ],
+    get: {
+      tags: ['Tenant templates'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Read provider analytics for an owned template',
+      description:
+        'Requires tenant.templates.read (or manage) and the templates capability. Ownership is ' +
+        'verified against the authorized line and WABA before the provider call.',
+      responses: {
+        200: jsonResponse('Provider analytics', { type: 'object' }),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, template permission or templates capability denied'),
+        404: error('Line or template not found in the authorized tenant'),
+        502: error('Provider rejected the operation'),
       },
     },
   },

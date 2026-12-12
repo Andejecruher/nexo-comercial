@@ -11,6 +11,7 @@ import { authMiddleware } from '../middlewares/auth.middleware';
 import { requireAnyPermission, requirePermissions } from '../middlewares/permission.middleware';
 import type { PrismaService } from '../services/prisma.service';
 import { TemplateManagementService } from '../services/templates/template-management.service';
+import { historicalPlatformTemplateScope } from '../repositories/template-scope';
 import { TemplateStatusService } from '../services/templates/template-status.service';
 import { templateInputSchema } from '../services/templates/template.schemas';
 import { parseMultipartForm } from '../utils/multipart';
@@ -32,7 +33,12 @@ const route =
   };
 export function createTemplatesRouter(prisma: PrismaService): Router {
   const router = Router();
-  const service = new TemplateManagementService(prisma);
+  // Legacy surface: explicit platform-historical scope. It can never see or
+  // mutate a tenant-owned template. Tenant routes arrive in Phase 2.6E.
+  const service = new TemplateManagementService(
+    prisma,
+    historicalPlatformTemplateScope('templates.legacy-route', 'write'),
+  );
   const updates = new TemplateStatusService(prisma);
   router.use(
     authMiddleware,
@@ -49,6 +55,16 @@ export function createTemplatesRouter(prisma: PrismaService): Router {
     route(async (req, res) => {
       if (typeof req.query.lineId !== 'string') throw AppError.badRequest('lineId requerido');
       const config = await service.config(req.query.lineId);
+      // A WABA shared with a tenant-owned line is ambiguous: the legacy stream
+      // cannot prove which company an event belongs to, so it is denied.
+      const privateLines = await prisma.communicationLine.count({
+        where: {
+          whatsappBusinessAccountId: config.businessAccountId,
+          tenantId: { not: null },
+        },
+      });
+      if (privateLines)
+        throw AppError.forbidden('La línea comparte cuenta de WhatsApp con una empresa');
       const from = req.get('Last-Event-ID') ?? req.query.cursor;
       if (
         typeof from !== 'string' ||
