@@ -207,3 +207,27 @@ blocked for tenant-owned data. They may not reach the new send path indirectly.
   loop opened in 2.4F (provider acceptance is not delivery).
 - Per-tenant enablement is not implemented; the strategy is in `ROLLOUT_PLAN.md`.
 
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+

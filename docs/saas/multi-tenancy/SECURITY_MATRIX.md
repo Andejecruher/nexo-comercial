@@ -166,7 +166,98 @@ scoped ticket read/write is 2.5C/2.5D.
 | 25C-14 | Historical scope recovers private data | Scope partition + parent filters | PG cases 19–20 | IV |
 | 25C-15 | Inconsistent historical notification leaks | Migration 75 relation + feed predicate | PG case 21, upgrade suite | IV |
 | 25C-16 | Legacy consumer silently gets historical default | Explicit scope at each construction site | code inventory | IV |
-| 25C-17 | Tenant ticket HTTP authorization | Router + permissions + capability | none | P (2.5D) |
-| 25C-18 | Assignee revalidation after suspension | Revalidate on use | none | P (2.5E) |
+| 25C-17 | Tenant ticket HTTP authorization | Router + permissions + capability | `tenant-tickets-http` (39; 62 after 2.5E) | IV |
+| 25C-18 | Assignee revalidation after suspension | Revalidate on use; derived eligibility; no access by assignment | `tenant-tickets-http` 52 | IV |
+| 25C-18b | Foreign/suspended/disabled assignee | Active membership + active user at write time | `tenant-tickets-http` 43–46 | IV |
+| 25C-18c | Cross-tenant department transfer | Department resolved inside the ticket tenant; ticket+conversation in one transaction | `tenant-tickets-http` 48–51, 60 | IV |
 | 25C-19 | Tenant-aware AI/worker | Verified context in each producer | none | P (2.5F) |
 | 25C-20 | Independent review | External reviewer | unavailable | B |
+
+## Phase 2.5F notification and realtime rows
+
+| ID | Threat | Control | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| 25F-1 | Notification addressed to an arbitrary user | Recipient resolved from persisted ticket assignee; payload never authoritative | projector unit tests; PG production suite | IV |
+| 25F-2 | Recipient without membership | DB trigger + projection revalidation | `tenant-notifications-http` trigger case | IV |
+| 25F-3 | User reads another recipient's feed | Recipient predicate on list/count/read/read-all | `tenant-notifications-http` 01, 04–06 | IV |
+| 25F-4 | Dual user mixes companies | Context-selected tenant predicate | `tenant-notifications-http` 02 | IV |
+| 25F-5 | Reassigned ticket still delivered | Current-assignee join on every request | `tenant-notifications-http` 01 | IV |
+| 25F-6 | Foreign UUID discloses existence | Opaque 404, no write | `tenant-notifications-http` 06 | IV |
+| 25F-7 | Ticket event leaks into messaging room | Domain room routing | `websocket-gateway-ticket-rooms` | IV (unit) |
+| 25F-8 | Messaging member receives ticket payload | Ticket room requires ticket permission + capability | `websocket-gateway-ticket-rooms` | IV (unit) |
+| 25F-9 | Global admin receives tenant ticket content | Tenant rooms only; platform room excluded | `websocket-gateway-ticket-rooms` | IV (unit) |
+| 25F-10 | Ticket and attach diverge | Single transaction composition | `ticket.service` unit cases | IV |
+| 25F-11 | Duplicate event creates duplicate notification | Unique `event_id` + `skipDuplicates` | projector unit | IV |
+| 25F-12 | Push-based revocation | None implemented; 60 s heartbeat only | gateway heartbeat | P |
+| 25F-13 | Bulk worker processes foreign ticket | Worker not adapted | inventory | B |
+| 25F-14 | AI tool closes foreign ticket | Tools blocked | inventory | B |
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+Phase 2.5G closes the ticket domain technically; independent security acceptance remains blocked.
+
+## Phase 2.6B update — campaign domain
+
+The commercial WhatsApp campaign tables now have explicit or derived ownership
+(see [CAMPAIGN_DATA_OWNERSHIP.md](CAMPAIGN_DATA_OWNERSHIP.md) and
+[CAMPAIGN_SECURITY_MATRIX.md](CAMPAIGN_SECURITY_MATRIX.md)).
+
+- PostgreSQL rejects cross-tenant campaign/line/contact/message/attachment/
+  template/status combinations and owner reassignment/clearing.
+- Legacy campaign and template routes are platform-historical only; a private
+  line, contact, attachment or campaign is not reachable through them.
+- The campaign worker, poller, reconciler, status webhook and message projection
+  fail closed for tenant-owned campaigns.
+- No campaign capability or permission exists, no tenant is enabled and
+  `TENANT_OUTBOUND_MESSAGING_ENABLED` remains `false`.
+
+Residuals: private media, tenant-aware template/line operations (2.6D); tenant
+HTTP authorization (2.6E); tenant execution/Outbox (2.6F); tenant
+webhook/status/realtime (2.6G). 2.6C replaced the global idempotency index with
+tenant + historical partial indexes and added the scoped campaign repository.
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- Campaign and template tenant routes were added with the full negative authorization chain; no execution route exists.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

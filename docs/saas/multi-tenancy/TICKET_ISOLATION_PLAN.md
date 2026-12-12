@@ -1,7 +1,13 @@
 # Ticket isolation plan (Phase 2.5A design)
 
-Status: **2.5A design; 2.5B and 2.5C implemented and verified in disposable
-PostgreSQL**. 2.5D–2.5G remain pending. No tenant is enabled.
+Status: **2.5A design; 2.5B, 2.5C, 2.5D and 2.5E implemented and verified in
+disposable PostgreSQL. 2.5F partially implemented (notifications, ticket
+realtime rooms, orchestrator atomicity); distributed revocation, bulk actions and
+AI/handover consumers remain pending or blocked. 2.5G remains pending. No tenant
+is enabled.**
+
+2.5E implementation: [TICKET_ASSIGNMENT_AND_TRANSFER.md](TICKET_ASSIGNMENT_AND_TRANSFER.md).
+2.5F implementation: [TICKET_NOTIFICATIONS_AND_EVENTS.md](TICKET_NOTIFICATIONS_AND_EVENTS.md).
 
 Companion documents:
 - [Ticket domain audit](TICKET_DOMAIN_AUDIT.md)
@@ -375,6 +381,13 @@ Implementation decisions:
 
 ### 2.5D — HTTP authorization and capabilities
 
+**Result: implemented and verified.** Tenant router
+`/api/v1/tenant/tickets`, ticket RBAC, `tickets` capability (default deny),
+migration `00000000000076`, HTTP matrix and internal producer containment. See
+[TICKET_HTTP_AUTHORIZATION.md](TICKET_HTTP_AUTHORIZATION.md). Assignment,
+transfer, reopen and physical deletion are explicitly blocked; tenant
+notifications, analytics, AI and bulk actions remain 2.5F. No tenant is enabled.
+
 - **Scope:** tenant ticket router, permissions, `tickets` capability, legacy
   route narrowing, notification/analytics read scoping.
 - **Dependencies:** 2.5C.
@@ -415,6 +428,11 @@ Implementation decisions:
 - **Blockers:** 2.5D.
 
 ### 2.5F — Notifications and async processing
+
+**Result: partially implemented and verified.** Notifications, ticket realtime
+rooms and orchestrator atomicity are implemented; distributed revocation, bulk
+actions and AI/handover consumers are not. See
+[TICKET_NOTIFICATIONS_AND_EVENTS.md](TICKET_NOTIFICATIONS_AND_EVENTS.md).
 
 - **Scope:** ingress/orchestrator/AI tool context propagation, bulk worker,
   notification projector/feed, realtime ticket events, analytics partition.
@@ -462,3 +480,9 @@ available.
 The recommended order is strictly sequential: 2.5B → 2.5C → 2.5D → 2.5E →
 2.5F → 2.5G. Parallelizing 2.5C with 2.5B would produce repository code that
 cannot be verified against real constraints.
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+All checkpoints 2.5B-2.5G are closed for technical acceptance; 2.5G added media authorization and structured-schedule verification.

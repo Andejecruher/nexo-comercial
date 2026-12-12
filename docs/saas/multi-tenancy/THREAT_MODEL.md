@@ -111,3 +111,9 @@ Residual risk: the parking footprint is inferred from durable fields (there is
 no dedicated `parked_at` column), so a very old ordinary pending row could be
 included; the action preserves the row and requires an operator to accept the
 retention policy.
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+The ticket-media bypass (P3) is now part of the threat history and is mitigated.

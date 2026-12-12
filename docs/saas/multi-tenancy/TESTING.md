@@ -368,3 +368,196 @@ Disposable PostgreSQL database, migrated and dropped in the same run.
 
 Migration count is now 76 directories (74 baseline + ticket ownership +
 notification relation).
+
+## Phase 2.5D ticket HTTP authorization and capabilities
+
+Disposable PostgreSQL database, migrated and dropped in the same run.
+
+| Validation | Result |
+| --- | --- |
+| `tenant-tickets-http.postgres.test.ts` | 39/39 (auth/context, capability, RBAC, reads, mutations, blocked operations, legacy containment, inbound with tickets disabled) |
+| `ticket-ownership-containment.test.ts` | 13/13 (scope RBAC added) |
+| `tenant-capability-catalog.test.ts` | 4/4 |
+| `tenant-capabilities.postgres.test.ts` | snapshot now includes `tickets: false` |
+| Full unit suite | 188 suites passed + 1 skipped; 1877 passed, 2 skipped |
+| Isolated PostgreSQL suites (tickets, CRM, messaging HTTP, capabilities, context, integrity, upgrade) | PASS |
+| Full PostgreSQL suite | 21/29 suites passed, 8 failed. The 8 failing suites connected directly to the intentionally stale shared local database (`realtime_outbox_events.tenant_id`/`conversation_id` missing). 2.5E later proved the cause: all 29 pass on a freshly migrated disposable database. |
+| Backend typecheck / test typecheck / lint / build | PASS / PASS / 0 errors (3 pre-existing warnings) / PASS |
+| Prisma validate / generate | PASS |
+| Fresh migration + upgrade | PASS (`ticket-tenant-upgrade`, isolated suites) |
+| Core seed twice on a disposable DB | 2 ticket permissions, 0 ticket capability rows, 0 grants (idempotent) |
+| Frontend shared tests | 58 files / 431 tests passed |
+| Frontend typecheck | One pre-existing error in `RegisterForm.tsx` (unrelated file); the new client typechecks |
+
+Migration count is now 77 directories (76 + ticket capability and permissions).
+
+
+## Phase 2.5E assignment, transfer and membership lifecycle
+
+Validation gate: `jest.postgres.config.js` now runs `postgres-global-setup.js`,
+which creates one uniquely named local database, applies `prisma migrate deploy`
+and exports its URL; `postgres-global-teardown.js` drops only that database. No
+suite depends on the shared development database any more.
+
+| Validation | Result |
+| --- | --- |
+| `tenant-tickets-http.postgres.test.ts` | 62/62 (2.5D matrix + assignment, reassignment, unassignment, foreign/no-membership/suspended/disabled assignee, dual member, department transfer, foreign/inactive/closed department, suspension traceability, read-only denial, capability denial, Owner denial, body tenantId, foreign UUID, concurrency, FSM race, module boundary) |
+| Full PostgreSQL suite | 29/29 suites, 369 passed, 1 skipped, 0 failed |
+| Backend unit suite | 188 suites passed + 1 skipped; 1877 passed, 2 skipped |
+| Backend typecheck / test typecheck / lint | PASS / PASS / 0 errors (3 pre-existing warnings) |
+| Prisma validate / generate | PASS |
+| Migration count | 77 (unchanged; 2.5E required no migration) |
+| Frontend tickets client | types + `assignTenantTicket` / `transferTenantTicket` added |
+
+The previously failing eight suites now pass in the disposable database; their
+failures were caused by an outdated shared schema, never by weakened
+assertions.
+
+
+## Phase 2.5F notifications, realtime domains and async processing
+
+Validation gate: the same disposable PostgreSQL runner from 2.5E
+(`postgres-global-setup.js` → `prisma migrate deploy` → per-suite isolated
+databases → `postgres-global-teardown.js`). The baseline was reproduced before
+any change: 29 suites / 369 passed / 1 skipped.
+
+| Validation | Result |
+| --- | --- |
+| `tenant-notifications-http.postgres.test.ts` (new) | 11/11 (recipient-only feed, reassigned ticket excluded, dual user per workspace, counts, owned mark-as-read, foreign UUID opaque 404, mark-all isolation, no ticket permission, Owner, suspended membership, suspended tenant, disabled capability, global admin without membership, unauthenticated/missing context, recipient membership trigger) |
+| `ticket-notification-production.postgres.test.ts` (new) | 4/4 (outbox + addressed notification in one mutation, reassignment keeps both historical rows, ineligible assignee rolls back ticket and notification, status update event) |
+| `notification-projector.service.test.ts` | 6/6 (recipient active, suspended, foreign tenant, missing ticket permission, idempotent projection) |
+| `ticket-event.builder.test.ts` | assigned/updated builders + closed patch |
+| `websocket-gateway-ticket-rooms.test.ts` (new) | 5/5 (ticket room vs messaging room, platform:admin exclusion, ticket-only subscription, capability disabled) |
+| `ticket.service.test.ts` | 24/24 (includes combined get-or-create + attach single transaction) |
+| Full PostgreSQL suite | 31/31 suites, 384 passed, 1 skipped, 0 failed |
+| Full backend unit suite | 188 suites passed + 1 skipped; 1886 passed, 2 skipped |
+| Backend typecheck / test typecheck / lint | PASS / PASS / 0 errors (3 pre-existing warnings) |
+| Backend build | PASS |
+| Frontend shared tests | 59 files / 437 passed |
+| Pub/Sub emulator distributed tests | NOT RUN — emulator environment unavailable in this workspace; no revocation/distributed claim |
+| Migration count | 78 directories (77 + notification recipient/read state) |
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+2.5G baseline: 1895 unit, 389 PostgreSQL, 67 HTTP tickets, 11 HTTP notifications, 673 frontend, 3 Pub/Sub emulator tests.
+
+## Phase 2.6B verification (campaign ownership)
+
+Executed on a disposable PostgreSQL database created by the existing Jest
+global setup; the shared development database was not migrated or touched.
+
+| Gate | Result |
+| --- | --- |
+| `prisma validate` | Passed |
+| `prisma generate` | Passed |
+| Fresh migration (all migrations from zero) | Passed (integrity suite) |
+| Upgrade 77 → 78 with legacy fixtures | Passed (3 tests) |
+| Backend typecheck / test typecheck | Passed |
+| Backend lint | 0 errors, 33 warnings |
+| Backend build | Passed |
+| Unit suite | 189 suites passed, 1 skipped; 1896 passed, 2 skipped |
+| PostgreSQL suite | 33 suites passed; 419 passed, 1 skipped |
+
+New suites:
+
+- `src/__tests__/postgres/campaign-tenant-integrity.postgres.test.ts` (27):
+  two tenants, a dual user, independent lines/WABAs/contacts/messages, private
+  and historical campaigns, templates, attachments, CSV recipients and status
+  events. Integrity rejections come from PostgreSQL; containment uses the real
+  database with fake provider/storage.
+- `src/__tests__/postgres/campaign-tenant-upgrade.postgres.test.ts` (3):
+  preservation of 77-era fixtures, installed constraints/triggers, no
+  capability enabled, and a post-upgrade cross-tenant rejection.
+
+Existing campaign units (26) and PostgreSQL campaign tests (4) still pass. The
+template unit suites were updated only to include the new containment
+predicates; no assertion was weakened.
+
+## Phase 2.6C update
+
+| Check | Result |
+| --- | --- |
+| Prisma validate / generate | Passed |
+| Backend typecheck / test typecheck | Passed |
+| Backend lint | 0 errors, 3 pre-existing warnings (`department.repository.ts`) |
+| Backend build | Passed |
+| Unit suite | 190 suites passed, 1 skipped; 1905 passed, 2 skipped |
+| PostgreSQL suite | 34 suites passed; 444 passed, 1 skipped |
+
+New suites:
+
+- `src/__tests__/unit/campaign-scope.test.ts` (9): mandatory, branded,
+  runtime-validated, immutable scopes; read/write separation; infrastructure
+  denial; explicit historical partition; reserved 2.6E permission checks.
+- `src/__tests__/postgres/campaign-scoped-repository.postgres.test.ts` (25):
+  two tenants, dual user, independent lines/WABAs/citizens, private and
+  historical campaigns, attachments, CSV and Citizen audiences, cross-tenant
+  rejection, scoped counts/pagination/detail, per-tenant replay, requestHash
+  conflict, concurrent idempotency, concurrent attachment claim, transactional
+  rollback and containment.
+
+The 2.6B integrity suite (27 tests) remains green with the 2.6C idempotency
+contract; the upgrade suite (3 tests) remains green.
+
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+### Phase 2.6D evidence
+
+| Check | Result |
+| --- | --- |
+| Prisma validate / generate | Passed |
+| Backend typecheck / test typecheck | Passed |
+| Backend lint | 0 errors, 3 pre-existing warnings (`department.repository.ts`) |
+| Backend build | Passed |
+| Unit suite | 193 suites passed, 1 skipped; 1923 passed, 2 skipped |
+| PostgreSQL suite | 35 suites passed; 453 passed, 1 skipped |
+
+New against the 2.6C baseline: 3 unit suites / 18 tests and 1 PostgreSQL
+suite / 9 tests. The PostgreSQL runner now has a 60 s infrastructure
+`testTimeout`; Jest has no hook-specific timeout and a cold disposable database
+plus 80 migrations exceeded the 5 s default in `beforeAll`.
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- 2.6E adds `tenant-campaigns-http.postgres.test.ts` (25), `tenant-templates-http.postgres.test.ts` (16) and 7 ownership cases in `template-media-ownership.postgres.test.ts`. Latest: 193 unit suites passed (1 skipped), 1925 unit tests passed (2 skipped); 37 PostgreSQL suites passed, 501 tests passed (1 skipped). Lint: 0 errors, 3 pre-existing warnings.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

@@ -24,6 +24,7 @@ does not mean every module is tenant-isolated: families marked
 | Tenant messaging | `tenant-messaging.routes.ts` | TENANT_AWARE | JWT + `TenantContext` + RBAC + capability; PostgreSQL suites |
 | Tenant context | `tenant-context.routes.ts` | TENANT_AWARE | Resolves membership/tenant from PostgreSQL; no client tenant trust |
 | Tenant CRM | `tenant-crm.routes.ts` | TENANT_AWARE | JWT + `TenantContext` + `tenant.crm.read/write` + `crm` capability; PostgreSQL suite |
+| Tenant tickets | `tenant-tickets.routes.ts` | TENANT_AWARE | JWT + `TenantContext` + `tenant.tickets.read/manage` + `tickets` capability; `tenant-tickets-http` (39) |
 | Tenants / Owner | `tenants.routes.ts` | MIXED | Public registration, Owner context, `SUPER_ADMIN` admin; capability admin audited |
 | Webhook | `webhook.routes.ts` | PUBLIC/INFRASTRUCTURE | HMAC per line; tenant derived from the resolved line |
 | Auth | `auth.routes.ts` | MIXED | Public login/refresh/reset + tenant-context endpoints |
@@ -193,12 +194,107 @@ assumed:
   is 2.5C and the tenant HTTP surface is 2.5D. No ticket route is enabled for a
   tenant.
 
+## Phase 2.5E scope update
+
+Assignment and department transfer are now implemented only on the tenant-aware
+surface (`POST /api/v1/tenant/tickets/:ticketId/assign|transfer`). The legacy
+`/tickets` router is still read-only and historical-scoped: it cannot see,
+assign or transfer a tenant-owned ticket. Reopen and physical deletion remain
+blocked. No legacy route gained tenant access. See
+[TICKET_ASSIGNMENT_AND_TRANSFER.md](TICKET_ASSIGNMENT_AND_TRANSFER.md).
+
+## Phase 2.5D scope update
+
+`/api/v1/tenant/tickets` is now a tenant-aware surface: JWT + `TenantContext` +
+`tickets` capability + `tenant.tickets.read`/`tenant.tickets.manage`. The
+legacy `/tickets` router keeps its platform guard and its explicit historical
+scope, so it never returns tenant-owned tickets and the new tenant permissions
+do not grant access to the historical panel. Assignment, transfer, reopen,
+physical deletion, tenant analytics and tenant notification delivery remain
+blocked. See [TICKET_HTTP_AUTHORIZATION.md](TICKET_HTTP_AUTHORIZATION.md).
+
 ## Phase 2.5C scope update
 
 Legacy ticket consumers no longer rely on an implicit historical default: each
 construction site passes an explicit `platform-historical` scope. Tenant-aware
 producers (inbound ingestion, message service) build a verified tenant scope
-from the persisted owner. No tenant ticket route exists, so `/tickets`,
-`/conversations/:id/tickets`, analytics and the notification feed remain
-platform/historical surfaces and never return tenant-owned tickets. The
-`tickets` capability is still absent.
+from the persisted owner. `/tickets`, `/conversations/:id/tickets`, analytics
+and the notification feed remain platform/historical surfaces and never return
+tenant-owned tickets. (The `tickets` capability was added later, in 2.5D, and
+does not apply to these historical surfaces.)
+
+## Phase 2.5F
+
+The legacy platform notification feed (`/api/v1/admin/notifications`) is
+unchanged and remains historical-only (`historicalNotificationWhere`). Tenant
+ticket notifications are served exclusively by
+`/api/v1/tenant/notifications`, which requires TenantContext, the `tickets`
+capability and a ticket permission, and filters by recipient. No legacy route
+was widened to serve tenant notifications.
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+Legacy ticket/message/analytics/notification surfaces remain historical-only; bulk/AI consumers stay blocked.
+
+## Phase 2.6B update — campaign and template routes
+
+`/api/v1/campaigns` and `/api/v1/templates` remain global-JWT legacy routes.
+They are now contained to historical data:
+
+- `GET /campaigns` and `GET /campaigns/:id` filter `campaigns.tenant_id IS NULL`.
+- `POST /campaigns` and `POST /campaigns/media` refuse a tenant-owned line; a
+  tenant-owned attachment or Citizen is never reused.
+- `GET /templates/lines` lists historical lines only.
+- Every template operation resolving a tenant-owned line is refused.
+- `GET /templates/stream` reads historical events and denies a WABA shared with
+  a tenant-owned line.
+
+A UUID, WABA, phone number or idempotency key is still not authorization. 2.6C
+added the scoped campaign repository/service boundary; the tenant-aware HTTP
+boundary is 2.6E and was not implemented here.
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- Legacy campaign/template routers remain platform-historical; the new tenant permissions grant no access to them and legacy routes cannot see private rows.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

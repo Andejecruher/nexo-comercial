@@ -1,4 +1,4 @@
-# Tenant capabilities (Phase 2.4I)
+# Tenant capabilities (Phase 2.4I, extended in 2.5D)
 
 Status: **implemented and verified technically**. No tenant is commercially
 enabled. Every capability defaults to disabled.
@@ -22,6 +22,9 @@ Defined in `backend/src/services/tenants/tenant-capability.catalog.ts`:
 | Key | Snapshot field | Global gate | Isolated module |
 | --- | --- | --- | --- |
 | `crm` | `crm` | none | CRM (repository scopes) |
+| `tickets` | `tickets` | none | Tenant ticket HTTP, inbound ticket creation (2.5D) |
+| `campaigns` | `campaigns` | none | Tenant campaign HTTP and private campaign media (2.6E); execution remains blocked |
+| `templates` | `templates` | none | Tenant template administration and template media (2.6E) |
 | `messaging_read` | `messagingRead` | none | Tenant messaging read |
 | `messaging_inbound` | `messagingInbound` | none | Inbound ingestion |
 | `messaging_outbound` | `messagingOutbound` | `TENANT_OUTBOUND_MESSAGING_ENABLED` | Outbound worker |
@@ -86,6 +89,12 @@ rejected with 403.
   separate from RBAC: the route also requires `tenant.crm.read` or
   `tenant.crm.write`. It is never enabled automatically and no tenant is enabled
   in this checkpoint.
+- `tickets` gates the tenant ticket HTTP boundary (`/api/v1/tenant/tickets`) and
+  automatic ticket creation by internal producers. It is independent from
+  `tenant.tickets.read`/`tenant.tickets.manage`: both are required. With it
+  disabled, inbound messages are still persisted and webhooks still succeed,
+  but no ticket is created or attached. It has no global environment gate
+  (ADR-002) and is disabled for every tenant by default.
 - Disabling `messaging_outbound` parks durable outbox intents: they are neither
   sent nor deleted, ownership is preserved and every condition is revalidated
   when it is enabled again.
@@ -93,3 +102,55 @@ rejected with 403.
   `pending` with a delayed retry), never marking it failed.
 - Disabling `messaging_realtime` prevents new realtime subscriptions.
 - Uncertain outbound results are never resent.
+
+## Phase 2.5F note
+
+The `tickets` capability remains default-deny (absence of a row means disabled)
+and is still never granted to the Owner automatically. It now also gates the
+tenant notification feed and the `tenant:{id}:tickets` realtime room, in
+addition to the ticket HTTP routes. Capability availability is not
+authorization: the ticket permission is required as well.
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- Catalog now also contains `campaigns` (snapshot `campaigns`) and `templates` (snapshot `templates`), both with no global gate and disabled by default.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

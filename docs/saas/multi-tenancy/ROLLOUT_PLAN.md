@@ -187,3 +187,115 @@ production migration require separate explicit authorization.
   installed; emulator-conditional tests skip rather than claim success.
 - Independent security review is still pending. No tenant rollout starts
   before it.
+
+## Phase 2.5D tickets
+
+- Ticket HTTP authorization, RBAC and the `tickets` capability are implemented
+  and technically verified. This does **not** start a rollout: no tenant has the
+  capability, and the Owner has no ticket permission by default.
+- Enabling `tickets` is an explicit audited `SUPER_ADMIN` action and must be
+  paired with an explicit tenant role grant of `tenant.tickets.read` and/or
+  `tenant.tickets.manage`. The capability alone grants nothing.
+- Assignment/transfer (2.5E), tenant notifications, analytics, AI/bulk
+  processing (2.5F) and the independent review (2.5G) remain blockers before any
+  commercial enablement.
+- Keep `TENANT_OUTBOUND_MESSAGING_ENABLED=false`; ticket work does not change it.
+
+## Phase 2.5F
+
+- Tenant ticket notifications, ticket realtime rooms and orchestrator
+  atomicity are implemented and technically verified.
+- Distributed push revocation, bulk-action ticket items and AI/handover
+  consumers are **not** ready. Do not enable `tickets` for a tenant while those
+  remain blocked for that tenant's operating model.
+- Keep `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+- Independent review (2.5G) is still required before any commercial
+  enablement.
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+Commercial authorization stays blocked: no tenant enabled, no backfill, no independent review.
+
+## Phase 2.6A campaign domain audit
+
+Audit and design only: no migration, no code change, no backfill, no tenant
+enabled and no real WhatsApp send.
+
+- Deliverables: [campaign audit](CAMPAIGN_DOMAIN_AUDIT.md),
+  [isolation plan](CAMPAIGN_ISOLATION_PLAN.md),
+  [security matrix](CAMPAIGN_SECURITY_MATRIX.md).
+- Verified inventory: 65 models, 41 enums, 78 migration directories; campaign
+  domain tables `campaigns`, `campaign_recipients`, `campaign_attachments`,
+  `managed_templates`, `template_status_events`.
+- Confirmed: six High defects (global campaign list/detail, foreign line on
+  create, unscoped citizen audience, public/unowned media, ungated worker,
+  historical message projection), ten Medium and one Low.
+- Existing controls: per-recipient atomic claim, `uncertain` never auto-resent,
+  HMAC per line, line unique phone number id, provider acceptance separated
+  from delivery.
+- Blocked dependencies: no two-tenant campaign fixtures, no Meta sandbox, no
+  real GCS migration authorization, no independent security reviewer.
+- Marketing capabilities/checkpoints 2.6B–2.6H are designed but not started.
+- Keep `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Campaigns remain disabled for
+  tenants.
+
+## Phase 2.6B update
+
+Campaign data ownership and containment are technically implemented, but this
+does not open the campaign module to any tenant:
+
+- `campaigns` / `templates` are still absent from the TenantCapability catalog.
+- No tenant-assignable campaign permission exists.
+- No tenant campaign route exists; the legacy routes are historical-only.
+- The campaign worker does not execute tenant-owned campaigns.
+- `TENANT_OUTBOUND_MESSAGING_ENABLED` remains `false`.
+
+Campaign rollout stays blocked until 2.6D-2.6H, independent review and an
+explicit commercial authorization. 2.6C is technically implemented but not a
+commercial enablement.
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- No rollout step is unlocked by 2.6E: capabilities default off, permissions are not granted and execution is blocked.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

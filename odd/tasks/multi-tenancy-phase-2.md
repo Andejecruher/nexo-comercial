@@ -476,7 +476,6 @@ context (2.5F), independent security acceptance (2.5G).
 
 Status: implemented and verified in disposable PostgreSQL. No tenant enabled,
 no ticket capability, no commit/push/deploy.
-
 Deliverables:
 
 - `TicketRepositoryScope` with runtime-validated, frozen, branded contexts
@@ -501,3 +500,237 @@ Verified:
 Pending: tenant ticket HTTP/RBAC/capability (2.5D), assignment and department
 service rules (2.5E), tenant-aware AI/worker/notifications (2.5F), independent
 security acceptance (2.5G).
+
+## Phase 2.5D — Ticket HTTP authorization and tenant capabilities
+
+Branch: develop. No commit/push/deploy, no tenant enabled.
+
+- `tickets` added to the closed capability catalog and snapshot; default deny,
+  no global env gate, no tenant row created.
+- `tenant.tickets.read` and `tenant.tickets.manage` catalogue rows (migration
+  `00000000000076_ticket_capability_and_permissions`), assignable to tenant
+  roles, never auto-granted to the Owner or platform roles.
+- Tenant router `/api/v1/tenant/tickets`: list, detail, messages, create,
+  status transition and close. Assignment, transfer, reopen and physical
+  deletion are explicitly blocked with `409 TICKET_OPERATION_BLOCKED`.
+- Per-handler branded scope: read routes use a read scope, mutations a write
+  scope; tenant RBAC is validated inside `ticket-scope.ts`.
+- Inbound ingestion and MessageService skip automatic ticket creation for a
+  tenant-owned conversation when `tickets` is disabled; messages and webhooks
+  keep working.
+- OpenAPI updated; frontend `tenant-tickets-api.ts` added.
+- `tenant-tickets-http`: 39/39. Full unit suite: 188 suites passed + 1 skipped,
+  1877 passed, 2 skipped. Isolated PostgreSQL suites pass; the 8 shared-DB
+  suites fail on the intentionally stale local database.
+- [Ticket HTTP authorization](../../docs/saas/multi-tenancy/TICKET_HTTP_AUTHORIZATION.md).
+
+Pending: assignment/transfer/department rules (2.5E), tenant-aware
+AI/worker/notifications/analytics (2.5F), independent security acceptance
+(2.5G).
+
+## Phase 2.5E — Ticket assignment, transfer and membership lifecycle
+
+Branch: develop. No commit/push/deploy, no tenant enabled, no migration added.
+
+- Validation gate: the PostgreSQL Jest config now creates one disposable,
+  fully migrated database per run (global setup/teardown) instead of using the
+  shared development database. All previously failing suites pass.
+- `POST /:ticketId/assign`: manage + capability + tenant scope; validates the
+  target user is active and has an active membership in the ticket tenant, and
+  that a department belongs to the tenant, is active and open. Supports
+  reassignment and explicit unassignment (`userId: null`).
+- `POST /:ticketId/transfer`: moves the ticket to another department of the
+  same tenant in one transaction, aligning `tickets.department_slug` and
+  `conversations.assigned_dept`. A no-longer-eligible current assignee makes
+  the transfer fail until an explicit reassignment/unassignment.
+- Membership/user state is re-read per request; a suspended member loses
+  operational access and cannot be newly assigned. Existing assignments are
+  preserved and reported with a derived `assigneeEligibility`.
+- Row locking (`FOR UPDATE`) plus a conditional `status <> 'CLOSED'` update
+  serialize concurrent assign/transfer/close operations.
+- No new PostgreSQL constraint was needed: migration 74's assignee-membership
+  trigger and tenant composite FKs already cover ownership integrity.
+- `tenant-tickets-http`: 62/62. Full PostgreSQL suite: 29/29, 369 passed,
+  1 skipped. Unit suite: 188 suites passed + 1 skipped, 1877 passed, 2 skipped.
+- [Ticket assignment and transfer](../../docs/saas/multi-tenancy/TICKET_ASSIGNMENT_AND_TRANSFER.md).
+
+Pending: tenant-aware notifications/analytics/AI/bulk and distributed
+revocation (2.5F), independent security acceptance (2.5G).
+
+## Phase 2.5F — Tenant-aware notifications, realtime domains and async processing
+
+Branch: develop. No commit/push/deploy, no tenant enabled.
+
+- Migration 77 adds `notifications.recipient_user_id`, `read_at`, two indexes,
+  an FK and a membership trigger for new writes. No backfill.
+- The projector resolves the recipient from the persisted ticket assignee and
+  revalidates active membership, active user and ticket permission. A
+  reassigned ticket stops delivering to the previous assignee.
+- Assignment, transfer, status change and close now write durable outbox events
+  in the same transaction as the ticket mutation.
+- New tenant notification HTTP boundary: list, unread count, mark one read,
+  mark all read (recipient + owner + current-assignee predicates).
+- Ticket realtime events use `tenant:{id}:tickets`, gated by ticket permission
+  and the `tickets` capability, separate from the messaging room.
+- `getOrCreateActiveTicketAndAttachMessage` composes both writes in one
+  transaction at the orchestrator call sites.
+- Full PostgreSQL suite: 31/31, 384 passed, 1 skipped. Unit suite: 188 suites
+  passed + 1 skipped, 1886 passed, 2 skipped. Frontend shared: 59 files, 437
+  passed. Typecheck/test typecheck/lint/build pass.
+- [Ticket notifications and events](../../docs/saas/multi-tenancy/TICKET_NOTIFICATIONS_AND_EVENTS.md).
+
+Pending or blocked: push-based distributed revocation, bulk-action worker,
+AI/handover ticket consumers, Pub/Sub emulator tests, independent review (2.5G).
+
+## Phase 2.5G update
+
+Phase 2.5G executed; Phase 2.6 was not started. Consolidated evidence:
+`docs/saas/multi-tenancy/TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md`.
+
+## Phase 2.6A — Marketing and WhatsApp campaign domain audit
+
+Status: **audit complete; design only.** No functional change, migration,
+backfill, commit, push, deployment, tenant enablement or real WhatsApp send.
+`TENANT_OUTBOUND_MESSAGING_ENABLED` remains `false`.
+
+Deliverables:
+
+- [Campaign domain audit](../../docs/saas/multi-tenancy/CAMPAIGN_DOMAIN_AUDIT.md)
+- [Campaign isolation plan](../../docs/saas/multi-tenancy/CAMPAIGN_ISOLATION_PLAN.md)
+- [Campaign security matrix and test plan](../../docs/saas/multi-tenancy/CAMPAIGN_SECURITY_MATRIX.md)
+
+Verified findings:
+
+- 65 models, 41 enums and 78 migration directories on `develop` (`1a26807`,
+  11 commits ahead, 81 working-tree entries).
+- Campaign domain: `Campaign`, `CampaignRecipient`, `CampaignAttachment`,
+  `ManagedTemplate`, `TemplateStatusEvent`; adjacent `CommunicationLine`,
+  `Citizen`, `Message`, `MessageStatus`, `Attachment`, outbox tables.
+- No campaign table, route, worker or media path has a tenant owner. Campaign
+  HTTP is the legacy platform router (`/api/v1/campaigns`) with global
+  permissions only.
+- 17 confirmed defects (6 High, 10 Medium, 1 Low) and 6 potential risks are
+  recorded in the audit and matrix.
+- Existing campaign tests still pass (26 unit, 4 PostgreSQL) but contain no
+  second tenant.
+
+Checkpoints designed (not started): 2.6B data ownership and PostgreSQL
+integrity; 2.6C scoped repositories/services/audiences; 2.6D templates, media
+and lines; 2.6E HTTP authorization and capabilities; 2.6F scheduling, workers
+and safe execution; 2.6G delivery status, analytics and realtime; 2.6H security
+verification and acceptance.
+
+Blockers: no two-tenant campaign fixtures, no Meta sandbox, no real GCS
+migration authorization, no independent security reviewer, historical
+ownership unproven. Campaigns stay disabled for tenants.
+
+- L39: Phase 2.6A audited the commercial WhatsApp campaign domain. The feature
+  is complete as a single shared workspace but has no tenant ownership in its
+  tables, routes, workers, templates or media. Line and citizen are the only
+  indirect ownership signals and both come from caller input. The plan keeps
+  existing commercial campaigns, preserves historical rows as unowned, and
+  sequences isolation before enablement. No code or migration was changed.
+
+## Phase 2.6B status (campaign data ownership and PostgreSQL integrity)
+
+Status: **2.6B technically implemented; 2.6C completed afterwards** (see the
+2.6C status below). Campaigns remain disabled for tenants; no
+capability/permission was created; no tenant enabled.
+
+Completed:
+
+- [x] Additive migration 78 for Campaign, CampaignAttachment, ManagedTemplate
+      and TemplateStatusEvent ownership, FK/index/trigger integrity and WABA
+      policy.
+- [x] CampaignRecipient derived ownership (Citizen and wamid agreement).
+- [x] Campaign/line/phone agreement and owner/line immutability.
+- [x] Legacy campaign/template route containment (historical-only).
+- [x] Campaign worker, poller, reconciler, status webhook and message
+      projection fail closed for tenant-owned campaigns.
+- [x] Campaign media containment (no tenant file, public bucket unchanged).
+- [x] Read-only ownership diagnostic SQL.
+- [x] Two-tenant PostgreSQL integrity suite (27) and upgrade suite (3).
+- [x] Prisma validate/generate, fresh and upgrade migration, typecheck, test
+      typecheck, lint, build, full unit and PostgreSQL suites.
+
+Open / next: 2.6D private media and tenant-aware template/line operations;
+2.6E tenant HTTP authorization and capabilities; 2.6F Outbox execution;
+2.6G webhook, status, analytics and realtime; 2.6H verification and independent
+review.
+
+## Phase 2.6C status (scoped campaign repositories, services and audiences)
+
+Status: **technically implemented and verified; not a commercial enablement.**
+Campaigns remain disabled for tenants; `TENANT_OUTBOUND_MESSAGING_ENABLED` is
+`false`; no capability or permission was created.
+
+Completed:
+
+- [x] `CampaignRepositoryScope` (tenant, verified-tenant, platform-historical,
+      infrastructure) with runtime validation, branding, immutability and
+      read/write separation.
+- [x] Scoped `CampaignRepository` and `CampaignRecipientRepository`; no global
+      campaign method reachable from private services.
+- [x] `CampaignService` requires an explicit scope; list/detail/counts/pagination
+      are contextualized; foreign UUIDs return 404.
+- [x] Citizen audiences reuse the CRM scope; foreign and historical citizens are
+      rejected without copying contact data.
+- [x] CSV recipients inherit ownership from the Campaign only; no phone-based
+      citizen linking or enrichment.
+- [x] Attachment lookup/claim is scoped by tenant, line, template and creator
+      audit inside the campaign transaction.
+- [x] Migration 79 replaces the global idempotency index with tenant and
+      historical partial unique indexes.
+- [x] Replay/requestHash contract, bounded P2002 recovery, concurrency and
+      rollback proven with real PostgreSQL.
+- [x] Private creation persists without dispatch, provider call or historical
+      projection.
+- [x] 9 unit scope tests and 25 two-tenant PostgreSQL tests; full unit and
+      PostgreSQL suites green.
+
+Open / next: 2.6D, 2.6E, 2.6F, 2.6G, 2.6H. See
+`docs/saas/multi-tenancy/CAMPAIGN_SCOPED_REPOSITORIES.md`.
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- 2.6E: campaign/template HTTP authorization, capabilities and permissions implemented and verified; 2.6F not started.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

@@ -1,9 +1,13 @@
 # Ticket & customer-service domain audit (Phase 2.5A)
 
 Status: **audit completed in 2.5A; data-ownership portion implemented in 2.5B;
-scoped repositories and services implemented in 2.5C**. Tenant HTTP
-authorization (2.5D) and the remaining checkpoints are still pending. No
-functional ticket isolation for tenants is claimed.
+scoped repositories and services implemented in 2.5C; tenant HTTP authorization,
+ticket RBAC and the `tickets` capability implemented in 2.5D; assignment,
+department transfer and membership revalidation implemented in 2.5E**. The
+remaining checkpoints (2.5F–2.5G) are still pending. No tenant is enabled and no
+commercial ticket isolation is claimed.
+
+2.5E evidence and policy: [TICKET_ASSIGNMENT_AND_TRANSFER.md](TICKET_ASSIGNMENT_AND_TRANSFER.md).
 
 It does not assume that earlier reports describe the effective implementation:
 every claim below was checked against `backend/prisma/schema.prisma`, the
@@ -323,8 +327,23 @@ address the data-ownership portion of the confirmed defects:
 | C12 | Cache key includes the partition (`historical` today). |
 | C13 | Analytics restricted to historical tickets. |
 | C14 | Notifications persist an owner and the global feed is historical-only. |
-| C15, C16, C17 | Blocked/contained; the bulk worker, tenant ticket API and capability remain pending (2.5D/2.5F). |
+| C15, C16, C17 | Blocked/contained; the bulk worker and tenant-aware AI remain pending (2.5F). The tenant ticket HTTP boundary is implemented in 2.5D. |
 
 `TicketMessage` keeps derived ownership (no redundant tenant column). The full
 model, constraints and evidence are in
 [TICKET_DATA_OWNERSHIP.md](TICKET_DATA_OWNERSHIP.md).
+
+## Phase 2.5F addendum
+
+Notification production is no longer limited to conversation events. Ticket
+assignment, transfer and status changes now write durable outbox events, and the
+projector addresses the resulting notification to the persisted ticket assignee
+after revalidating membership and ticket permission. The full producer/consumer
+table and the remaining blocked consumers are in
+[TICKET_NOTIFICATIONS_AND_EVENTS.md](TICKET_NOTIFICATIONS_AND_EVENTS.md).
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+The 17 confirmed defects and 6 potential risks are now traced individually; P3 was confirmed as a media-authorization bypass and corrected.

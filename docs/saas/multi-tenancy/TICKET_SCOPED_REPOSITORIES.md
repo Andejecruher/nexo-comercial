@@ -1,8 +1,9 @@
 # Ticket scoped repositories and services (Phase 2.5C)
 
-Status: **implemented and verified in disposable PostgreSQL**. This is not a
-commercial ticket enablement: there is no tenant ticket HTTP API, no `tickets`
-capability and no tenant permission yet (2.5D). No tenant is enabled.
+Status: **implemented and verified in disposable PostgreSQL**. 2.5D adds the
+tenant ticket HTTP boundary, ticket RBAC and the `tickets` capability; see
+[TICKET_HTTP_AUTHORIZATION.md](TICKET_HTTP_AUTHORIZATION.md). No tenant is
+enabled.
 
 ## 1. Scope contract
 
@@ -124,7 +125,8 @@ They remain blocked rather than falling back to a historical scope implicitly.
 ## 8. Residual risks
 
 - Membership is validated at assignment write time; suspension afterwards is
-  revalidated on use in 2.5E.
+  revalidated on every tenant request (2.5E), but the historical assignment is
+  intentionally preserved.
 - Existing inconsistent historical rows are excluded from reads but not
   repaired; no backfill was executed.
 - Notification delivery remains platform/historical until 2.5F.
@@ -132,7 +134,46 @@ They remain blocked rather than falling back to a historical scope implicitly.
   runs outside ingress (pre-existing TODO).
 - No independent security review is available.
 
-## 9. Pending for 2.5D
+## 9. 2.5D status
 
 Tenant ticket HTTP router, `tenant.tickets.read`/`tenant.tickets.manage`
-permissions, `tickets` capability (disabled by default), and HTTP negative tests.
+permissions and the `tickets` capability (disabled by default) are implemented.
+`ticket-scope.ts` now validates ticket RBAC for tenant scopes (manage implies
+read; read never writes).
+`tenant-tickets-http.postgres.test.ts` covers the HTTP negative matrix.
+
+## 10. 2.5E additions
+
+`TicketRepository` gained tenant-scoped, narrowly typed methods used only by
+assignment/transfer:
+
+- `lockTicketForAssignment(ticketId)` — `SELECT ... FOR UPDATE` inside the
+  caller's transaction.
+- `findDepartmentAssignmentTarget(slug)` — minimal department projection of the
+  authorized tenant (`id, slug, name, isActive, serviceSchedule, tenant.timezone`).
+- `findAssigneeAuthorization(userId)` — reuses
+  `resolveTenantMemberAuthorization` to rebuild membership status, user state
+  and permissions from persisted rows.
+- `updateTicketForAssignment(ticketId, data)` — conditional update on
+  `status <> 'CLOSED'`.
+- `setConversationDepartment(conversationId, slug)` — keeps
+  `conversations.assigned_dept` aligned in the same transaction.
+
+All of them call `requireTicketRead`/`requireTicketWrite` first and merge the
+tenant scope explicitly. No new scope kind, no optional tenant id and no default
+scope were introduced. See
+[TICKET_ASSIGNMENT_AND_TRANSFER.md](TICKET_ASSIGNMENT_AND_TRANSFER.md).
+
+## Phase 2.5F note
+
+The scoped repository is unchanged as an authorization boundary. 2.5F adds the
+tenant notification consumer and the combined get-or-create + attach operation,
+which keeps the same branded scope and never opens a nested interactive
+transaction. See
+[TICKET_NOTIFICATIONS_AND_EVENTS.md](TICKET_NOTIFICATIONS_AND_EVENTS.md).
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+No scope widening was found; the media fix reuses the existing branded scopes.

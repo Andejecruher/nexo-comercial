@@ -479,4 +479,152 @@ complete and no tenant is enabled.
 
 Full PostgreSQL suite: **28/28, 307 passed, 1 skipped**. Unit suite:
 **187 suites passed + 1 skipped, 1871 passed, 2 skipped**. Phase 2.5 is not
-complete, no tenant is enabled and the `tickets` capability does not exist.
+complete, no tenant is enabled and the `tickets` capability did not exist at 2.5C (see the 2.5D addendum).
+
+## Phase 2.5D addendum
+
+| Requirement | Evidence | State |
+| --- | --- | --- |
+| Tickets capability, default deny | catalog + snapshot + seed check (0 rows) | Implemented and verified |
+| `tenant.tickets.read` / `manage` without auto-grants | migration 76, seed, Owner HTTP denial | Implemented and verified |
+| Tenant HTTP boundary and authorization chain | `tenant-tickets-http` 01–15 | Implemented and verified |
+| Tenant reads and opaque 404 | `tenant-tickets-http` 16–25 | Implemented and verified |
+| Authorized creation, foreign parents and mass assignment | `tenant-tickets-http` 26–30 | Implemented and verified |
+| Scoped update/close, FSM and blocked operations | `tenant-tickets-http` 31–35 | Implemented and verified |
+| Legacy containment and inbound with tickets disabled | `tenant-tickets-http` 36–40 | Implemented and verified |
+| Assignment/transfer | none | Blocked (2.5E) |
+| Tenant notifications/analytics/AI/bulk | none | Blocked (2.5F) |
+| Independent review | unavailable | Blocked (2.5G) |
+
+Unit suite: **188 suites passed + 1 skipped, 1877 passed, 2 skipped**.
+Isolated PostgreSQL suites pass; 8 shared-DB suites remain red because the
+shared local database is intentionally stale. No tenant is enabled and no
+tenant has the `tickets` capability.
+
+## Phase 2.5E addendum
+
+| Requirement | Evidence | State |
+| --- | --- | --- |
+| Disposable PostgreSQL validation gate | global setup/teardown; full PG run 29/29 | Implemented and verified |
+| Assignee eligibility (tenant, active membership, active user) | `tenant-tickets-http` 43–46, 52 | Implemented and verified |
+| Authorized assignment, reassignment and unassignment | `tenant-tickets-http` 41–42 | Implemented and verified |
+| Dual member limited to the selected tenant | `tenant-tickets-http` 47 | Implemented and verified |
+| Department transfer inside one tenant | `tenant-tickets-http` 48–51, 60 | Implemented and verified |
+| Suspension keeps traceability, loses access, allows reassignment | `tenant-tickets-http` 52 | Implemented and verified |
+| Read permission cannot assign/transfer | `tenant-tickets-http` 53 | Implemented and verified |
+| Capability and Owner denial | `tenant-tickets-http` 54–55 | Implemented and verified |
+| Body tenantId cannot redirect | `tenant-tickets-http` 56 | Implemented and verified |
+| Foreign UUID opaque 404 | `tenant-tickets-http` 57 | Implemented and verified |
+| Concurrency and FSM race | `tenant-tickets-http` 58–61 | Implemented and verified |
+| Ticket permissions do not grant messaging/CRM | `tenant-tickets-http` 62 | Implemented and verified |
+| No private notification side effect | `tenant-tickets-http` 63 | Implemented and verified |
+| Tenant-aware notifications/AI/bulk/revocation | none | Pending (2.5F) |
+| Independent review | unavailable | Blocked (2.5G) |
+
+Full PostgreSQL suite: **29/29, 369 passed, 1 skipped**. Unit suite:
+**188 suites passed + 1 skipped, 1877 passed, 2 skipped**. No tenant is enabled
+and no tenant has the `tickets` capability.
+
+## Phase 2.5F addendum
+
+| Requirement | Evidence | State |
+| --- | --- | --- |
+| Notification has an explicit recipient and read state | migration 77; projector tests | Implemented and verified |
+| Recipient selection from persisted authorization | projector 6/6 | Implemented and verified |
+| Durable ticket event + notification in one mutation | `ticket-notification-production` 4/4 | Implemented and verified |
+| Tenant-scoped private feed, counts and read operations | `tenant-notifications-http` 11/11 | Implemented and verified |
+| Ticket room separated from messaging | `websocket-gateway-ticket-rooms` 5/5 | Implemented and verified (unit) |
+| Orchestrator get-or-create + attach atomicity | `ticket.service` combined cases | Implemented and verified |
+| Push-based distributed revocation | none; 60 s heartbeat only | Partially implemented |
+| Bulk-action ticket worker | not adapted | Blocked (2.7) |
+| AI tools / handover ticket isolation | not adapted | Blocked (2.8) |
+| Pub/Sub emulator distributed tests | not run | Pending |
+| Independent review | unavailable | Blocked (2.5G) |
+
+Full PostgreSQL suite: **31/31, 384 passed, 1 skipped**. Unit suite:
+**188 suites passed + 1 skipped, 1886 passed, 2 skipped**. Frontend shared:
+**59 files / 437 passed**. No tenant is enabled and no tenant has the `tickets`
+capability.
+
+## Phase 2.5G update
+
+Phase 2.5G technical acceptance recorded; commercial authorization remains blocked. Consolidated evidence:
+`docs/saas/multi-tenancy/TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md`.
+
+## Phase 2.6B acceptance entry
+
+| Item | Result |
+| --- | --- |
+| Campaign explicit ownership | Implemented and verified (PostgreSQL) |
+| Owner immutability | Implemented and verified |
+| CampaignRecipient derived ownership | Implemented and verified |
+| CampaignAttachment ownership + FKs | Implemented and verified |
+| ManagedTemplate ownership + WABA policy | Implemented and verified |
+| TemplateStatusEvent verifiable ownership | Implemented and verified |
+| Cross-tenant combinations rejected by PostgreSQL | Verified |
+| Legacy route containment | Verified (historical-only) |
+| Worker / webhook / message projection containment | Verified (fail closed) |
+| Media containment | Verified (tenant line refused before storage) |
+| Fresh migration | Verified |
+| Upgrade 77 → 78 preserving fixtures | Verified |
+| Two-tenant fixtures | Created in the dedicated suite |
+| Tenant enabled / campaign capability | **No** (still blocked) |
+| 2.6C scoped repositories/services/audiences | **Yes** (technically implemented; tenant HTTP is 2.6E) |
+
+This is the 2.6B technical slice, not a complete multi-tenant campaign
+implementation. Commercial authorization remains blocked.
+
+## Phase 2.6C acceptance note
+
+The scoped campaign repository/service boundary and safe audiences are
+technically implemented. Evidence: `campaign-scope.ts`,
+`campaign.repository.ts`, the scope-required `CampaignService`, migration 79,
+9 unit scope tests and 25 two-tenant PostgreSQL tests. The 2.6B integrity (27)
+and upgrade (3) suites remain green. This is not a commercial authorization:
+no campaign capability or permission exists, no tenant is enabled and no
+WhatsApp send was performed. Tenant HTTP is 2.6E; private media/templates are
+2.6D; execution is 2.6F.
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- 2.6E technical acceptance: 193 unit suites (1 skipped), 1925 unit tests (2 skipped), 37 PostgreSQL suites, 501 PostgreSQL tests (1 skipped), 0 lint errors (3 pre-existing warnings), build and frontend checks passed. Commercial enablement remains blocked.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

@@ -107,3 +107,33 @@ can operate in more than one tenant.
 
 All T/R/I changes except the membership increment remain **pending**, including
 tenant-leading indexes, compound resource foreign keys and operational data backfill.
+
+## Phase 2.6B update (campaign domain)
+
+Migration 78 adds the physical ownership for the Marketing rows above:
+
+- `Campaign`: nullable `tenant_id` (immutable once set), FK `RESTRICT`, unique
+  `(tenant_id, id)`, tenant-leading indexes, composite FK to the line, agreement
+  with the line tenant and phone snapshot. Historical rows stay `NULL`.
+- `CampaignRecipient`: still **R without a tenant column**. Triggers require its
+  Citizen and projected wamid to agree with the campaign scope.
+- `CampaignAttachment`: explicit `tenant_id` (immutable), FK to Tenant, creator
+  and line, and composite agreement with line and claiming campaign.
+- `ManagedTemplate`: explicit `tenant_id` (immutable), WABA/line owner policy.
+- `TemplateStatusEvent`: explicit `tenant_id` derived from the local registry or
+  an unambiguous WABA line owner; payload tenant is never trusted.
+- `CommunicationLine`: line tenant/provider phone id cannot change while
+  campaigns reference it.
+
+This does not change the intended classification; it implements the 2.6B slice.
+The rest of the matrix remains pending as stated at the end of the document.
+
+## Phase 2.6C update (campaign access boundary)
+
+No table changes: 2.6C is a repository/service boundary over the 2.6B ownership.
+`Campaign`, `CampaignAttachment`, `ManagedTemplate` and `TemplateStatusEvent`
+keep their explicit owner columns; `CampaignRecipient` stays **R without a
+tenant column** and is constrained through its campaign. Migration 79 replaces
+the global campaign idempotency unique index with two partial unique indexes
+(tenant rows and historical rows). See
+[CAMPAIGN_SCOPED_REPOSITORIES.md](CAMPAIGN_SCOPED_REPOSITORIES.md).

@@ -114,3 +114,78 @@ Zustand/cached operational data, ignore late events from the previous context
 (for example by tagging events with the tenant id), and subscribe again through
 the authorized handshake. Until that is implemented, tenant switching in the
 frontend is not authorized for isolated operation.
+
+## Phase 2.5F ticket room separation
+
+Socket room families are now explicit per domain:
+
+| Room | Required authorization |
+| --- | --- |
+| `tenant:{tenantId}` | active membership + `tenant.messaging.read` + `messagingRealtime` capability |
+| `tenant:{tenantId}:tickets` | active membership + `tenant.tickets.read\|manage` + `tickets` capability |
+| `conversation:{id}` | `canSubscribeToConversation` (messaging read or platform guard) |
+| `platform:admin` | platform panel role (never tenant content) |
+| `user:{id}` | legacy/historical direct events only |
+
+Ticket-scoped durable events (`eventType` starts with `ticket.`, or an
+`admin.notification` whose type starts with `ticket.`) are emitted to the ticket
+room only. They are never emitted to the messaging tenant room and never to
+`platform:admin` when they carry a tenant owner.
+
+The 60 s authorization heartbeat revalidates both room families. Push-based
+invalidation is not implemented; the residual window is up to 60 seconds for an
+already-open socket. A ticket-only member is not disconnected for lacking
+messaging permission, and a messaging-only member never joins the ticket room.
+
+Verified by `websocket-gateway-ticket-rooms.test.ts` (5 tests). No distributed
+Pub/Sub test was executed in this workspace.
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+Ticket rooms were re-verified; the 60 s heartbeat window remains the documented revocation bound.
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- The private template status stream is explicitly blocked (409) until a verifiable revalidation strategy exists in 2.6G.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

@@ -129,5 +129,125 @@ filter override, cross-tenant UUID/folio access, creation with foreign parents,
 message association, active-ticket pointer, concurrency, partial writes,
 historical inconsistency and implicit historical fallback.
 
+## Phase 2.5D ticket HTTP authorization package
+
+Additional scope: `tenant-tickets.routes.ts`, `tenant-tickets.controller.ts`,
+`ticket-scope.ts` RBAC, `tickets` capability, migration 76, OpenAPI and the
+frontend tenant ticket client. Review stance: attempt to break tenant-context
+binding, capability/RBAC independence, read-vs-write scope per handler,
+body/query mass assignment, opaque 404, foreign parent creation, FSM bypass,
+blocked operations, legacy containment and inbound behavior with tickets
+disabled.
+
 Status: **no independent reviewer available.** Not performed and not represented
-as approved. No tenant is enabled and no ticket capability exists.
+as approved. No tenant is enabled and no tenant has the `tickets` capability.
+
+## Phase 2.5E assignment/transfer package
+
+Additional scope: `TicketService.assignTicket/transferTicket/getAssigneeEligibility`,
+the new scoped repository methods (`lockTicketForAssignment`,
+`findDepartmentAssignmentTarget`, `findAssigneeAuthorization`,
+`updateTicketForAssignment`, `setConversationDepartment`), the assign/transfer
+routes and controller handlers, the `assigneeEligibility` projection, OpenAPI
+and the frontend client. Review stance: attempt to break assignee eligibility
+(foreign tenant, no membership, suspended membership, disabled user, dual
+member), department ownership/state/schedule, the current-assignee policy,
+unassignment, row-lock and FSM races, partial writes, traceability after
+suspension, derived eligibility as authorization, module-boundary leakage and
+notification side effects. Also review the disposable-database test gate for
+accidental access to a non-local database.
+
+Status: **still no independent reviewer available.** This is a review package,
+not a review verdict. No tenant is enabled and no tenant has the `tickets`
+capability.
+
+## Phase 2.5F review package (not a verdict)
+
+Scope for a reviewer: migration 77 recipient/read state and its membership
+trigger; recipient resolution in `NotificationProjector`; durable assignment,
+transfer and status events; the tenant notification feed predicates and opaque
+404; ticket vs messaging room separation and capability gating; the combined
+get-or-create + attach transaction; and the blocked consumers (bulk worker, AI
+tools, handover). Attempt to break recipient/owner/current-assignee agreement,
+dual-user context selection, room separation, event duplication and rollback.
+
+Known limitations to challenge: no push-based revocation (60 s window), the
+ticket message projection that signs media without messaging permission, and
+the absence of distributed Pub/Sub tests in this workspace.
+
+Status: **no independent reviewer available.** No tenant is enabled.
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+The review package is updated through 2.5G; no independent reviewer was available, so approval stays blocked.
+
+## Phase 2.6B update
+
+The campaign ownership implementation adds technical evidence (migration 78,
+27 two-tenant PostgreSQL tests, 3 upgrade tests, containment tests for legacy
+routes, worker, webhook, message projection and media). It does **not**
+substitute an independent review.
+
+Independent security review remains **blocked**: no independent reviewer was
+available. Commercial authorization remains blocked: campaigns are not in the
+capability catalog, no campaign permission exists, no tenant is enabled and
+`TENANT_OUTBOUND_MESSAGING_ENABLED` remains `false`.
+
+## Phase 2.6C update
+
+The scoped campaign repository/service boundary adds technical evidence
+(`campaign-scope.ts`, `campaign.repository.ts`, the adapted `CampaignService`,
+migration 79, 9 unit scope tests and 25 two-tenant PostgreSQL tests). It does
+**not** substitute an independent review.
+
+Independent security review remains **blocked** (no independent reviewer was
+available). Commercial authorization remains blocked: no campaign capability or
+permission exists, no tenant is enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED`
+remains `false`.
+
+
+## Phase 2.6D update — template, WABA and media isolation
+
+Status: technically implemented and verified. No tenant enabled, no campaign
+permission seeded, no real send, no Meta production account, no bucket/ACL
+change; `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. 2.6E and 2.6F were not
+started.
+
+- `TemplateRepositoryScope` is mandatory, branded and runtime-validated; read
+  and write are separated and the historical partition is explicit.
+- WABA ownership is concurrency-safe through `waba_ownerships` and an upsert
+  (migration 80). Same-tenant lines may share a WABA; another tenant, or a
+  historical line, cannot.
+- `TemplateManagementService` is scoped; a foreign line/template/WABA is never
+  a fallback.
+- Tenant template media uses private storage with a tenant namespace and signed
+  access. `MessageService.sendTemplate` / `uploadTemplateMedia` resolve
+  attachments by explicit tenant owner, not uploader or UUID.
+- Private campaigns persist without dispatch; campaign media upload for tenants
+  remains blocked until 2.6F.
+
+Details and evidence:
+[CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
+
+
+## Phase 2.6E update
+
+Status: implemented and verified technically. No tenant was enabled, no campaign
+was executed, no WhatsApp message was sent, no Meta production account was
+queried, no bucket or ACL changed and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+Phase 2.6F and 2.6G were not started.
+
+- `campaigns` and `templates` join the closed capability catalog and are disabled
+  by default (migration 81 creates no capability row).
+- `tenant.campaigns.read|manage|execute` and `tenant.templates.read|manage` are
+  catalogue permissions, never automatic grants. `execute` enables no send path.
+- The tenant campaign and template HTTP boundaries enforce JWT → TenantContext →
+  capability → RBAC → scoped service → scoped repository.
+- Private campaign creation persists without dispatch; private media uses the
+  private bucket with signed access; the private template stream is blocked.
+- Migration 81 also hardens WABA ownership for lines that predate the ownership
+  row. The real upgrade path is covered by PostgreSQL tests.
+- 2.6E technical evidence is available; independent security approval remains pending and no tenant is enabled.
+Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).

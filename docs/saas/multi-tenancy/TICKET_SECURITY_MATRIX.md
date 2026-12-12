@@ -9,6 +9,11 @@ table records the 2.5A baseline; section 1.1 is the 2.5B status update and is
 authoritative where it differs. Rows marked `P` or `B` are the expected state
 after this audit.
 
+2.5E (assignment, transfer, membership lifecycle) is implemented and verified;
+see [TICKET_ASSIGNMENT_AND_TRANSFER.md](TICKET_ASSIGNMENT_AND_TRANSFER.md). The
+matrix rows for assignment/transfer are now IV, while notification delivery and
+distributed revocation remain P for 2.5F.
+
 Companion documents:
 - [Ticket domain audit](TICKET_DOMAIN_AUDIT.md)
 - [Ticket isolation plan](TICKET_ISOLATION_PLAN.md)
@@ -238,3 +243,47 @@ Scope validation, filter override, UUID/folio cross-tenant access, creation with
 foreign parents, message association, active ticket pointer, concurrency,
 transaction rollback and historical inconsistency are covered by
 `ticket-scoped-repository` (16 tests) plus the unit scope suite.
+
+### 1.3 2.5D status update
+
+| ID | Updated status | Evidence |
+| --- | --- | --- |
+| T-01 | IV | Tenant id comes from `TenantContext`; filters merge the scope tenant last; body `tenantId` is stripped by validation |
+| T-02, T-03, T-04 | IV | `tenant-tickets-http` 01–07 (no membership, suspended membership, suspended tenant, global admin) |
+| T-05 | IV | Owner gets only `tenant.workspace.read`; HTTP 10/14 deny; seed query shows 0 ticket grants |
+| T-06 | IV | `tickets` capability default deny; HTTP 08/09/15; no capability row in the seed |
+| T-07, T-08, T-09 | IV | HTTP 16–18, 24, 31–32; tenant read/write scopes |
+| T-20 | PI | Tenant analytics remains blocked (2.5F); legacy analytics is historical-only |
+| T-21 | PI | Tenant notification delivery remains 2.5F |
+| T-22, T-23 | PI | Historical scope keeps tenant tickets unreachable; tenant-aware worker/AI is 2.5F |
+| T-24 | IV | Inbound with `tickets` disabled persists the message and creates no ticket; the owner path is unchanged when enabled |
+| T-27 | IV | Legacy ticket HTTP 36–37 returns historical rows only |
+
+Remaining blocked by design: assignment/transfer (2.5E), tenant notifications,
+realtime ticket delivery, analytics, AI tools and bulk actions (2.5F), and
+independent review (2.5G). No tenant is enabled.
+
+### 1.4 2.5F status update
+
+| ID | Updated status | Evidence |
+| --- | --- | --- |
+| T-02, T-03 | IV at delivery | `tenant-notifications-http` 07–08: suspended membership/tenant denied by TenantContext |
+| T-05, T-06 | IV | Notification boundary requires ticket permission and the `tickets` capability (08–09) |
+| T-07, T-08, T-09 | IV | Recipient + owner + current-assignee predicates on every feed query |
+| T-10 | IV | Foreign notification UUID returns opaque 404 and is not modified |
+| T-11 | IV | Dual user sees only the selected workspace |
+| T-20 | PI | Tenant analytics still blocked |
+| T-21 | IV for the ticket feed; PI for global | Migration 77 recipient/read state; historical feed unchanged |
+| T-22, T-23 | BLOCKED | Bulk actions, AI tools and handover not adapted in 2.5F |
+| T-25 | PI | Ticket room separated and unit-verified; distributed Pub/Sub test not run |
+| T-26 | PI | Attachment chain unchanged |
+
+Distributed revocation is **not** implemented beyond the existing 60 s
+heartbeat revalidation. No tenant is enabled and no independent review was
+performed.
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+The final matrix adds multimedia authorization, recipient integrity, realtime recipient routing and the revocation window.

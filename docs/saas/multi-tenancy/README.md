@@ -41,6 +41,15 @@ These counts describe the repository, not any deployed database.
 7. [Workers and durable events](WORKERS_AND_EVENTS.md): dispatch, leases,
    concurrency and retry policy.
 8. [Security matrix](SECURITY_MATRIX.md): threat/control/evidence status.
+9. [Campaign domain audit](CAMPAIGN_DOMAIN_AUDIT.md): verified inventory of
+   WhatsApp campaigns, templates, audiences and media, with confirmed defects.
+10. [Campaign isolation plan](CAMPAIGN_ISOLATION_PLAN.md): incremental
+    checkpoints 2.6B–2.6H for marketing-domain tenant isolation.
+11. [Campaign security matrix](CAMPAIGN_SECURITY_MATRIX.md): domain threats,
+    defect register and the two-tenant test matrix.
+12. [Campaign data ownership](CAMPAIGN_DATA_OWNERSHIP.md): Phase 2.6B ownership
+    model, PostgreSQL guarantees, WABA policy, containment and historical
+    diagnostic.
 
 ## Architecture boundary
 

@@ -1,10 +1,10 @@
 # Ticket data ownership (Phase 2.5B)
 
 Status: **implemented and verified in disposable PostgreSQL** for data
-ownership, referential integrity and legacy containment. This is not complete
-ticket isolation: the scoped repository/service (2.5C) and the tenant HTTP API
-(2.5D) are still pending. No tenant is enabled, no ticket capability exists,
-and no real-data backfill was executed.
+ownership, referential integrity and legacy containment. 2.5C added scoped
+repositories/services and 2.5D added the tenant HTTP boundary, ticket RBAC and
+the `tickets` capability. No tenant is enabled, and no real-data backfill was
+executed.
 
 ## Effective model
 
@@ -158,3 +158,19 @@ Until 2.5C, every existing ticket consumer is treated as historical:
 
 Remaining for 2.5D: tenant ticket HTTP router, `tenant.tickets.read` /
 `tenant.tickets.manage`, and the `tickets` capability (disabled by default).
+
+## Phase 2.5F: notification recipient
+
+`notifications.recipient_user_id` is an explicit delivery address, distinct
+from `tenant_id` (owner) and `assigned_user_id` (resource snapshot). It is
+nullable: a row without a recipient is retained history delivered to no feed.
+The recipient must be an active member of the owner tenant at write time (DB
+trigger), and is revalidated against membership/user/permission when the feed is
+read. `read_at` is per delivered row and can only be set through the recipient
+and owner predicates.
+
+## Phase 2.5G update
+
+Technical acceptance evidence is consolidated in
+[TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md](TICKET_FINAL_ACCEPTANCE_PHASE_2.5G.md).
+Ownership constraints were re-verified; no new migration was required in 2.5G.
