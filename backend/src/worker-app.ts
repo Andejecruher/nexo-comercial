@@ -55,6 +55,8 @@ type WorkerAppDependencies = {
   syncDeliveryStatus: CronTask;
   processBulkActions: CronTask;
   cleanupExports: CronTask;
+  cleanupRateLimits: CronTask;
+  retentionMaintenance: CronTask;
   reconcileCareMode: CronTask;
   reconcileBackgroundTasks: () => Promise<BackgroundTaskReconciliationResult>;
   healthMetadata: Record<string, unknown>;
@@ -110,6 +112,8 @@ export function createWorkerApp(deps: WorkerAppDependencies): Express {
   registerCronRoute(app, '/tasks/cron/sync-delivery-status', deps.syncDeliveryStatus);
   registerCronRoute(app, '/tasks/cron/process-bulk-actions', deps.processBulkActions);
   registerCronRoute(app, '/tasks/cron/cleanup-exports', deps.cleanupExports);
+  registerCronRoute(app, '/tasks/cron/cleanup-rate-limits', deps.cleanupRateLimits);
+  registerCronRoute(app, '/tasks/cron/retention-maintenance', deps.retentionMaintenance);
   registerCronRoute(app, '/tasks/cron/reconcile-care-mode', deps.reconcileCareMode);
   registerReconcileRoute(app, deps.reconcileBackgroundTasks);
 

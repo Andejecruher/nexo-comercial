@@ -16,6 +16,8 @@ function appWith(overrides: Record<string, unknown> = {}) {
     syncDeliveryStatus: jest.fn(async () => undefined),
     processBulkActions: jest.fn(async () => undefined),
     cleanupExports: jest.fn(async () => 0),
+    cleanupRateLimits: jest.fn(async () => ({ counters: 0, buckets: 0 })),
+    retentionMaintenance: jest.fn(async () => ({ dryRun: true, policies: [] })),
     reconcileCareMode: jest.fn(async () => ({ reconciled: 0, stuckDepartmentHandoffs: 0 })),
     reconcileBackgroundTasks: jest.fn(async () => ({ attempted: 0, failed: 0, capped: false })),
     healthMetadata: {},
@@ -276,6 +278,8 @@ describe('Cloud Tasks worker HTTP handlers', () => {
     ['/tasks/cron/sync-delivery-status', 'syncDeliveryStatus'],
     ['/tasks/cron/process-bulk-actions', 'processBulkActions'],
     ['/tasks/cron/cleanup-exports', 'cleanupExports'],
+    ['/tasks/cron/cleanup-rate-limits', 'cleanupRateLimits'],
+    ['/tasks/cron/retention-maintenance', 'retentionMaintenance'],
     ['/tasks/cron/reconcile-care-mode', 'reconcileCareMode'],
   ])('awaits %s before responding', async (path, dependency) => {
     let complete!: () => void;
