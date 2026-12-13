@@ -33,7 +33,13 @@ function makeGateway(options: { capability?: boolean; membershipSlug?: string } 
   };
   const prisma = {
     user: { findUnique: jest.fn(async () => ({ isActive: true })) },
-    refreshSession: { findFirst: jest.fn(async () => null) },
+    userRole: { findMany: jest.fn(async () => []) },
+    refreshSession: {
+      findFirst: jest.fn(async () => ({
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      })),
+    },
     tenantMembership: {
       findMany: jest.fn(async (args: any) => {
         const slug = args?.where?.tenantRoles?.some?.tenantRole?.permissions?.some?.permission
@@ -64,7 +70,12 @@ function makeSocket() {
     id: 'socket-1',
     connected: true,
     data: {
-      user: { userId: USER, email: 'u@example.test', roles: [] as string[] },
+      user: {
+        userId: USER,
+        email: 'u@example.test',
+        roles: [] as string[],
+        sessionId: 'session-1',
+      },
     },
     rooms: new Set<string>(),
     on: jest.fn(),

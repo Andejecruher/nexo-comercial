@@ -1,6 +1,7 @@
 import { TenantCapabilityKey as PrismaTenantCapabilityKey, TenantStatus } from '@prisma/client';
 import { env } from '../../config/env.config';
 import type { PrismaService } from '../prisma.service';
+import { enqueueAuthorizationInvalidation } from '../authorization/authorization-invalidation.service';
 import { AppError } from '../../utils/app-error';
 import {
   TENANT_CAPABILITY_KEYS,
@@ -235,6 +236,15 @@ export class TenantCapabilityService {
             reason: input.reason ?? null,
           },
         },
+      });
+
+      // Durable invalidation in the same transaction: sockets, parked Inbox
+      // events and any derived authorization re-evaluate after commit.
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'capability',
+        subjectId: `${input.tenantId}:${capability}`,
+        tenantId: input.tenantId,
+        reason: 'capability.changed',
       });
 
       return {

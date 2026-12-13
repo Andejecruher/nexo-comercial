@@ -11,6 +11,7 @@ import { logRealtimeBoundary } from '../services/realtime/realtime-observability
 import { RealtimeTransportEvent } from '../services/realtime/realtime-transport.contracts';
 import type { RealtimeApiSubscriber } from '../services/realtime/realtime-api-subscriber.service';
 import type { WebsocketGatewayService } from '../services/realtime/websocket-gateway.service';
+import type { AuthorizationInvalidationConsumer } from '../services/authorization/authorization-invalidation.consumer';
 
 /**
  * Google Pub/Sub push subscription HTTP endpoints.
@@ -27,8 +28,38 @@ import type { WebsocketGatewayService } from '../services/realtime/websocket-gat
 export function createPubSubRouter(deps: {
   realtimeSubscriber?: RealtimeApiSubscriber;
   gateway?: WebsocketGatewayService;
+  authorizationConsumer?: AuthorizationInvalidationConsumer;
 }): Router {
   const router = Router();
+
+  /**
+   * POST /pubsub/authorization → internal authorization invalidations.
+   * This is never forwarded to a WebSocket client.
+   */
+  router.post('/authorization', (req: Request, res: Response): void => {
+    const payload = decodePushPayload(req);
+    if (payload === null) {
+      res.status(400).json({ error: 'Malformed Pub/Sub push message' });
+      return;
+    }
+    if (!deps.authorizationConsumer) {
+      res.status(503).json({ error: 'Authorization invalidation delivery is unavailable' });
+      return;
+    }
+    deps.authorizationConsumer
+      .handle(payload)
+      .then((result) => {
+        if (result === 'invalid') {
+          // Do not retry an unparseable message forever; acknowledge it.
+          res.status(200).json({ ok: true, discarded: true });
+          return;
+        }
+        res.status(200).json({ ok: true });
+      })
+      .catch(() => {
+        res.status(500).json({ error: 'Processing failed' });
+      });
+  });
 
   router.post('/realtime', (req: Request, res: Response): void => {
     const payload = decodePushPayload(req);

@@ -50,7 +50,18 @@ type RawLine = {
 };
 
 export class WhatsAppLineConfigResolver {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /**
+     * Optional per-process dirty markers. When a line was invalidated by a
+     * distributed event, its cached entry is bypassed even if the caller did
+     * not request it. Sensitive callers still set `bypassCache` explicitly:
+     * the marker can be lost and is never the security boundary.
+     */
+    private readonly dirtyTracker?: {
+      shouldBypassLineCache(lineId: string): boolean;
+    },
+  ) {}
 
   async resolve(input: WhatsAppLineContext): Promise<WhatsAppLineRuntimeConfig> {
     const allowDefault = input.allowDefault !== false;
@@ -60,7 +71,10 @@ export class WhatsAppLineConfigResolver {
   }
 
   private async resolveLine(input: WhatsAppLineContext, allowDefault: boolean): Promise<RawLine> {
-    const cacheOptions = input.bypassCache ? { bypassCache: true } : {};
+    const bypassCache =
+      input.bypassCache === true ||
+      (input.lineId !== undefined && this.dirtyTracker?.shouldBypassLineCache(input.lineId) === true);
+    const cacheOptions = bypassCache ? { bypassCache: true } : {};
     if (input.lineId) {
       const byLineId = await getCommunicationLineCached(this.prisma, {
         lineId: input.lineId,

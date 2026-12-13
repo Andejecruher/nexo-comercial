@@ -29,6 +29,10 @@ import {
   verifyRefreshToken,
 } from '../utils/token.util';
 import { AuthorizationService } from './authorization.service';
+import {
+  enqueueAuthorizationInvalidation,
+  type AuthorizationInvalidationWriter,
+} from './authorization/authorization-invalidation.service';
 import type { LockoutService } from './lockout.service';
 import type { PasswordResetService, PasswordResetValidation } from './password-reset.service';
 import type { PrismaService } from './prisma.service';
@@ -53,6 +57,9 @@ export interface LoginResult extends AuthTokens {
 }
 
 // ── Helpers internos ─────────────────────────────────────────────────────────
+
+/** Minimal client that can persist session state and its invalidation intent. */
+type AuthSessionClient = Pick<PrismaService, 'refreshSession'> & AuthorizationInvalidationWriter;
 
 /** Normaliza roles del usuario a PanelRole[] */
 function extractRoles(userRoles: Array<{ role: { name: string } }>): PanelRole[] {
@@ -245,7 +252,14 @@ export class AuthService {
     }
 
     if (session.expiresAt.getTime() < Date.now()) {
-      await this.prisma.refreshSession.delete({ where: { id: session.id } });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.refreshSession.delete({ where: { id: session.id } });
+        await enqueueAuthorizationInvalidation(tx, {
+          subject: 'session',
+          subjectId: jti,
+          reason: 'session.expired',
+        });
+      });
       logSecurityEvent({
         type: 'SESSION_EXPIRED',
         userId,
@@ -261,7 +275,14 @@ export class AuthService {
     const incomingHash = hashToken(refreshToken);
     if (session.tokenHash !== incomingHash) {
       // Posible replay attack — invalidar esta sesión
-      await this.prisma.refreshSession.delete({ where: { id: session.id } });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.refreshSession.delete({ where: { id: session.id } });
+        await enqueueAuthorizationInvalidation(tx, {
+          subject: 'session',
+          subjectId: jti,
+          reason: 'session.replay',
+        });
+      });
       logSecurityEvent({
         type: 'REFRESH_REPLAY_DETECTED',
         userId,
@@ -293,12 +314,16 @@ export class AuthService {
     const user = await this.users.findByIdWithRoles(userId);
 
     if (!user || !user.isActive) {
-      await this.prisma.refreshSession.delete({ where: { id: session.id } });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.refreshSession.delete({ where: { id: session.id } });
+        await enqueueAuthorizationInvalidation(tx, {
+          subject: 'session',
+          subjectId: jti,
+          reason: 'user.suspended',
+        });
+      });
       throw AppError.unauthorized('Usuario no disponible');
     }
-
-    // 5. Rotar tokens — consumir sesión anterior (single-use), emitir nueva
-    await this.prisma.refreshSession.delete({ where: { id: session.id } });
 
     const roles = extractRoles(user.userRoles);
     const authUser: AuthenticatedUser = {
@@ -308,7 +333,18 @@ export class AuthService {
       roles,
     };
 
-    return this._issueTokens(authUser, tokenDeviceId);
+    // 5. Rotar tokens — consumir la sesión anterior y emitir la nueva en la
+    // misma transacción que la intención de invalidación. El sid anterior deja
+    // de ser válido; las demás sesiones del usuario no se tocan.
+    return this.prisma.$transaction(async (tx) => {
+      await tx.refreshSession.delete({ where: { id: session.id } });
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'session',
+        subjectId: jti,
+        reason: 'session.rotated',
+      });
+      return this._issueTokens(authUser, tokenDeviceId, tx);
+    });
   }
 
   /**
@@ -374,14 +410,30 @@ export class AuthService {
     const jti = payload.jti ?? '';
     const deviceId = payload.deviceId ?? 'unknown';
 
-    await this.prisma.refreshSession.deleteMany({ where: { userId, deviceId, jti } });
+    // The invalidation is persisted even when the row is already gone: the sid
+    // may still be held by an open socket or a cached derived state.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.refreshSession.deleteMany({ where: { userId, deviceId, jti } });
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'session',
+        subjectId: jti,
+        reason: 'session.revoked',
+      });
+    });
   }
 
   /**
    * Logout global: invalida TODAS las sesiones del usuario (todos los dispositivos).
    */
   async logoutAll(userId: string): Promise<void> {
-    await this.prisma.refreshSession.deleteMany({ where: { userId } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.refreshSession.deleteMany({ where: { userId } });
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'user',
+        subjectId: userId,
+        reason: 'user.logout_all',
+      });
+    });
   }
 
   /**
@@ -437,7 +489,11 @@ export class AuthService {
    * Emite un nuevo par de tokens y persiste la sesión en PostgreSQL.
    * Si se supera AUTH_MAX_SESSIONS_PER_USER, invalida la sesión más antigua (FIFO).
    */
-  private async _issueTokens(user: AuthenticatedUser, deviceId: string): Promise<AuthTokens> {
+  private async _issueTokens(
+    user: AuthenticatedUser,
+    deviceId: string,
+    client: AuthSessionClient = this.prisma,
+  ): Promise<AuthTokens> {
     const { token: refreshToken, jti } = signRefreshToken(user.id, deviceId);
     // El access token queda ligado a la sesión de refresh para que las
     // conexiones persistentes puedan revocarse antes de su expiración.
@@ -447,29 +503,38 @@ export class AuthService {
     const expiresAt = new Date(Date.now() + ttl * 1000);
 
     // Prune: sesiones expiradas (hard-delete) para mantener la tabla acotada.
-    await this.prisma.refreshSession.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+    // They are already unusable; no invalidation is needed for them.
+    await client.refreshSession.deleteMany({ where: { expiresAt: { lt: new Date() } } });
 
     // Gestión del catálogo de sesiones activas
-    const activeCount = await this.prisma.refreshSession.count({
+    const activeCount = await client.refreshSession.count({
       where: { userId: user.id, revokedAt: null },
     });
 
-    // Evicción FIFO de la(s) sesión(es) más antigua(s) si se supera el límite
+    // Evicción FIFO de la(s) sesión(es) más antigua(s) si se supera el límite.
+    // The evicted sid is invalidated so its sockets and derived state converge.
     if (activeCount >= env.AUTH_MAX_SESSIONS_PER_USER) {
-      const stale = await this.prisma.refreshSession.findMany({
+      const stale = await client.refreshSession.findMany({
         where: { userId: user.id },
         orderBy: { createdAt: 'asc' },
-        select: { id: true },
+        select: { id: true, jti: true },
         take: activeCount - env.AUTH_MAX_SESSIONS_PER_USER + 1,
       });
       if (stale.length > 0) {
-        await this.prisma.refreshSession.deleteMany({
+        await client.refreshSession.deleteMany({
           where: { id: { in: stale.map((row) => row.id) } },
         });
+        for (const row of stale) {
+          await enqueueAuthorizationInvalidation(client, {
+            subject: 'session',
+            subjectId: row.jti,
+            reason: 'session.evicted',
+          });
+        }
       }
     }
 
-    await this.prisma.refreshSession.create({
+    await client.refreshSession.create({
       data: { userId: user.id, deviceId, jti, tokenHash: hashToken(refreshToken), expiresAt },
     });
 

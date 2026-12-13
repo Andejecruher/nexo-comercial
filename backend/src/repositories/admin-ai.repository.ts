@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { PrismaService } from '../services/prisma.service';
 import type { Prisma } from '@prisma/client';
+import { enqueueAuthorizationInvalidation } from '../services/authorization/authorization-invalidation.service';
 import { AppError } from '../utils/app-error';
 
 export interface AgentTopicAssignment {
@@ -319,17 +320,36 @@ export class AdminAiRepository {
   }
 
   createLine(data: Record<string, unknown>) {
-    return (this.prisma.communicationLine as any).create({
-      data,
-      include: { agent: true },
+    return this.prisma.$transaction(async (tx) => {
+      const line = await (tx.communicationLine as any).create({
+        data,
+        include: { agent: true },
+      });
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'line',
+        subjectId: String(line.id),
+        reason: 'line.changed',
+      });
+      return line;
     });
   }
 
   updateLineById(id: string, data: Record<string, unknown>) {
-    return (this.prisma.communicationLine as any).update({
-      where: { id },
-      data,
-      include: { agent: true },
+    return this.prisma.$transaction(async (tx) => {
+      const line = await (tx.communicationLine as any).update({
+        where: { id },
+        data,
+        include: { agent: true },
+      });
+      const rotatedCredentials =
+        Object.prototype.hasOwnProperty.call(data, 'whatsappAccessToken') ||
+        Object.prototype.hasOwnProperty.call(data, 'whatsappAppSecret');
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: rotatedCredentials ? 'credential' : 'line',
+        subjectId: id,
+        reason: rotatedCredentials ? 'credential.rotated' : 'line.changed',
+      });
+      return line;
     });
   }
 }

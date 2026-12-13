@@ -431,8 +431,14 @@ describe('WebsocketGatewayService connection authorization', () => {
   function buildPrisma(overrides: Record<string, unknown> = {}) {
     return {
       user: { findUnique: jest.fn(async () => ({ isActive: true })) },
+      userRole: { findMany: jest.fn(async () => []) },
       tenantMembership: { findMany: jest.fn(async () => []) },
-      refreshSession: { findFirst: jest.fn(async () => null) },
+      refreshSession: {
+        findFirst: jest.fn(async () => ({
+          revokedAt: null,
+          expiresAt: new Date(Date.now() + 60_000),
+        })),
+      },
       ...overrides,
     } as unknown as import('../../../services/prisma.service').PrismaService;
   }
@@ -443,7 +449,7 @@ describe('WebsocketGatewayService connection authorization', () => {
     const emit = jest.fn();
     return {
       id: 'socket-1',
-      data: { user },
+      data: { user: { sessionId: 'session-1', ...user } },
       rooms: new Set<string>(),
       join,
       leave: jest.fn(async () => undefined),

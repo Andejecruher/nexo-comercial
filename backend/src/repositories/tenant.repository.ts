@@ -1,5 +1,6 @@
 import { Prisma, TenantStatus } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
+import { enqueueAuthorizationInvalidation } from '../services/authorization/authorization-invalidation.service';
 import type { UpdateTenantData } from '../services/tenants/tenant.contract';
 import { ensureTenantOwnerAccess } from './tenant-membership.repository';
 
@@ -184,6 +185,20 @@ export class TenantRepository {
   }
 
   async updateStatus(id: string, status: TenantStatus): Promise<TenantWithBranding> {
-    return this.prisma.tenant.update({ where: { id }, data: { status }, include: tenantInclude });
+    return this.prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.update({
+        where: { id },
+        data: { status },
+        include: tenantInclude,
+      });
+      // Same transaction: a rolled-back status change never invalidates.
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'tenant',
+        subjectId: id,
+        tenantId: id,
+        reason: 'tenant.status_changed',
+      });
+      return tenant;
+    });
   }
 }

@@ -4,7 +4,7 @@ import { Server as HttpServer } from 'http';
 import { Socket, Server as SocketIOServer } from 'socket.io';
 import { verifyAccessToken } from '../../utils/token.util';
 import { hasPanelAccess } from '../../middlewares/panel-role.middleware';
-import { TENANT_MESSAGING_READ_PERMISSION_SLUG, TENANT_TICKETS_MANAGE_PERMISSION_SLUG, TENANT_TICKETS_READ_PERMISSION_SLUG } from '../../repositories/tenant-membership.repository';
+import { TENANT_MESSAGING_READ_PERMISSION_SLUG, TENANT_TICKETS_MANAGE_PERMISSION_SLUG, TENANT_TICKETS_READ_PERMISSION_SLUG, TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG, TENANT_CAMPAIGNS_READ_PERMISSION_SLUG } from '../../repositories/tenant-membership.repository';
 import {
   ConversationHandoverEvent,
   ConversationTypingEvent,
@@ -31,6 +31,14 @@ const PRESENCE_TTL_MS = 30_000;
 const PRESENCE_HEARTBEAT_MS = 20_000;
 /** How often an open socket revalidates its tenant rooms and subscriptions. */
 const AUTHORIZATION_REVALIDATE_MS = 60_000;
+/**
+ * Fail-closed bound: if authoritative revalidation keeps failing (database
+ * unavailable), a socket is closed once its last successful validation is
+ * older than this. It is a demonstrated bound, not an SLA: process pauses and
+ * network partitions can delay the timer itself, which is why access tokens
+ * also carry their own expiry.
+ */
+const MAX_AUTHORIZATION_STALENESS_MS = 120_000;
 const PLATFORM_ADMIN_ROOM = 'platform:admin';
 
 /**
@@ -38,7 +46,7 @@ const PLATFORM_ADMIN_ROOM = 'platform:admin';
  * composition; a missing resolver means "disabled" (fail closed).
  */
 export interface RealtimeCapabilityResolver {
-  isEnabledForTenant(tenantId: string, capability: 'tickets'): Promise<boolean>;
+  isEnabledForTenant(tenantId: string, capability: 'tickets' | 'campaigns'): Promise<boolean>;
 }
 
 type AdminSocketData = {
@@ -49,6 +57,8 @@ type AdminSocketData = {
   sessionId?: string;
   /** Expiración del access token en epoch ms. */
   accessTokenExpiresAt?: number;
+  /** Last successful authoritative revalidation (epoch ms). */
+  lastAuthorizedAt?: number;
 };
 
 export type SubscribeAuthorizer = (
@@ -70,6 +80,15 @@ function tenantRoom(tenantId: string): string {
  */
 function ticketRoom(tenantId: string): string {
   return `tenant:${tenantId}:tickets`;
+}
+
+/**
+ * Campaign events have their own room family. It is authorized by campaign
+ * read permission + the campaigns capability, never by messaging or ticket
+ * membership.
+ */
+function campaignRoom(tenantId: string): string {
+  return `tenant:${tenantId}:campaigns`;
 }
 
 function userRoom(userId: string): string {
@@ -258,8 +277,11 @@ export class WebsocketGatewayService {
     });
 
     socket.on('disconnect', () => {
-      this.connectedSockets.delete(socket.id);
-      this.trackUserConnection(user.userId, -1);
+      // Presence is counted once per tracked socket; a socket already dropped
+      // by a revocation must not decrement twice.
+      if (this.connectedSockets.delete(socket.id)) {
+        this.trackUserConnection(user.userId, -1);
+      }
     });
 
     void this.joinAuthorizedRooms(socket, user);
@@ -275,7 +297,15 @@ export class WebsocketGatewayService {
     const ticketTenantIds = this.prisma
       ? await this.authorizedTicketTenantIds(user.userId)
       : [];
-    if (!panelAccess && tenantIds.length === 0 && ticketTenantIds.length === 0) {
+    const campaignTenantIds = this.prisma
+      ? await this.authorizedCampaignTenantIds(user.userId)
+      : [];
+    if (
+      !panelAccess &&
+      tenantIds.length === 0 &&
+      ticketTenantIds.length === 0 &&
+      campaignTenantIds.length === 0
+    ) {
       // Authenticated but not authorized for any workspace.
       socket.disconnect(true);
       return;
@@ -284,7 +314,9 @@ export class WebsocketGatewayService {
     if (panelAccess) await socket.join(PLATFORM_ADMIN_ROOM);
     for (const tenantId of tenantIds) await socket.join(tenantRoom(tenantId));
     for (const tenantId of ticketTenantIds) await socket.join(ticketRoom(tenantId));
+    for (const tenantId of campaignTenantIds) await socket.join(campaignRoom(tenantId));
     await socket.join(userRoom(user.userId));
+    user.lastAuthorizedAt = Date.now();
     this.connectedSockets.set(socket.id, { socket, userId: user.userId });
     this.trackUserConnection(user.userId, 1);
 
@@ -379,23 +411,72 @@ export class WebsocketGatewayService {
   }
 
   /**
+   * Campaign room authorization: active membership + tenant.campaigns.read or
+   * manage + the `campaigns` capability. Independent from messaging/tickets:
+   * a messaging member without campaign permission never receives campaign
+   * events, and a campaign member never receives message payloads.
+   */
+  private async authorizedCampaignTenantIds(userId: string): Promise<string[]> {
+    if (!this.prisma) return [];
+    const memberships = await this.prisma.tenantMembership.findMany({
+      where: {
+        userId,
+        status: 'active',
+        tenant: { status: 'active' },
+        user: { isActive: true },
+        tenantRoles: {
+          some: {
+            tenantRole: {
+              permissions: {
+                some: {
+                  permission: {
+                    slug: {
+                      in: [
+                        TENANT_CAMPAIGNS_READ_PERMISSION_SLUG,
+                        TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG,
+                      ],
+                    },
+                    isActive: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      select: { tenantId: true },
+    });
+    if (!this.capabilities) return [];
+    const unique = [...new Set(memberships.map((membership) => membership.tenantId))];
+    const enabled = await Promise.all(
+      unique.map(
+        async (tenantId) =>
+          [
+            tenantId,
+            await this.capabilities!.isEnabledForTenant(tenantId, 'campaigns'),
+          ] as const,
+      ),
+    );
+    return enabled.filter(([, isEnabled]) => isEnabled).map(([tenantId]) => tenantId);
+  }
+
+  /**
    * Session revocation check. An access token can outlive the session that
    * issued it (logout, rotation, admin revocation), so the socket revalidates
-   * the session row and the user's current status. A missing token session id
-   * falls back to user-level checks; it is never treated as authorized by
-   * default beyond the token's own expiry.
+   * the session row and the user's current status. A token without a session id
+   * is NOT accepted: there is no permanent fallback for historical tokens.
    */
   private async isSessionAuthorized(user: AdminSocketData): Promise<boolean> {
     if (user.accessTokenExpiresAt !== undefined && user.accessTokenExpiresAt <= Date.now()) {
       return false;
     }
     if (!this.prisma) return true;
+    if (!user.sessionId) return false;
     const dbUser = await this.prisma.user.findUnique({
       where: { id: user.userId },
       select: { isActive: true },
     });
     if (!dbUser || !dbUser.isActive) return false;
-    if (!user.sessionId) return true;
     const session = await this.prisma.refreshSession.findFirst({
       where: { userId: user.userId, jti: user.sessionId },
       select: { revokedAt: true, expiresAt: true },
@@ -414,33 +495,131 @@ export class WebsocketGatewayService {
       socket.disconnect(true);
       return;
     }
-    if (!(await this.isSessionAuthorized(user))) {
-      this.connectedSockets.delete(socket.id);
-      this.trackUserConnection(userId, -1);
-      socket.disconnect(true);
-      return;
-    }
-    if (!this.prisma) return;
-    const allowedMessaging = new Set(
-      (await this.authorizedTenantIds(userId)).map((tenantId) => tenantRoom(tenantId)),
-    );
-    const allowedTickets = new Set(
-      (await this.authorizedTicketTenantIds(userId)).map((tenantId) => ticketRoom(tenantId)),
-    );
-    for (const room of [...socket.rooms]) {
-      if (!room.startsWith('tenant:')) continue;
-      const allowed = room.endsWith(':tickets') ? allowedTickets : allowedMessaging;
-      if (!allowed.has(room)) await socket.leave(room);
-    }
-    for (const room of allowedMessaging) await socket.join(room);
-    for (const room of allowedTickets) await socket.join(room);
+    try {
+      if (!(await this.isSessionAuthorized(user))) {
+        this.dropSocket(socket, userId);
+        return;
+      }
+      if (!this.prisma) return;
+      // Platform roles are re-read from rows on every revalidation; the token
+      // is a snapshot and a demoted platform admin must lose the room.
+      const platformRoles = await this.prisma.userRole.findMany({
+        where: { userId },
+        select: { role: { select: { name: true } } },
+      });
+      user.roles = platformRoles.map((row) => row.role.name);
+      if (hasPanelAccess(user.roles)) {
+        await socket.join(PLATFORM_ADMIN_ROOM);
+      } else {
+        await socket.leave(PLATFORM_ADMIN_ROOM);
+      }
 
-    if (!this.authorizeSubscribe) return;
-    for (const room of [...socket.rooms]) {
-      if (!room.startsWith('conversation:')) continue;
-      const conversationId = room.slice('conversation:'.length);
-      if (!(await this.authorizeSubscribe(user, conversationId))) await socket.leave(room);
+      const allowedMessaging = new Set(
+        (await this.authorizedTenantIds(userId)).map((tenantId) => tenantRoom(tenantId)),
+      );
+      const allowedTickets = new Set(
+        (await this.authorizedTicketTenantIds(userId)).map((tenantId) => ticketRoom(tenantId)),
+      );
+      const allowedCampaigns = new Set(
+        (await this.authorizedCampaignTenantIds(userId)).map((tenantId) => campaignRoom(tenantId)),
+      );
+      for (const room of [...socket.rooms]) {
+        if (!room.startsWith('tenant:')) continue;
+        const allowed = room.endsWith(':tickets')
+          ? allowedTickets
+          : room.endsWith(':campaigns')
+            ? allowedCampaigns
+            : allowedMessaging;
+        if (!allowed.has(room)) await socket.leave(room);
+      }
+      for (const room of allowedMessaging) await socket.join(room);
+      for (const room of allowedTickets) await socket.join(room);
+      for (const room of allowedCampaigns) await socket.join(room);
+
+      if (this.authorizeSubscribe) {
+        for (const room of [...socket.rooms]) {
+          if (!room.startsWith('conversation:')) continue;
+          const conversationId = room.slice('conversation:'.length);
+          if (!(await this.authorizeSubscribe(user, conversationId))) await socket.leave(room);
+        }
+      }
+      user.lastAuthorizedAt = Date.now();
+    } catch (error: unknown) {
+      this.handleRevalidationFailure(socket, userId);
+      throw error;
     }
+  }
+
+  /**
+   * Fail closed on repeated revalidation errors: keep the socket only while a
+   * recent successful authoritative check exists.
+   */
+  private handleRevalidationFailure(socket: Socket, userId: string): void {
+    const user = socket.data.user as AdminSocketData | undefined;
+    const lastAuthorizedAt = user?.lastAuthorizedAt ?? 0;
+    if (Date.now() - lastAuthorizedAt > MAX_AUTHORIZATION_STALENESS_MS) {
+      this.dropSocket(socket, userId);
+    }
+  }
+
+  private dropSocket(socket: Socket, userId: string): void {
+    if (this.connectedSockets.delete(socket.id)) {
+      this.trackUserConnection(userId, -1);
+    }
+    socket.disconnect(true);
+  }
+
+  /**
+   * Phase 2.7E (SI-08): applies an internal invalidation event to the sockets
+   * owned by THIS instance. Every instance receives the event through its own
+   * durable catch-up, so a single shared Pub/Sub subscription cannot leave
+   * another replica with stale rooms. The event only triggers revalidation.
+   */
+  async applyAuthorizationInvalidation(message: {
+    subject: string;
+    subjectId: string;
+    tenantId?: string;
+  }): Promise<void> {
+    if (!this.prisma) return;
+    const targets: Array<{ socket: Socket; userId: string }> = [];
+
+    if (message.subject === 'session') {
+      for (const entry of this.connectedSockets.values()) {
+        const user = entry.socket.data.user as AdminSocketData | undefined;
+        if (user?.sessionId === message.subjectId) targets.push(entry);
+      }
+    } else if (message.subject === 'user') {
+      for (const entry of this.connectedSockets.values()) {
+        if (entry.userId === message.subjectId) targets.push(entry);
+      }
+    } else if (message.subject === 'platform_authorization') {
+      for (const entry of this.connectedSockets.values()) {
+        if (entry.userId === message.subjectId) targets.push(entry);
+      }
+    } else if (
+      message.subject === 'membership' ||
+      message.subject === 'role' ||
+      message.subject === 'permission' ||
+      message.subject === 'capability' ||
+      message.subject === 'tenant'
+    ) {
+      const tenantRoomName = message.tenantId ? tenantRoom(message.tenantId) : null;
+      for (const entry of this.connectedSockets.values()) {
+        if (!tenantRoomName || entry.socket.rooms.has(tenantRoomName) ||
+            entry.socket.rooms.has(ticketRoom(message.tenantId!)) ||
+            entry.socket.rooms.has(campaignRoom(message.tenantId!))) {
+          targets.push(entry);
+        }
+      }
+    }
+
+    await Promise.all(
+      targets.map(({ socket, userId }) =>
+        this.syncAuthorization(socket, userId).catch(() => {
+          this.metrics.incrementCounter('socket_revalidation_failed', { status: 'error' });
+        }),
+      ),
+    );
   }
 
   startAuthorizationHeartbeat(intervalMs = AUTHORIZATION_REVALIDATE_MS): void {
@@ -649,6 +828,7 @@ export class WebsocketGatewayService {
 
     switch (event.socketEventName) {
       case SocketEventName.ConversationMessageNew:
+        if (!event.conversationId) break;
         namespace.to(conversationRoom(event.conversationId)).emit(event.socketEventName, event);
         if (event.messagePatch?.direction === 'inbound') {
           this.emitAdminNotification(
@@ -682,6 +862,7 @@ export class WebsocketGatewayService {
         if (!tenantId && typeof assignedUserId === 'string' && assignedUserId.length > 0) {
           namespace.to(userRoom(assignedUserId)).emit(event.socketEventName, event);
         }
+        if (!event.conversationId) break;
         this.emitAdminNotification(
           {
             type: 'conversation.handover',
@@ -712,8 +893,17 @@ export class WebsocketGatewayService {
         }
         break;
 
+      case SocketEventName.CampaignProgress:
+        // Campaign events go only to the campaign room of their persisted
+        // tenant. They are never emitted to platform:admin or to the
+        // messaging/ticket rooms.
+        if (tenantId) namespace.to(campaignRoom(tenantId)).emit(event.socketEventName, event);
+        break;
+
       case SocketEventName.MessageStatusChanged:
-        namespace.to(conversationRoom(event.conversationId)).emit(event.socketEventName, event);
+        if (event.conversationId) {
+          namespace.to(conversationRoom(event.conversationId)).emit(event.socketEventName, event);
+        }
         if (tenantId) {
           namespace.to(tenantRoom(tenantId)).emit(event.socketEventName, event);
         }

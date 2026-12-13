@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { PrismaService } from '../services/prisma.service';
+import { enqueueAuthorizationInvalidation } from '../services/authorization/authorization-invalidation.service';
 import { AppError } from '../utils/app-error';
 
 export const userWithRolesSelect = {
@@ -368,20 +369,51 @@ export class UserRepository {
   }
 
   async updateFields(id: string, data: UpdateUserFieldsInput): Promise<UserWithRoles> {
-    return this.prisma.user.update({
-      where: { id },
-      data: {
-        ...(data.fullName !== undefined ? { fullName: data.fullName } : {}),
-        ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
-        ...(data.hashedPassword !== undefined ? { hashedPassword: data.hashedPassword } : {}),
-      },
-      select: userWithRolesSelect,
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.update({
+        where: { id },
+        data: {
+          ...(data.fullName !== undefined ? { fullName: data.fullName } : {}),
+          ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+          ...(data.hashedPassword !== undefined ? { hashedPassword: data.hashedPassword } : {}),
+        },
+        select: userWithRolesSelect,
+      });
+      if (data.hashedPassword !== undefined) {
+        // Phase 2.7F.0: an administrative password change is a credential
+        // change. Revoking every refresh session in the same transaction as the
+        // password write prevents a session created with the old credential
+        // from surviving an account-recovery operation. The access-token guard
+        // rejects tokens whose refresh session no longer exists.
+        await tx.refreshSession.deleteMany({ where: { userId: id } });
+      }
+      if (data.isActive !== undefined || data.hashedPassword !== undefined) {
+        await enqueueAuthorizationInvalidation(tx, {
+          subject: 'user',
+          subjectId: id,
+          reason:
+            data.isActive === false
+              ? 'user.suspended'
+              : data.isActive === true
+                ? 'user.reactivated'
+                : 'password.reset',
+        });
+      }
+      return updated;
     });
   }
 
   async assignRole(userId: string, roleId: string) {
-    return this.prisma.userRole.create({
-      data: { userId, roleId },
+    return this.prisma.$transaction(async (tx) => {
+      const assignment = await tx.userRole.create({
+        data: { userId, roleId },
+      });
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'platform_authorization',
+        subjectId: userId,
+        reason: 'platform_authorization.changed',
+      });
+      return assignment;
     });
   }
 
@@ -393,8 +425,16 @@ export class UserRepository {
   }
 
   async removeRoleAssignmentById(assignmentId: string) {
-    return this.prisma.userRole.delete({
-      where: { id: assignmentId },
+    return this.prisma.$transaction(async (tx) => {
+      const assignment = await tx.userRole.delete({
+        where: { id: assignmentId },
+      });
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'platform_authorization',
+        subjectId: assignment.userId,
+        reason: 'platform_authorization.changed',
+      });
+      return assignment;
     });
   }
 
@@ -407,15 +447,25 @@ export class UserRepository {
           data: roleIds.map((roleId) => ({ userId, roleId })),
         });
       }
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'platform_authorization',
+        subjectId: userId,
+        reason: 'platform_authorization.changed',
+      });
     });
   }
 
   async deleteById(id: string): Promise<void> {
-    await this.prisma.user.delete({ where: { id } });
-    await this.prisma.userRole.deleteMany({ where: { userId: id } });
-    await this.prisma.userInvitation.deleteMany({ where: { userId: id } });
-    await this.prisma.passwordReset.deleteMany({ where: { userId: id } });
-    await this.prisma.userInvitation.deleteMany({ where: { userId: id } });
-    await this.prisma.userInvitation.deleteMany({ where: { userId: id } });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.delete({ where: { id } });
+      await tx.userRole.deleteMany({ where: { userId: id } });
+      await tx.userInvitation.deleteMany({ where: { userId: id } });
+      await tx.passwordReset.deleteMany({ where: { userId: id } });
+      await enqueueAuthorizationInvalidation(tx, {
+        subject: 'user',
+        subjectId: id,
+        reason: 'user.suspended',
+      });
+    });
   }
 }

@@ -57,8 +57,11 @@ export class RealtimeNotifier {
     }
 
     const db = tx as unknown as import('@prisma/client').Prisma.TransactionClient;
+    // Conversation events derive ownership from the conversation row. Campaign
+    // events are campaign-scoped: they derive the tenant from the campaign row
+    // and never attach to an unrelated conversation.
     const version =
-      'conversation' in tx
+      event.conversationId && 'conversation' in tx
         ? await db.conversation.update({
             where: { id: event.conversationId },
             data: { realtimeVersion: { increment: 1 } },
@@ -69,11 +72,16 @@ export class RealtimeNotifier {
             },
           })
         : undefined;
+    let tenantId = version?.tenantId ?? undefined;
+    if (!tenantId && event.campaignId && 'campaign' in tx) {
+      const campaign = await db.campaign.findUnique({
+        where: { id: event.campaignId },
+        select: { tenantId: true },
+      });
+      tenantId = campaign?.tenantId ?? undefined;
+    }
     const communicationLineId =
       event.communicationLineId ?? version?.meta?.communicationLineId ?? undefined;
-    // Ownership is derived from the persisted conversation row, never from the
-    // event payload or the caller. Historical/infrastructure events stay NULL.
-    const tenantId = version?.tenantId ?? undefined;
     const envelope = {
       ...event,
       // Derived ownership always wins over anything carried by the event.
@@ -91,7 +99,7 @@ export class RealtimeNotifier {
       data: {
         id: event.eventId,
         tenantId: tenantId ?? null,
-        conversationId: event.conversationId,
+        conversationId: event.conversationId ?? null,
         communicationLineId: communicationLineId ?? null,
         eventType: event.eventType,
         socketEventName: event.socketEventName,

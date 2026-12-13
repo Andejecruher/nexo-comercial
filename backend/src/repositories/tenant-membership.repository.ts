@@ -1,4 +1,5 @@
 import { Prisma, TenantMembershipStatus } from '@prisma/client';
+import { enqueueAuthorizationInvalidation } from '../services/authorization/authorization-invalidation.service';
 
 export const TENANT_OWNER_ROLE = {
   name: 'Owner',
@@ -192,6 +193,21 @@ export async function ensureTenantOwnerAccess(
     },
     update: {},
     create: { tenantId, membershipId, tenantRoleId: role.id },
+  });
+
+  // Same transaction: any derived authorization for this membership/role is
+  // re-evaluated after commit. Duplicate invalidations are harmless.
+  await enqueueAuthorizationInvalidation(tx, {
+    subject: 'membership',
+    subjectId: membershipId,
+    tenantId,
+    reason: 'membership.changed',
+  });
+  await enqueueAuthorizationInvalidation(tx, {
+    subject: 'role',
+    subjectId: role.id,
+    tenantId,
+    reason: 'role.changed',
   });
 
   return { membershipId, membershipStatus: membership.status, roleId: role.id };

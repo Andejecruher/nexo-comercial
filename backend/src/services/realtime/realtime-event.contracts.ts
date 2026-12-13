@@ -12,6 +12,7 @@ export const SocketEventName = {
   ConversationTyping: 'conversation.typing',
   PresenceUpdate: 'presence.update',
   MessageStatusChanged: 'message.status.changed',
+  CampaignProgress: 'campaign.progress',
 } as const;
 
 export type SocketEventName = (typeof SocketEventName)[keyof typeof SocketEventName];
@@ -24,6 +25,7 @@ export const SocketEventNameSchema = z.enum([
   'conversation.typing',
   'presence.update',
   'message.status.changed',
+  'campaign.progress',
 ]);
 
 /**
@@ -67,6 +69,7 @@ export const CriticalEventType = {
   TicketAssigned: 'ticket.assigned',
   TicketUpdated: 'ticket.updated',
   AdminNotification: 'admin.notification',
+  CampaignProgress: 'campaign.progress',
 } as const;
 
 export type CriticalEventType = (typeof CriticalEventType)[keyof typeof CriticalEventType];
@@ -142,8 +145,7 @@ const TicketPatchSchema = z.object({
   updatedAt: z.string().datetime().optional(),
 });
 
-const InboxPatchSchema = z.object({
-  lastMessagePreview: z.string().nullable().optional(),
+const InboxPatchSchema = z.object({  lastMessagePreview: z.string().nullable().optional(),
   lastMessageAt: z.string().datetime().nullable().optional(),
   lastMessageDirection: z.enum(['inbound', 'outbound']).optional(),
   inboxStatus: z.enum(['active', 'inactive']).optional(),
@@ -187,6 +189,19 @@ const NotificationPatchSchema = z.object({
   communicationLineId: z.string().uuid().optional(),
 });
 
+/**
+ * Minimal campaign progress patch. It never carries phones, message bodies,
+ * media keys, signed URLs, credentials or another tenant's identifiers.
+ */
+const CampaignPatchSchema = z.object({
+  campaignId: z.string().uuid(),
+  executionId: z.string().uuid().optional(),
+  recipientId: z.string().uuid().optional(),
+  status: z.enum(['pending', 'sent', 'delivered', 'read', 'failed']).optional(),
+  dispatchState: z.enum(['queued', 'sending', 'accepted', 'finished', 'uncertain']).optional(),
+  occurredStatus: z.enum(['sent', 'delivered', 'read', 'failed']).optional(),
+});
+
 export const RealtimeDurableEventSchema = z.object({
   tenantId: z.string().uuid().optional(),
   communicationLineId: z.string().uuid().optional(),
@@ -199,11 +214,14 @@ export const RealtimeDurableEventSchema = z.object({
   socketEventName: SocketEventNameSchema,
   occurredAt: z.string().datetime(),
   source: z.string().min(1),
-  conversationId: z.string().uuid(),
+  /** Conversation events require it; campaign events are campaign-scoped. */
+  conversationId: z.string().uuid().optional(),
+  campaignId: z.string().uuid().optional(),
   action: ConversationRealtimeActionSchema.optional(),
   messagePatch: MessagePatchSchema.optional(),
   messageStatusPatch: MessageStatusPatchSchema.optional(),
   conversationPatch: ConversationPatchSchema.optional(),
+  campaignPatch: CampaignPatchSchema.optional(),
   ticketPatch: TicketPatchSchema.optional(),
   notificationPatch: NotificationPatchSchema.optional(),
   inboxPatch: InboxPatchSchema.optional(),
