@@ -41,6 +41,25 @@ import { WhatsAppProvider } from '../whatsapp/whatsapp.provider';
 import { OutboxLineContext, parseOutboxPayload, serializeOutboxPayload } from './outbox-payload';
 import { TENANT_CAPABILITY } from '../tenants/tenant-capability.catalog';
 import type { TenantCapabilityService } from '../tenants/tenant-capability.service';
+import type {
+  CampaignExecutionGuard,
+  CampaignGuardOutcome,
+} from '../campaigns/campaign-execution.guard';
+import {
+  DistributedRateLimiter,
+  RateLimitCoordinationError,
+} from '../rate-limit/distributed-rate-limiter.service';
+import { destinationBucketKey } from '../rate-limit/rate-limit-keys';
+import { RATE_LIMIT_POLICY } from '../rate-limit/rate-limit-policy';
+import {
+  ConcurrencyCoordinationError,
+  DistributedSemaphore,
+  outboundConcurrencyDimensions,
+  type ConcurrencyLease,
+} from '../concurrency/distributed-semaphore.service';
+import { TenantWorkScheduler } from '../concurrency/tenant-work-scheduler.service';
+import { selectFairTenantWork } from '../concurrency/fair-work-selector';
+import { tenantCapacityRetryAfterSeconds } from '../concurrency/concurrency-policy';
 
 const log = createStructuredLogger('OutboxProcessor');
 const QUEUE_LEASE_MS = 5 * 60_000;
@@ -90,6 +109,12 @@ export class OutboxProcessorService {
   private readonly realtimeNotifier?: RealtimeNotifier;
   private readonly tenantOutboundEnabled: () => boolean;
   private readonly tenantCapabilities?: TenantCapabilityService;
+  private readonly campaignGuard?: CampaignExecutionGuard;
+  private readonly distributedRateLimiter?: DistributedRateLimiter;
+  private readonly distributedSemaphore?: DistributedSemaphore;
+  private readonly tenantWorkScheduler: TenantWorkScheduler;
+  private readonly concurrencyGlobalKey: string;
+  private readonly workerHolderId: string;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -100,11 +125,26 @@ export class OutboxProcessorService {
       realtimeNotifier?: RealtimeNotifier;
       tenantOutboundEnabled?: () => boolean;
       tenantCapabilities?: TenantCapabilityService;
+      campaignGuard?: CampaignExecutionGuard;
+      distributedRateLimiter?: DistributedRateLimiter;
+      distributedSemaphore?: DistributedSemaphore;
+      tenantWorkScheduler?: TenantWorkScheduler;
+      concurrencyGlobalKey?: string;
+      workerHolderId?: string;
     } = {},
   ) {
     this.pollIntervalMs = options.pollIntervalMs ?? env.OUTBOX_POLL_INTERVAL_MS;
     this.realtimeNotifier = options.realtimeNotifier;
     this.tenantCapabilities = options.tenantCapabilities;
+    this.campaignGuard = options.campaignGuard;
+    this.distributedRateLimiter = options.distributedRateLimiter;
+    this.distributedSemaphore = options.distributedSemaphore;
+    this.tenantWorkScheduler =
+      options.tenantWorkScheduler ?? new TenantWorkScheduler(prisma);
+    this.concurrencyGlobalKey = options.concurrencyGlobalKey ?? 'outbound';
+    // Identidad de instancia acotada y estable por proceso. El token de cada
+    // lease es lo que da fencing; el holder id solo agrupa la propiedad.
+    this.workerHolderId = options.workerHolderId ?? `outbox-worker-${process.pid}`;
     this.tenantOutboundEnabled =
       options.tenantOutboundEnabled ?? (() => env.TENANT_OUTBOUND_MESSAGING_ENABLED);
     this.messageRepo = new MessageRepository(
@@ -529,9 +569,147 @@ export class OutboxProcessorService {
           ? claimedState.wamid.trim()
           : undefined;
 
+    let campaignPayload: WaOutboundMessage | undefined;
+    if (event.campaignRecipientId) {
+      if (!this.campaignGuard) {
+        // Never send a campaign intent without its revalidation guard. Park it
+        // instead of dead-lettering so a wiring fix can resume it.
+        log('error', 'outbox.campaign_guard_unavailable', event.id, { tenantId });
+        await this.prisma.outboxEvent.updateMany({
+          where: {
+            id: event.id,
+            status: 'sending',
+            ...(attemptToken ? { sendAttemptToken: attemptToken } : {}),
+          },
+          data: {
+            status: 'failed',
+            lastError: 'CAMPAIGN_EXECUTION_GUARD_UNAVAILABLE',
+            nextRetryAt: new Date(Date.now() + 5 * 60_000),
+            lockedAt: null,
+            lockedBy: null,
+          },
+        });
+        if (attemptToken) await this.clearSendAttempt(event.id, attemptToken);
+        return 'processed';
+      }
+      const outcome = await this.campaignGuard.prepare(event);
+      if (outcome.kind !== 'send') {
+        await this.settleCampaignGuard(event, outcome, attemptToken);
+        return 'processed';
+      }
+      campaignPayload = outcome.payload;
+    }
+
+    // Presupuesto compartido de la línea para mensajería individual. Las
+    // campañas lo adquieren dentro del guard (misma política, misma línea),
+    // así que aquí solo se adquiere cuando el origen no es campaña y no hay
+    // un wamid ya aceptado (no habrá nueva llamada externa).
+    if (!event.campaignRecipientId && !wamid && this.distributedRateLimiter) {
+      try {
+        const budget = await this.distributedRateLimiter.acquire({
+          policy: RATE_LIMIT_POLICY.outboundMessage,
+          dimensions: {
+            tenant: tenantId,
+            line: line.id,
+            destination: destinationBucketKey(recipientPhone),
+          },
+        });
+        if (!budget.admitted) {
+          await this.deferTenantForRateLimit(
+            event,
+            'RATE_LIMIT_DEFERRED',
+            budget.retryAfterSeconds,
+            attemptToken,
+          );
+          return 'processed';
+        }
+      } catch (error) {
+        if (error instanceof RateLimitCoordinationError) {
+          await this.deferTenantForRateLimit(
+            event,
+            'RATE_LIMIT_COORDINATION_UNAVAILABLE',
+            5,
+            attemptToken,
+          );
+          return 'processed';
+        }
+        throw error;
+      }
+    }
+
+    // Slots de concurrencia (2.7D): después del presupuesto temporal (para no
+    // retener slots durante una espera de rate limit) y antes de la
+    // revalidación final y del envío. Una denegación difiere sin uncertain.
+    let concurrencyLeases: ConcurrencyLease[] | undefined;
+    if (this.distributedSemaphore && !wamid) {
+      try {
+        const admission = await this.distributedSemaphore.acquire({
+          dimensions: outboundConcurrencyDimensions({
+            tenantId,
+            lineId: line.id,
+            globalKey: this.concurrencyGlobalKey,
+          }),
+          holderId: this.workerHolderId,
+          jobKind: event.campaignRecipientId ? 'campaign' : 'messaging',
+          jobId: event.id,
+        });
+        if (!admission.admitted) {
+          await this.deferTenantForCapacity(
+            event,
+            'CONCURRENCY_DEFERRED',
+            tenantCapacityRetryAfterSeconds({
+              tenantCapacity: this.distributedSemaphore.getPolicy().tenantCapacity,
+              pendingIntents: 1,
+            }),
+            attemptToken,
+          );
+          return 'processed';
+        }
+        concurrencyLeases = admission.leases;
+      } catch (error) {
+        if (error instanceof ConcurrencyCoordinationError) {
+          await this.deferTenantForCapacity(
+            event,
+            'CONCURRENCY_COORDINATION_UNAVAILABLE',
+            5,
+            attemptToken,
+          );
+          return 'processed';
+        }
+        throw error;
+      }
+    }
+
+    // Un lease de concurrencia vencido no se renueva solo. Si una operación
+    // incierta puede seguir en vuelo, se conserva el lease hasta su expiración
+    // (recuperación conservadora) en lugar de liberarlo anticipadamente.
+    let holdConcurrencyLease = false;
+    // Distinguishes a failure before the external request (safe to retry) from
+    // an ambiguous provider outcome (uncertain, never resent).
+    let externalCallStarted = false;
     try {
+      if (concurrencyLeases && this.distributedSemaphore) {
+        const held = await this.distributedSemaphore.areHeld(concurrencyLeases);
+        if (!held) {
+          await this.deferTenantForCapacity(
+            event,
+            'CONCURRENCY_LEASE_LOST',
+            2,
+            attemptToken,
+          );
+          return 'processed';
+        }
+      }
+
+      // Revalidación post-admisión: entre adquirir el slot y el efecto externo
+      // pueden revocarse permiso, membresía, línea, capability, consentimiento
+      // u opt-out. Un slot disponible no autoriza efectos comerciales.
+      const revalidated = await this.revalidateAfterAdmission(event, tenantId, attemptToken);
+      if (!revalidated) return 'processed';
+
       if (!wamid) {
-        const response = await this.whatsappProvider.send(payload.waPayload, {
+        externalCallStarted = true;
+        const response = await this.whatsappProvider.send(campaignPayload ?? payload.waPayload, {
           lineId: line.id,
           allowDefault: false,
           // A deactivated line or rotated credential must not be served from an
@@ -542,6 +720,7 @@ export class OutboxProcessorService {
         if (!wamid) {
           // The provider may have accepted the message even though the id was
           // not returned. Keep the attempt fence and quarantine as uncertain.
+          holdConcurrencyLease = true;
           await this.terminateTenantEvent(event, MISSING_WAMID_ERROR, 'uncertain');
           return 'processed';
         }
@@ -587,6 +766,23 @@ export class OutboxProcessorService {
           idempotencyKey: event.idempotencyKey,
           wamid: providerMessageId,
         });
+        if (event.campaignRecipientId) {
+          // Provider acceptance, not delivery. Delivery/read stays on the
+          // webhook timeline and is completed in 2.6G.
+          await tx.campaignRecipient.updateMany({
+            where: {
+              id: event.campaignRecipientId,
+              dispatchState: { in: ['queued', 'sending'] },
+            },
+            data: {
+              dispatchState: 'accepted',
+              status: 'sent',
+              acceptedAt: new Date(),
+              lockedAt: null,
+              errorCode: null,
+            },
+          });
+        }
       });
     } catch (err: unknown) {
       if (err instanceof OutboxLeaseLostError) {
@@ -614,10 +810,19 @@ export class OutboxProcessorService {
         });
         return 'processed';
       }
+      if (!externalCallStarted) {
+        // Revalidation, coordination or persistence failed before any
+        // provider request: retry later. It is NOT uncertain.
+        await this.deferTenantForCapacity(event, 'OUTBOX_PRE_SEND_FAILED', 30, attemptToken);
+        return 'processed';
+      }
       const definitive = err instanceof MetaApiError || err instanceof AppError;
       if (!definitive) {
         // Timeout, abort, network or unknown error: the provider may have
-        // accepted the message. Never retry automatically.
+        // accepted the message. Never retry automatically, and keep the
+        // concurrency lease until it expires: the external request may still
+        // be running even though the local call ended.
+        holdConcurrencyLease = true;
         await this.terminateTenantEvent(
           event,
           `${err instanceof Error ? err.name : 'OUTBOX_SEND_FAILED'}:UNCERTAIN`,
@@ -629,6 +834,10 @@ export class OutboxProcessorService {
       const retryScheduled = await this.handleTenantSendFailure(event, err, attemptToken);
       if (retryScheduled && attemptToken)
         await this.clearSendAttempt(event.id, attemptToken);
+    } finally {
+      if (concurrencyLeases && this.distributedSemaphore && !holdConcurrencyLease) {
+        await this.distributedSemaphore.releaseAll(concurrencyLeases);
+      }
     }
     return 'processed';
   }
@@ -784,6 +993,137 @@ export class OutboxProcessorService {
   }
 
   /**
+   * Diferimiento durable por falta de presupuesto o de coordinación. No fue
+   * una operación externa: no se incrementa el presupuesto de reintentos del
+   * proveedor, no se marca `uncertain` y el fence de envío se libera.
+   */
+  private async deferTenantForRateLimit(
+    event: OutboxEvent,
+    reason: string,
+    retryAfterSeconds: number,
+    attemptToken?: string,
+  ): Promise<void> {
+    await this.deferTenantEvent(event, reason, retryAfterSeconds, attemptToken);
+    if (event.tenantId) {
+      await this.tenantWorkScheduler.deferTenant(event.tenantId, retryAfterSeconds, reason);
+    }
+  }
+
+  /**
+   * Diferimiento durable por falta de capacidad de ejecución (semáforo) o de
+   * coordinación. No incrementa `retryCount` del proveedor, no marca uncertain
+   * y libera el fence de envío: la operación externa no comenzó.
+   */
+  private async deferTenantForCapacity(
+    event: OutboxEvent,
+    reason: string,
+    retryAfterSeconds: number,
+    attemptToken?: string,
+  ): Promise<void> {
+    await this.deferTenantEvent(event, reason, retryAfterSeconds, attemptToken);
+    if (event.tenantId) {
+      await this.tenantWorkScheduler.deferTenant(event.tenantId, retryAfterSeconds, reason);
+    }
+  }
+
+  /**
+   * Reintento durable con jitter y reloj de PostgreSQL. Solo actúa sobre el
+   * intento que todavía posee el token: nunca reprograma el trabajo de otro.
+   */
+  private async deferTenantEvent(
+    event: OutboxEvent,
+    reason: string,
+    retryAfterSeconds: number,
+    attemptToken?: string,
+  ): Promise<void> {
+    const boundedSeconds = Math.min(300, Math.max(1, Math.ceil(retryAfterSeconds)));
+    const jitterSeconds = Math.random() * 0.25;
+    await this.prisma.$executeRaw`
+      UPDATE outbox_events
+      SET status = 'failed',
+          last_error = ${reason},
+          next_retry_at = clock_timestamp()
+            + make_interval(secs => ${boundedSeconds + jitterSeconds}::double precision),
+          locked_at = NULL,
+          locked_by = NULL
+      WHERE id = ${event.id}::uuid
+        AND status = 'sending'
+        AND (${attemptToken ?? null}::varchar IS NULL
+             OR send_attempt_token = ${attemptToken ?? null}::varchar)
+    `;
+    if (attemptToken) await this.clearSendAttempt(event.id, attemptToken);
+  }
+
+  /**
+   * Revalidación final entre la adquisición del slot y la llamada externa.
+   * Devuelve false cuando el intento ya fue resuelto o diferido y el caller no
+   * debe enviar. Nunca modifica el estado de otro intento.
+   */
+  private async revalidateAfterAdmission(
+    event: OutboxEvent,
+    tenantId: string,
+    attemptToken?: string,
+  ): Promise<boolean> {
+    const fence = await this.prisma.outboxEvent.findUnique({
+      where: { id: event.id },
+      select: { status: true, sendAttemptToken: true },
+    });
+    if (
+      !fence ||
+      fence.status !== 'sending' ||
+      (attemptToken !== undefined && fence.sendAttemptToken !== attemptToken)
+    ) {
+      log('error', 'outbox.lease_lost_before_send', event.id, {
+        outboxEventId: event.id,
+      });
+      return false;
+    }
+
+    if (!this.tenantOutboundEnabled()) {
+      await this.deferTenantForCapacity(
+        event,
+        'TENANT_OUTBOUND_MESSAGING_DISABLED',
+        60,
+        attemptToken,
+      );
+      return false;
+    }
+    if (
+      this.tenantCapabilities &&
+      !(await this.tenantCapabilities.isEnabledForTenant(
+        tenantId,
+        TENANT_CAPABILITY.messagingOutbound,
+      ))
+    ) {
+      await this.deferTenantForCapacity(
+        event,
+        'MESSAGING_OUTBOUND_CAPABILITY_DISABLED',
+        60,
+        attemptToken,
+      );
+      return false;
+    }
+
+    if (event.campaignRecipientId && this.campaignGuard) {
+      const block = await this.campaignGuard.revalidateAfterAdmission(event);
+      if (block) {
+        await this.settleCampaignGuard(event, block, attemptToken);
+        return false;
+      }
+    }
+
+    const ownership = await this.loadTenantOwnership(event, tenantId);
+    if (!ownership.line) {
+      const reason = ownership.revokedReason ?? 'OUTBOX_OWNERSHIP_MISMATCH';
+      const outcome = reason === 'OUTBOX_OWNERSHIP_MISMATCH' ? 'failed' : 'cancelled';
+      await this.terminateTenantEvent(event, reason, outcome, attemptToken);
+      if (attemptToken) await this.clearSendAttempt(event.id, attemptToken);
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Terminal transition for a tenant event. It never changes ownership and
    * never retries: an ambiguous external result stays marked uncertain until an
    * explicit reconciliation decides, instead of being resent blindly.
@@ -820,7 +1160,96 @@ export class OutboxProcessorService {
             AND tenant_id = ${event.tenantId}::uuid
         `;
       }
+      if (event.campaignRecipientId) {
+        if (outcome === 'uncertain') {
+          await tx.campaignRecipient.updateMany({
+            where: { id: event.campaignRecipientId, status: 'pending' },
+            data: { dispatchState: 'uncertain', errorCode: reason.slice(0, 80) },
+          });
+        } else {
+          await tx.campaignRecipient.updateMany({
+            where: {
+              id: event.campaignRecipientId,
+              status: 'pending',
+              dispatchState: { not: 'uncertain' },
+            },
+            data: {
+              dispatchState: 'finished',
+              status: 'failed',
+              failedAt: new Date(),
+              lockedAt: null,
+              errorCode: reason.slice(0, 80),
+            },
+          });
+        }
+      }
     });
+  }
+
+  /**
+   * Applies a non-send campaign guard outcome. No provider message was sent, so
+   * the send-attempt fence is released; the recipient intent is never marked
+   * accepted. A parked intent keeps its retry budget for a later revalidation.
+   */
+  private async settleCampaignGuard(
+    event: OutboxEvent,
+    outcome: Exclude<CampaignGuardOutcome, { kind: 'send' }>,
+    attemptToken?: string,
+  ): Promise<void> {
+    if (outcome.kind === 'deny') {
+      await this.terminateTenantEvent(event, outcome.reason, outcome.outcome, attemptToken);
+      if (attemptToken) await this.clearSendAttempt(event.id, attemptToken);
+      return;
+    }
+
+    if (outcome.kind === 'park') {
+      await this.prisma.outboxEvent.updateMany({
+        where: {
+          id: event.id,
+          status: 'sending',
+          ...(attemptToken ? { sendAttemptToken: attemptToken } : {}),
+        },
+        data: {
+          status: 'failed',
+          lastError: outcome.reason,
+          nextRetryAt: new Date(Date.now() + outcome.retryAfterMs),
+          lockedAt: null,
+          lockedBy: null,
+        },
+      });
+      if (attemptToken) await this.clearSendAttempt(event.id, attemptToken);
+      return;
+    }
+
+    const retryCount = event.retryCount + 1;
+    const retryable = retryCount <= QUEUE_CONFIG.MAX_RETRIES;
+    const delaySeconds = QUEUE_CONFIG.RETRY_DELAYS_SECONDS[event.retryCount] ?? 600;
+    await this.prisma.outboxEvent.updateMany({
+      where: {
+        id: event.id,
+        status: 'sending',
+        ...(attemptToken ? { sendAttemptToken: attemptToken } : {}),
+      },
+      data: retryable
+        ? {
+            status: 'failed',
+            retryCount: { increment: 1 },
+            lastError: outcome.reason,
+            nextRetryAt: new Date(
+              Date.now() + Math.max(outcome.retryAfterMs, delaySeconds * 1000),
+            ),
+            lockedAt: null,
+            lockedBy: null,
+          }
+        : {
+            status: 'dead_lettered',
+            lastError: outcome.reason,
+            nextRetryAt: null,
+            lockedAt: null,
+            lockedBy: null,
+          },
+    });
+    if (attemptToken) await this.clearSendAttempt(event.id, attemptToken);
   }
 
   /**
@@ -968,36 +1397,35 @@ export class OutboxProcessorService {
   }
 
   /**
-   * Selects tenant-owned events that are eligible.
+   * Selects tenant-owned events that are eligible, in fair order.
    *
-   * Ownership and context are re-read by `processTenantEvent`, so this query
-   * only returns ids: it never hands operational content from every tenant to a
-   * single execution context. The atomic claim inside `processEventById`
-   * arbitrates concurrency between workers.
+   * Guarantee (Phase 2.7D): across batches and workers, tenants with eligible
+   * work are served in round-robin order driven by the durable
+   * `tenant_work_scheduler.last_served_at` cursor. Within one selection, the
+   * first round serves one intent per tenant, the second round the second
+   * intent, and so on, so a large tenant cannot take every slot of the batch
+   * while a small tenant waits.
+   *
+   * A tenant is skipped (not starved) when:
+   *  - another worker holds its scheduling advisory lock (try, never block);
+   *  - its bounded `deferred_until` backoff is active (rate limit or
+   *    concurrency exhaustion).
+   *
+   * Eligibility is evaluated on rows that can actually run, not on every
+   * pending row: `failed` respects `nextRetryAt`, and a stale `sending` lease
+   * is reclaimable. The atomic claim inside `processEventById` still
+   * arbitrates the final ownership.
+   *
+   * Cost: one statement + one cursor upsert per batch; the per-tenant window
+   * uses `outbox_events_tenant_id_created_at_idx`.
    */
   private async findTenantBatch(): Promise<string[]> {
-    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      SELECT oe.id
-      FROM outbox_events oe
-      WHERE oe.tenant_id IS NOT NULL
-        AND (
-          oe.status = 'pending'
-          OR (
-            oe.status = 'failed'
-            AND oe.retry_count <= ${QUEUE_CONFIG.MAX_RETRIES}
-            AND (oe.next_retry_at IS NULL OR oe.next_retry_at <= now())
-          )
-          OR (
-            oe.status = 'sending'
-            AND (
-              oe.locked_at IS NULL
-              OR oe.locked_at <= now() - make_interval(secs => ${QUEUE_LEASE_MS / 1000})
-            )
-          )
-        )
-      ORDER BY oe.created_at
-      LIMIT ${QUEUE_CONFIG.OUTBOX_BATCH_SIZE}
-    `);
+    const rows = await selectFairTenantWork(this.prisma, this.tenantWorkScheduler, {
+      batchSize: QUEUE_CONFIG.OUTBOX_BATCH_SIZE,
+      maxTenants: QUEUE_CONFIG.OUTBOX_BATCH_SIZE,
+      outboxLeaseMs: QUEUE_LEASE_MS,
+      maxRetries: QUEUE_CONFIG.MAX_RETRIES,
+    });
     return rows.map((row) => row.id);
   }
 

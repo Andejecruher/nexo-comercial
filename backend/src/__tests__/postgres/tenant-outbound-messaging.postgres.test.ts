@@ -14,6 +14,13 @@ import { TenantContextService, type TenantContext } from '../../services/tenants
 import type { PrismaService } from '../../services/prisma.service';
 import { signAccessToken } from '../../utils/token.util';
 import { MetaApiError } from '../../utils/meta-error-parser';
+import {
+  DistributedRateLimiter,
+  outboundMessagePolicy,
+} from '../../services/rate-limit/distributed-rate-limiter.service';
+import { DistributedSemaphore } from '../../services/concurrency/distributed-semaphore.service';
+import { OutboxAdmissionService } from '../../services/events/outbox-admission.service';
+import { destinationBucketKey } from '../../services/rate-limit/rate-limit-keys';
 import { createTestApp } from '../setup/test-app';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
 
@@ -166,22 +173,44 @@ function makeProvider(): { calls: ProviderCall[]; provider: FakeProvider } {
   return { calls, provider: { send } };
 }
 
-function makeProcessor(provider: FakeProvider, enabled = true): OutboxProcessorService {
+function makeProcessor(
+  provider: FakeProvider,
+  enabled = true,
+  distributedRateLimiter?: DistributedRateLimiter,
+  extras: { semaphore?: DistributedSemaphore; holderId?: string } = {},
+): OutboxProcessorService {
   return new OutboxProcessorService(db as unknown as PrismaService, provider as never, undefined, {
     tenantOutboundEnabled: () => enabled,
     tenantCapabilities: capabilities,
+    ...(distributedRateLimiter ? { distributedRateLimiter } : {}),
+    ...(extras.semaphore ? { distributedSemaphore: extras.semaphore } : {}),
+    ...(extras.holderId ? { workerHolderId: extras.holderId } : {}),
   });
 }
 
 function makeService(
   gateEnabled = true,
   dispatch: () => Promise<void> = async () => undefined,
+  outboxAdmission?: OutboxAdmissionService,
 ): TenantOutboundMessagingService {
   return new TenantOutboundMessagingService(
     db as unknown as PrismaService,
     { dispatchEvent: dispatch },
     new TenantOutboundMessagingGate(gateEnabled),
+    outboxAdmission,
   );
+}
+
+function makeSemaphore(
+  overrides: Partial<{ globalCapacity: number; tenantCapacity: number; lineCapacity: number; leaseSeconds: number }> = {},
+): DistributedSemaphore {
+  return new DistributedSemaphore(db, {
+    globalCapacity: 2,
+    tenantCapacity: 1,
+    lineCapacity: 1,
+    leaseSeconds: 60,
+    ...overrides,
+  });
 }
 
 async function send(
@@ -904,5 +933,297 @@ describe('2.4F HTTP outbound boundary', () => {
       .send({ body: 'closed' });
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('TENANT_MESSAGING_SEND_NOT_ENABLED');
+  });
+});
+
+describe('2.7C shared line budget in the outbox', () => {
+  it('36. an exhausted line budget defers the intent without sending or marking it uncertain', async () => {
+    const intent = await send(
+      makeService(),
+      'senderA',
+      conversations.convA,
+      'deferido por presupuesto',
+      `rate-defer-${randomUUID()}`,
+    );
+    const limiter = new DistributedRateLimiter(
+      db,
+      [
+        outboundMessagePolicy({
+          linePerSecond: 0.001,
+          burst: 1,
+          tenantPerSecond: 0.001,
+          tenantBurst: 1,
+        }),
+      ],
+    );
+    // Consume el único token de la línea/tenant antes de procesar el intent.
+    const pre = await limiter.acquire({
+      policy: 'outbound_message',
+      dimensions: { tenant: tenants.A, line: lines.A },
+    });
+    expect(pre.admitted).toBe(true);
+
+    const { calls, provider } = makeProvider();
+    await expect(
+      makeProcessor(provider, true, limiter).processEventById(intent.outboxEventId),
+    ).resolves.toBe('processed');
+
+    expect(calls).toHaveLength(0);
+    const event = await db.outboxEvent.findUniqueOrThrow({
+      where: { id: intent.outboxEventId },
+    });
+    expect(event.status).toBe('failed');
+    expect(event.lastError).toBe('RATE_LIMIT_DEFERRED');
+    expect(event.retryCount).toBe(0);
+    expect(event.sendAttemptToken).toBeNull();
+    expect(event.sendAttemptedAt).toBeNull();
+    expect(event.nextRetryAt).not.toBeNull();
+
+    const message = await db.message.findUniqueOrThrow({ where: { id: intent.messageId } });
+    const meta = (message.meta ?? {}) as Record<string, unknown>;
+    expect(meta.deliveryState).not.toBe('uncertain');
+  });
+
+  it('37. coordination failure defers instead of sending or falling back locally', async () => {
+    const intent = await send(
+      makeService(),
+      'senderA',
+      conversations.convA,
+      'sin coordinación',
+      `rate-down-${randomUUID()}`,
+    );
+    const broken = new DistributedRateLimiter(
+      {
+        $transaction: async () => {
+          throw new Error('database unavailable');
+        },
+      } as never,
+      [
+        outboundMessagePolicy({
+          linePerSecond: 5,
+          tenantPerSecond: 20,
+        }),
+      ],
+    );
+    const { calls, provider } = makeProvider();
+    await expect(
+      makeProcessor(provider, true, broken).processEventById(intent.outboxEventId),
+    ).resolves.toBe('processed');
+
+    expect(calls).toHaveLength(0);
+    const event = await db.outboxEvent.findUniqueOrThrow({
+      where: { id: intent.outboxEventId },
+    });
+    expect(event.lastError).toBe('RATE_LIMIT_COORDINATION_UNAVAILABLE');
+    expect(event.status).toBe('failed');
+    expect(event.sendAttemptToken).toBeNull();
+  });
+});
+
+describe('2.7D distributed concurrency, fairness and backpressure', () => {
+  /** A semaphore whose acquisition runs a hook after the slots are persisted. */
+  function semaphoreWithHook(hook: () => Promise<void>): DistributedSemaphore {
+    const real = makeSemaphore();
+    return {
+      acquire: async (request: Parameters<DistributedSemaphore['acquire']>[0]) => {
+        const result = await real.acquire(request);
+        if (result.admitted) await hook();
+        return result;
+      },
+      areHeld: real.areHeld.bind(real),
+      release: real.release.bind(real),
+      releaseAll: real.releaseAll.bind(real),
+      renew: real.renew.bind(real),
+      pruneExpired: real.pruneExpired.bind(real),
+      getPolicy: real.getPolicy.bind(real),
+    } as DistributedSemaphore;
+  }
+
+  it('38. two workers share the tenant/line cap and a denial defers without uncertain', async () => {
+    const first = await send(makeService(), 'senderA', conversations.convA, 'slot one', `slot-1-${randomUUID()}`);
+    const second = await send(makeService(), 'senderA', conversations.convA, 'slot two', `slot-2-${randomUUID()}`);
+
+    let active = 0;
+    let maxActive = 0;
+    const calls: string[] = [];
+    let releaseProvider!: () => void;
+    const providerGate = new Promise<void>((resolve) => {
+      releaseProvider = resolve;
+    });
+    let reachedProvider!: () => void;
+    const atProvider = new Promise<void>((resolve) => {
+      reachedProvider = resolve;
+    });
+    const provider = {
+      send: async () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        calls.push('send');
+        reachedProvider();
+        await providerGate;
+        active -= 1;
+        return { messages: [{ id: `wamid-${randomUUID()}` }] };
+      },
+    };
+    const semaphore = makeSemaphore();
+    const processorA = makeProcessor(provider as never, true, undefined, {
+      semaphore,
+      holderId: 'worker-a',
+    });
+    const processorB = makeProcessor(provider as never, true, undefined, {
+      semaphore,
+      holderId: 'worker-b',
+    });
+
+    const firstRun = processorA.processEventById(first.outboxEventId);
+    await atProvider;
+    // Second worker runs while the first holds all its slots.
+    await processorB.processEventById(second.outboxEventId);
+    releaseProvider();
+    await firstRun;
+    expect(maxActive).toBe(1);
+
+    const deferred = await db.outboxEvent.findUniqueOrThrow({
+      where: { id: second.outboxEventId },
+    });
+    const sent = await db.outboxEvent.findUniqueOrThrow({
+      where: { id: first.outboxEventId },
+    });
+    expect(sent.status).toBe('sent');
+    expect(deferred.status).toBe('failed');
+    expect(deferred.lastError).toBe('CONCURRENCY_DEFERRED');
+    expect(deferred.retryCount).toBe(0);
+    expect(deferred.sendAttemptToken).toBeNull();
+    expect(deferred.sendAttemptedAt).toBeNull();
+    expect(
+      await db.concurrencyLease.count({ where: { jobId: first.outboxEventId } }),
+    ).toBe(0);
+
+    // Retry after capacity is free succeeds; no duplicate provider call.
+    await processorA.processEventById(second.outboxEventId);
+    expect(calls).toHaveLength(2);
+    expect((await db.outboxEvent.findUniqueOrThrow({ where: { id: second.outboxEventId } })).status).toBe('sent');
+  });
+
+  it('39. a worker whose lease was replaced during preparation never sends', async () => {
+    const intent = await send(makeService(), 'senderA', conversations.convA, 'lease lost', `lease-lost-${randomUUID()}`);
+    let sendCalls = 0;
+    const provider = {
+      send: async () => {
+        sendCalls += 1;
+        return { messages: [{ id: `wamid-${randomUUID()}` }] };
+      },
+    };
+    const semaphore = semaphoreWithHook(async () => {
+      // Second connection wins the row while the obsolete worker is between
+      // preparation and the external call.
+      await db.outboxEvent.update({
+        where: { id: intent.outboxEventId },
+        data: { sendAttemptToken: 'winner-token', lockedBy: 'winner-worker' },
+      });
+    });
+    const processor = makeProcessor(provider as never, true, undefined, {
+      semaphore,
+      holderId: 'obsolete-worker',
+    });
+
+    await expect(processor.processEventById(intent.outboxEventId)).resolves.toBe('processed');
+    expect(sendCalls).toBe(0);
+    const event = await db.outboxEvent.findUniqueOrThrow({
+      where: { id: intent.outboxEventId },
+    });
+    // The obsolete worker neither sent nor overwrote the winner's fence.
+    expect(event.sendAttemptToken).toBe('winner-token');
+    expect(event.lockedBy).toBe('winner-worker');
+    expect(await db.concurrencyLease.count({ where: { jobId: intent.outboxEventId } })).toBe(0);
+  });
+
+  it('40. revocation after slot acquisition prevents the provider call', async () => {
+    const intent = await send(makeService(), 'senderA', conversations.convA, 'revoked', `revoked-${randomUUID()}`);
+    const { calls, provider } = makeProvider();
+    const semaphore = semaphoreWithHook(async () => {
+      await db.communicationLine.update({
+        where: { id: lines.A },
+        data: { isActive: false },
+      });
+    });
+    const processor = makeProcessor(provider, true, undefined, {
+      semaphore,
+      holderId: 'revocation-worker',
+    });
+
+    await processor.processEventById(intent.outboxEventId);
+    expect(calls).toHaveLength(0);
+    const event = await db.outboxEvent.findUniqueOrThrow({
+      where: { id: intent.outboxEventId },
+    });
+    expect(event.lastError).toBe('COMMUNICATION_LINE_INACTIVE');
+    expect(await db.concurrencyLease.count({ where: { jobId: intent.outboxEventId } })).toBe(0);
+
+    await db.communicationLine.update({ where: { id: lines.A }, data: { isActive: true } });
+  });
+
+  it('41. queue admission rejects a saturated tenant atomically and recovers', async () => {
+    const depth = await new OutboxAdmissionService(db, { limit: 1 }).queueDepth(tenants.A);
+    const admission = new OutboxAdmissionService(db, { limit: depth + 1 });
+    const service = makeService(true, async () => undefined, admission);
+
+    const accepted = await send(service, 'senderA', conversations.convA, 'admitted', `admit-${randomUUID()}`);
+    const before = await db.outboxEvent.count({ where: { tenantId: tenants.A } });
+    await expect(
+      send(service, 'senderA', conversations.convA, 'rejected', `admit-${randomUUID()}`),
+    ).rejects.toMatchObject({ statusCode: 429, code: 'OUTBOUND_QUEUE_SATURATED' });
+    expect(await db.outboxEvent.count({ where: { tenantId: tenants.A } })).toBe(before);
+
+    await db.outboxEvent.update({
+      where: { id: accepted.outboxEventId },
+      data: { status: 'sent' },
+    });
+    await expect(
+      send(service, 'senderA', conversations.convA, 'after drain', `admit-${randomUUID()}`),
+    ).resolves.toMatchObject({ isReplay: false });
+  });
+
+  it('42. an exhausted rate budget defers before acquiring concurrency slots', async () => {
+    const intent = await send(makeService(), 'senderA', conversations.convA, 'no budget', `budget-first-${randomUUID()}`);
+    const policy = outboundMessagePolicy({
+      linePerSecond: 0.01,
+      burst: 1,
+      tenantPerSecond: 0.01,
+      tenantBurst: 1,
+    });
+    const limiter = new DistributedRateLimiter(db, [policy]);
+    const phone = await phoneOf(conversations.convA);
+    // Earlier scenarios share policy/dimension keys; start this one from a
+    // known full bucket instead of inheriting their tokens.
+    await db.rateLimitBucket.deleteMany({
+      where: {
+        bucketKey: {
+          in: [tenants.A, lines.A, destinationBucketKey(phone)],
+        },
+      },
+    });
+    const exhausted = await limiter.acquire({
+      policy: 'outbound_message',
+      dimensions: { tenant: tenants.A, line: lines.A, destination: destinationBucketKey(phone) },
+    });
+    expect(exhausted.admitted).toBe(true);
+
+    const { calls, provider } = makeProvider();
+    const processor = makeProcessor(provider, true, limiter, {
+      semaphore: makeSemaphore(),
+      holderId: 'budget-worker',
+    });
+    await processor.processEventById(intent.outboxEventId);
+
+    expect(calls).toHaveLength(0);
+    const event = await db.outboxEvent.findUniqueOrThrow({
+      where: { id: intent.outboxEventId },
+    });
+    expect(event.lastError).toBe('RATE_LIMIT_DEFERRED');
+    expect(event.retryCount).toBe(0);
+    expect(event.sendAttemptToken).toBeNull();
+    // No slot was held while waiting for the temporal budget.
+    expect(await db.concurrencyLease.count({ where: { jobId: intent.outboxEventId } })).toBe(0);
   });
 });
