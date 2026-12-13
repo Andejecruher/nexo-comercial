@@ -92,7 +92,7 @@ export function createIpWindowRateLimitMiddleware(
       const ip = (options.resolveIp ?? resolveIp)(req);
       const count = await rateLimiter.increment(options.scope, ip, options.windowSeconds);
       if (count > options.max) {
-        const ttl = rateLimiter.remainingSeconds(options.scope, ip, options.windowSeconds);
+        const ttl = await rateLimiter.remainingSeconds(options.scope, ip, options.windowSeconds);
         throw new AppError(
           `Demasiadas solicitudes. Intentá nuevamente en ${Math.max(1, Math.ceil(ttl / 60))} minutos.`,
           429,
