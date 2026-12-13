@@ -1,13 +1,35 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { ExportJob, ExportModule, Prisma } from '@prisma/client';
+import { z } from 'zod';
 import { env } from '../../config/env.config';
 import type { ScopeContext } from '../../types/auth.types';
+import { AppError } from '../../utils/app-error';
 import type { PrismaService } from '../prisma.service';
+import { hasAdminScopeRoles } from '../scope.service';
 import { assertObjectPath } from '../storage/object-path';
 
 export const EXPORT_JOB_TTL_MS = (): number => env.EXPORT_JOB_TTL_MS;
 export const EXPORT_RECONCILE_BATCH_SIZE = 100;
 const DOWNLOAD_TOKEN_TTL_MS = (): number => env.EXPORT_DOWNLOAD_TOKEN_TTL_MS;
+
+/**
+ * Explicit authorization classes for exports. There is no implicit class from
+ * a missing tenantId: a global platform export must carry `platform_admin` and
+ * an admin scope snapshot. Private tenant exports are not implemented in 2.7B
+ * and must stay blocked until they have their own durable owner contract.
+ */
+export const EXPORT_AUTHORIZATION_KINDS = ['platform_admin'] as const;
+export type ExportAuthorizationKind = (typeof EXPORT_AUTHORIZATION_KINDS)[number];
+
+const platformAdminScopeSchema = z.object({ kind: z.literal('admin') }).passthrough();
+
+export function isPlatformAdminScope(snapshot: unknown): boolean {
+  return platformAdminScopeSchema.safeParse(snapshot).success;
+}
+
+export function isClassifiedExport(job: Pick<ExportJob, 'authorizationKind' | 'scopeSnapshot'>): boolean {
+  return job.authorizationKind === 'platform_admin' && isPlatformAdminScope(job.scopeSnapshot);
+}
 
 export class ExportJobService {
   constructor(private readonly prisma: PrismaService) {}
@@ -22,12 +44,18 @@ export class ExportJobService {
     scopeSnapshot: ScopeContext;
     requestedByUserId: string;
   }): Promise<ExportJob> {
+    // Explicit administrative contract: a platform-global export is only
+    // authorized by an admin scope, never by the accidental absence of tenantId.
+    if (!isPlatformAdminScope(input.scopeSnapshot)) {
+      throw AppError.forbidden('Exportación no autorizada para este alcance');
+    }
     return this.prisma.exportJob.create({
       data: {
         module: input.module,
         filtersJson: input.filters as Prisma.InputJsonValue,
         scopeSnapshot: input.scopeSnapshot as Prisma.InputJsonValue,
         requestedByUserId: input.requestedByUserId,
+        authorizationKind: 'platform_admin',
         expiresAt: new Date(Date.now() + EXPORT_JOB_TTL_MS()),
       },
     });
@@ -35,6 +63,25 @@ export class ExportJobService {
 
   async getById(id: string): Promise<ExportJob | null> {
     return this.prisma.exportJob.findUnique({ where: { id } });
+  }
+
+  /**
+   * Re-reads the durable authorization of an actor. Enqueue-time authorization
+   * is never treated as permanent: the worker revalidates before generating a
+   * file and the HTTP token boundary revalidates before issuing credentials.
+   * A platform administrator is not authorized by being an administrator; the
+   * panel scope is resolved from persisted roles on every check.
+   */
+  async isActorAuthorized(userId: string): Promise<boolean> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        isActive: true,
+        userRoles: { select: { role: { select: { name: true } } } },
+      },
+    });
+    if (!user || !user.isActive) return false;
+    return hasAdminScopeRoles(user.userRoles.map((entry) => entry.role.name));
   }
 
   async findNextQueuedId(): Promise<string | undefined> {
@@ -110,7 +157,7 @@ export class ExportJobService {
     now = new Date(),
   ): Promise<{ token: string; expiresAt: Date } | null> {
     const job = await this.prisma.exportJob.findUnique({ where: { id } });
-    if (!job || job.status !== 'ready') return null;
+    if (!job || job.status !== 'ready' || !isClassifiedExport(job)) return null;
     const token = randomBytes(32).toString('hex');
     const tokenExpiresAt = new Date(now.getTime() + DOWNLOAD_TOKEN_TTL_MS());
     const expiresAt = tokenExpiresAt < job.expiresAt ? tokenExpiresAt : job.expiresAt;

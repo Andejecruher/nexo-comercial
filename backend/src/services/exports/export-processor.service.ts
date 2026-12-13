@@ -5,7 +5,15 @@ import { GoogleDriveFileStorageProvider } from '../ine/google-drive-file-storage
 import { GCSFileStorageProvider } from '../ine/gcs-file-storage.provider';
 import type { PrismaService } from '../prisma.service';
 import { createStructuredLogger } from '../../utils/structured-logger';
-import { EXPORT_RECONCILE_BATCH_SIZE, ExportJobService } from './export-job.service';
+import {
+  assertDurableJobContext,
+  createInfrastructureJobContext,
+} from '../jobs/durable-job-context';
+import {
+  EXPORT_RECONCILE_BATCH_SIZE,
+  ExportJobService,
+  isClassifiedExport,
+} from './export-job.service';
 import { XlsxExportWriter } from './xlsx-export.writer';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -53,7 +61,38 @@ export class ExportProcessorService {
   async processJobById(id: string): Promise<'processed' | 'noop' | 'not_found'> {
     const job = await this.jobs.getById(id);
     if (!job) return 'not_found';
+    // The durable row is the authority, never the task payload. A legacy or
+    // unclassified row is contained: no data is read and no file is produced.
+    if (!isClassifiedExport(job)) {
+      await this.jobs.markFailed(
+        id,
+        'EXPORT_AUTHORIZATION_INVALID',
+        'export job has no valid durable authorization class',
+      );
+      return 'noop';
+    }
+    const claimContext = createInfrastructureJobContext({
+      kind: 'infrastructure',
+      jobId: id,
+      jobType: 'export_job',
+      correlationId: `export:${id}`,
+      authorizedAt: job.requestedAt.toISOString(),
+      ownerTenantId: null,
+      operation: 'claim_job',
+    });
+    assertDurableJobContext(claimContext);
     if (!(await this.jobs.claim(id))) return 'noop';
+    // Enqueue-time authorization is not permanent. The actor must still be an
+    // active user with a current administrative scope before any file or
+    // credential is produced. A revoked actor leaves no private artifact.
+    if (!(await this.jobs.isActorAuthorized(job.requestedByUserId))) {
+      await this.jobs.markFailed(
+        id,
+        'EXPORT_AUTHORIZATION_REVOKED',
+        'requesting actor is no longer authorized',
+      );
+      return 'noop';
+    }
     try {
       await this.process(job);
       return 'processed';

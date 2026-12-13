@@ -70,8 +70,12 @@ const citizensConfig: ModuleExportConfig = {
       { header: 'Colonia', key: 'neighborhood', numFmt: '@' },
       { header: 'Fecha de registro', key: 'createdAt', numFmt: 'dd/mm/yyyy' },
     ],
-    async fetchPage(prisma, _scope, filters, cursor) {
-      const where: Prisma.CitizenWhereInput = {};
+    async fetchPage(prisma, scope, filters, cursor) {
+      // The platform-global export is explicit and only serves the historical
+      // (tenant-less) dataset. Tenant-owned citizens are never exported through
+      // the global path; a tenant export needs its own durable owner contract.
+      if (!scope || scope.kind !== 'admin') throw new Error('EXPORT_SCOPE_UNAUTHORIZED');
+      const where: Prisma.CitizenWhereInput = { tenantId: null };
       if (filters.leadStatus) where.leadStatus = filters.leadStatus as never;
       if (filters.sourceChannel) where.sourceChannel = filters.sourceChannel as never;
       if (filters.neighborhoodId) where.neighborhoodId = filters.neighborhoodId as string;

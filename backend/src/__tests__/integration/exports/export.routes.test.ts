@@ -31,8 +31,11 @@ jest.mock('../../../middlewares/auth.middleware', () => ({
   },
 }));
 
-jest.mock('../../../middlewares/scope.middleware', () => {
-  const { NotFoundError } = require('../../../utils/app-error');
+jest.mock('../../../middlewares/require-active-session.middleware', () => ({
+  requireActiveSession: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+
+jest.mock('../../../middlewares/scope.middleware', () => {  const { NotFoundError } = require('../../../utils/app-error');
   const SCOPES: Record<string, unknown> = {
     admin: { kind: 'admin' },
   };
@@ -66,6 +69,7 @@ const readyJob = {
   module: 'citizens',
   filtersJson: {},
   scopeSnapshot: { kind: 'admin' },
+  authorizationKind: 'platform_admin',
   status: 'ready',
   driveFileId: 'drive-file-1',
   driveFolderId: 'folder-1',
@@ -86,6 +90,12 @@ const readyJob = {
 
 function buildHarness(options: { dispatcher?: { dispatchExportJob: jest.Mock } } = {}) {
   const prisma = {
+    user: {
+      findUnique: jest.fn(async () => ({
+        isActive: true,
+        userRoles: [{ role: { name: 'SUPER_ADMIN' } }],
+      })),
+    },
     exportJob: {
       create: jest.fn(async () => ({
         ...readyJob,
@@ -567,6 +577,12 @@ describe('export controller direct download gate', () => {
 
   it('destroys the response when the Drive stream errors mid-transfer', async () => {
     const prisma = {
+      user: {
+        findUnique: jest.fn(async () => ({
+          isActive: true,
+          userRoles: [{ role: { name: 'SUPER_ADMIN' } }],
+        })),
+      },
       exportJob: {
         findUnique: jest.fn(async () => ({ ...readyJob })),
         updateMany: jest.fn(async () => ({ count: 1 })),

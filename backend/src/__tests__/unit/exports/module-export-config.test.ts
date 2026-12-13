@@ -39,6 +39,7 @@ describe('module export configuration', () => {
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          tenantId: null,
           OR: [
             { name: { contains: 'Ana', mode: 'insensitive' } },
             { lastName: { contains: 'Ana', mode: 'insensitive' } },

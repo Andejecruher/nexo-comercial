@@ -15,6 +15,8 @@ describe('export Cloud Task', () => {
       syncDeliveryStatus: jest.fn(async () => undefined),
       processBulkActions: jest.fn(async () => undefined),
       cleanupExports: jest.fn(async () => undefined),
+      cleanupRateLimits: jest.fn(async () => ({ counters: 0, buckets: 0 })),
+    retentionMaintenance: jest.fn(async () => ({ dryRun: true, policies: [] })),
       reconcileCareMode: jest.fn(async () => undefined),
       reconcileBackgroundTasks: jest.fn(async () => ({
         attempted: 0,

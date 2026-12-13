@@ -6,6 +6,23 @@ import { EXPORT_JOB_TTL_MS, ExportJobService } from '../../../services/exports/e
 const now = new Date('2026-09-07T10:00:00Z');
 
 describe('ExportJobService', () => {
+  it('revalidates the actor from persisted state instead of trusting the enqueue snapshot', async () => {
+    const findUnique = jest.fn(async () => ({
+      isActive: true,
+      userRoles: [{ role: { name: 'CAPTURISTA' } }],
+    }));
+    const service = new ExportJobService({ user: { findUnique } } as any);
+    await expect(service.isActorAuthorized('user-1')).resolves.toBe(true);
+
+    findUnique.mockResolvedValueOnce({ isActive: false, userRoles: [{ role: { name: 'SUPER_ADMIN' } }] } as never);
+    await expect(service.isActorAuthorized('user-1')).resolves.toBe(false);
+
+    findUnique.mockResolvedValueOnce({ isActive: true, userRoles: [{ role: { name: 'OPERADOR_CHAT' } }] } as never);
+    await expect(service.isActorAuthorized('user-1')).resolves.toBe(false);
+
+    findUnique.mockResolvedValueOnce(null as never);
+    await expect(service.isActorAuthorized('user-1')).resolves.toBe(false);
+  });
   it('claims a queued job exactly once and applies the configured TTL', async () => {
     const prisma = {
       exportJob: { create: jest.fn(), updateMany: jest.fn(async () => ({ count: 1 })) },
@@ -54,6 +71,7 @@ describe('ExportJobService', () => {
       filtersJson: { search: 'ana' },
       scopeSnapshot: { kind: 'admin' },
       requestedByUserId: 'user-1',
+      authorizationKind: 'platform_admin',
     });
     const expiresAt = captured!.expiresAt as Date;
     expect(expiresAt).toBeInstanceOf(Date);
@@ -63,6 +81,20 @@ describe('ExportJobService', () => {
     );
     expect(expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + EXPORT_JOB_TTL_MS());
     expect(expiresAt.toISOString().endsWith('Z')).toBe(true);
+  });
+
+  it('rejects a non-admin scope instead of creating an unclassified export', async () => {
+    const create = jest.fn();
+    const service = new ExportJobService({ exportJob: { create } } as never);
+    await expect(
+      service.createJob({
+        module: 'citizens',
+        filters: {},
+        scopeSnapshot: { kind: 'none' },
+        requestedByUserId: 'user-1',
+      }),
+    ).rejects.toThrow('Exportación no autorizada');
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('keeps audit fields on a row that moves from queued to processing to ready', async () => {
@@ -205,6 +237,8 @@ describe('ExportJobService', () => {
         findUnique: jest.fn(async () => ({
           id: 'job-1',
           status: 'ready',
+          authorizationKind: 'platform_admin',
+          scopeSnapshot: { kind: 'admin' },
           expiresAt: new Date(now.getTime() + 3_600_000),
         })),
         update: jest.fn(async (args: never) => {
@@ -234,6 +268,8 @@ describe('ExportJobService', () => {
         findUnique: jest.fn(async () => ({
           id: 'job-1',
           status: 'ready',
+          authorizationKind: 'platform_admin',
+          scopeSnapshot: { kind: 'admin' },
           expiresAt: new Date(now.getTime() + 60_000),
         })),
         update: jest.fn(async (args: never) => {

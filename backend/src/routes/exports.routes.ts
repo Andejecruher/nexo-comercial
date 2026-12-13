@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { ExportController } from '../controllers/export.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
+import { requireActiveSession } from '../middlewares/require-active-session.middleware';
 import { requireScope, scopeMiddleware } from '../middlewares/scope.middleware';
 import { GoogleDriveFileStorageProvider } from '../services/ine/google-drive-file-storage.provider';
 import type { PrismaService } from '../services/prisma.service';
@@ -21,6 +22,9 @@ export function createExportsRouter(
   });
 
   router.use(authMiddleware, requirePanelRole());
+  router.use((req, res, next) => {
+    void requireActiveSession(prisma)(req, res, next);
+  });
   router.use(scopeMiddleware(scopeService));
   router.use(requireScope('admin'));
   router.get('/feature-flag', controller.featureFlag);

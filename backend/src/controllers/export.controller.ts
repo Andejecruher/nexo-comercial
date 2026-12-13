@@ -2,7 +2,7 @@ import type { ExportJob } from '@prisma/client';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { resolveExportModule } from '../services/exports/module-export-config';
-import { ExportJobService } from '../services/exports/export-job.service';
+import { ExportJobService, isClassifiedExport } from '../services/exports/export-job.service';
 import type { GoogleDriveFileStorageProvider } from '../services/ine/google-drive-file-storage.provider';
 import { GCSFileStorageProvider } from '../services/ine/gcs-file-storage.provider';
 import type { PrismaService } from '../services/prisma.service';
@@ -44,11 +44,13 @@ export class ExportController {
       }
       const limit = z.coerce.number().int().min(1).max(100).default(50).parse(req.query.limit);
       const jobs = await this.prisma.exportJob.findMany({
-        where: { requestedByUserId: req.user.id },
+        where: { requestedByUserId: req.user.id, authorizationKind: 'platform_admin' },
         orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
         take: limit,
       });
-      const allowed = jobs.map((job) => (scopeAllows(req.scope!, toScope(job)) ? job : null));
+      const allowed = jobs.map((job) =>
+        isClassifiedExport(job) && scopeAllows(req.scope!, toScope(job)) ? job : null,
+      );
       res.json({
         items: await this.signedViews(allowed.filter((job): job is ExportJob => job !== null)),
       });
@@ -67,7 +69,7 @@ export class ExportController {
         let cdnUrl: string | null = null;
         try {
           if (job.status === 'ready' && job.expiresAt > new Date() && job.filePath)
-            cdnUrl = await this.storage.getSignedUrl(job.filePath, 2 * 60 * 60 * 1000);
+            cdnUrl = await this.storage.getSignedUrl(job.filePath, env.EXPORT_SIGNED_URL_TTL_MS);
         } catch {
           log('warn', 'export.signing_failed', job.id);
         }
@@ -130,7 +132,7 @@ export class ExportController {
     res.setHeader('Cache-Control', 'private, no-store');
     try {
       const job = await this.jobs.getById(req.params.id);
-      if (!job || !req.scope || !scopeAllows(req.scope, toScope(job))) {
+      if (!job || !isClassifiedExport(job) || !req.scope || !scopeAllows(req.scope, toScope(job))) {
         res.status(404).json({ message: 'Export not found' });
         return;
       }
@@ -144,7 +146,7 @@ export class ExportController {
   issueDownloadToken = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const job = await this.jobs.getById(req.params.id);
-      if (!job || !req.scope || !scopeAllows(req.scope, toScope(job))) {
+      if (!job || !isClassifiedExport(job) || !req.scope || !scopeAllows(req.scope, toScope(job))) {
         res.status(404).json({ message: 'Export not found' });
         return;
       }
@@ -154,6 +156,12 @@ export class ExportController {
       }
       if (job.status !== 'ready') {
         res.status(409).json({ message: 'Export is not ready yet' });
+        return;
+      }
+      // A new download credential is never issued on the strength of the
+      // enqueue-time authorization alone.
+      if (!req.user || !(await this.jobs.isActorAuthorized(req.user.id))) {
+        res.status(403).json({ message: 'Authorization is no longer valid' });
         return;
       }
       const issued = await this.jobs.issueDownloadToken(job.id);
@@ -177,7 +185,7 @@ export class ExportController {
           ? req.query.token
           : undefined;
       const job = await this.jobs.getById(req.params.id);
-      if (!job) {
+      if (!job || !isClassifiedExport(job)) {
         res.status(404).json({ message: 'Export not found' });
         return;
       }
@@ -187,6 +195,13 @@ export class ExportController {
       }
       if (job.status === 'queued' || job.status === 'processing') {
         res.status(409).json({ message: 'Export is not ready yet' });
+        return;
+      }
+      // The signed URL is a new bearer credential. If the actor who owns the
+      // export lost authorization, no new URL is emitted (the token is not
+      // consumed, so nothing is silently burned).
+      if (!(await this.jobs.isActorAuthorized(job.requestedByUserId))) {
+        res.status(403).json({ message: 'Authorization is no longer valid' });
         return;
       }
       if (!token || !(await this.jobs.consumeDownloadToken(job.id, token))) {
@@ -199,7 +214,7 @@ export class ExportController {
       }
       try {
         if (job.filePath) {
-          const url = await this.storage.getSignedUrl(job.filePath, 2 * 60 * 60 * 1000);
+          const url = await this.storage.getSignedUrl(job.filePath, env.EXPORT_SIGNED_URL_TTL_MS);
           res.setHeader('Cache-Control', 'private, no-store');
           res.redirect(307, url);
           return;

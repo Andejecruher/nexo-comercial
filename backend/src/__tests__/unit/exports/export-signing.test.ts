@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { env } from '../../../config/env.config';
 import { ExportController } from '../../../controllers/export.controller';
 import { GCSFileStorageProvider } from '../../../services/ine/gcs-file-storage.provider';
 
@@ -9,6 +10,7 @@ function job(id: string, extra = {}) {
     status: 'ready',
     filePath: `exports/citizens/${id}.xlsx`,
     scopeSnapshot: { kind: 'admin' },
+    authorizationKind: 'platform_admin',
     expiresAt: new Date(Date.now() + 86400000),
     ...extra,
   };
@@ -63,13 +65,13 @@ it('starts all export signatures together, isolates a bad object and hides every
   // The database and scope checks precede signing.
   for (let n = 0; n < 10; n++) await Promise.resolve();
   expect(storage.getSignedUrl).toHaveBeenCalledTimes(3);
-  expect(storage.getSignedUrl).toHaveBeenCalledWith('exports/citizens/a.xlsx', 7200000);
+  expect(storage.getSignedUrl).toHaveBeenCalledWith('exports/citizens/a.xlsx', env.EXPORT_SIGNED_URL_TTL_MS);
   complete.reverse().forEach((finish) => finish());
   await pending;
   expect(next).not.toHaveBeenCalled();
   expect(prisma.exportJob.findMany).toHaveBeenCalledWith(
     expect.objectContaining({
-      where: { requestedByUserId: 'user' },
+      where: { requestedByUserId: 'user', authorizationKind: 'platform_admin' },
       take: 50,
     }),
   );

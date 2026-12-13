@@ -13,6 +13,7 @@ function job(overrides: Partial<Record<string, unknown>> = {}) {
     module: 'citizens',
     filtersJson: { search: 'ana' },
     scopeSnapshot: { kind: 'admin' },
+    authorizationKind: 'platform_admin',
     status: 'queued',
     requestedByUserId: 'user-1',
     requestedAt,
@@ -41,6 +42,7 @@ describe('ExportProcessorService', () => {
         folderId: 'exports/citizens',
       }));
     jest.spyOn(GCSFileStorageProvider.prototype, 'delete').mockResolvedValue(undefined);
+    jest.spyOn(ExportJobService.prototype, 'isActorAuthorized').mockResolvedValue(true);
   });
   afterEach(() => {
     jest.restoreAllMocks();
@@ -80,6 +82,50 @@ describe('ExportProcessorService', () => {
       rowCount: 3_500,
     });
     expect(markFailed).not.toHaveBeenCalled();
+  });
+
+  it('produces no file when the requesting actor lost authorization before execution', async () => {
+    jest.spyOn(ExportJobService.prototype, 'getById').mockResolvedValue(job() as never);
+    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(true);
+    jest.spyOn(ExportJobService.prototype, 'isActorAuthorized').mockResolvedValue(false);
+    const markFailed = jest
+      .spyOn(ExportJobService.prototype, 'markFailed')
+      .mockResolvedValue(undefined as never);
+    const uploadStream = jest.spyOn(GCSFileStorageProvider.prototype, 'uploadStream');
+    const write = jest.spyOn(XlsxExportWriter.prototype, 'write');
+
+    const processor = new ExportProcessorService({} as never);
+    await expect(processor.processJobById('job-1')).resolves.toBe('noop');
+
+    expect(uploadStream).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(markFailed).toHaveBeenCalledWith(
+      'job-1',
+      'EXPORT_AUTHORIZATION_REVOKED',
+      expect.any(String),
+    );
+  });
+
+  it('contains a legacy export without an authorization class', async () => {
+    jest
+      .spyOn(ExportJobService.prototype, 'getById')
+      .mockResolvedValue(job({ authorizationKind: null }) as never);
+    const claim = jest.spyOn(ExportJobService.prototype, 'claim');
+    const markFailed = jest
+      .spyOn(ExportJobService.prototype, 'markFailed')
+      .mockResolvedValue(undefined as never);
+    const writer = jest.spyOn(XlsxExportWriter.prototype, 'write');
+
+    const processor = new ExportProcessorService({} as never);
+    await expect(processor.processJobById('job-1')).resolves.toBe('noop');
+
+    expect(claim).not.toHaveBeenCalled();
+    expect(writer).not.toHaveBeenCalled();
+    expect(markFailed).toHaveBeenCalledWith(
+      'job-1',
+      'EXPORT_AUTHORIZATION_INVALID',
+      expect.any(String),
+    );
   });
 
   it('records a stable errorCode and lastsError when the writer throws before upload', async () => {
