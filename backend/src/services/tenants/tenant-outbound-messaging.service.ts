@@ -6,6 +6,10 @@ import { TENANT_MESSAGING_SEND_PERMISSION_SLUG } from '../../repositories/tenant
 import type { TenantContext } from '../tenants/tenant-context.service';
 import type { PrismaService } from '../prisma.service';
 import type { OutboxProcessorService } from '../events/outbox-processor.service';
+import {
+  OutboxQueueSaturatedError,
+  type OutboxAdmissionService,
+} from '../events/outbox-admission.service';
 import { serializeOutboxPayload } from '../events/outbox-payload';
 import type { WaTextOutbound } from '../../types/whatsapp.types';
 import { AppError } from '../../utils/app-error';
@@ -56,6 +60,7 @@ export class TenantOutboundMessagingService {
     private readonly prisma: PrismaService,
     private readonly outboxProcessor: Pick<OutboxProcessorService, 'dispatchEvent'>,
     private readonly gate: TenantOutboundMessagingGate,
+    private readonly outboxAdmission?: OutboxAdmissionService,
   ) {}
 
   async send(input: TenantOutboundSendInput): Promise<TenantOutboundSendResult> {
@@ -139,6 +144,25 @@ export class TenantOutboundMessagingService {
           );
         }
         return { messageId: replay.id, outboxEventId: event.id, isReplay: true };
+      }
+
+      // Atomic queue admission: the count and the insert share this
+      // transaction under a per-tenant advisory lock, so two concurrent
+      // producers can never exceed the configured depth. A replay above never
+      // reaches this point.
+      if (this.outboxAdmission) {
+        try {
+          await this.outboxAdmission.assertTenantCapacity(tx, tenantId);
+        } catch (error) {
+          if (error instanceof OutboxQueueSaturatedError) {
+            throw new AppError(
+              'Outbound queue is saturated for this workspace; retry later',
+              429,
+              error.code,
+            );
+          }
+          throw error;
+        }
       }
 
       const message = await messages.createInTransaction(tx, {
