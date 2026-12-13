@@ -28,5 +28,21 @@ export async function migrateIsolatedDatabase(admin: PrismaClient, database: str
 
 export async function dropIsolatedDatabase(admin: PrismaClient, database: string): Promise<void> {
   if (!/^[a-z][a-z0-9_]+$/.test(database)) throw new Error('Invalid test database name');
-  await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${database}"`);
+  // A pooled connection that survived $disconnect makes DROP DATABASE wait on
+  // a lock until the hook times out. Terminate only this disposable database's
+  // backends and force the drop; a bounded retry covers a backend that is still
+  // finishing its own exit. This cleans resources, it does not skip assertions.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await admin.$queryRawUnsafe(
+        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = '${database}' AND pid <> pg_backend_pid()`,
+      );
+      await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+      return;
+    } catch (error) {
+      if (attempt === 2) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+  }
 }
