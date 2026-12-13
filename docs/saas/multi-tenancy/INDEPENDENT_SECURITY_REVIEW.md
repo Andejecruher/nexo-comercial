@@ -251,3 +251,93 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - 2.6E technical evidence is available; independent security approval remains pending and no tenant is enabled.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+Phase 2.6F was reviewed internally only. Independent review remains unavailable; no claim of independent approval is made.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+2.6G has not received an independent review. Its evidence is technical (fixtures, disposable PostgreSQL, fake provider), not an external security opinion.
+
+
+## Phase 2.6H update
+
+The accumulated review package now covers Phase 2.1–2.4, 2.5A–G and 2.6A–H:
+campaign ownership, scopes, RBAC, capabilities, migrations 78–82, fencing,
+consent, webhooks, WABA, media, realtime and pending limits. **No independent
+reviewer is available in this environment**, so independent acceptance stays
+blocked. This document and the Phase 2.6H acceptance record are self-audits and
+must not be presented as an independent review.
+
+## Phase 2.7B status
+
+- SI-02 corrected with a dedicated PostgreSQL parity suite; the polling path was exercised directly.
+- SI-01 and SI-12 are **contained**, not fully isolated. Private bulk execution and private exports remain blocked.
+- SI-03 is partially addressed at the private-work HTTP producers; distributed invalidation is still absent.
+- No new infrastructure dependency was introduced. ADR-003 records PostgreSQL as the proposed coordination authority.
+- Commercial authorization remains **BLOCKED**: no tenant enablement, no real provider calls, no real sends.
+
+## Phase 2.7C update
+
+Independent review remains **pending**. This phase provides internal evidence
+for the rate limiter (PostgreSQL concurrency, multiprocess, upgrade); it is not
+an independent security review and does not close that blocker.
+
+## Phase 2.7D scope note
+
+2.7D adds leased distributed concurrency, fair tenant selection and bounded
+backpressure. It does not close the independent review: the review remains
+pending. Items for the reviewer: token-fenced release/renewal, expiry vs
+external completion, admission advisory-lock correctness, post-admission
+revalidation ordering, and the documented non-coverage of historical consumers.
+Evidence: `DISTRIBUTED_CONCURRENCY_CONTROL.md`, `FAIRNESS_AND_WORK_SELECTION.md`,
+`BACKPRESSURE_AND_QUEUE_ADMISSION.md`.
+
+## Phase 2.7E review
+
+Reviewed surface: shared HTTP session policy, refresh/logout producers, durable
+invalidation log and relay, Pub/Sub push ingress, per-instance consumer,
+WebSocket room invalidation and staleness bound, line cache aliases/rotation,
+parked Inbox reactivation, and rate-limit configuration persistence.
+
+Positive evidence: no sid-less fallback; no positive authorization cache; the
+invalidation payload cannot grant access and is strict-schema validated; a
+foreign session is denied twice; rollback removes the intent; a failed relay
+retries; two real processes both observe one event; a post-budget/post-slot
+opt-out produces zero sends, a cleared fence and no leases.
+
+Open risks: TOCTOU before the provider call; bounded convergence after a lost
+event; emulator transport not executed here; presence per process; no retention
+for invalidation rows; admin password change does not revoke all sessions.
+No tenant enabled and no commercial authorization granted.
+
+## Phase 2.7G note
+
+The independent review remains **pending**; this checkpoint adds evidence, not
+an external verdict. New material for the reviewer: attempt-token bulk fencing
+(migration 88), persisted close_tickets intent, export actor revalidation,
+shortened signed-URL TTL, state-specific retention with dry-run, orphan storage
+cleanup preconditions and the bounded observability labels.
+
+Not closed: SI-10 operator revoke/uncertain reconciliation (blocked by product
+policy), production scheduled maintenance (P-006), bulk per-tenant fairness
+(2.7H), realtime bulk progress, and the final retention periods (legal
+approval).
+
+## Phase 2.7H (final)
+
+Phase 2.7 infrastructure acceptance is recorded in
+`INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`; stability evidence in
+`INFRASTRUCTURE_STABILITY_REPORT.md`; bounded load evidence in
+`INFRASTRUCTURE_LOAD_TEST_REPORT.md`; rollout blockers in
+`COMMERCIAL_ROLLOUT_BLOCKERS.md`. No tenant is enabled, no commercial
+authorization is granted, and Phase 2.8 has not started.

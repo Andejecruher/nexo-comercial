@@ -207,3 +207,103 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - The campaign worker, poller, reconciler, status sync and Message projection remain contained for private campaigns. 2.6E creates no execution intent.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+The campaign worker path is now integrated for private campaigns through the tenant outbox + `CampaignExecutionGuard`; the historical `CampaignWorkerService` remains contained for tenant campaigns.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+The outbox worker remains the only private send engine. `CampaignExecutionGuard` revalidates authorization immediately before send; delivery webhooks now project results onto the owning recipient. No second dispatcher or broker was added.
+
+## Phase 2.7B update
+
+- `InboxEvent` consumers (Cloud Tasks, polling, batching, lease recovery) share `resolveInboundExecution`. Parked rows return to `pending` with `INBOUND_PARK_<REASON>` and no retry consumed.
+- `ConversationBulkJob` is classified as a user/historical job with an explicit owner. The historical worker claims only `tenant_id IS NULL`; tenant jobs stay pending.
+- `ExportJob` is a platform-admin job with an explicit authorization class. The worker refuses unclassified rows. See `BULK_AND_EXPORT_OWNERSHIP.md`.
+- Claims keep `FOR UPDATE SKIP LOCKED`, unique claim tokens, DB-clock leases and existing fencing. A durable context is not a lease.
+- Pub/Sub fan-out (2/2) and realtime ingress (13/13) were re-run in 2.7B.
+
+## Phase 2.7C update
+
+The outbox tenant path acquires the shared line budget after ownership checks
+and before the provider call. On exhaustion it releases the lease and the
+send-attempt fence, schedules `nextRetryAt`, does not increment `retryCount`
+and never marks the recipient uncertain. Campaign intents acquire inside the
+campaign guard. The worker exposes `POST /tasks/cron/cleanup-rate-limits` for
+bounded counter/bucket maintenance.
+
+## Phase 2.7D: concurrency, fairness and admission
+
+Worker wiring (`backend/src/worker.ts`, `backend/src/routes/index.ts`):
+- One `DistributedSemaphore` per process built from the validated environment
+  policy; shared through PostgreSQL, never through process memory.
+- `OutboxProcessorService` uses it after the token bucket and before the final
+  revalidation/provider call.
+- Tenant selection uses `selectFairTenantWork` + `TenantWorkScheduler`.
+- Private producers receive `OutboxAdmissionService`; campaign execution keeps
+  its resumable `preparing` state on saturation.
+- Inbox parking writes `parked_until`/`park_count`; polling excludes events in
+  backoff.
+
+Ordering and ownership guarantees are detailed in
+`DISTRIBUTED_CONCURRENCY_CONTROL.md` and `FAIRNESS_AND_WORK_SELECTION.md`.
+Historical workers (bulk, legacy campaign, export) are not covered.
+
+## Phase 2.7E update
+
+- API and worker processes run an authorization-invalidation consumer over a
+  durable PostgreSQL log; Pub/Sub push is an accelerator, not the fan-out
+  guarantee.
+- Workers mark invalidated lines dirty and bypass the line cache; sensitive
+  sends already pass `bypassCache`.
+- Parked Inbox events are reactivated only after the persisted execution
+  boundary re-authorizes them, in a bounded batch with jitter. Payload, owner,
+  line and park accounting are preserved; no new contact/message/ticket is
+  created by an invalidation.
+- Session revocation does not cancel every durable job of the actor. Each
+  domain keeps its own pre-effect authorization, fence and uncertain-result
+  rules; uncertain results are never resent.
+- `cleanup-rate-limits` still requires a periodic invocation; that remains a
+  2.7G item (P-006).
+
+Evidence: `DISTRIBUTED_AUTHORIZATION_INVALIDATION.md`.
+
+## Phase 2.7G: maintenance and retention
+
+The worker exposes `POST /tasks/cron/retention-maintenance` in addition to the
+existing cron endpoints. It runs `OperationalRetentionService`:
+
+- `outbox_events`: only `sent`, past the cutoff, not campaign-linked and without
+  uncertain-attempt evidence;
+- `realtime_outbox_events`: only `published`, unlocked, past the cutoff;
+- `authorization_invalidation_events`: only `published`, unlocked, past the
+  cutoff (the relay still owns pending/failed/dead-lettered rows).
+
+Dry-run is the default (`RETENTION_DRY_RUN=true`). Each policy is batched and
+re-applies its predicate to the delete. Two replicas can run it concurrently
+without a harmful duplicate deletion. See `DATA_RETENTION_AND_MAINTENANCE.md`.
+
+`cleanup-rate-limits` and `retention-maintenance` still require a periodic
+invocation in deployment; no Scheduler job for them exists in the repository
+(P-006). Handler invocation is verified locally in `worker-app.test.ts`.
+
+## Phase 2.7H (final)
+
+- The tenant bulk claim now shares the durable `tenant_work_scheduler` cursor:
+  asymmetric demand no longer lets the largest backlog monopolize claims
+  (150/0/0 → 50/50/50 in the bounded experiment).
+- Multiprocess suites are stable across 40/40 repetitions; two integral
+  PostgreSQL runs are green.
+- The send-attempt fence, uncertain quarantine and retention protections are
+  unchanged. Historical workers remain outside the private coordination and are
+  documented as such.
+- Full record: `INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`.

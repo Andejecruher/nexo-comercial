@@ -154,3 +154,20 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - Catalog now also contains `campaigns` (snapshot `campaigns`) and `templates` (snapshot `templates`), both with no global gate and disabled by default.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+`campaigns` + `messaging_outbound` + `TENANT_OUTBOUND_MESSAGING_ENABLED` now gate campaign execution. A disabled condition parks intents; no recipient is marked accepted.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+## Phase 2.7E update
+
+A capability change now writes a `capability` authorization invalidation in the
+same transaction as the `tenant_capabilities` upsert and its audit entry.
+Consumers re-read the capability before acting: a WebSocket loses the affected
+domain room, parked Inbox events are reactivated only if the inbound capability
+is still enabled, and workers keep their own final checks. The event never
+enables a capability; it only forces re-evaluation. Evidence:
+`DISTRIBUTED_AUTHORIZATION_INVALIDATION.md`.

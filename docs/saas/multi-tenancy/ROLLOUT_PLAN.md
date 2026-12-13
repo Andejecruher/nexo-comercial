@@ -299,3 +299,117 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - No rollout step is unlocked by 2.6E: capabilities default off, permissions are not granted and execution is blocked.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+Campaign execution stays behind the execute/send permissions, campaigns/messaging_outbound capabilities and the global gate. No tenant is enabled and no real send is authorized.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+2.6G does not change rollout: no tenant is enabled, no real send is allowed, and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Private template SSE remains blocked (409). Distributed rate limiting and full invalidation remain Phase 2.7 dependencies.
+
+
+## Phase 2.6H update
+
+Rollout conditions are not met. Commercial authorization is **BLOCKED BY
+INSUFFICIENT EVIDENCE** until: independent review, an operational opt-out/consent
+mechanism, distributed rate limiting and fairness, administrative reconciliation,
+guaranteed revocation, and a rollout decision exist. `TENANT_OUTBOUND_MESSAGING_ENABLED`
+stays `false`; no tenant is enabled. Technical acceptance does not equal
+commercial authorization.
+
+## Phase 2.7B update
+
+- No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED` stays `false`.
+- Bulk execution remains historical-only; private bulk jobs stay pending.
+- Exports remain platform-admin only; private exports are not available.
+- The inbox boundary now parks consistently across transports.
+- 2.7C (distributed limits experiments) is the next checkpoint; 2.7B did not implement rate limiting.
+
+## Phase 2.7C update
+
+No commercial rollout change. `TENANT_OUTBOUND_MESSAGING_ENABLED` stays false.
+New technical configuration (`OUTBOUND_LINE_*`, `OUTBOUND_TENANT_*`,
+`RATE_LIMIT_*_RETENTION_HOURS`) has internal defaults and does not enable any
+tenant. The cleanup cron is a maintenance task, not an enablement.
+
+## Phase 2.7D rollout constraints
+
+- No tenant is enabled by this phase and `TENANT_OUTBOUND_MESSAGING_ENABLED`
+  remains false.
+- New capacities are technical defaults; they must be reviewed with load
+  evidence before any commercial rollout.
+- A capacity change during deployment is safe: decreases apply immediately,
+  increases only after the resource drains.
+- Required before enabling: independent review, scheduled maintenance wiring,
+  retention policy, remaining 2.7 checkpoints and general load evidence.
+
+## Phase 2.7E rollout notes
+
+- The HTTP session policy invalidates every access token without `sid` at most
+  one token lifetime after deploy; users must sign in again. This is the
+  documented rollout decision, not a silent format change.
+- Rolling deploys are safe for rate-limit capacity: the persisted effective
+  capacity/refill only decreases (`LEAST`), so a stale larger instance cannot
+  raise shared budget. A legitimate increase requires an explicit
+  administrative step (deferred to 2.7G).
+- The authorization-events topic and push subscription must be provisioned by
+  deploy; the code creates the topic only outside production.
+- Invalidation delivery loss degrades to the 60 s WebSocket heartbeat and the
+  60 s line TTL; sensitive line paths still bypass the cache.
+- `cleanup-rate-limits` still needs a scheduled invocation (2.7G).
+- No tenant is enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+
+## Phase 2.7G status
+
+- `cleanup-rate-limits`: handler exists and is locally verified; the Scheduler
+  job is still **not** in the repository. This item is now documented with the
+  intended `gcloud scheduler jobs create http` contract in
+  `DATA_RETENTION_AND_MAINTENANCE.md` §5, not deployed.
+- `retention-maintenance`: new handler, dry-run by default, same scheduling gap.
+- Migration 88 is additive (`attempt_token`); fresh and upgrade paths must pass
+  before any deployment.
+- No tenant is enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+
+## Phase 2.7H (final)
+
+Phase 2.7 infrastructure acceptance is recorded in
+`INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`; stability evidence in
+`INFRASTRUCTURE_STABILITY_REPORT.md`; bounded load evidence in
+`INFRASTRUCTURE_LOAD_TEST_REPORT.md`; rollout blockers in
+`COMMERCIAL_ROLLOUT_BLOCKERS.md`. No tenant is enabled, no commercial
+authorization is granted, and Phase 2.8 has not started.
+
+## Phase 2.8A (AI domain audit)
+
+No rollout step is unlocked. Phase 2.8A is an audit and design checkpoint:
+no code, schema, migration or capability changed, no tenant enabled and
+`TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+
+Effective state:
+
+- AI configuration (agents, topics, prompts, tools, bindings) is platform-global with no tenant owner.
+- AI execution is historical-only. Tenant-owned inbound is blocked before the AI engine (`TENANT_AWARE_INBOUND_BLOCKED`).
+- AI tools execute under process-wide historical scopes and trust model-supplied resource IDs.
+- AI replies bypass the tenant outbound chain and write tenant-null outbox events.
+- No AI tenant permission, capability, quota, principal, workflow engine, RAG, browser or multicotizador exists.
+- No AI provider was called and no WhatsApp message was sent during the audit.
+
+Conditions before any AI enablement for a tenant:
+
+1. 2.8B configuration ownership and admin boundary are implemented and negatively tested.
+2. 2.8C AI principal, execution context and per-call tool authorization are implemented; no private-resource tool is enabled before its two-tenant matrix passes.
+3. 2.8E AI messaging uses the tenant outbound chain; consent/opt-out policy is approved.
+4. 2.8F AI quotas, provider credentials and external-effect recovery are in place.
+5. Independent review, approved retention and the remaining commercial blockers are closed for rollout.
+
+Details: `AI_DOMAIN_AUDIT.md`, `AI_SECURITY_MATRIX.md` and
+`AI_EXECUTION_AND_WORKFLOW_ISOLATION_PLAN.md`.

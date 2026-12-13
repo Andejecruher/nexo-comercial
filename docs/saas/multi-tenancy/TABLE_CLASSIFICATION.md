@@ -137,3 +137,14 @@ tenant column** and is constrained through its campaign. Migration 79 replaces
 the global campaign idempotency unique index with two partial unique indexes
 (tenant rows and historical rows). See
 [CAMPAIGN_SCOPED_REPOSITORIES.md](CAMPAIGN_SCOPED_REPOSITORIES.md).
+
+## Phase 2.7B classification details
+
+- `inbox_events`: provider/historical durable queue; owner = persisted tenant + line; executable only through the shared boundary.
+- `conversation_bulk_jobs`: user/historical durable job; owner = explicit tenant (+ membership) or explicit historical.
+- `conversation_bulk_items`: intent rows; owner derived from job; cross-scope references rejected by trigger.
+- `export_jobs`: platform-admin durable job; `authorization_kind` explicit; legacy NULL rows unclassified/contained.
+- `batch_windows` / `batch_window_claims`: coordination, not jobs.
+- `rate_limit_counters`: coordination, not a job; pruning pending (P-006).
+- `refresh_sessions`: session records, not jobs; used by the bounded session check.
+- `webhook_event_log`: audit/historical record, not executable.

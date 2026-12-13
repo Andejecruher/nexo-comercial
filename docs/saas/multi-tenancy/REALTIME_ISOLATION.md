@@ -189,3 +189,30 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - The private template status stream is explicitly blocked (409) until a verifiable revalidation strategy exists in 2.6G.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+Added the campaign room family `tenant:{tenantId}:campaigns`, authorized by `tenant.campaigns.read|manage` + the `campaigns` capability, and the minimal durable `campaign.progress` event. Campaign events never reach the messaging/ticket rooms or `platform:admin`. Revocation is heartbeat-bounded (60s), not immediate.
+
+## Phase 2.7E update
+
+- Invalidation events now trigger immediate revalidation of the affected sockets
+  on every gateway instance; the 60 s heartbeat remains the fallback and the
+  documented convergence bound.
+- A socket whose authoritative revalidation keeps failing is closed after 120 s
+  without a successful check.
+- Session revocation is per session (`sid`); independent sessions of the same
+  user are not disconnected. Membership revocation removes all tenant rooms;
+  a campaign permission change leaves the independently authorized ticket room.
+- Platform roles are re-read from rows on each revalidation; the JWT role
+  snapshot is not trusted indefinitely.
+- Presence remains per-process best effort and is never an authorization input.
+- SSE private template stream remains blocked.
+
+Evidence: `REALTIME_AUTHORIZATION_AND_CACHE_INVALIDATION.md`,
+`websocket-gateway-invalidation.test.ts` (5).

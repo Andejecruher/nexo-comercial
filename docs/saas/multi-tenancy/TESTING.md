@@ -561,3 +561,191 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - 2.6E adds `tenant-campaigns-http.postgres.test.ts` (25), `tenant-templates-http.postgres.test.ts` (16) and 7 ownership cases in `template-media-ownership.postgres.test.ts`. Latest: 193 unit suites passed (1 skipped), 1925 unit tests passed (2 skipped); 37 PostgreSQL suites passed, 501 tests passed (1 skipped). Lint: 0 errors, 3 pre-existing warnings.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+2.6F adds `campaign-eligibility` and `campaign-execute-scope` unit suites and a 16-case `campaign-execution.postgres` suite, and re-runs the existing campaign/template/outbound/outbox PostgreSQL suites.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+2.6G added `campaign-delivery.postgres.test.ts` (20 cases) and `websocket-gateway-campaign-rooms.test.ts` (5 cases), and extended `tenant-campaigns-http.postgres.test.ts` with the execution HTTP matrix and the results endpoint. Baseline regression was preserved (see the 2.6G final report).
+
+
+## Phase 2.6H results
+
+Disposable PostgreSQL only; shared development database never migrated.
+
+| Check | Result |
+| --- | --- |
+| Backend typecheck / test typecheck | PASS / PASS |
+| Backend lint | 0 errors, 3 pre-existing warnings |
+| Backend build | PASS |
+| Unit Jest | 196 suites passed, 1 skipped; 1941 passed, 2 skipped |
+| PostgreSQL Jest | 39 suites passed; 564 passed, 1 skipped |
+| Pub/Sub fan-out (emulator) | 2 passed |
+| Pub/Sub ingress, two replicas (emulator) | 13 passed |
+| Frontend suite | 111 files, 673 passed |
+| Frontend typecheck / build | PASS / PASS |
+
+The Pub/Sub emulator came from `docker-compose.dev.yml` (`pubsub-emulator` +
+`pubsub-init`), with `PUBSUB_EMULATOR_HOST=localhost:8680` and
+`GOOGLE_CLOUD_PROJECT=nexo-comercial-dev`.
+
+## Phase 2.7B results
+
+Executed on disposable PostgreSQL and the local Pub/Sub emulator:
+
+- Unit/integration backend: **1957 passed, 2 skipped, 198 suites** (baseline 1941/2).
+- PostgreSQL: **584 passed, 1 skipped, 41 suites** (baseline 564/1/39).
+- Pub/Sub fan-out: **2/2**.
+- Pub/Sub realtime ingress (two replicas): **13/13**.
+- Backend typecheck and test typecheck: passed.
+- Frontend: not modified in 2.7B.
+
+New suites:
+
+- `inbox-execution-parity.postgres.test.ts` (13) — SI-02 transport parity.
+- `durable-job-upgrade.postgres.test.ts` (3) — real upgrade from 82 to 83.
+- `durable-job-context.test.ts` (10) — context contract.
+- `require-active-session.test.ts` (4) — bounded SI-03 producer check.
+- `bulk-actions.postgres.test.ts` extended to 7 tests (owner scoping, private containment, SQL integrity).
+
+## Phase 2.7C update
+
+New suites: `rate-limit-policy.test.ts` (18 unit),
+`distributed-rate-limiter.postgres.test.ts` (19),
+`distributed-rate-limiter.multiprocess.postgres.test.ts` (3, real child
+processes), `rate-limit-upgrade.postgres.test.ts` (2), plus 2 outbox deferral
+cases in `tenant-outbound-messaging.postgres.test.ts`.
+
+Post-2.7C regression on 2026-12-12: unit 1976 passed / 2 skipped (199 suites);
+PostgreSQL 608 passed / 1 skipped (43 suites); lint 0 errors / 3 pre-existing
+warnings; typecheck, test typecheck and build approved.
+
+## Phase 2.7D test evidence
+
+Environment: local disposable PostgreSQL (jest global setup creates one
+database and runs every migration), fake WhatsApp provider, no real send.
+
+```bash
+cd backend
+pnpm test                    # 200 suites passed, 1 skipped; 1982 passed, 2 skipped
+pnpm test:postgres           # 49 suites passed; 652 passed, 1 skipped
+npx jest --config=jest.postgres.config.js --runInBand distributed-semaphore
+npx jest --config=jest.postgres.config.js --runInBand fair-work-selection
+npx jest --config=jest.postgres.config.js --runInBand outbox-admission
+npx jest --config=jest.postgres.config.js --runInBand fairness-upgrade
+npx jest --config=jest.postgres.config.js --runInBand distributed-concurrency.multiprocess
+npx jest --runInBand concurrency-policy
+```
+
+New 2.7D suites:
+- `__tests__/postgres/distributed-semaphore.postgres.test.ts` (13)
+- `__tests__/postgres/fair-work-selection.postgres.test.ts` (9)
+- `__tests__/postgres/outbox-admission.postgres.test.ts` (5)
+- `__tests__/postgres/fairness-upgrade.postgres.test.ts` (3)
+- `__tests__/postgres/distributed-concurrency.multiprocess.postgres.test.ts` (3)
+- `__tests__/unit/concurrency-policy.test.ts` (6)
+
+Extended suites: `tenant-outbound-messaging` (+5), `campaign-execution` (+2),
+`inbox-execution-parity` (+2).
+
+All counts are actual executed tests. Skipped tests are reported separately and
+never counted as passed.
+
+## Phase 2.7E tests
+
+Executed in this environment:
+
+| Suite | Result |
+| --- | --- |
+| `require-active-session.test.ts` | 10/10 |
+| `authorization-invalidation.test.ts` | 11/11 |
+| `websocket-gateway-invalidation.test.ts` | 5/5 |
+| `authorization-invalidation.postgres.test.ts` | 11/11 |
+| `authorization-invalidation.multiprocess.postgres.test.ts` | 2/2 |
+| `distributed-rate-limiter.postgres.test.ts` | 20/20 (includes the incompatible-configuration case) |
+| `campaign-execution.postgres.test.ts` | 33/33 (includes the post-budget/post-slot opt-out barrier) |
+
+Full runs: unit `202 passed, 2 skipped` suites (`2004 passed, 3 skipped`
+tests); PostgreSQL `51 passed` suites (`667 passed, 1 skipped` tests);
+frontend `111 passed` files (`674 passed` tests). The Pub/Sub emulator
+transport suite is skipped because the emulator image is unavailable; it is not
+counted as passed.
+
+Commands:
+
+```bash
+cd backend
+NODE_OPTIONS="--experimental-vm-modules --max-old-space-size=6144" npx jest --runInBand
+NODE_OPTIONS="--experimental-vm-modules --max-old-space-size=6144" \
+  npx jest --config=jest.postgres.config.js --runInBand
+```
+
+## Phase 2.7F additions
+
+| Suite | Result |
+|---|---|
+| `tenant-bulk-actions.postgres.test.ts` | 10/10 |
+| `authorization-invalidation.late-commit.postgres.test.ts` | 2/2 (reproduces the skip without holdback and the capture with holdback) |
+| `admin-password-session-revocation.postgres.test.ts` | 2/2 |
+| `bulk-scope.test.ts` | 7/7 |
+| `bulk-actions.postgres.test.ts` (historical containment) | 7/7 |
+
+The late-commit guarantee is bounded: the cursor never advances past rows
+younger than the holdback (default 30 s), and the tail recheck covers longer
+transactions within its depth. Handlers re-read authority, so a missed event
+degrades cache freshness, never an authorization decision.
+
+## Phase 2.7G: recovery, retention, storage and observability
+
+New real-PostgreSQL suites:
+
+| Suite | What it proves |
+| --- | --- |
+| `tenant-bulk-actions.postgres.test.ts` (16) | Includes 2.7G: commercial exclusion blocks a bulk send, close_tickets recovery uses the persisted target and leaves a replacement ticket open, attempt-token fence rejects a late writer |
+| `bulk-claim.multiprocess.postgres.test.ts` (2) | Two independent Node processes claim disjoint items; a late writer in another process cannot finish after reassignment |
+| `retention-maintenance.postgres.test.ts` (4) | Dry-run is non-destructive; only eligible transport rows are deleted; protected states survive; concurrent runs are safe; campaign predicate |
+| `inbox-retention.postgres.test.ts` (4) | Parked events preserved with owner/reason, terminal-only purge, per-tenant cap without deletion, idempotency |
+
+New unit suites:
+
+| Suite | What it proves |
+| --- | --- |
+| `storage-orphan-cleanup.test.ts` (9) | Namespace, reference, in-flight, age, generation precondition, failed compensation, dry-run |
+| `operational-observability.test.ts` (3) | Closed label set, truncation, lifecycle line |
+
+Environment: the disposable PostgreSQL harness creates one database per run,
+applies all migrations (including 88) and drops it. The fake storage adapter is
+in-memory; no bucket is contacted. The worker cron endpoints are exercised in
+`worker-app.test.ts`.
+
+## Phase 2.7H stability and final regression
+
+- **PostgreSQL integral runs:** two consecutive runs green. Run 1: 57 suites,
+  697 passed, 1 skipped, exit 0. Run 2 (with `bulk-fairness` added): 58 suites,
+  699 passed, 1 skipped, exit 0. The previously intermittent
+  `baseline-invariants` teardown timeout did not reproduce; the drop is now
+  hardened with `WITH (FORCE)` + bounded retry.
+- **Multiprocess repetitions:** 40/40 green (10 each for
+  `distributed-concurrency`, `bulk-claim`, `distributed-rate-limiter`,
+  `authorization-invalidation`). The crashed-holder test no longer depends on
+  child startup latency.
+- **Unit/integration:** 207 suites, 2029 tests, all passed with
+  `PUBSUB_EMULATOR_HOST` enabled (includes the real two-instance Socket.IO
+  fanout over the Pub/Sub emulator).
+- **New PostgreSQL suite:** `bulk-fairness.postgres.test.ts` (180/150/50 items,
+  predeclared share bounds; 50/50/50 after the correction).
+- **Late-commit suite:** holdback catches a late commit; without holdback the
+  skip is reproduced as evidence; the bounded tail recheck catches it when the
+  row is still inside the recheck depth.
+- Full records: `INFRASTRUCTURE_STABILITY_REPORT.md` and
+  `INFRASTRUCTURE_LOAD_TEST_REPORT.md`.

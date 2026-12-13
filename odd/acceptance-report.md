@@ -628,3 +628,193 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - 2.6E technical acceptance: 193 unit suites (1 skipped), 1925 unit tests (2 skipped), 37 PostgreSQL suites, 501 PostgreSQL tests (1 skipped), 0 lint errors (3 pre-existing warnings), build and frontend checks passed. Commercial enablement remains blocked.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+Phase 2.6F is technically implemented and verified (unit, PostgreSQL and regression). It is not a commercial approval; no tenant is enabled and real execution stays disabled.
+
+
+### Phase 2.6G
+
+Delivery correlation, monotonic campaign states, contextualized metrics, campaign realtime room and completion semantics were verified technically with disposable PostgreSQL and a fake provider. No commercial acceptance, no tenant enablement, no real send.
+
+| 2.6G criterion | Status |
+| --- | --- |
+| Execution HTTP boundary (202, durable execution, no provider acceptance) | Implemented and verified |
+| Campaign failure/fencing guarantees | Partially verified (existing outbox-fencing + execution suites; not exhaustive) |
+| Verified delivery correlation and tenant isolation | Implemented and verified |
+| Monotonic transitions and duplicate idempotency | Implemented and verified |
+| Uncertain results never auto-resent | Implemented and verified (quarantine policy) |
+| Explicit recovery of uncertain/revoked work | Blocked (documented; no admin workflow) |
+| Processing completion distinct from delivery | Implemented and verified |
+| Contextualized metrics and denominators | Implemented and verified |
+| Campaign realtime room and event | Implemented and unit-tested |
+| Template status ownership | Implemented (existing) and verified |
+| Private template SSE | Blocked (409) |
+| Distributed rate limiting / fairness | Partial; Phase 2.7 dependency |
+| Independent security review | Pending |
+| Commercial enablement | Blocked |
+
+
+## Phase 2.6H — campaign domain final acceptance
+
+Campaign security verification completed. Pre-send revalidation is now proven
+with a controlled barrier and a second PostgreSQL connection, and the guard
+re-reads the global gate, capabilities and media capability after the external
+window. Full regression green (1941 unit, 564 PostgreSQL, 13 + 2 distributed
+realtime, 673 frontend). Technical acceptance: APPROVED WITH EXPLICIT
+CONDITIONS. Phase 2.7 continuation: APPROVED WITH EXPLICIT CONDITIONS.
+Commercial authorization: BLOCKED BY INSUFFICIENT EVIDENCE (no independent
+review, no operational opt-out/reconciliation, no distributed limits/fairness,
+no guaranteed revocation). No tenant enabled; gate stays false.
+
+
+## Phase 2.7A — shared infrastructure and distributed systems audit
+
+Audit completed against `develop` at `7226a1d`. No functional code, migration,
+tenant or deployment was changed; the gate stays false.
+
+| 2.7A criterion | Status |
+| --- | --- |
+| Repository state verified (git, models, enums, migrations) | Verified |
+| Process topology and durable work inventory | Documented |
+| Durable context and ownership contracts compared | Documented; shared job contract proposed |
+| Cloud Tasks and Pub/Sub inventory | Documented |
+| Inbox / Outbox / Realtime outbox | Documented with leases, fences, retries, retention gaps |
+| Rate limiting inventory and classification | Documented; only campaign path is per line |
+| Distributed rate limiting requirements | Designed (token bucket + semaphore over PostgreSQL) |
+| Technology evaluation (PG, Redis, Tasks, broker, hybrid) | Documented; PostgreSQL recommended, no new dependency |
+| Fairness (C-14) | Confirmed batch-local only; policy proposed for 2.7D |
+| Backpressure | Gaps documented; no silent drop policy accepted |
+| Invalidation and revocation | Gaps documented (session, WS, line cache); contract proposed |
+| Bulk actions | Confirmed not tenant-aware (SI-01); tenant-aware design proposed |
+| Recovery / reconciliation | Inventory documented; audited recovery proposed |
+| Retention / dead-letter | Only inbox events have retention; policy proposed |
+| Multimedia orphans | Recovered and carried to 2.7G |
+| Notifications | Projection ownership documented; residual reassignment risk |
+| Observability | No metrics backend; bounded-label contract proposed |
+| Availability and failure behaviour | Documented; no tenant authorization fail-open found |
+| Distributed tests reproduced | Fan-out 2/2 and ingress 13/13 (local emulator + disposable PG) |
+| Threat model and findings | 12 confirmed defects, 8 potential risks, 11 dependencies |
+| Implementation plan 2.7B–2.7H | Proposed with tests and acceptance criteria |
+| Phase 2.7B implemented | No (not authorized in this phase) |
+
+Verdicts: audit **COMPLETE**; distributed guarantees **NOT YET IMPLEMENTED**;
+commercial authorization **BLOCKED BY INSUFFICIENT EVIDENCE**.
+
+## Phase 2.7B acceptance
+
+| 2.7B criterion | Status |
+| --- | --- |
+| SI-02 corrected and verified on the polling path | Implemented and verified |
+| Same inbox policy across transports | Implemented and verified |
+| Durable job context contract + runtime validation | Implemented and verified |
+| Contexts rebuilt from persisted sources | Implemented for inbox, bulk, export boundaries |
+| Domain scopes preserved | Preserved (no generic scope replacement) |
+| Infrastructure has no commercial privileges | Implemented and verified |
+| User jobs keep durable identity | Implemented for classified producers |
+| Provider events keep verifiable owner | Implemented in the inbox boundary |
+| Bulk job unambiguous ownership | Implemented; private execution blocked |
+| Bulk items reject cross references | Implemented in PostgreSQL |
+| ExportJob classification and ownership | Implemented for platform-admin; private absent |
+| Historical producers/consumers contained | Implemented |
+| Unauthorized private jobs blocked | Implemented |
+| Payload cannot determine owner | Verified |
+| Fencing preserved | Preserved |
+| Fresh + upgrade verified | Verified (fresh and 82→83) |
+| Concurrency integrity tests | Verified |
+| New regressions | None observed |
+| SI-01 fully resolved | No — per-item authorization remains 2.7F |
+| SI-03 fully resolved | No — transversal session review remains 2.7E |
+| Commercial authorization | BLOCKED BY INSUFFICIENT EVIDENCE |
+
+Evidence: 1957 backend unit/integration, 584 PostgreSQL, 2 fan-out, 13 realtime
+ingress. No tenant enabled; no real provider call; no commit or deployment.
+
+## Phase 2.7C update (2026-12-12)
+
+Rate limiting distributed over PostgreSQL with DB clock, atomic multidimensional acquisition, fail-closed coordination and durable deferral. SI-04/SI-11 corrected within scope; SI-06 rate-limit cleanup implemented with P-006 still open. Independent security review and commercial authorization remain pending/blocked. See `docs/saas/multi-tenancy/DISTRIBUTED_RATE_LIMITING.md`.
+
+## Phase 2.7D acceptance snapshot
+
+Implemented: fair tenant selection (durable cursor + advisory try-lock), leased
+distributed semaphore with atomic multidimensional acquisition and fenced
+release/renewal, atomic per-tenant outbound admission, bounded Inbox parking
+backoff, post-admission authorization revalidation, shared campaign/individual
+budget verified end-to-end.
+
+Verified: unit 1982 passed / 2 skipped; PostgreSQL 652 passed / 1 skipped
+(49 suites); 4-process semaphore bounded at capacity 2; 4-process fairness
+distribution 23/23/23.
+
+Partially implemented / limited: strict external concurrency after lease expiry
+(not claimed), Inbox/realtime tenant fairness (not implemented), historical
+consumers (outside shared budget), scheduled rate-limit cleanup (external
+dependency), general load harness (not installed).
+
+P-006: open. C-14: addressed within private outbound scope. SI-07: addressed
+within the same scope. Commercial authorization: not granted. No tenant enabled.
+
+## Phase 2.7E (technical checkpoint)
+
+Status: technically implemented and verified for the documented scope.
+SI-03, SI-08 and SI-09 are addressed with the residuals recorded in
+`docs/saas/multi-tenancy/DISTRIBUTED_AUTHORIZATION_INVALIDATION.md`.
+The Pub/Sub emulator transport suite is skipped (emulator unavailable) and is
+not counted as passed. Retention and administrative recovery remain 2.7G.
+Commercial authorization: not granted. No tenant enabled. 2.7F not started.
+
+## Phase 2.7F (technical checkpoint)
+
+Status: technically implemented for the documented scope.
+SI-01: tenant-owned bulk jobs now execute with per-item reauthorization through
+domain services; SI-12 remains contained as explicit platform-administrative
+exports with private exports blocked. Residuals are recorded in
+`docs/saas/multi-tenancy/TENANT_BULK_ACTIONS_AND_EXECUTION.md` and
+`EXPORT_ISOLATION_AND_DOWNLOAD_AUTHORIZATION.md`. Commercial authorization: not
+granted. No tenant enabled. 2.7G not started.
+
+## Phase 2.7G (technical checkpoint)
+
+Status: partially implemented with verified evidence for retention, fencing,
+export revocation and storage/observability libraries. SI-05 is addressed for
+transport rows (dry-run default); SI-06 has verified handlers but no deployed
+scheduled invocation; SI-10 remains blocked because no product policy exists for
+campaign revoke or uncertain reconciliation. Multiprocess bulk, retention and
+storage-fake suites pass. No tenant enabled, no commercial authorization, no
+commit or deployment. See `JOB_RECOVERY_AND_RECONCILIATION.md`,
+`DATA_RETENTION_AND_MAINTENANCE.md`, `STORAGE_ORPHAN_DETECTION_AND_CLEANUP.md`
+and `OPERATIONAL_OBSERVABILITY.md`.
+
+## Phase 2.7H (final infrastructure acceptance)
+
+Status: technically accepted with explicit conditions; commercial authorization
+blocked by insufficient evidence. Evidence: two green integral PostgreSQL runs
+(57/58 suites; 697/699 passed, 1 skipped each), 207 unit/integration suites with
+2029 tests, 40/40 multiprocess repetitions, frontend 111 files / 674 tests,
+backend and frontend typecheck/build and backend lint (0 errors) green.
+Corrections in this phase: deterministic multiprocess crashed-holder harness,
+bounded forced teardown, bulk claim fairness sharing the durable tenant cursor.
+Residuals: SI-05 partial, SI-06 scheduled invocation not deployed, SI-10 blocked
+by product policy, bounded invalidation convergence, legacy consumers outside
+the new coordination. No tenant enabled, no commercial authorization, no commit
+or deployment. See `INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md` and
+`COMMERCIAL_ROLLOUT_BLOCKERS.md`.
+
+## Phase 2.8A (AI domain audit)
+
+Status: design-only audit completed. The AI domain is understood and its isolation
+plan is defined, but it is **not authorized for execution on private tenant
+resources**. Effective findings: AI configuration has no tenant owner; AI runs
+have no principal, execution identity, attempt fence or budget; tools trust
+model-supplied resource IDs and execute under historical scopes; AI replies
+bypass the tenant outbound chain; external tools can resolve arbitrary env
+credentials with incomplete SSRF/size controls; no AI quota, workflow engine,
+memory service, RAG, browser automation or multicotizador exists. Containment:
+tenant-owned inbound is blocked before the AI engine and every AI repository is
+historical. Sixteen defects (AID-01…AID-16) were confirmed; none is Critical.
+Focused non-destructive AI/FSM tests with fake providers passed (27 suites, 320
+tests). No tenant enabled, no AI provider called, no WhatsApp sent, no commercial
+authorization, no commit or deployment. See `AI_DOMAIN_AUDIT.md`,
+`AI_SECURITY_MATRIX.md` and `AI_EXECUTION_AND_WORKFLOW_ISOLATION_PLAN.md`.

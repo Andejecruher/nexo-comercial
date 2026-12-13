@@ -734,3 +734,197 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - 2.6E: campaign/template HTTP authorization, capabilities and permissions implemented and verified; 2.6F not started.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+Phase 2.6F implements durable campaign execution authorization, recipient eligibility/exclusions, per-recipient outbox intents, worker revalidation, fencing reuse, media materialization and operational limits. Phase 2.6G was not started.
+
+
+### Phase 2.6G
+
+Technical implementation of campaign delivery status, reconciliation, analytics and realtime is recorded in `docs/saas/multi-tenancy/CAMPAIGN_DELIVERY_AND_RECONCILIATION.md` and `CAMPAIGN_ANALYTICS_AND_REALTIME.md`. No tenant was enabled and private template SSE remains blocked.
+
+
+## Phase 2.6H — campaign final acceptance
+
+Completed verification and defect closure for the campaign domain. Added the
+dedicated pre-send revalidation barrier test and closed three guard gaps (global
+gate, campaigns/messaging_outbound re-read, messaging_media capability). Full
+regression green: 1941 unit, 564 PostgreSQL, 13 + 2 distributed realtime, 673
+frontend tests. Phase 2.7 was not started; no tenant enabled. Commercial
+authorization remains blocked. Record:
+`docs/saas/multi-tenancy/CAMPAIGN_FINAL_ACCEPTANCE_PHASE_2.6H.md`.
+
+## Phase 2.7A — Shared infrastructure and distributed systems audit
+
+Status: audit completed. Documentation only; no functional code, migration,
+tenant enablement or deployment. `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+
+- Verified repository state: `develop` at `7226a1d`, 16 commits ahead of
+  `origin/develop`, 44 modified and 17 untracked files (the extra one is a user
+  file `docker_nuke.sh`), 68 Prisma models, 42 enums, 83 migrations.
+- Recovered C-14 (batch-local fairness only) and P-006 (rate-limit counters never
+  pruned). No retention exists for outbox, realtime outbox, notifications,
+  template status events, campaign work or bulk work.
+- Confirmed the highest-impact gap: bulk jobs/items have no tenant owner and the
+  worker authorizes only the actor's global permissions (SI-01). The inbox
+  polling path also bypasses capability parking (SI-02, contained in the GCP
+  deployment by `DISABLE_INTERNAL_POLLING=true`). Access tokens are not checked
+  against session revocation per request (SI-03), and non-campaign outbound
+  limits are keyed by destination phone, not line or tenant (SI-04).
+- Re-ran non-destructive distributed evidence: adapter fan-out 2/2 and realtime
+  ingress 13/13 against the local Pub/Sub emulator and disposable PostgreSQL.
+- Deliverables: `SHARED_INFRASTRUCTURE_AUDIT.md`,
+  `DISTRIBUTED_INFRASTRUCTURE_PLAN.md`, `INFRASTRUCTURE_SECURITY_MATRIX.md`,
+  `CROSS_DOMAIN_DEPENDENCY_REGISTER.md`.
+- Proposed checkpoints: 2.7B durable job context, 2.7C distributed limits,
+  2.7D fairness/backpressure, 2.7E invalidation/revocation, 2.7F tenant-aware bulk
+  actions, 2.7G recovery/retention/observability, 2.7H security verification.
+- Phase 2.7B was not implemented.
+
+## Phase 2.7B — Durable job context and ownership
+
+Status: implemented and verified on disposable PostgreSQL; tenants remain
+disabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+
+- SI-02 corrected: Cloud Tasks, polling, batching and lease recovery share one
+  persisted inbound execution boundary. 13-test PostgreSQL parity suite.
+- Durable job context contract (user/provider/infrastructure/historical; `ai`
+  reserved) with runtime validation, private brand, frozen objects and
+  controlled factories.
+- ConversationBulkJob/Item: explicit owner (tenant + membership or historical),
+  tenant-leading index, composite membership FK, immutability and cross-scope
+  rejection triggers. Private bulk execution remains blocked.
+- ExportJob: explicit `platform_admin` authorization class, immutable dataset
+  and authorization, unclassified legacy rows contained, global export pinned
+  to historical citizens. Private exports remain unavailable.
+- Migration `00000000000083_durable_job_ownership` is additive; fresh and
+  upgrade from 82 verified; no backfill.
+- `requireActiveSession` bounds SI-03 at the private-work HTTP producers.
+- Regression: 1957 unit, 584 PostgreSQL, 2/2 fan-out, 13/13 realtime ingress.
+- Deliverables: `DURABLE_JOB_CONTEXT_AND_OWNERSHIP.md`,
+  `INBOX_EXECUTION_BOUNDARY.md`, `BULK_AND_EXPORT_OWNERSHIP.md`,
+  `ADR-003-postgresql-coordination-for-distributed-limits.md`.
+- Not implemented: distributed rate limiting, fairness, invalidation bus,
+  generalized retention, private bulk/export execution, tenant-aware AI.
+- Phase 2.7C was not started.
+
+## Phase 2.7C update (2026-12-12)
+
+- Distributed rate limiting implemented on PostgreSQL; SI-04/SI-11 corrected in scope; SI-06 cleanup wired (P-006 open).
+- Evidence: 19 limiter PostgreSQL tests, 3 multiprocess tests, 2 upgrade tests, 2 outbox deferral tests; contention experiment recorded.
+- Not started: Phase 2.7D. Global fairness and distributed semaphores remain out of scope.
+- Commercial authorization: unchanged (blocked).
+
+## Phase 2.7D checkpoint (working tree)
+
+Status: implemented and verified locally, not committed.
+
+- Fair tenant outbound selection with durable round-robin cursor.
+- Leased distributed semaphore (global/tenant/line), token-fenced lifecycle.
+- Atomic per-tenant outbound admission at private producers.
+- Bounded Inbox parking backoff without retry consumption.
+- Migration `00000000000085_fairness_concurrency_and_backpressure`.
+- PostgreSQL regression: 652 passed, 1 skipped (49 suites). Unit: 1982
+  passed, 2 skipped. Four-process semaphore and fairness experiments recorded.
+
+P-006 remains open (no scheduled cleanup invocation checked in; general load
+evidence pending). C-14 addressed within the private outbound path. SI-07
+addressed within the same explicit scope. No tenant enabled.
+
+## Phase 2.7E
+
+- [x] Shared HTTP session policy (SI-03), no sid-less fallback.
+- [x] Durable invalidation intent + relay over the existing Pub/Sub.
+- [x] Per-instance PostgreSQL catch-up and idempotent consumers.
+- [x] WebSocket invalidation, heartbeat fallback and fail-closed staleness (SI-08).
+- [x] Cross-instance line-cache invalidation with preserved bypass (SI-09).
+- [x] Bounded parked Inbox reactivation.
+- [x] Persisted rate-limit capacity that cannot increase from a stale process.
+- [x] Unit, PostgreSQL, HTTP and two-process evidence.
+- [ ] Pub/Sub emulator transport test (emulator image unavailable here).
+- [ ] Retention of invalidation rows (2.7G).
+
+No tenant enabled. No commercial authorization. Phase 2.7F not started.
+
+## Phase 2.7F
+
+- [x] Late-commit-safe invalidation cursor (holdback + bounded tail recheck) with PostgreSQL reproduction.
+- [x] Administrative password change revokes refresh sessions in the same transaction.
+- [x] Actor/membership concordance verified through direct SQL (migration 83 trigger).
+- [x] ConversationBulkRepositoryScope with tenant/verified/historical/infrastructure kinds.
+- [x] Owner-scoped idempotency (migration 87) and item result metadata.
+- [x] Tenant bulk HTTP boundary, listing/detail/items isolation.
+- [x] Per-item reauthorization and fenced lease writes.
+- [x] send_message through TenantOutboundMessagingService + Outbox.
+- [x] close_tickets through TicketService with a verified tenant scope.
+- [x] Bot operations rejected for tenants.
+- [x] Export isolation documented; private exports remain blocked.
+- [ ] Pub/Sub emulator transport test (emulator image unavailable).
+- [ ] Full 204-suite unit + 51-suite PostgreSQL regression in this session (targeted suites run; see report).
+- [ ] Retention, general recovery, private export contract (2.7G).
+
+No tenant enabled. No commercial authorization. Phase 2.7G not started.
+
+## Phase 2.7G
+
+- [x] Validation Gate: backend build, typechecks and lint (0 errors, 3 pre-existing warnings), unit (baseline 2011 passed / 3 skipped), PostgreSQL (baseline 683 passed / 1 skipped / 1 timing-flaky suite passing in isolation), frontend (674 passed), typecheck and build.
+- [x] Final regression after changes: unit 2026 passed / 3 skipped (205 suites, 2 skipped); PostgreSQL 697 passed / 1 skipped (57 suites, 1 teardown timeout passing in isolation); frontend 674 passed; backend typecheck, test typecheck, build and Prisma validate/generate pass.
+- [x] Bulk attempt-token fencing (migration 88) and multiprocess evidence.
+- [x] close_tickets target intent persisted before the effect; recovery never closes a replacement ticket.
+- [x] Bulk send blocks a registered commercial exclusion.
+- [x] Export actor revalidation before file generation and before new credentials.
+- [x] Signed URL TTL configurable, default reduced to 15 minutes.
+- [x] Retention matrix and transport retention with dry-run by default.
+- [x] Inbox retention PostgreSQL evidence.
+- [x] Retention maintenance handler on the worker; local invocation verified.
+- [x] Storage orphan inventory/cleanup with fake storage evidence.
+- [x] Minimal transversal observability contract with bounded labels.
+- [ ] Cloud Scheduler job for maintenance (documented contract only, not deployed).
+- [ ] Campaign operator revoke / uncertain reconciliation (blocked: no product policy).
+- [ ] Bulk per-tenant fairness experiment (deferred to 2.7H load evidence).
+- [ ] Realtime progress for bulk (not required by the current HTTP contract).
+
+No tenant enabled. No commercial authorization. Phase 2.7H not started.
+
+## Phase 2.7H (final infrastructure checkpoint)
+
+- [x] Stabilization gate: crashed-holder harness corrected (deterministic DB-clock expiry), teardown hardened, 40/40 multiprocess repetitions green.
+- [x] Two integral PostgreSQL runs green (57 and 58 suites; 697 and 699 passed, 1 skipped each).
+- [x] SI-01…SI-12 and the 8 potential risks re-verified against effective code and tests.
+- [x] Bulk fairness residual reproduced (150/0/0) and corrected by reusing the durable tenant cursor (50/50/50), with ownership, authorization, idempotency and fencing preserved.
+- [x] Bounded load experiments for rate limiter, semaphore, fair selection, invalidation and bulk; documented as local, not capacity.
+- [x] ADR-003 revalidated from 2.7C–H evidence; PostgreSQL retained, Redis not introduced.
+- [x] AI workflow infrastructure handoff documented for Phase 2.8 (contracts only, no implementation).
+- [x] Commercial rollout blockers consolidated with owners and acceptance criteria.
+- [ ] Independent security review (no reviewer available in this environment).
+- [ ] Production Scheduler, service identities, production limits and capacity.
+- [ ] Consent/opt-out policy, administrative recovery policy, approved retention periods.
+- [ ] Private exports and bot operations (blocked until product/AI contracts exist).
+
+Phase 2.7 infrastructure is technically accepted with conditions. No tenant
+enabled. No commercial authorization. Phase 2.8 not started.
+
+## Phase 2.8A — AI agents, tools, workflows and automation domain audit (design only)
+
+- [x] Verified Git state: `develop`, HEAD `7226a1d`, 196 pending entries (97 modified, 99 untracked entries), 0 staged, 0 deleted, `git diff --check` clean, `docker_nuke.sh` preserved.
+- [x] Verified inventory: 73 Prisma models, 44 enums, 89 migration directories, last `00000000000088_bulk_attempt_fencing`.
+- [x] Inventoried the effective AI domain: ingress, inbox boundary, FSM V2, orchestrator, registries, providers, tool runners, 12 internal tools, external HTTP tools, logger, multimodal, streaming, admin AI, handover, internal test surface and seed.
+- [x] Classified AI Prisma models: 8 AI core models have no tenant owner; `CommunicationLine` is tenant-scoped with a historical partition; `AiRun`/`AiToolCall` are derived evidence without tenant, principal or attempt.
+- [x] Confirmed tenant AI execution is blocked before the engine; containment is a block plus historical scopes, not isolation.
+- [x] Confirmed 16 defects (AID-01…AID-16), no Critical, and separate potential risks (AIR-01…AIR-16).
+- [x] Confirmed absence of workflow engine, automation engine, memory service, knowledge base, embeddings, vector search, RAG, browser automation and multicotizador.
+- [x] Designed (conceptually) the AI principal, durable execution context, per-call tool authorization, quota reuse, revocation, recovery and workflow ownership.
+- [x] Executed the focused non-destructive AI/FSM test subset with fake/mocked providers: 27 suites, 320 tests passed.
+- [x] Produced `AI_DOMAIN_AUDIT.md`, `AI_AGENT_AND_TOOL_INVENTORY.md`, `AI_EXECUTION_AND_WORKFLOW_ISOLATION_PLAN.md`, `AI_SECURITY_MATRIX.md`, `AI_DOCUMENT_QUOTATION_REFERENCE_FLOW.md`.
+- [ ] 2.8B AI agent data ownership and configuration isolation (not started).
+- [ ] 2.8C AI execution context and tool authorization (not started).
+- [ ] 2.8D tenant-aware workflows and automation (not started).
+- [ ] 2.8E messaging, handover and document integration (not started).
+- [ ] 2.8F AI quotas, credentials and external effects (not started).
+- [ ] 2.8G security, recovery and observability (not started).
+- [ ] 2.8H security verification and final acceptance (not started).
+
+No tenant enabled. No AI tool enabled on private resources. No commercial
+authorization. Phase 2.8B not started.

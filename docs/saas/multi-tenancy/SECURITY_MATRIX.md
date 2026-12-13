@@ -261,3 +261,140 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - Campaign and template tenant routes were added with the full negative authorization chain; no execution route exists.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+Campaign execution is tenant-scoped, permission-separated, capability/gate-gated and recipient-consent revalidated. It is technically verified, not commercially approved.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+| Boundary | Guarantee | Evidence |
+| --- | --- | --- |
+| Campaign delivery webhook | wamid + tenant + line correlation only; no phone heuristic | campaign-delivery.postgres.test.ts |
+| Campaign results HTTP | tenant scope, opaque 404, no PII, no-store | tenant-campaigns-http.postgres.test.ts |
+| Campaign realtime room | campaigns permission + capability; never platform:admin | websocket-gateway-campaign-rooms.test.ts |
+| Template status events | server-derived owner; ambiguous rows contained | template status service + existing suites |
+
+
+## Phase 2.6H update (campaign domain)
+
+Campaign final acceptance completed without enabling any tenant. The pre-send
+guard now revalidates the global gate, `campaigns`/`messaging_outbound`
+capabilities and `messaging_media` after the external materialization window,
+proven by a barrier test with a second PostgreSQL connection. Remaining gaps are
+cross-cutting (distributed limits, fairness, revocation, reconciliation) and are
+registered for Phase 2.7. Commercial authorization stays blocked pending
+independent review and operational opt-out/consent tooling. See
+[CAMPAIGN_FINAL_ACCEPTANCE_PHASE_2.6H.md](CAMPAIGN_FINAL_ACCEPTANCE_PHASE_2.6H.md).
+
+## Phase 2.7B update
+
+| Finding | Status after 2.7B | Notes |
+|---|---|---|
+| SI-02 inbox polling bypass | Corrected and verified | 13-test PostgreSQL parity suite |
+| SI-01 bulk actions cross-tenant | Contained / partially corrected | private bulk execution blocked until 2.7F |
+| SI-12 exports | Contained / partially corrected | global admin export explicit; private export disabled |
+| SI-03 session revocation | Addressed in 2.7E | shared HTTP session policy; see `SESSION_REVOCATION_AND_HTTP_AUTHORIZATION.md` |
+| SI-04 outbound limit keying | Open | not in 2.7B scope |
+
+Details: `DURABLE_JOB_CONTEXT_AND_OWNERSHIP.md`, `INBOX_EXECUTION_BOUNDARY.md`, `BULK_AND_EXPORT_OWNERSHIP.md`.
+
+## Phase 2.7C update
+
+SI-04, SI-06 and SI-11 were addressed within the 2.7C scope: shared line/tenant
+budgets, rate-limit cleanup, and separated attempt/admission semantics with a
+PostgreSQL clock. P-006 (general load evidence) remains open. No commercial
+enablement. Details: `DISTRIBUTED_RATE_LIMITING.md`,
+`RATE_LIMIT_COUNTER_LIFECYCLE.md`.
+
+## Phase 2.7D controls
+
+| Threat | Control | Evidence |
+| --- | --- | --- |
+| One tenant monopolizes workers | Durable fair cursor + leased tenant/line/global semaphore | Fairness and semaphore PG suites, 4-process experiments |
+| Stale worker frees another worker's slot | Token + holder fenced release/renew | Semaphore PG suite, outbox test 39 |
+| Expired lease treated as completed external call | Uncertain sends hold the lease; TTL above provider timeout; quarantine preserved | `DISTRIBUTED_CONCURRENCY_CONTROL.md` §6 |
+| Revocation after slot, before send | Post-admission revalidation of persisted authorization | Outbox test 40, campaign guard matrix |
+| Queue flooding by one tenant | Atomic per-tenant admission under advisory lock | Admission PG suite, outbound test 41 |
+| Parked Inbox event busy-loop | Bounded exponential parking backoff, no retry consumption | Inbox parity tests |
+| Coordination outage | Fail closed: no send, no local fallback | Rate/semaphore coordination tests |
+
+Residual: strict external concurrency is not proven; Inbox/realtime fairness
+and historical consumers are out of scope; TOCTOU is narrowed, not eliminated.
+
+## Phase 2.7E update
+
+| Control | Evidence | Residual |
+| --- | --- | --- |
+| HTTP access token tied to a persisted, owned, unrevoked session | `require-active-session.test.ts`; `authorization-invalidation.postgres.test.ts` | Provider call is not transactional |
+| No sid-less fallback | same | Old tokens require re-login |
+| Internal/provider auth keeps its contract | inventory in `SESSION_REVOCATION_AND_HTTP_AUTHORIZATION.md` | Deployment IAM is external |
+| Durable invalidation intent | rollback/commit test; relay retry test | No PG↔Pub/Sub atomicity |
+| Per-instance fan-out | two real processes | Poll interval adds latency |
+| Duplicate/delayed/out-of-order safe | consumer tests | Invalid input is discarded |
+| WebSocket rooms drop on revocation | `websocket-gateway-invalidation.test.ts` | Heartbeat-bounded after loss |
+| Line cache cross-instance | handler + multiprocess docs | 60 s TTL on non-sensitive paths |
+| Parked Inbox recovery | allowed/denied/foreign tests | Bounded batch only |
+| Shared rate capacity cannot increase from a stale config | `distributed-rate-limiter.postgres.test.ts` | Legitimate increase needs an admin path |
+
+No tenant enabled; no commercial authorization granted.
+
+## Phase 2.7G
+
+| Control | Evidence | Residual |
+| --- | --- | --- |
+| Bulk attempt identity is a random token, not a timestamp | migration 88; `tenant-bulk-actions.postgres.test.ts`; `bulk-claim.multiprocess.postgres.test.ts` | Rolling deploy: a pre-upgrade in-flight lease fails its fenced write and becomes uncertain |
+| close_tickets recovery uses the persisted target | `tenant-bulk-actions.postgres.test.ts` | Uncertain items remain quarantined without an admin policy |
+| Export actor revalidated before file and credentials | `export-processor.service.test.ts`; `export.routes.test.ts` | Already-issued signed URLs are not retroactively revoked |
+| Signed URL TTL reduced and configurable | default 15 min (`EXPORT_SIGNED_URL_TTL_MS`) | The URL is reusable within its TTL |
+| Registered commercial exclusion blocks bulk send | `tenant-bulk-actions.postgres.test.ts` | Consent semantics remain a product decision; no Meta compliance claimed |
+| Retention preserves evidence | `retention-maintenance.postgres.test.ts`; `inbox-retention.postgres.test.ts` | Periods need legal approval |
+| Orphan cleanup requires reference recheck and generation precondition | `storage-orphan-cleanup.test.ts` | No real-provider adapter wired |
+| Observability labels are bounded | `operational-observability.test.ts` | Log-based metrics only |
+
+No tenant enabled; no commercial authorization granted.
+
+## Phase 2.7H (final)
+
+Phase 2.7 infrastructure acceptance is recorded in
+`INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`; stability evidence in
+`INFRASTRUCTURE_STABILITY_REPORT.md`; bounded load evidence in
+`INFRASTRUCTURE_LOAD_TEST_REPORT.md`; rollout blockers in
+`COMMERCIAL_ROLLOUT_BLOCKERS.md`. No tenant is enabled, no commercial
+authorization is granted, and Phase 2.8 has not started.
+
+## Phase 2.8A update — AI domain
+
+Status: design-only audit. No tenant AI execution is enabled; tenant-owned
+inbound is blocked before the AI engine. The complete AI matrix is
+`AI_SECURITY_MATRIX.md`; the defect evidence is `AI_DOMAIN_AUDIT.md` §31.
+
+| ID | Threat | Control today | Status | Destination |
+| --- | --- | --- | --- | --- |
+| AID-01 | AI tool trusts model-supplied conversation/ticket/citizen/phone | Topic tool allowlist; historical scopes | High gap | 2.8C |
+| AID-02 | AI configuration has no tenant owner | Tenant AI blocked; platform-only admin | High gap | 2.8B |
+| AID-03 | Global `ai.*` reads/updates every tenant line and credentials | SUPER_ADMIN-only seed; no tenant enabled | High gap | 2.8B |
+| AID-04 | External tool reads arbitrary env credential; SSRF/redirect/size | Literal SSRF check; timeout; optional allowlist | High gap | 2.8F |
+| AID-05 | AI reply bypasses the tenant outbound chain | Tenant AI blocked; outbound gate false | Medium (latent High) | 2.8E |
+| AID-06 | No AI tenant permission or capability | Platform `ai.*` only | Medium | 2.8B/2.8C |
+| AID-07 | No AI execution principal/attempt/budget | Historical evidence only | Medium | 2.8C |
+| AID-08 | Prompts/tool payloads persisted without retention/redaction | DB access only | Medium | 2.8G |
+| AID-09 | No AI quota, rate limit, semaphore or fairness | Per-run caps | Medium | 2.8F |
+| AID-10 | Untrusted media text labelled as system context | Guardrail prompt | Medium | 2.8C |
+| AID-11 | `/ai-agents` lists all agents/lines to inbox readers | None | Medium | 2.8B |
+| AID-12 | Line resolved by citizen phone; global default | Tenant line guard | Medium | 2.8C |
+| AID-13 | Handover accepts arbitrary conversation UUID | Historical repository | Low | 2.8D |
+| AID-14 | Tenant AI block dead-letters the inbox event | No AI effect | Low | 2.8C |
+| AID-15 | Internal multimodal test surface enabled by default | Role guard + flag | Low | 2.8G |
+| AID-16 | Plaintext metadata/tool headers; credential DTOs | Platform-only; encrypted tokens | Medium | 2.8B/2.8F |
+
+No Critical AI defect is confirmed. The absence is not proof of security: no
+tenant AI execution exists to exercise the boundary.

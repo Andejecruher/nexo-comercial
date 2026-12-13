@@ -26,6 +26,10 @@ for current implementation and verification evidence.
 The first membership increment produced **61 models, 40 enums and 63 migrations**.
 This context/RBAC increment produces **64 models, 40 enums and 64 migrations**.
 The refreshed starting point was 60 models, 39 enums and 62 migrations.
+At `7226a1d` (Phase 2.7A) the repository has **68 models, 42 enums and 83
+migrations**, the latest being `00000000000082_campaign_execution_and_outbox_intents`.
+After Phases 2.7B-2.7G (uncommitted working tree) it has **73 models, 44 enums and
+89 migrations**, the latest being `00000000000088_bulk_attempt_fencing`.
 These counts describe the repository, not any deployed database.
 
 ## Reading path
@@ -50,6 +54,35 @@ These counts describe the repository, not any deployed database.
 12. [Campaign data ownership](CAMPAIGN_DATA_OWNERSHIP.md): Phase 2.6B ownership
     model, PostgreSQL guarantees, WABA policy, containment and historical
     diagnostic.
+13. [Shared infrastructure audit](SHARED_INFRASTRUCTURE_AUDIT.md): Phase 2.7A
+    inventory of processes, durable work, limits, fairness, invalidation,
+    retention and observability.
+14. [Distributed infrastructure plan](DISTRIBUTED_INFRASTRUCTURE_PLAN.md):
+    reusable contracts and checkpoints 2.7B–2.7H.
+15. [Infrastructure security matrix](INFRASTRUCTURE_SECURITY_MATRIX.md):
+    confirmed defects, potential risks and dependencies.
+16. [Cross-domain dependency register](CROSS_DOMAIN_DEPENDENCY_REGISTER.md):
+    every pending guarantee with a phase, test and rollout condition.
+17. [Job recovery and reconciliation](JOB_RECOVERY_AND_RECONCILIATION.md):
+    2.7G recovery policies, effect identity, uncertain quarantine.
+18. [Data retention and maintenance](DATA_RETENTION_AND_MAINTENANCE.md):
+    state-specific retention matrix, dry-run and scheduled maintenance.
+19. [Storage orphan detection and cleanup](STORAGE_ORPHAN_DETECTION_AND_CLEANUP.md):
+    safe compensation preconditions.
+20. [Operational observability](OPERATIONAL_OBSERVABILITY.md): bounded
+    metric labels, job lifecycle contract and audit.
+21. [AI domain audit](AI_DOMAIN_AUDIT.md): effective AI inventory, ownership,
+    execution topology, defects and containment (Phase 2.8A, design only).
+22. [AI agent and tool inventory](AI_AGENT_AND_TOOL_INVENTORY.md): components,
+    12 internal tools, external tool contract, Prisma models, routes, providers
+    and test inventory.
+23. [AI execution and workflow isolation plan](AI_EXECUTION_AND_WORKFLOW_ISOLATION_PLAN.md):
+    principal, durable AI context, per-call authorization, quotas, recovery and
+    checkpoints 2.8B–2.8H.
+24. [AI security matrix](AI_SECURITY_MATRIX.md): per-operation authorization,
+    AI threat model, defect register and two-tenant test matrix.
+25. [AI document quotation reference flow](AI_DOCUMENT_QUOTATION_REFERENCE_FLOW.md):
+    document-to-quotation case, document security requirements and evidence.
 
 ## Architecture boundary
 
@@ -67,3 +100,12 @@ flowchart LR
 Membership is necessary but insufficient for operational access. A tenant column,
 a UUID, a JWT claim, a communication line or a UI redirect is not an isolation boundary.
 The legacy application must not be presented as a shared operational workspace.
+
+## Phase 2.7H (final)
+
+Phase 2.7 infrastructure acceptance is recorded in
+`INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`; stability evidence in
+`INFRASTRUCTURE_STABILITY_REPORT.md`; bounded load evidence in
+`INFRASTRUCTURE_LOAD_TEST_REPORT.md`; rollout blockers in
+`COMMERCIAL_ROLLOUT_BLOCKERS.md`. No tenant is enabled, no commercial
+authorization is granted, and Phase 2.8 has not started.

@@ -298,3 +298,55 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - Legacy campaign/template routers remain platform-historical; the new tenant permissions grant no access to them and legacy routes cannot see private rows.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+Historical campaign routes/workers remain historical-only. A tenant campaign is a noop for the legacy worker, poller, reconciler and status sync even with a known UUID or crafted payload.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+The legacy `CampaignStatusService` remains historical-only (`campaign.tenantId = null`). Private delivery projection is a separate tenant-scoped path; the legacy migration/refresh/poller paths were not widened.
+
+
+## Phase 2.6H update
+
+Legacy campaign/template routes, workers, poller, reconciler, webhook and
+projection remain contained to historical (tenant NULL) rows. Re-verified in the
+2.6H regression run (39 PostgreSQL suites, 564 tests). No new fallback to a
+tenant-owned resource was found. Historical paths not covered by the global gate
+remain documented above.
+
+## Phase 2.7B update
+
+- `/conversations/bulk-action` and `/conversations/bulk-action/:jobId` remain legacy global-panel routes. They now pass an explicit `historical` owner.
+- A historical bulk job cannot enqueue or execute a private conversation; the database trigger also rejects cross-scope items.
+- Private bulk jobs are invisible to the historical status endpoint and are not claimed by the worker.
+- `/exports/*` remains admin-scope only (except the token-gated download). Exports are explicitly classified as platform-global and the dataset is pinned to historical citizens.
+- Legacy export rows without an authorization class are not executed and their files are not served through the classified paths.
+
+## Phase 2.7G
+
+No legacy route was added or widened. The historical bulk consumer keeps its
+legacy claim path (advisory lock, timestamp-based lease) and is not covered by
+the tenant attempt-token fence; it only executes historical jobs and historical
+conversations. `close_tickets` intent persistence applies to the tenant
+consumer, where the durable owner exists. Export routes keep the same scope
+chain; the token-gated download now refuses to emit a new signed URL when the
+requesting actor is no longer authorized. No tenant was enabled.
+
+## Phase 2.7H (final)
+
+Phase 2.7 infrastructure acceptance is recorded in
+`INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`; stability evidence in
+`INFRASTRUCTURE_STABILITY_REPORT.md`; bounded load evidence in
+`INFRASTRUCTURE_LOAD_TEST_REPORT.md`; rollout blockers in
+`COMMERCIAL_ROLLOUT_BLOCKERS.md`. No tenant is enabled, no commercial
+authorization is granted, and Phase 2.8 has not started.
