@@ -8,6 +8,7 @@ import { ConversationsController } from '../controllers/conversations.controller
 import { TicketsController } from '../controllers/tickets.controller';
 import { jwtMiddleware } from '../middlewares/jwt.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
+import { requireActiveSession } from '../middlewares/require-active-session.middleware';
 import { paginate } from '../middlewares/pagination';
 import { requireAnyPermission, requirePermissions } from '../middlewares/permission.middleware';
 import { BulkActionQueue } from '../services/bulk/bulk-action-queue.service';
@@ -27,10 +28,16 @@ export function createConversationsRouter(
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 
-  const bulk = new BulkActionsController(new BulkActionQueue(prisma));
-  router.post('/bulk-action', requirePermissions(prisma, BULK_PERMISSIONS), bulk.enqueue);
+  const bulk = new BulkActionsController(new BulkActionQueue(prisma), { kind: 'historical' });
+  router.post(
+    '/bulk-action',
+    requireActiveSession(prisma),
+    requirePermissions(prisma, BULK_PERMISSIONS),
+    bulk.enqueue,
+  );
   router.get(
     '/bulk-action/:jobId',
+    requireActiveSession(prisma),
     requirePermissions(prisma, ['mensajes_masivos.view']),
     bulk.status,
   );

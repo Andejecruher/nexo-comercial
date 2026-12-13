@@ -8,9 +8,20 @@ import type { ConversationsService } from '../../services/conversations.service'
 import type { MessageService } from '../../services/message.service';
 import type { PrismaService } from '../../services/prisma.service';
 import type { TicketService } from '../../services/tickets/ticket.service';
+import { createHistoricalJobContext } from '../../services/jobs/durable-job-context';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const requestKey = '22222222-2222-4222-8222-222222222222';
+const historicalOwner = { kind: 'historical' as const };
+const historicalContext = createHistoricalJobContext({
+  kind: 'historical',
+  jobId: id,
+  jobType: 'bulk_action',
+  correlationId: 'bulk:test',
+  authorizedAt: '2026-01-01T00:00:00.000Z',
+  ownerTenantId: null,
+  scope: 'platform_historical',
+});
 function setup() {
   const transfer = jest.fn<ConversationsService['transfer']>();
   const sendMessage = jest.fn<MessageService['sendMessage']>();
@@ -48,7 +59,13 @@ describe('bulk action validation and existing domain services', () => {
   });
   it('delegates both bot destinations to the existing transfer service', async () => {
     const { worker, transfer } = setup();
-    await worker.execute({ action: 'activate_bot', conversation_ids: [id] }, id, 'actor', 'item');
+    await worker.execute(
+      { action: 'activate_bot', conversation_ids: [id] },
+      id,
+      'actor',
+      'item',
+      historicalContext,
+    );
     expect(transfer).toHaveBeenCalledWith(id, { type: 'ai' }, { performedBy: 'actor' });
     for (const target of [
       { type: 'agent' as const, toUserId: id },
@@ -59,6 +76,7 @@ describe('bulk action validation and existing domain services', () => {
         id,
         'actor',
         'item',
+        historicalContext,
       );
       expect(transfer).toHaveBeenLastCalledWith(id, target, { performedBy: 'actor' });
     }
@@ -68,8 +86,20 @@ describe('bulk action validation and existing domain services', () => {
     getActiveTicketByConversation
       .mockResolvedValueOnce({ id: 'ticket' } as never)
       .mockResolvedValueOnce(undefined);
-    await worker.execute({ action: 'close_tickets', conversation_ids: [id] }, id, 'actor', 'item');
-    await worker.execute({ action: 'close_tickets', conversation_ids: [id] }, id, 'actor', 'item');
+    await worker.execute(
+      { action: 'close_tickets', conversation_ids: [id] },
+      id,
+      'actor',
+      'item',
+      historicalContext,
+    );
+    await worker.execute(
+      { action: 'close_tickets', conversation_ids: [id] },
+      id,
+      'actor',
+      'item',
+      historicalContext,
+    );
     expect(closeTicket).toHaveBeenCalledTimes(1);
     expect(closeTicket).toHaveBeenCalledWith('ticket', { reason: 'user_request' });
   });
@@ -79,9 +109,11 @@ describe('bulk action validation and existing domain services', () => {
     getActiveTicketByConversation
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce({ id: 'ticket' } as never);
-    await expect(worker.execute(payload, id, 'actor', 'item')).rejects.toThrow('inactiva');
+    await expect(
+      worker.execute(payload, id, 'actor', 'item', historicalContext),
+    ).rejects.toThrow('inactiva');
     expect(sendMessage).not.toHaveBeenCalled();
-    await worker.execute(payload, id, 'actor', 'item');
+    await worker.execute(payload, id, 'actor', 'item', historicalContext);
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         conversationId: id,
@@ -92,21 +124,27 @@ describe('bulk action validation and existing domain services', () => {
     );
   });
   it('rejects reuse of a request key with another payload', async () => {
-    const upsert = jest
+    const findFirst = jest
       .fn<() => Promise<unknown>>()
-      .mockResolvedValue({ id, payloadHash: 'different' });
+      .mockResolvedValue({ id, payloadHash: 'different', tenantId: null, membershipId: null });
     const queue = new BulkActionQueue({
-      conversationBulkJob: { upsert },
+      conversation: { findMany: jest.fn(async () => [{ id, tenantId: null }]) },
+      $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          $executeRaw: jest.fn(async () => 0),
+          conversationBulkJob: { findFirst },
+        }),
+      ),
     } as unknown as PrismaService);
     await expect(
-      queue.enqueue(id, requestKey, { action: 'activate_bot', conversation_ids: [id] }),
+      queue.enqueue(id, requestKey, { action: 'activate_bot', conversation_ids: [id] }, historicalOwner),
     ).rejects.toThrow('otra acción');
   });
   it('returns 202 only after durable enqueue and rejects invalid data before enqueue', async () => {
     const enqueue = jest
       .fn<BulkActionQueue['enqueue']>()
       .mockResolvedValue({ job_id: id, total: 1 });
-    const controller = new BulkActionsController({ enqueue } as unknown as BulkActionQueue);
+    const controller = new BulkActionsController({ enqueue } as unknown as BulkActionQueue, historicalOwner);
     const req = {
       user: { id },
       body: { action: 'activate_bot', conversation_ids: [id] },

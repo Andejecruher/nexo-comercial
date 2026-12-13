@@ -7,6 +7,10 @@ import { AuthorizationService } from '../authorization.service';
 import { AppError } from '../../utils/app-error';
 import { createStructuredLogger } from '../../utils/structured-logger';
 import { BulkActionSchema, BULK_PERMISSIONS, type BulkAction } from './bulk-action.schema';
+import {
+  assertDurableJobContext,
+  createHistoricalJobContext,
+} from '../jobs/durable-job-context';
 
 const log = createStructuredLogger('bulk-worker');
 export const BULK_CHUNK_SIZE = 10;
@@ -24,6 +28,8 @@ export class BulkActionWorker {
     private readonly conversations: Pick<ConversationsService, 'transfer'>,
     private readonly messages: Pick<MessageService, 'sendMessage'>,
     private readonly tickets: Pick<TicketService, 'getActiveTicketByConversation' | 'closeTicket'>,
+    /** Tenant-owned items are executed by the tenant consumer, never here. */
+    private readonly tenantBulk?: { tick(limit?: number): Promise<number> },
   ) {}
 
   async execute(
@@ -31,7 +37,12 @@ export class BulkActionWorker {
     conversationId: string,
     actorId: string,
     itemId: string,
+    context: unknown,
   ): Promise<void> {
+    const durable = assertDurableJobContext(context);
+    if (durable.kind !== 'historical') {
+      throw AppError.forbidden('El consumidor histórico requiere un contexto histórico');
+    }
     switch (payload.action) {
       case 'send_message':
         if (!(await this.tickets.getActiveTicketByConversation(conversationId))) {
@@ -60,6 +71,13 @@ export class BulkActionWorker {
   }
 
   async tick(chunkSize = BULK_CHUNK_SIZE): Promise<void> {
+    await this.tickHistorical(chunkSize);
+    // One scheduler, two isolated consumers: the tenant path is owned by the
+    // tenant-aware service and can never fall back to the historical path.
+    await this.tenantBulk?.tick();
+  }
+
+  private async tickHistorical(chunkSize: number): Promise<void> {
     const claimed = await this.prisma.$transaction(async (tx) => {
       // Serialize claims across worker replicas. Never hold this lock during domain actions.
       const [lock] = await tx.$queryRaw<
@@ -67,22 +85,33 @@ export class BulkActionWorker {
       >`SELECT pg_try_advisory_xact_lock(74623981) AS acquired`;
       if (!lock?.acquired) return [];
       await tx.conversationBulkItem.updateMany({
-        where: { status: 'running', claimedAt: { lt: new Date(Date.now() - 5 * 60_000) } },
+        where: {
+          status: 'running',
+          claimedAt: { lt: new Date(Date.now() - 5 * 60_000) },
+          job: { tenantId: null },
+        },
         data: {
           status: 'uncertain',
           error: 'Ejecución interrumpida: verificar el resultado antes de repetir',
         },
       });
-      if (await tx.conversationBulkItem.count({ where: { status: 'running' } })) return [];
+      if (
+        await tx.conversationBulkItem.count({
+          where: { status: 'running', job: { tenantId: null } },
+        })
+      )
+        return [];
       // A global cooldown also bounds throughput when several worker replicas poll.
       const latest = await tx.conversationBulkItem.findFirst({
-        where: { claimedAt: { not: null } },
+        where: { claimedAt: { not: null }, job: { tenantId: null } },
         orderBy: { claimedAt: 'desc' },
       });
       if (latest?.claimedAt && Date.now() - latest.claimedAt.getTime() < BULK_INTERVAL_MS)
         return [];
+      // Only the historical consumer runs in 2.7B. Tenant-owned bulk jobs stay
+      // pending until Phase 2.7F provides per-item tenant authorization.
       const items = await tx.conversationBulkItem.findMany({
-        where: { status: 'pending' },
+        where: { status: 'pending', job: { tenantId: null } },
         orderBy: [{ job: { createdAt: 'asc' } }, { id: 'asc' }],
         take: chunkSize,
         include: { job: true },
@@ -102,6 +131,28 @@ export class BulkActionWorker {
       const current = await this.prisma.conversationBulkItem.findUnique({ where: { id: item.id } });
       if (current?.status !== 'running') continue;
       try {
+        // Historical containment: the job is historical and the conversation
+        // must still be historical. A private conversation is never executed
+        // from the legacy consumer, even if a row was tampered with directly.
+        if (item.job.tenantId !== null) {
+          throw AppError.forbidden('Trabajo privado bloqueado en el consumidor histórico');
+        }
+        const conversation = await this.prisma.conversation.findUnique({
+          where: { id: item.conversationId },
+          select: { tenantId: true },
+        });
+        if (!conversation || conversation.tenantId !== null) {
+          throw AppError.forbidden('Contenido fuera del alcance histórico');
+        }
+        const context = createHistoricalJobContext({
+          kind: 'historical',
+          jobId: item.job.id,
+          jobType: 'bulk_action',
+          correlationId: `bulk:${item.job.id}:${item.id}`,
+          authorizedAt: item.job.createdAt.toISOString(),
+          ownerTenantId: null,
+          scope: 'platform_historical',
+        });
         const permissions = await new AuthorizationService(this.prisma).getUserPermissionSlugs(
           item.job.actorId,
         );
@@ -112,6 +163,7 @@ export class BulkActionWorker {
           item.conversationId,
           item.job.actorId,
           item.id,
+          context,
         );
         await this.prisma.conversationBulkItem.update({
           where: { id: item.id },
