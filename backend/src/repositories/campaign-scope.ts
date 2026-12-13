@@ -20,7 +20,7 @@ import { AppError } from '../utils/app-error';
  *  - `infrastructure`: routing/identity lookups before a tenant is known. It
  *    cannot read or write campaign records.
  */
-export type CampaignAccess = 'read' | 'write';
+export type CampaignAccess = 'read' | 'write' | 'execute';
 
 /**
  * Campaign permission slugs. They live in the central tenant permission
@@ -32,6 +32,7 @@ export {
   TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG,
 } from './tenant-membership.repository';
 import {
+  TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG,
   TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG,
   TENANT_CAMPAIGNS_READ_PERMISSION_SLUG,
 } from './tenant-membership.repository';
@@ -107,7 +108,7 @@ function assertTenantId(tenantId: unknown): string {
 }
 
 function assertAccess(access: unknown): CampaignAccess {
-  if (access !== 'read' && access !== 'write') throw scopeDenied();
+  if (access !== 'read' && access !== 'write' && access !== 'execute') throw scopeDenied();
   return access;
 }
 
@@ -121,6 +122,14 @@ function assertTenantCampaignPermission(
   access: CampaignAccess,
 ): void {
   const permissions = Array.isArray(context.permissions) ? context.permissions : [];
+  if (access === 'execute') {
+    // Execution is its own grant: manage/read never imply it and it never
+    // substitutes for the messaging send permission checked by the service.
+    if (!permissions.includes(TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG)) {
+      throw scopeDenied('Campaign execute permission is required');
+    }
+    return;
+  }
   const canRead =
     permissions.includes(TENANT_CAMPAIGNS_READ_PERMISSION_SLUG) ||
     permissions.includes(TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG);
@@ -175,13 +184,25 @@ function requireScoped(scope: CampaignRepositoryScope): ScopedCampaignKind {
 }
 
 export function requireCampaignRead(scope: CampaignRepositoryScope): void {
-  requireScoped(scope);
+  const kind = requireScoped(scope);
+  if ('access' in scope && scope.access === 'execute') {
+    throw scopeDenied('Campaign read access is required');
+  }
+  void kind;
 }
 
 export function requireCampaignWrite(scope: CampaignRepositoryScope): void {
   requireScoped(scope);
   if (!('access' in scope) || scope.access !== 'write') {
     throw scopeDenied('Write scope requires a write capability');
+  }
+}
+
+/** Execution is a separate grant: it is never implied by read or manage. */
+export function requireCampaignExecute(scope: CampaignRepositoryScope): void {
+  requireScoped(scope);
+  if (!('access' in scope) || scope.access !== 'execute') {
+    throw scopeDenied('Campaign execute scope is required');
   }
 }
 

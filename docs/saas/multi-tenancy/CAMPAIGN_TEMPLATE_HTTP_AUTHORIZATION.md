@@ -258,3 +258,17 @@ by the PostgreSQL suites.
 - Tenant-aware status stream with revalidation/revocation strategy.
 - Delivery status and analytics scoped to the owning tenant.
 - Realtime campaign room only with its own authorization, never a reused room.
+
+
+## Phase 2.6F update
+
+Section 5 is superseded: `POST /:campaignId/execute` exists in 2.6F. It persists authorization/intents and returns 202; it never sends inside the HTTP request.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).

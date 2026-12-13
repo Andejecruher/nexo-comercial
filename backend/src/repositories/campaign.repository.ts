@@ -6,6 +6,7 @@ import {
   campaignParentFilter,
   campaignScopeTenantId,
   requireCampaignRead,
+  requireCampaignExecute,
   requireCampaignWrite,
   withCampaignScope,
   type CampaignRepositoryScope,
@@ -71,6 +72,15 @@ export class CampaignRepository {
       where: this.where({ id }),
       select: CAMPAIGN_SUMMARY_SELECT,
     });
+  }
+
+  /**
+   * Execution-scoped campaign read. It requires the dedicated execute scope and
+   * is never reachable through a plain read/manage grant.
+   */
+  async findForExecution(id: string): Promise<Campaign | null> {
+    requireCampaignExecute(this.scope);
+    return this.prisma.campaign.findFirst({ where: this.where({ id }) });
   }
 
   /** Idempotency lookup is contextualized: a key from another scope is invisible. */
@@ -260,6 +270,68 @@ export class CampaignRecipientRepository {
     return rows;
   }
 
+  /** Blocking reasons recorded during preparation (never inferred from text). */
+  async groupByEligibilityCode(
+    campaignId: string,
+  ): Promise<Array<{ eligibilityCode: string | null; _count: { _all: number } }>> {
+    requireCampaignRead(this.scope);
+    const rows = await this.prisma.campaignRecipient.groupBy({
+      by: ['eligibilityCode'],
+      where: this.where(campaignId),
+      _count: { _all: true },
+    });
+    return rows;
+  }
+
+  /**
+   * Bounded per-campaign aggregate rows (MAX_RECIPIENTS = 2000 by contract).
+   * Kept minimal so classification happens in one place without exposing
+   * phones, variables or message content.
+   */
+  async listMetricsRows(campaignId: string): Promise<
+    Array<{
+      id: string;
+      executionId: string | null;
+      status: CampaignMessageStatus;
+      dispatchState: CampaignDispatchState;
+      acceptedAt: Date | null;
+      deliveredAt: Date | null;
+      readAt: Date | null;
+      failedAt: Date | null;
+    }>
+  > {
+    requireCampaignRead(this.scope);
+    return this.prisma.campaignRecipient.findMany({
+      where: this.where(campaignId),
+      select: {
+        id: true,
+        executionId: true,
+        status: true,
+        dispatchState: true,
+        acceptedAt: true,
+        deliveredAt: true,
+        readAt: true,
+        failedAt: true,
+      },
+    });
+  }
+
+  /** Execution-scoped provider intents, for processing completion (not delivery). */
+  async groupOutboxByStatus(
+    campaignId: string,
+  ): Promise<Array<{ status: string; _count: { _all: number } }>> {
+    requireCampaignRead(this.scope);
+    const rows = await this.prisma.outboxEvent.groupBy({
+      by: ['status'],
+      where: {
+        campaignRecipientId: { not: null },
+        campaignRecipient: { is: { campaignId, campaign: this.campaignFilter() } },
+      },
+      _count: { _all: true },
+    });
+    return rows;
+  }
+
   /** Scoped lookup used to prove a recipient belongs to the authorized campaign. */
   async findById(id: string): Promise<{
     id: string;
@@ -272,6 +344,69 @@ export class CampaignRecipientRepository {
     return this.prisma.campaignRecipient.findFirst({
       where: { id, campaign: this.campaignFilter() },
       select: { id: true, campaignId: true, phone: true, status: true, messageId: true },
+    });
+  }
+
+  /** Execution-scoped recipient page (execute grant required). */
+  async listForExecution(
+    campaignId: string,
+    cursor: string | undefined,
+    take: number,
+  ): Promise<
+    Array<{
+      id: string;
+      citizenId: string | null;
+      phone: string;
+      variables: unknown;
+      status: CampaignMessageStatus;
+      dispatchState: CampaignDispatchState;
+      executionId: string | null;
+    }>
+  > {
+    requireCampaignExecute(this.scope);
+    return this.prisma.campaignRecipient.findMany({
+      where: this.where(campaignId),
+      orderBy: { id: 'asc' },
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take,
+      select: {
+        id: true,
+        citizenId: true,
+        phone: true,
+        variables: true,
+        status: true,
+        dispatchState: true,
+        executionId: true,
+      },
+    });
+  }
+
+  async findForExecution(
+    campaignId: string,
+    recipientId: string,
+  ): Promise<{
+    id: string;
+    campaignId: string;
+    citizenId: string | null;
+    phone: string;
+    variables: unknown;
+    status: CampaignMessageStatus;
+    dispatchState: CampaignDispatchState;
+    executionId: string | null;
+  } | null> {
+    requireCampaignExecute(this.scope);
+    return this.prisma.campaignRecipient.findFirst({
+      where: { id: recipientId, campaignId, campaign: this.campaignFilter() },
+      select: {
+        id: true,
+        campaignId: true,
+        citizenId: true,
+        phone: true,
+        variables: true,
+        status: true,
+        dispatchState: true,
+        executionId: true,
+      },
     });
   }
 }

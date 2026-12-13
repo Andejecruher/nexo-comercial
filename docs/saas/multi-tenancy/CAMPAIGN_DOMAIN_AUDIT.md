@@ -775,3 +775,22 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - The tenant campaign HTTP surface exposes only list, detail, create and private media; execution is absent.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+Execution is now an explicit, durable operation: campaign creation still persists only, and the private worker revalidates ownership, actor, line, template, consent and opt-out before any provider call.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+
+## Phase 2.6H update
+
+All 17 confirmed defects and 6 potential risks were re-evaluated. Cross-tenant access and unauthorized send paths are corrected or contained. The pre-send revalidation window was tested with a barrier and a second PostgreSQL connection; three guard gaps were closed (global gate, campaigns/messaging_outbound re-read, messaging_media capability). Final record: [CAMPAIGN_FINAL_ACCEPTANCE_PHASE_2.6H.md](CAMPAIGN_FINAL_ACCEPTANCE_PHASE_2.6H.md).

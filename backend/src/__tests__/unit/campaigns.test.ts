@@ -287,7 +287,7 @@ function workerFixture() {
       findFirst: jest.fn().mockResolvedValue(null),
     },
     rateLimitCounter: { upsert: jest.fn().mockResolvedValue({ count: 1 }) },
-    $queryRaw: jest.fn().mockResolvedValue([]),
+    $queryRaw: jest.fn().mockResolvedValue([{ count: 1 }]),
     $executeRaw: jest.fn().mockResolvedValue(1),
   };
   return { prisma, updateMany, worker: new CampaignWorkerService(prisma as never) };
@@ -356,7 +356,7 @@ describe('Campaign worker', () => {
   it('defers without HTTP when the distributed rate budget is consumed', async () => {
     const fetchMock = jest.spyOn(global, 'fetch');
     const { worker, prisma } = workerFixture();
-    prisma.rateLimitCounter.upsert.mockResolvedValue({ count: 999 });
+    prisma.$queryRaw.mockResolvedValue([{ count: 999 }]);
     await worker.processBatch(id);
     expect(fetchMock).not.toHaveBeenCalled();
   });

@@ -221,3 +221,54 @@ Phase 2.6F and 2.6G were not started.
   row. The real upgrade path is covered by PostgreSQL tests.
 - The 2.6E HTTP matrices cover the negative chain, two tenants, a dual user, capability-off, Owner-without-permission, platform admin without membership, foreign UUID 404, idempotency/concurrency, media ownership and blocked execution.
 Evidence and details: [CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md](CAMPAIGN_TEMPLATE_HTTP_AUTHORIZATION.md).
+
+
+## Phase 2.6F update
+
+The execute row is now wired: `tenant.campaigns.execute` + `tenant.messaging.send` + campaigns/messaging_outbound capabilities + global gate + ownership + eligibility. Manage still grants no execution.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+2.6G evidence: campaign delivery correlation and monotonic transitions (campaign-delivery.postgres.test.ts), execution HTTP matrix and results authorization (tenant-campaigns-http.postgres.test.ts), campaign room separation (websocket-gateway-campaign-rooms.test.ts).
+
+
+## Phase 2.6H update
+
+Final acceptance for the campaign domain. No tenant enabled and
+`TENANT_OUTBOUND_MESSAGING_ENABLED=false`.
+
+- Dedicated pre-send revalidation window test added (barrier + second PostgreSQL
+  connection). The guard now also re-reads the global gate, the `campaigns` and
+  `messaging_outbound` capabilities, and requires `messaging_media` for media
+  before and after the upload window.
+- Evidence totals: 1941 unit, 564 PostgreSQL, 13 + 2 distributed realtime, 673
+  frontend tests; typecheck/lint/build pass.
+- Remaining OPEN/BLOCKED: global fairness and distributed limits, immediate
+  distributed revocation, operational opt-out registration, administrative
+  reconciliation, revoked-execution recovery, private template SSE (kept
+  blocked), independent review.
+- Verdicts: functional APPROVED WITH CONDITIONS; technical APPROVED WITH
+  CONDITIONS; 2.7 continuation APPROVED WITH CONDITIONS; commercial
+  authorization BLOCKED BY INSUFFICIENT EVIDENCE.
+
+Authoritative record: [CAMPAIGN_FINAL_ACCEPTANCE_PHASE_2.6H.md](CAMPAIGN_FINAL_ACCEPTANCE_PHASE_2.6H.md).
+
+## Phase 2.7D update (C-14)
+
+| Control | Status | Evidence |
+| --- | --- | --- |
+| Per-tenant in-flight cap for campaign intents | Implemented | Distributed semaphore, tenant dimension |
+| Fair selection between tenants | Implemented for private outbound | Durable cursor selector |
+| No campaign monopoly over customer-care messaging | Bounded by shared tenant/line slots; no strict class priority | 2.7D shared-budget test |
+| Preparation cannot silently exceed queue depth | Implemented, resumable | Admission in `persistIntent` |
+| Post-slot revocation/opt-out revalidation | Implemented | `revalidateAfterAdmission` |
+
+C-14 is addressed within the private outbound path; it is not a universal
+fairness guarantee for historical campaign consumers.

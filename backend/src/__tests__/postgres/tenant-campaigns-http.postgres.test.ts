@@ -11,6 +11,8 @@ import type { PrismaService } from '../../services/prisma.service';
 import { TENANT_CAPABILITY } from '../../services/tenants/tenant-capability.catalog';
 import { TenantCapabilityService } from '../../services/tenants/tenant-capability.service';
 import { TenantContextService } from '../../services/tenants/tenant-context.service';
+import type { TenantOutboundMessagingGate } from '../../services/tenants/tenant-messaging-availability';
+import { AppError } from '../../utils/app-error';
 import { signAccessToken } from '../../utils/token.util';
 import { createTestApp } from '../setup/test-app';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
@@ -40,6 +42,20 @@ let fetchMock: {
   mockRestore(): void;
 };
 let persistFailure = false;
+/** Mutable test gate: production reads the real server configuration. */
+let outboundEnabled = true;
+const outboundGate = {
+  isEnabled: () => outboundEnabled,
+  assertEnabled: () => {
+    if (!outboundEnabled) {
+      throw new AppError(
+        'Tenant messaging send is not enabled',
+        403,
+        'TENANT_MESSAGING_SEND_NOT_ENABLED',
+      );
+    }
+  },
+} as unknown as TenantOutboundMessagingGate;
 
 interface Actor {
   id: string;
@@ -174,7 +190,7 @@ async function setCampaigns(tenantId: string, enabled: boolean, actor: string): 
 
 async function setCapability(
   tenantId: string,
-  capability: 'crm' | 'templates',
+  capability: 'crm' | 'templates' | 'messaging_outbound',
   enabled: boolean,
   actor: string,
 ): Promise<void> {
@@ -195,6 +211,7 @@ async function makeCampaign(
   templateId: string,
   createdBy: string,
   label: string,
+  source = 'csv',
 ) {
   return db.campaign.create({
     data: {
@@ -206,7 +223,7 @@ async function makeCampaign(
       templateId,
       templateSnapshot: { id: templateId, name: 'promo', language: 'es', components: [] },
       mappings: {},
-      source: 'csv',
+      source,
       total: 0,
       createdBy,
       idempotencyKey: randomUUID(),
@@ -243,6 +260,10 @@ let templateBId: string;
 let campaignAId: string;
 let campaignBId: string;
 let historicalCampaignId: string;
+let execCampaignId: string;
+let execCampaign2Id: string;
+let execCampaign3Id: string;
+let csvExecCampaignId: string;
 let citizenAId: string;
 let citizenBId: string;
 let attachmentBId: string;
@@ -268,7 +289,11 @@ beforeAll(async () => {
   process.env.GCS_PRIVATE_MEDIA_BUCKET = 'private-test-bucket';
   const url = await migrateIsolatedDatabase(admin, database);
   db = new PrismaClient({ datasources: { db: { url: url.toString() } } });
-  capabilities = new TenantCapabilityService(db as unknown as PrismaService);
+  capabilities = new TenantCapabilityService(db as unknown as PrismaService, {
+    // Isolated test configuration: the global kill switch is exercised
+    // explicitly through the injected outbound gate, never through env here.
+    messaging_outbound: () => true,
+  });
   const contexts = new TenantContextService(
     db as unknown as PrismaService,
     { publicUrl: (key: string) => `https://assets.example.test/${key}` },
@@ -290,6 +315,7 @@ beforeAll(async () => {
             select: { id: true, filename: true, mediaType: true },
           });
         },
+        outboundGate,
       }),
     );
     router.use('/api/v1/campaigns', createCampaignsRouter(db as unknown as PrismaService));
@@ -307,6 +333,7 @@ beforeAll(async () => {
   await setCampaigns(tenants.B, true, actors.ownerA.id);
   await setCampaigns(tenants.C, true, actors.ownerA.id);
   await setCampaigns(tenants.E, false, actors.ownerA.id);
+  await setCapability(tenants.A, 'messaging_outbound', true, actors.ownerA.id);
 
   await makeUser('readerA');
   await grant(tenants.A, actors.readerA.id, [READ]);
@@ -316,6 +343,19 @@ beforeAll(async () => {
   await grant(tenants.A, actors.managerA2.id, [MANAGE]);
   await makeUser('executorA');
   await grant(tenants.A, actors.executorA.id, [EXECUTE]);
+  await makeUser('senderA');
+  await grant(tenants.A, actors.senderA.id, [EXECUTE, 'tenant.messaging.send']);
+  await makeUser('senderB');
+  await grant(tenants.B, actors.senderB.id, [EXECUTE, 'tenant.messaging.send']);
+  await makeUser('senderE');
+  await grant(tenants.E, actors.senderE.id, [EXECUTE, 'tenant.messaging.send']);
+  await makeUser('suspendedSender');
+  await grant(
+    tenants.A,
+    actors.suspendedSender.id,
+    [EXECUTE, 'tenant.messaging.send'],
+    TenantMembershipStatus.suspended,
+  );
   await makeUser('crmReaderA');
   await grant(tenants.A, actors.crmReaderA.id, [MANAGE, 'tenant.crm.read']);
   await makeUser('dual');
@@ -438,6 +478,111 @@ beforeAll(async () => {
   });
   citizenBId = citizenB.id;
 
+  // Execution fixtures: a citizen audience is the only executable source
+  // (CSV has no individual consent evidence).
+  const snapshot = {
+    id: templateAId,
+    name: 'promo_a',
+    language: 'es',
+    status: 'APPROVED',
+    components: [{ type: 'BODY', text: 'Hola {{1}}' }],
+  };
+  const execCampaign = await makeCampaign(
+    tenants.A,
+    lines.A,
+    `71${suffix}1`,
+    templateAId,
+    actors.senderA.id,
+    'EXEC',
+    'citizen',
+  );
+  execCampaignId = execCampaign.id;
+  await db.campaign.update({
+    where: { id: execCampaignId },
+    data: { templateSnapshot: snapshot, total: 1 },
+  });
+  await db.campaignRecipient.create({
+    data: {
+      campaignId: execCampaignId,
+      citizenId: citizenAId,
+      phone: citizenA.phone!,
+      variables: { 'body.1': 'Hola' },
+      status: 'pending',
+      dispatchState: 'queued',
+    },
+  });
+  const execCampaign2 = await makeCampaign(
+    tenants.A,
+    lines.A,
+    `71${suffix}1`,
+    templateAId,
+    actors.senderA.id,
+    'EXEC2',
+    'citizen',
+  );
+  execCampaign2Id = execCampaign2.id;
+  await db.campaign.update({
+    where: { id: execCampaign2Id },
+    data: { templateSnapshot: snapshot, total: 1 },
+  });
+  await db.campaignRecipient.create({
+    data: {
+      campaignId: execCampaign2Id,
+      citizenId: citizenAId,
+      phone: citizenA.phone!,
+      variables: { 'body.1': 'Hola' },
+      status: 'pending',
+      dispatchState: 'queued',
+    },
+  });
+  const csvExecCampaign = await makeCampaign(
+    tenants.A,
+    lines.A,
+    `71${suffix}1`,
+    templateAId,
+    actors.senderA.id,
+    'CSVEXEC',
+  );
+  csvExecCampaignId = csvExecCampaign.id;
+  await db.campaign.update({
+    where: { id: csvExecCampaignId },
+    data: { templateSnapshot: snapshot, total: 1 },
+  });
+  await db.campaignRecipient.create({
+    data: {
+      campaignId: csvExecCampaignId,
+      phone: `+52155${suffix}9`,
+      variables: { 'body.1': 'Hola' },
+      status: 'pending',
+      dispatchState: 'queued',
+    },
+  });
+
+  const execCampaign3 = await makeCampaign(
+    tenants.A,
+    lines.A,
+    `71${suffix}1`,
+    templateAId,
+    actors.senderA.id,
+    'EXEC3',
+    'citizen',
+  );
+  execCampaign3Id = execCampaign3.id;
+  await db.campaign.update({
+    where: { id: execCampaign3Id },
+    data: { templateSnapshot: snapshot, total: 1 },
+  });
+  await db.campaignRecipient.create({
+    data: {
+      campaignId: execCampaign3Id,
+      citizenId: citizenAId,
+      phone: citizenA.phone!,
+      variables: { 'body.1': 'Hola' },
+      status: 'pending',
+      dispatchState: 'queued',
+    },
+  });
+
   const attachmentB = await db.campaignAttachment.create({
     data: {
       tenantId: tenants.B,
@@ -528,15 +673,212 @@ describe('campaign HTTP authorization chain', () => {
     await post(BASE, actors.readerA, tenants.A, csvCampaign(), randomUUID()).expect(403);
   });
 
-  it('does not let manage or execute enable a future launch', async () => {
-    await post(`${BASE}/${campaignAId}/execute`, actors.managerA, tenants.A).expect(404);
-    await post(`${BASE}/${campaignAId}/execute`, actors.executorA, tenants.A).expect(404);
+  it('does not let manage or execute alone enable a launch', async () => {
+    // The execution route exists in 2.6F, but it stays closed: manage is not
+    // execute, and execute without tenant.messaging.send is denied too.
+    await post(`${BASE}/${campaignAId}/execute`, actors.managerA, tenants.A).expect(403);
+    await post(
+      `${BASE}/${campaignAId}/execute`,
+      actors.executorA,
+      tenants.A,
+      undefined,
+      randomUUID(),
+    ).expect(403);
     await post(BASE, actors.executorA, tenants.A, csvCampaign(), randomUUID()).expect(403);
     await get(BASE, actors.executorA, tenants.A).expect(403);
   });
 });
 
+describe('campaign HTTP execution matrix (2.6G.0)', () => {
+  let execIdempotencyKey: string;
+
+  it('returns 202 with a durable execution, never provider acceptance', async () => {
+    fetchMock.mockClear();
+    execIdempotencyKey = randomUUID();
+    const response = await post(
+      `${BASE}/${execCampaignId}/execute`,
+      actors.senderA,
+      tenants.A,
+      undefined,
+      execIdempotencyKey,
+    ).expect(202);
+    expect(response.body).toMatchObject({
+      campaignId: execCampaignId,
+      status: 'prepared',
+      authorization: 'created',
+      preparedRecipients: 1,
+    });
+    const execution = await db.campaignExecution.findFirstOrThrow({
+      where: { campaignId: execCampaignId, tenantId: tenants.A },
+    });
+    expect(execution.status).toBe('prepared');
+    const recipient = await db.campaignRecipient.findFirstOrThrow({
+      where: { campaignId: execCampaignId },
+    });
+    // 202 is authorization/preparation: the provider has not accepted anything.
+    expect(recipient.dispatchState).toBe('queued');
+    expect(recipient.acceptedAt).toBeNull();
+    expect(recipient.status).toBe('pending');
+    const intents = await db.outboxEvent.findMany({
+      where: { campaignRecipientId: recipient.id },
+    });
+    expect(intents).toHaveLength(1);
+    expect(intents[0].status).toBe('pending');
+    expect(intents[0].wamid).toBeNull();
+    // The preparation request performed no provider send.
+    expect(fetchMock.mock.calls).toHaveLength(0);
+  });
+
+  it('replays the same key without duplicating execution or intents', async () => {
+    const replay = await post(
+      `${BASE}/${execCampaignId}/execute`,
+      actors.senderA,
+      tenants.A,
+      undefined,
+      execIdempotencyKey,
+    ).expect(202);
+    expect(replay.body.authorization).toBe('replayed');
+    expect(
+      await db.campaignExecution.count({
+        where: { campaignId: execCampaignId, tenantId: tenants.A },
+      }),
+    ).toBe(1);
+    expect(
+      await db.outboxEvent.count({
+        where: { campaignRecipient: { is: { campaignId: execCampaignId } } },
+      }),
+    ).toBe(1);
+  });
+
+  it('rejects a key already used for another campaign', async () => {
+    const response = await post(
+      `${BASE}/${execCampaign2Id}/execute`,
+      actors.senderA,
+      tenants.A,
+      undefined,
+      execIdempotencyKey,
+    ).expect(409);
+    expect(response.body.error.code ?? response.body.code).toBe('CONFLICT');
+  });
+
+  it('keeps one intent per recipient under two concurrent requests', async () => {
+    const [first, second] = await Promise.all([
+      post(`${BASE}/${execCampaign3Id}/execute`, actors.senderA, tenants.A, undefined, randomUUID()),
+      post(`${BASE}/${execCampaign3Id}/execute`, actors.senderA, tenants.A, undefined, randomUUID()),
+    ]);
+    expect([202, 503]).toContain(first.status);
+    expect([202, 503]).toContain(second.status);
+    expect(
+      await db.campaignExecution.count({
+        where: { campaignId: execCampaign3Id, tenantId: tenants.A },
+      }),
+    ).toBe(1);
+    expect(
+      await db.outboxEvent.count({
+        where: { campaignRecipient: { is: { campaignId: execCampaign3Id } } },
+      }),
+    ).toBe(1);
+    // A retry after the race completes the preparation deterministically.
+    const retry = await post(
+      `${BASE}/${execCampaign3Id}/execute`,
+      actors.senderA,
+      tenants.A,
+      undefined,
+      randomUUID(),
+    ).expect(202);
+    expect(retry.body.status).toBe('prepared');
+  });
+
+  it('blocks execution when the global gate is disabled', async () => {
+    outboundEnabled = false;
+    try {
+      await post(`${BASE}/${execCampaign2Id}/execute`, actors.senderA, tenants.A, undefined, randomUUID()).expect(403);
+    } finally {
+      outboundEnabled = true;
+    }
+  });
+
+  it('blocks execution without messaging_outbound capability', async () => {
+    await post(`${BASE}/${campaignBId}/execute`, actors.senderB, tenants.B, undefined, randomUUID()).expect(403);
+  });
+
+  it('blocks execution when campaigns capability is disabled', async () => {
+    await post(`${BASE}/${execCampaignId}/execute`, actors.senderE, tenants.E, undefined, randomUUID()).expect(403);
+  });
+
+  it('blocks a suspended membership even with execute and send permissions', async () => {
+    await post(`${BASE}/${execCampaignId}/execute`, actors.suspendedSender, tenants.A, undefined, randomUUID()).expect(403);
+  });
+
+  it('returns an opaque 404 for a foreign campaign UUID', async () => {
+    const response = await post(
+      `${BASE}/${campaignBId}/execute`,
+      actors.senderA,
+      tenants.A,
+      undefined,
+      randomUUID(),
+    ).expect(404);
+    expect(response.body.error.code ?? response.body.code).toBe('CAMPAIGN_NOT_FOUND');
+  });
+
+  it('blocks CSV execution without individual consent evidence', async () => {
+    const response = await post(
+      `${BASE}/${csvExecCampaignId}/execute`,
+      actors.senderA,
+      tenants.A,
+      undefined,
+      randomUUID(),
+    ).expect(409);
+    expect(response.body.error.code ?? response.body.code).toBe(
+      'CAMPAIGN_NO_ELIGIBLE_RECIPIENTS',
+    );
+    const execution = await db.campaignExecution.findFirstOrThrow({
+      where: { campaignId: csvExecCampaignId, tenantId: tenants.A },
+    });
+    expect(execution.status).toBe('revoked');
+    expect(execution.revokeReason).toBe('NO_ELIGIBLE_RECIPIENTS');
+    expect(
+      await db.outboxEvent.count({
+        where: { campaignRecipient: { is: { campaignId: csvExecCampaignId } } },
+      }),
+    ).toBe(0);
+  });
+});
+
+describe('campaign results HTTP (2.6G.3)', () => {
+  it('returns contextualized metrics with documented denominators', async () => {
+    const response = await get(`${BASE}/${execCampaignId}/results`, actors.readerA, tenants.A).expect(200);
+    expect(response.headers['cache-control']).toContain('no-store');
+    expect(response.body).toMatchObject({
+      campaignId: execCampaignId,
+      tenantId: tenants.A,
+      audience: { total: 1, authorized: 1 },
+      buckets: { queued: 1 },
+      evidence: { accepted: 0, delivered: 0, read: 0, failed: 0 },
+    });
+    // No delivery evidence yet: rates with a zero denominator are null, never 0%.
+    expect(response.body.rates.delivery).toBeNull();
+    expect(response.body.denominators.delivery).toBe(0);
+    expect(response.body.processing.state).toBe('dispatching');
+    expect(response.body.processing.complete).toBe(false);
+    expect(JSON.stringify(response.body)).not.toContain('+52155');
+  });
+
+  it('does not expose results of another tenant or to a foreign UUID', async () => {
+    await get(`${BASE}/${campaignBId}/results`, actors.readerA, tenants.A).expect(404);
+    await get(`${BASE}/${execCampaignId}/results`, actors.readerB, tenants.B).expect(404);
+    await get(`${BASE}/${randomUUID()}/results`, actors.readerA, tenants.A).expect(404);
+  });
+
+  it('requires the campaign read permission', async () => {
+    await get(`${BASE}/${execCampaignId}/results`, actors.executorA, tenants.A).expect(403);
+    await get(`${BASE}/${execCampaignId}/results`, actors.workspaceOnlyA, tenants.A).expect(403);
+  });
+});
+
 describe('campaign HTTP tenant isolation', () => {
+
+
   it('lists only the campaigns of the selected tenant', async () => {
     const a = await get(BASE, actors.readerA, tenants.A).expect(200);
     expect(a.body.rows.map((row: { id: string }) => row.id)).toContain(campaignAId);

@@ -83,3 +83,19 @@ requires manual resolution. No uncertain message is resent automatically.
   cannot be routed safely and will be exhausted into
   `DELIVERY_RECONCILIATION_EXHAUSTED` instead of using a default line.
 - A provider that accepts a message but returns no id leaves the event uncertain.
+
+
+## Phase 2.6F update
+
+Campaign acceptance is recorded as `dispatch_state = accepted` and `status = sent`; it is not delivery. Uncertain campaign attempts remain quarantined and are never resent automatically.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+
+## Phase 2.6G update
+
+Campaign delivery states, reconciliation, analytics and campaign realtime were implemented technically in Phase 2.6G. No tenant was enabled and `TENANT_OUTBOUND_MESSAGING_ENABLED=false` in the real configuration. This is not a commercial approval.
+
+Authoritative records: [CAMPAIGN_DELIVERY_AND_RECONCILIATION.md](CAMPAIGN_DELIVERY_AND_RECONCILIATION.md) and [CAMPAIGN_ANALYTICS_AND_REALTIME.md](CAMPAIGN_ANALYTICS_AND_REALTIME.md).
+
+Private campaign delivery projection now runs inside the same transaction that persists `message_statuses`: wamid + tenant + line -> outbox intent -> recipient -> execution. Duplicates and late events are ignored; uncertain attempts stay quarantined.

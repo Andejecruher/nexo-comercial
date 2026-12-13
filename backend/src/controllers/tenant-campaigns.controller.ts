@@ -8,6 +8,9 @@ import {
 import { TENANT_CRM_READ_PERMISSION_SLUG } from '../repositories/tenant-membership.repository';
 import { verifiedTenantTemplateScope } from '../repositories/template-scope';
 import { CampaignService } from '../services/campaigns/campaign.service';
+import { CampaignExecutionService } from '../services/campaigns/campaign-execution.service';
+import { CampaignAnalyticsService } from '../services/campaigns/campaign-analytics.service';
+import type { OutboxAdmissionService } from '../services/events/outbox-admission.service';
 import {
   campaignMediaType,
   createCampaignSchema,
@@ -20,6 +23,8 @@ import {
 } from '../services/media/private-tenant-media.store';
 import type { PrismaService } from '../services/prisma.service';
 import { TemplateManagementService } from '../services/templates/template-management.service';
+import type { TenantCapabilityService } from '../services/tenants/tenant-capability.service';
+import type { TenantOutboundMessagingGate } from '../services/tenants/tenant-messaging-availability';
 import { AppError, ValidationError } from '../utils/app-error';
 import { parseMultipartForm } from '../utils/multipart';
 
@@ -100,6 +105,9 @@ export class TenantCampaignsController {
     private readonly prisma: PrismaService,
     mediaStorage?: PrivateMediaStorage,
     persistAttachment?: CampaignAttachmentPersist,
+    private readonly capabilities?: TenantCapabilityService,
+    private readonly outboundGate?: TenantOutboundMessagingGate,
+    private readonly outboxAdmission?: OutboxAdmissionService,
   ) {
     this.media = new PrivateTenantMediaStore(
       mediaStorage ? () => mediaStorage : undefined,
@@ -140,8 +148,32 @@ export class TenantCampaignsController {
     }
   };
 
-  create = async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+  /**
+   * Contextualized campaign results.
+   *
+   * Read-only, tenant-scoped and derived from persisted states. It returns
+   * aggregate metrics only: never phones, message bodies or media references.
+   * Mutually exclusive buckets and cumulative evidence are separate fields, so
+   * delivered and read can never be summed as independent categories.
+   */
+  results = async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
     const context = requireContext(req);
+    const id = parse(Uuid, req.params.campaignId);
+    const service = new CampaignAnalyticsService(
+      this.prisma,
+      tenantCampaignScope(context, 'read'),
+    );
+    try {
+      const payload = await service.results(id);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json(payload);
+    } catch (error) {
+      if (error instanceof AppError && error.statusCode === 404) throw campaignNotFound();
+      throw error;
+    }
+  };
+
+  create = async (req: Request, res: Response, _next: NextFunction): Promise<void> => {    const context = requireContext(req);
     if (!req.user) throw AppError.unauthorized();
     const input = parse(createCampaignSchema, req.body);
     const key = parse(Uuid, req.get('Idempotency-Key'));
@@ -167,6 +199,38 @@ export class TenantCampaignsController {
       tenantCampaignScope(context, 'write'),
     );
     res.status(202).json(await service.create(input, req.user.id, key));
+  };
+
+  /**
+   * Explicit execution authorization.
+   *
+   * It persists a durable execution and one outbox intent per eligible
+   * recipient and returns 202. It never sends: 202 means authorized/prepared,
+   * not accepted by the provider.
+   */
+  execute = async (req: Request, res: Response, _next: NextFunction): Promise<void> => {
+    const context = requireContext(req);
+    if (!this.capabilities || !this.outboundGate) {
+      throw new AppError('Campaign execution is not available', 403, 'TENANT_CAPABILITY_DISABLED');
+    }
+    const campaignId = parse(Uuid, req.params.campaignId);
+    const key = parse(Uuid, req.get('Idempotency-Key'));
+    const service = new CampaignExecutionService(
+      this.prisma,
+      tenantCampaignScope(context, 'execute'),
+      {
+        capabilities: this.capabilities,
+        gate: this.outboundGate,
+        ...(this.outboxAdmission ? { outboxAdmission: this.outboxAdmission } : {}),
+      },
+    );
+    try {
+      res.status(202).json(await service.execute(campaignId, key));
+    } catch (error) {
+      // A foreign UUID is indistinguishable from a missing one.
+      if (error instanceof AppError && error.statusCode === 404) throw campaignNotFound();
+      throw error;
+    }
   };
 
   /**

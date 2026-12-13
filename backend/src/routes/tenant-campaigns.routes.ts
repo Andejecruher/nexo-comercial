@@ -7,6 +7,7 @@ import {
   resolveTenantContext,
 } from '../middlewares/tenant-context.middleware';
 import {
+  TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG,
   TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG,
   TENANT_CAMPAIGNS_READ_PERMISSION_SLUG,
 } from '../repositories/campaign-scope';
@@ -15,6 +16,8 @@ import type { PrismaService } from '../services/prisma.service';
 import { TENANT_CAPABILITY } from '../services/tenants/tenant-capability.catalog';
 import type { TenantCapabilityService } from '../services/tenants/tenant-capability.service';
 import type { TenantContextService } from '../services/tenants/tenant-context.service';
+import type { TenantOutboundMessagingGate } from '../services/tenants/tenant-messaging-availability';
+import type { OutboxAdmissionService } from '../services/events/outbox-admission.service';
 import { AppError } from '../utils/app-error';
 
 export interface TenantCampaignsRouterOptions {
@@ -25,6 +28,10 @@ export interface TenantCampaignsRouterOptions {
   mediaStorage?: PrivateMediaStorage;
   /** Injectable fault seam for compensation tests. */
   persistAttachment?: CampaignAttachmentPersist;
+  /** Global outbound gate; execution requires it to be enabled. */
+  outboundGate?: TenantOutboundMessagingGate;
+  /** Shared technical queue admission for outbound intents. */
+  outboxAdmission?: OutboxAdmissionService;
 }
 
 /**
@@ -45,12 +52,16 @@ export function createTenantCampaignsRouter(options: TenantCampaignsRouterOption
     options.prisma,
     options.mediaStorage,
     options.persistAttachment,
+    options.capabilities,
+    options.outboundGate,
+    options.outboxAdmission,
   );
   const read = requireTenantPermission([
     TENANT_CAMPAIGNS_READ_PERMISSION_SLUG,
     TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG,
   ]);
   const manage = requireTenantPermission(TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG);
+  const execute = requireTenantPermission(TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG);
 
   const requireCapability: RequestHandler = (req, _res, next) => {
     const context = req.tenantContext;
@@ -88,6 +99,8 @@ export function createTenantCampaignsRouter(options: TenantCampaignsRouterOption
 
   router.get('/', read, handle(controller.list));
   router.get('/:campaignId', read, handle(controller.get));
+  router.get('/:campaignId/results', read, handle(controller.results));
+  router.post('/:campaignId/execute', execute, handle(controller.execute));
   router.post('/', manage, handle(controller.create));
 
   return router;
