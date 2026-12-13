@@ -12,7 +12,7 @@ import { authStorage } from '@/lib/shared/auth-storage';
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 const API_PREFIX = '/api/v1';
 const TOKEN_REFRESHED_EVENT = 'vc:token-refreshed';
-const SESSION_EXPIRED_EVENT = 'vc:session-expired';
+export const SESSION_EXPIRED_EVENT = 'vc:session-expired';
 
 // ─── Tipos base ──────────────────────────────────────────────────────────────
 

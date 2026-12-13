@@ -68,6 +68,21 @@ export interface TenantTemplateAnalytics {
   [key: string]: unknown;
 }
 
+/** Template status timeline event, already owned by the server. */
+export interface TenantTemplateStatusEvent {
+  id: string;
+  wabaId: string;
+  templateId: string;
+  templateName: string;
+  status: string;
+  reason: string | null;
+  occurredAt: string;
+}
+
+export function tenantTemplateStatusQueryKey(tenantId: string, lineId: string) {
+  return ['tenant', tenantId, 'templates', 'status', lineId] as const;
+}
+
 /** Module availability is not authorization: both checks are still required. */
 export function isTemplatesAvailable(capabilities: TenantCapabilities): boolean {
   return capabilities.templates === true;

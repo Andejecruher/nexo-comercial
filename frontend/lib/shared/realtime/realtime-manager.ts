@@ -1,4 +1,4 @@
-import { apiClient, tryRefreshToken } from '@/lib/shared/api-client';
+import { apiClient, tryRefreshToken, SESSION_EXPIRED_EVENT } from '@/lib/shared/api-client';
 import { authStorage } from '@/lib/shared/auth-storage';
 import { useActiveConversationStore } from '@/store/shared/use-active-conversation-store';
 import { useConnectionStore } from '@/store/shared/use-connection-store';
@@ -244,10 +244,17 @@ export class RealtimeManager {
 
       if (isAuthError(err)) {
         // Token may be expired. Proactively refresh so the next automatic
-        // reconnect attempt (via reconnectionAttempts: Infinity) picks up the
-        // new token through the dynamic auth callback. The vc:token-refreshed
-        // window event will also trigger an immediate reconnect.
-        void tryRefreshToken();
+        // reconnect attempt picks up the new token through the dynamic auth
+        // callback. If the session was revoked, refresh fails: stop the
+        // infinite reconnect loop and let the auth layer clear state.
+        void tryRefreshToken().then((refreshed) => {
+          if (refreshed) return;
+          authStorage.clear();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+          }
+          this.socket?.disconnect();
+        });
       }
     });
 

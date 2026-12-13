@@ -11,6 +11,7 @@ import { reportTicketLifecycle } from '@/lib/shared/realtime/telemetry';
 
 vi.mock('@/lib/shared/api-client', () => ({
   tryRefreshToken: vi.fn().mockResolvedValue(true),
+  SESSION_EXPIRED_EVENT: 'vc:session-expired',
   apiClient: { get: vi.fn() },
 }));
 
@@ -475,6 +476,7 @@ describe('RealtimeManager', () => {
   // ── Auth-aware reconnect tests ────────────────────────────────────────────
 
   it('calls tryRefreshToken when connect_error is an auth error', () => {
+    vi.mocked(tryRefreshToken).mockResolvedValueOnce(true);
     const mockSocket = createMockSocket();
     const manager = new RealtimeManager(() => mockSocket as unknown as Socket);
 
@@ -483,6 +485,20 @@ describe('RealtimeManager', () => {
 
     expect(tryRefreshToken).toHaveBeenCalledTimes(1);
     expect(useConnectionStore.getState().status).toBe('disconnected');
+  });
+
+  it('stops reconnecting when the session cannot be refreshed', async () => {
+    vi.mocked(tryRefreshToken).mockResolvedValueOnce(false);
+    const mockSocket = createMockSocket();
+    const manager = new RealtimeManager(() => mockSocket as unknown as Socket);
+
+    manager.connect();
+    mockSocket.trigger('connect_error', new Error('Invalid auth token'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // A revoked session must not keep an infinite reconnect loop alive.
+    expect(mockSocket.disconnect).toHaveBeenCalled();
   });
 
   it('does not call tryRefreshToken for non-auth connect_error', () => {

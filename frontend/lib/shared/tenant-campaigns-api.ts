@@ -2,15 +2,16 @@ import { apiClient } from './api-client';
 import type { TenantCapabilities, TenantWorkspaceContext } from './tenant-workspace-api';
 
 /**
- * Tenant campaigns HTTP client (Phase 2.6E).
+ * Tenant campaigns HTTP client (Phase 2.6E, execution contract in 2.6F).
  *
  * The backend is the only authorization source. This module forwards the
  * already-authorized workspace id as `X-Tenant-ID` (a context request, never an
  * authorization). Every call revalidates membership, tenant status, the
  * `campaigns` capability, the campaign permission and resource ownership.
  *
- * Execution is deliberately absent: `tenant.campaigns.execute` is catalogued
- * but no launch endpoint exists in this phase.
+ * `executeTenantCampaign` authorizes and prepares an execution. Its 202 answer
+ * means authorized/prepared, NOT sent: provider acceptance is a later worker
+ * state and delivery is completed in Phase 2.6G.
  */
 
 export const TENANT_CAMPAIGNS_READ_PERMISSION = 'tenant.campaigns.read';
@@ -100,6 +101,116 @@ export interface TenantCampaignSignedMedia {
   expiresAt: string;
 }
 
+/** Durable execution states. `prepared` is not `accepted`, and never `delivered`. */
+export type TenantCampaignExecutionStatus =
+  | 'authorized'
+  | 'preparing'
+  | 'prepared'
+  | 'revoked';
+
+export interface TenantCampaignExecutionResult {
+  executionId: string;
+  campaignId: string;
+  status: TenantCampaignExecutionStatus;
+  /** `created` materialized intents; `replayed` returned the durable result. */
+  authorization: 'created' | 'replayed';
+  preparedRecipients: number;
+  blockedRecipients: number;
+  blockedByCode: Record<string, number>;
+  totalRecipients: number;
+}
+
+/**
+ * Contextualized campaign results (Phase 2.6G).
+ *
+ * `buckets` are mutually exclusive (they add up to `audience.total`).
+ * `evidence` is cumulative and overlapping: `delivered` already includes
+ * `read`. Never render delivered + read as independent categories.
+ */
+export interface TenantCampaignResults {
+  campaignId: string;
+  tenantId: string;
+  execution: {
+    id: string;
+    status: TenantCampaignExecutionStatus;
+    authorizedAt: string;
+    preparedAt: string | null;
+    revokedAt: string | null;
+    revokeReason: string | null;
+  } | null;
+  audience: {
+    total: number;
+    authorized: number;
+    blocked: number;
+    blockedByCode: Record<string, number>;
+  };
+  buckets: {
+    notAuthorized: number;
+    queued: number;
+    sending: number;
+    accepted: number;
+    delivered: number;
+    read: number;
+    failed: number;
+    finished: number;
+    uncertain: number;
+  };
+  evidence: { accepted: number; delivered: number; read: number; failed: number };
+  processing: {
+    outbox: { pending: number; sending: number; failed: number; sent: number; deadLettered: number };
+    complete: boolean;
+    deliveryComplete: boolean;
+    state: 'preparing' | 'dispatching' | 'awaiting_results' | 'completed' | 'needs_review' | 'blocked';
+  };
+  rates: {
+    audienceCoverage: number | null;
+    acceptance: number | null;
+    delivery: number | null;
+    read: number | null;
+    failure: number | null;
+    exclusion: number | null;
+  };
+  denominators: {
+    audienceCoverage: number;
+    acceptance: number;
+    delivery: number;
+    read: number;
+    failure: number;
+    exclusion: number;
+  };
+}
+
+/** Minimal campaign realtime patch: no phone, content, media or credentials. */
+export interface TenantCampaignProgressEvent {
+  eventType: 'campaign.progress';
+  socketEventName: 'campaign.progress';
+  eventId: string;
+  correlationId: string;
+  occurredAt: string;
+  campaignId: string;
+  campaignPatch: {
+    campaignId: string;
+    executionId?: string;
+    recipientId?: string;
+    status?: TenantCampaignRecipient['status'];
+    dispatchState?: TenantCampaignRecipient['dispatchState'];
+    occurredStatus?: 'sent' | 'delivered' | 'read' | 'failed';
+  };
+}
+
+/**
+ * Late/duplicate realtime events must never move a recipient backwards. The
+ * server already enforces monotonic transitions; this is a client-side guard
+ * for out-of-order socket delivery.
+ */
+export function isStaleCampaignProgress(
+  event: TenantCampaignProgressEvent,
+  lastOccurredAt: string | undefined,
+): boolean {
+  if (!lastOccurredAt) return false;
+  return new Date(event.occurredAt).getTime() <= new Date(lastOccurredAt).getTime();
+}
+
 /** Module availability is not authorization: both checks are still required. */
 export function isCampaignsAvailable(capabilities: TenantCapabilities): boolean {
   return capabilities.campaigns === true;
@@ -117,11 +228,12 @@ export function canManageCampaigns(context: Pick<TenantWorkspaceContext, 'permis
 }
 
 /**
- * `execute` is a catalogue permission only. It never enables the UI to launch
- * a campaign in Phase 2.6E.
+ * `execute` is its own grant: read/manage never imply it, and it never replaces
+ * `tenant.messaging.send` (checked by the backend). Capability and the global
+ * gate are also required server-side; this helper is only a UI hint.
  */
-export function canExecuteCampaigns(_context: Pick<TenantWorkspaceContext, 'permissions'>): false {
-  return false;
+export function canExecuteCampaigns(context: Pick<TenantWorkspaceContext, 'permissions'>): boolean {
+  return context.permissions.includes(TENANT_CAMPAIGNS_EXECUTE_PERMISSION);
 }
 
 export function shouldLoadCampaigns(
@@ -179,6 +291,20 @@ export async function getTenantCampaign(
   );
 }
 
+/** Aggregate results only: no phones, message bodies or media references. */
+export async function getTenantCampaignResults(
+  tenantId: string,
+  campaignId: string,
+  signal?: AbortSignal,
+): Promise<TenantCampaignResults> {
+  return unwrap(
+    await apiClient.get<TenantCampaignResults>(
+      `${BASE}/${encodeURIComponent(campaignId)}/results`,
+      { headers: headers(tenantId), signal },
+    ),
+  );
+}
+
 export async function createTenantCampaign(
   tenantId: string,
   input: TenantCampaignCreateInput,
@@ -221,6 +347,32 @@ export async function signTenantCampaignMedia(
     await apiClient.get<TenantCampaignSignedMedia>(
       `${BASE}/media/${encodeURIComponent(attachmentId)}`,
       { headers: headers(tenantId), signal },
+    ),
+  );
+}
+
+/**
+ * Explicit execution authorization. The idempotency key makes a retry return
+ * the same durable execution instead of creating a second one.
+ *
+ * A successful result is an authorization/preparation result. It must never be
+ * rendered as "enviado": only the campaign detail's dispatch states (accepted)
+ * and the delivery timeline (2.6G) describe the external outcome.
+ */
+export async function executeTenantCampaign(
+  tenantId: string,
+  campaignId: string,
+  idempotencyKey: string,
+  signal?: AbortSignal,
+): Promise<TenantCampaignExecutionResult> {
+  return unwrap(
+    await apiClient.post<TenantCampaignExecutionResult>(
+      `${BASE}/${encodeURIComponent(campaignId)}/execute`,
+      {},
+      {
+        headers: { ...headers(tenantId), 'Idempotency-Key': idempotencyKey },
+        signal,
+      },
     ),
   );
 }
