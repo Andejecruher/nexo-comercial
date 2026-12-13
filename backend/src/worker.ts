@@ -20,14 +20,27 @@ import {
 import { TicketService } from './services/tickets/ticket.service';
 import { ConversationStateMachine } from './services/orchestrator/conversation-state-machine';
 import { CampaignWorkerService } from './services/campaigns/campaign-worker.service';
+import { BulkActionQueue } from './services/bulk/bulk-action-queue.service';
+import { TenantBulkActionService } from './services/bulk/tenant-bulk-action.service';
+import { TenantOutboundMessagingService } from './services/tenants/tenant-outbound-messaging.service';
+import { TenantOutboundMessagingGate } from './services/tenants/tenant-messaging-availability';
+import { OutboxAdmissionService } from './services/events/outbox-admission.service';
 import { logLlmSdkReadiness } from './ai/health/llm-sdk.readiness';
 import { env } from './config/env.config';
 import { InboxProcessorService } from './services/events/inbox-processor.service';
 import { InboxEventRetentionService } from './services/events/inbox-event-retention.service';
 import { OutboxProcessorService } from './services/events/outbox-processor.service';
+import { CampaignExecutionGuard } from './services/campaigns/campaign-execution.guard';
 import { ExportProcessorService } from './services/exports/export-processor.service';
 import { EXPORT_RECONCILE_BATCH_SIZE } from './services/exports/export-job.service';
 import { PostgresRateLimiter } from './services/postgres-rate-limiter.service';
+import {
+  DistributedRateLimiter,
+  outboundMessagePolicy,
+} from './services/rate-limit/distributed-rate-limiter.service';
+import { RateLimitMaintenanceService } from './services/rate-limit/rate-limit-maintenance.service';
+import { OperationalRetentionService } from './services/retention/operational-retention.service';
+import { DistributedSemaphore } from './services/concurrency/distributed-semaphore.service';
 import { TenantCapabilityService } from './services/tenants/tenant-capability.service';
 import { PrismaService } from './services/prisma.service';
 import { ConversationRepository } from './repositories/conversation.repository';
@@ -42,6 +55,9 @@ import { WhatsAppLineConfigResolver } from './services/whatsapp/whatsapp-line-co
 import { WhatsAppProvider } from './services/whatsapp/whatsapp.provider';
 import { createStructuredLogger } from './utils/structured-logger';
 import { createWorkerApp } from './worker-app';
+import { createAuthorizationInvalidationRuntime } from './services/authorization/authorization-invalidation.runtime';
+import { AuthorizationDirtyTracker } from './services/authorization/authorization-invalidation.handlers';
+import { PubSubAuthorizationInvalidationTransport } from './services/authorization/authorization-invalidation.pubsub';
 
 const prisma = new PrismaService();
 const log = createStructuredLogger('worker');
@@ -57,8 +73,35 @@ async function startWorker(): Promise<void> {
   const taskDispatcher = createBackgroundTaskDispatcher();
   const campaignProcessor = new CampaignWorkerService(prisma, taskDispatcher);
   let stopCampaignWorker: (() => void) | undefined;
-  const whatsappLineConfigResolver = new WhatsAppLineConfigResolver(prisma);
+  // Shared by the line resolver and the invalidation runtime: a distributed
+  // event marks the line dirty in this process before the next read.
+  const authorizationDirtyTracker = new AuthorizationDirtyTracker();
+  const whatsappLineConfigResolver = new WhatsAppLineConfigResolver(prisma, authorizationDirtyTracker);
   const rateLimiter = new PostgresRateLimiter(prisma);
+  // Un único catálogo de políticas para todos los consumidores del proceso.
+  // Las claves de dimensión se derivan de recursos persistidos en cada call
+  // site; el limitador no conoce payloads.
+  const rateLimitPolicies = [
+    outboundMessagePolicy({
+      linePerSecond: env.OUTBOUND_LINE_RATE_PER_SECOND,
+      burst: env.OUTBOUND_LINE_BURST,
+      tenantPerSecond: env.OUTBOUND_TENANT_RATE_PER_SECOND,
+      tenantBurst: env.OUTBOUND_TENANT_BURST,
+    }),
+  ];
+  const distributedRateLimiter = new DistributedRateLimiter(prisma, rateLimitPolicies);
+  const distributedSemaphore = new DistributedSemaphore(prisma, {
+    globalCapacity: env.OUTBOUND_CONCURRENCY_GLOBAL,
+    tenantCapacity: env.OUTBOUND_CONCURRENCY_TENANT,
+    lineCapacity: env.OUTBOUND_CONCURRENCY_LINE,
+    leaseSeconds: env.OUTBOUND_CONCURRENCY_LEASE_SECONDS,
+  });
+  const rateLimitMaintenance = new RateLimitMaintenanceService(prisma, rateLimitPolicies, {
+    counterRetentionHours: env.RATE_LIMIT_COUNTER_RETENTION_HOURS,
+    bucketRetentionHours: env.RATE_LIMIT_BUCKET_RETENTION_HOURS,
+    batchSize: env.RATE_LIMIT_PRUNE_BATCH_SIZE,
+  });
+  const operationalRetention = new OperationalRetentionService(prisma);
   const exportProcessor = new ExportProcessorService(prisma);
   const whatsappProvider = new WhatsAppProvider(rateLimiter, whatsappLineConfigResolver);
 
@@ -75,10 +118,38 @@ async function startWorker(): Promise<void> {
   });
 
   const tenantCapabilities = new TenantCapabilityService(prisma);
+
+  // Phase 2.7E: workers receive every invalidation through their own
+  // PostgreSQL catch-up; Pub/Sub only accelerates it. The dirty tracker makes
+  // subsequent line reads bypass the process cache.
+  const invalidationRuntime = createAuthorizationInvalidationRuntime({
+    prisma,
+    capabilities: tenantCapabilities,
+    dirtyTracker: authorizationDirtyTracker,
+    transport: new PubSubAuthorizationInvalidationTransport(
+      createPubSubClient({ projectId: env.GCP_PROJECT_ID || undefined }),
+    ),
+  });
+  await invalidationRuntime.start();
+  const invalidationRelayInterval = setInterval(() => {
+    void invalidationRuntime.relay?.runCycle().catch(() => {
+      log('warn', 'worker.authorization_invalidation_relay_failed');
+    });
+  }, 5_000);
+  invalidationRelayInterval.unref();
+  const campaignGuard = new CampaignExecutionGuard(prisma, {
+    provider: whatsappProvider,
+    capabilities: tenantCapabilities,
+    outboundEnabled: () => env.TENANT_OUTBOUND_MESSAGING_ENABLED,
+    distributedRateLimiter,
+  });
   const outboxProcessor = new OutboxProcessorService(prisma, whatsappProvider, taskDispatcher, {
     pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS,
     realtimeNotifier,
     tenantCapabilities,
+    campaignGuard,
+    distributedRateLimiter,
+    distributedSemaphore,
   });
   const messageMediaService = new MessageMediaService(
     prisma,
@@ -165,6 +236,22 @@ async function startWorker(): Promise<void> {
     realtimeNotifier,
     prisma,
   );
+  const tenantOutboundGate = TenantOutboundMessagingGate.fromServerConfig();
+  const tenantBulk = new TenantBulkActionService(
+    prisma,
+    new BulkActionQueue(prisma),
+    {
+      service: new TenantOutboundMessagingService(
+        prisma,
+        outboxProcessor,
+        tenantOutboundGate,
+        new OutboxAdmissionService(prisma, { limit: env.OUTBOUND_TENANT_QUEUE_LIMIT }),
+      ),
+      gate: tenantOutboundGate,
+    },
+    tenantCapabilities,
+    realtimeNotifier,
+  );
   const bulkWorker = new BulkActionWorker(
     prisma,
     new ConversationsService(
@@ -185,6 +272,7 @@ async function startWorker(): Promise<void> {
       bulkTickets,
     ),
     bulkTickets,
+    tenantBulk,
   );
   // Durable PostgreSQL queue is polled only while autonomous polling is enabled.
   if (internalPollingEnabled) bulkWorker.start();
@@ -238,6 +326,8 @@ async function startWorker(): Promise<void> {
       deliveryStatusService.reconcile(DELIVERY_STATUS_CRON_RECONCILE_BATCH_SIZE),
     processBulkActions: () => bulkWorker.tick(BULK_CRON_CHUNK_SIZE),
     cleanupExports: () => exportProcessor.reconcile(EXPORT_RECONCILE_BATCH_SIZE),
+    cleanupRateLimits: () => rateLimitMaintenance.run(),
+    retentionMaintenance: () => operationalRetention.run(),
     reconcileCareMode,
     reconcileBackgroundTasks,
     healthMetadata: {
@@ -270,6 +360,8 @@ async function startWorker(): Promise<void> {
     log('info', 'worker.stopping', undefined, { signal });
     inboxProcessor.stop();
     outboxProcessor.stop();
+    invalidationRuntime.stop();
+    clearInterval(invalidationRelayInterval);
     if (relayInterval) {
       clearInterval(relayInterval);
     }

@@ -45,6 +45,8 @@ import { reconcilePendingBackgroundTasks } from './services/tasks/background-tas
 import { logLlmSdkReadiness } from './ai/health/llm-sdk.readiness';
 import { registerRoutes } from './routes';
 import { createPubSubRouter } from './routes/pubsub.routes';
+import { createAuthorizationInvalidationRuntime } from './services/authorization/authorization-invalidation.runtime';
+import { PubSubAuthorizationInvalidationTransport } from './services/authorization/authorization-invalidation.pubsub';
 
 // ── Instancias de infraestructura ────────────────────────────────────────────
 const prisma = new PrismaService();
@@ -187,6 +189,24 @@ async function start(): Promise<void> {
     })
     : undefined;
 
+  // Phase 2.7E: durable invalidation. The poller gives this instance every
+  // event from PostgreSQL even if the Pub/Sub push lands on another replica;
+  // the relay publishes committed intents without claiming distributed
+  // atomicity with Pub/Sub.
+  const invalidationRuntime = createAuthorizationInvalidationRuntime({
+    prisma,
+    ...(websocketGateway ? { gateway: websocketGateway } : {}),
+    capabilities: tenantCapabilities,
+    transport: new PubSubAuthorizationInvalidationTransport(pubsubClient),
+  });
+  await invalidationRuntime.start();
+  const invalidationRelayTimer = setInterval(() => {
+    void invalidationRuntime.relay?.runCycle().catch(() => {
+      console.warn('[AuthorizationInvalidation] relay cycle failed');
+    });
+  }, 5_000);
+  invalidationRelayTimer.unref();
+
   const realtimeSubscriber = createApiRealtimeSubscriber({
     realtimeDurableEnabled: env.REALTIME_DURABLE_ENABLED,
     wsEnabled: env.WS_ENABLED,
@@ -204,6 +224,7 @@ async function start(): Promise<void> {
     createPubSubRouter({
       realtimeSubscriber,
       gateway: websocketGateway,
+      authorizationConsumer: invalidationRuntime.consumer,
     }),
   );
 
@@ -264,6 +285,10 @@ async function start(): Promise<void> {
       .then(() => {
         console.log('[Shutdown] Cerrando WebSocket gateway...');
         websocketGateway?.dispose();
+      })
+      .then(() => {
+        invalidationRuntime.stop();
+        clearInterval(invalidationRelayTimer);
       })
       .then(
         () =>

@@ -121,7 +121,13 @@ describe('background task reconciliation', () => {
       expect.objectContaining({
         where: {
           OR: expect.arrayContaining([
-            { status: 'pending' },
+            {
+              status: 'pending',
+              OR: [
+                { parkedUntil: null },
+                { parkedUntil: { lte: expect.any(Date) } },
+              ],
+            },
             expect.objectContaining({
               status: 'failed',
               retryCount: 1,

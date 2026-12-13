@@ -107,6 +107,19 @@ export const envSchema = z.object({
   INBOX_PARKED_EVENT_ALERT_PERCENT: z.coerce.number().int().min(1).max(100).default(80),
   INBOX_EVENT_RETENTION_BATCH_SIZE: z.coerce.number().int().min(1).max(5000).default(500),
 
+  /**
+   * Operational retention (Phase 2.7G, SI-05). Technical defaults, not legal or
+   * contractual periods: they are conservative and configurable. The deletion
+   * of transport rows is disabled by default (dry-run); an operator must opt in
+   * after reviewing the report. Commercial, authorization and execution
+   * evidence has no automatic deletion here.
+   */
+  RETENTION_DRY_RUN: envBoolean(true),
+  RETENTION_OUTBOX_SENT_DAYS: z.coerce.number().int().min(1).default(30),
+  RETENTION_REALTIME_PUBLISHED_DAYS: z.coerce.number().int().min(1).default(14),
+  RETENTION_AUTHORIZATION_PUBLISHED_DAYS: z.coerce.number().int().min(1).default(14),
+  RETENTION_BATCH_SIZE: z.coerce.number().int().min(1).max(5000).default(500),
+
   // Required by API and worker runtimes only in cloud_tasks mode.
   GCP_PROJECT_ID: optionalString,
   GCP_LOCATION: optionalString,
@@ -135,6 +148,13 @@ export const envSchema = z.object({
   EXPORT_WATCHDOG_TIMEOUT_MS: z.coerce.number().int().min(60_000).default(900_000),
   EXPORT_FOLDER_CACHE_TTL_MS: z.coerce.number().int().min(60_000).default(3_600_000),
   EXPORT_DOWNLOAD_TOKEN_TTL_MS: z.coerce.number().int().min(60_000).default(600_000),
+  /**
+   * Validity of an object-storage signed URL handed to the client. It is
+   * deliberately short: the URL is a bearer credential and cannot be revoked
+   * retroactively. 15 minutes covers an immediate redirect or a manual click;
+   * the one-time download token (10 minutes) remains the primary credential.
+   */
+  EXPORT_SIGNED_URL_TTL_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(900_000),
 
   // ── Conciliación de atención (attendance_mode ↔ agente asignado) ────────────
   ATTENDANCE_RECONCILE_INTERVAL_MS: z.coerce.number().int().min(60_000).default(3_600_000),
@@ -318,6 +338,51 @@ export const envSchema = z.object({
    */
   AUTH_LOCKOUT_DURATIONS: z.string().trim().default('60,300,900,3600'),
 
+  // ── Rate limiting distribuido (Fase 2.7C) ────────────────────────────────
+  /**
+   * Presupuesto técnico compartido por línea de comunicación para envíos
+   * outbound (mensajería individual y campañas comparten el mismo bucket).
+   *
+   * Es un límite CONFIGURADO INTERNAMENTE, no un límite oficial de Meta. El
+   * valor contractual/observado del proveedor sigue pendiente de validación.
+   * Default conservador: 5/s (el valor que ya usaba el guard de campañas).
+   */
+  OUTBOUND_LINE_RATE_PER_SECOND: z.coerce.number().positive().max(1000).default(5),
+  /** Ráfaga máxima por línea (tokens de capacidad). Default: la velocidad. */
+  OUTBOUND_LINE_BURST: z.coerce.number().int().min(1).max(10_000).default(5),
+  /** Cuota técnica por tenant para acotar el monopolio de sus líneas. */
+  OUTBOUND_TENANT_RATE_PER_SECOND: z.coerce.number().positive().max(10_000).default(20),
+  OUTBOUND_TENANT_BURST: z.coerce.number().int().min(1).max(100_000).default(20),
+  /** Retención de ventanas de rate limit antes de purgarlas. */
+  RATE_LIMIT_COUNTER_RETENTION_HOURS: z.coerce.number().int().min(1).max(8760).default(24),
+  /** Retención de buckets inactivos y totalmente recargados. */
+  RATE_LIMIT_BUCKET_RETENTION_HOURS: z.coerce.number().int().min(1).max(8760).default(24),
+  /** Tamaño de lote de limpieza. */
+  RATE_LIMIT_PRUNE_BATCH_SIZE: z.coerce.number().int().min(1).max(10_000).default(1000),
+
+  // ── Concurrencia y backpressure distribuidas (Fase 2.7D) ─────────────────
+  /**
+   * Slots de ejecución simultánea para el envío outbound privado. Son límites
+   * técnicos internos de concurrencia (operaciones en vuelo), NO límites
+   * contractuales del proveedor ni cuotas comerciales por plan. El token bucket
+   * de 2.7C sigue limitando la velocidad; este semáforo limita la simultaneidad.
+   */
+  OUTBOUND_CONCURRENCY_GLOBAL: z.coerce.number().int().min(1).max(10_000).default(50),
+  OUTBOUND_CONCURRENCY_TENANT: z.coerce.number().int().min(1).max(10_000).default(10),
+  OUTBOUND_CONCURRENCY_LINE: z.coerce.number().int().min(1).max(10_000).default(5),
+  /**
+   * Duración del lease de concurrencia. Debe superar el timeout máximo de una
+   * solicitud al proveedor: la expiración recupera slots, pero no demuestra que
+   * la operación externa haya terminado.
+   */
+  OUTBOUND_CONCURRENCY_LEASE_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
+  /** Profundidad máxima de intenciones outbound pendientes por tenant. */
+  OUTBOUND_TENANT_QUEUE_LIMIT: z.coerce.number().int().min(1).max(1_000_000).default(5000),
+  /** Backoff base de un evento Inbox parked (segundos); exponencial y acotado. */
+  INBOX_PARKED_BACKOFF_SECONDS: z.coerce.number().int().min(1).max(3600).default(30),
+  INBOX_PARKED_BACKOFF_MAX_SECONDS: z.coerce.number().int().min(1).max(7200).default(300),
+
+
   // ── Endpoints públicos (rate-limits y calendario) ────────────────────────
   /** POST /api/v1/public/registro-ciudadano por IP */
   PUBLIC_REGISTRO_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
@@ -454,6 +519,24 @@ if (!parsedEnv.success) {
     .join('\n');
 
   throw new Error(`Invalid environment configuration:\n${issues}`);
+}
+
+// Límites de concurrencia coherentes: una dimensión hija nunca puede superar
+// el techo global, y el backoff máximo de parking no puede ser menor que el base.
+if (parsedEnv.data.OUTBOUND_CONCURRENCY_TENANT > parsedEnv.data.OUTBOUND_CONCURRENCY_GLOBAL) {
+  throw new Error(
+    'Invalid environment configuration:\n- OUTBOUND_CONCURRENCY_TENANT cannot exceed OUTBOUND_CONCURRENCY_GLOBAL',
+  );
+}
+if (parsedEnv.data.OUTBOUND_CONCURRENCY_LINE > parsedEnv.data.OUTBOUND_CONCURRENCY_GLOBAL) {
+  throw new Error(
+    'Invalid environment configuration:\n- OUTBOUND_CONCURRENCY_LINE cannot exceed OUTBOUND_CONCURRENCY_GLOBAL',
+  );
+}
+if (parsedEnv.data.INBOX_PARKED_BACKOFF_MAX_SECONDS < parsedEnv.data.INBOX_PARKED_BACKOFF_SECONDS) {
+  throw new Error(
+    'Invalid environment configuration:\n- INBOX_PARKED_BACKOFF_MAX_SECONDS cannot be lower than INBOX_PARKED_BACKOFF_SECONDS',
+  );
 }
 
 if (parsedEnv.data.BACKGROUND_EXECUTION_BACKEND === 'cloud_tasks') {

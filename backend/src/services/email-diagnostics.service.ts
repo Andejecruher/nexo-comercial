@@ -256,7 +256,7 @@ export class EmailDiagnosticsService {
       env.EMAIL_TEST_RATE_LIMIT_WINDOW_SECONDS,
     );
     if (count > env.EMAIL_TEST_RATE_LIMIT_MAX) {
-      const retryAfter = this.rateLimiter.remainingSeconds(
+      const retryAfter = await this.rateLimiter.remainingSeconds(
         'email_test',
         bucketKey,
         env.EMAIL_TEST_RATE_LIMIT_WINDOW_SECONDS,

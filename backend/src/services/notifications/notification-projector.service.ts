@@ -42,6 +42,9 @@ export interface ProjectedNotification {
  * never address a notification to an arbitrary user.
  */
 export function deriveNotification(event: RealtimeDurableEvent): ProjectedNotification | null {
+  // Campaign progress (and any other non-conversation event) has no
+  // notification-center projection.
+  if (!event.conversationId) return null;
   const base = {
     ...(event.communicationLineId ? { communicationLineId: event.communicationLineId } : {}),
     // Ownership is derived from the durable envelope (conversation row), never

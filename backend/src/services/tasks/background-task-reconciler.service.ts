@@ -54,7 +54,12 @@ export async function reconcilePendingBackgroundTasks(
         prisma.inboxEvent.findMany({
           where: {
             OR: [
-              { status: 'pending' },
+              {
+                status: 'pending',
+                // A parked event is not re-dispatched before its bounded
+                // backoff: it must not monopolize the reconciliation cap.
+                OR: [{ parkedUntil: null }, { parkedUntil: { lte: now } }],
+              },
               ...inboxFailedDue,
               {
                 status: 'processing',

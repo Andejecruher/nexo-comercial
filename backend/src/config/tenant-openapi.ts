@@ -267,6 +267,58 @@ export const tenantSchemas = {
     },
     ['messageId', 'outboxEventId', 'isReplay'],
   ),
+  TenantBulkJobAccepted: object(
+    {
+      job_id: uuid,
+      total: { type: 'integer', minimum: 1 },
+    },
+    ['job_id', 'total'],
+  ),
+  TenantBulkJob: object(
+    {
+      id: uuid,
+      actorId: uuid,
+      tenantId: { ...uuid, nullable: true },
+      membershipId: { ...uuid, nullable: true },
+      requestKey: uuid,
+      payloadHash: { type: 'string' },
+      createdAt: dateTime,
+      counts: { type: 'object', additionalProperties: { type: 'integer', minimum: 0 } },
+      total: { type: 'integer', minimum: 0 },
+    },
+    ['id', 'actorId', 'tenantId', 'requestKey', 'createdAt', 'counts', 'total'],
+  ),
+  TenantBulkJobPage: object(
+    {
+      items: { type: 'array', items: ref('TenantBulkJob') },
+      nextCursor: { ...uuid, nullable: true },
+    },
+    ['items', 'nextCursor'],
+  ),
+  TenantBulkItem: object(
+    {
+      id: uuid,
+      jobId: uuid,
+      conversationId: uuid,
+      status: {
+        type: 'string',
+        enum: ['pending', 'running', 'succeeded', 'failed', 'uncertain', 'blocked', 'deferred'],
+      },
+      error: { type: 'string', nullable: true },
+      attempts: { type: 'integer', minimum: 0 },
+      result: { type: 'object', nullable: true },
+      claimedAt: { ...dateTime, nullable: true },
+      finishedAt: { ...dateTime, nullable: true },
+    },
+    ['id', 'jobId', 'conversationId', 'status', 'attempts'],
+  ),
+  TenantBulkItemPage: object(
+    {
+      items: { type: 'array', items: ref('TenantBulkItem') },
+      nextCursor: { ...uuid, nullable: true },
+    },
+    ['items', 'nextCursor'],
+  ),
   TenantTicket: object(
     {
       id: uuid,
@@ -616,6 +668,100 @@ export const tenantPaths = {
         404: error('Conversation not found in the authorized tenant'),
         409: error('Line unavailable or idempotency key reused'),
         422: badRequest,
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/bulk': {
+    post: {
+      tags: ['Tenant bulk actions'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Create a tenant-owned bulk job',
+      description:
+        'Requires the operation permission (tenant.messaging.send for send_message, ' +
+        'tenant.tickets.manage for close_tickets) and the corresponding capability. ' +
+        'Bot operations are rejected until Phase 2.8. The tenant and actor are ' +
+        'derived from the authenticated context, never from the body.',
+      parameters: [
+        {
+          name: 'Idempotency-Key',
+          in: 'header',
+          required: true,
+          schema: uuid,
+        },
+      ],
+      requestBody: body(
+        json(
+          object({
+            action: { type: 'string', enum: ['send_message', 'close_tickets'] },
+            conversation_ids: { type: 'array', items: uuid, minItems: 1, maxItems: 500 },
+            message: { type: 'string', minLength: 1, maxLength: 1000 },
+          }),
+        ),
+      ),
+      responses: {
+        202: jsonResponse('Job accepted', ref('TenantBulkJobAccepted')),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, permission or capability denied'),
+        409: error('Operation blocked or idempotency key reused'),
+        500: failed,
+      },
+    },
+    get: {
+      tags: ['Tenant bulk actions'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List the actor bulk jobs in the authorized tenant',
+      parameters: [
+        { name: 'cursor', in: 'query', schema: uuid },
+        {
+          name: 'limit',
+          in: 'query',
+          schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+        },
+      ],
+      responses: {
+        200: jsonResponse('Owner-scoped bulk jobs', ref('TenantBulkJobPage')),
+        401: error('Authentication required'),
+        403: error('Tenant context or permission denied'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/bulk/{jobId}': {
+    parameters: [{ name: 'jobId', in: 'path', required: true, schema: uuid }],
+    get: {
+      tags: ['Tenant bulk actions'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Get one owned bulk job with status counts',
+      responses: {
+        200: jsonResponse('Bulk job', ref('TenantBulkJob')),
+        401: error('Authentication required'),
+        403: error('Tenant context or permission denied'),
+        404: error('Job not found in the authorized tenant'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/bulk/{jobId}/items': {
+    parameters: [{ name: 'jobId', in: 'path', required: true, schema: uuid }],
+    get: {
+      tags: ['Tenant bulk actions'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List item results of one owned bulk job',
+      parameters: [
+        { name: 'cursor', in: 'query', schema: uuid },
+        {
+          name: 'limit',
+          in: 'query',
+          schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+        },
+      ],
+      responses: {
+        200: jsonResponse('Item results', ref('TenantBulkItemPage')),
+        401: error('Authentication required'),
+        403: error('Tenant context or permission denied'),
+        404: error('Job not found in the authorized tenant'),
         500: failed,
       },
     },
@@ -1266,6 +1412,34 @@ export const tenantPaths = {
       },
     },
   },
+  '/api/v1/tenant/campaigns/{campaignId}/execute': {
+    parameters: [
+      { name: 'campaignId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    post: {
+      tags: ['Tenant campaigns'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Authorize and prepare a campaign execution',
+      description:
+        'Requires tenant.campaigns.execute, tenant.messaging.send, the campaigns and ' +
+        'messaging_outbound capabilities and TENANT_OUTBOUND_MESSAGING_ENABLED. It ' +
+        'persists a durable execution and one outbox intent per eligible recipient; ' +
+        'it does not send. A 202 means authorized/prepared, never accepted or delivered. ' +
+        'CSV recipients without individual consent evidence stay blocked. A campaign of ' +
+        'another tenant is an opaque 404.',
+      parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: uuid }],
+      responses: {
+        202: jsonResponse('Durable execution summary', object({ executionId: uuid, campaignId: uuid, status: { type: 'string' }, authorization: { type: 'string' }, preparedRecipients: { type: 'integer' }, blockedRecipients: { type: 'integer' }, totalRecipients: { type: 'integer' } }, ['executionId', 'campaignId', 'status'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, execute/send permission, capability or global gate denied'),
+        404: error('Campaign not found in the authorized tenant'),
+        409: error('No eligible recipients or idempotency key reused for another campaign'),
+        503: error('Preparation incomplete; the durable execution can be retried'),
+      },
+    },
+  },
   '/api/v1/tenant/campaigns/{campaignId}': {
     parameters: [
       { name: 'campaignId', in: 'path', required: true, schema: uuid },
@@ -1280,6 +1454,45 @@ export const tenantPaths = {
         'A campaign of another tenant or a historical campaign is an opaque 404.',
       responses: {
         200: jsonResponse('Campaign detail with owned recipients', object({ id: uuid, counts: { type: 'object' }, recipients: { type: 'array', items: { type: 'object' } } }, ['id', 'counts', 'recipients'])),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, campaign permission or campaigns capability denied'),
+        404: error('Campaign not found in the authorized tenant'),
+      },
+    },
+  },
+  '/api/v1/tenant/campaigns/{campaignId}/results': {
+    parameters: [
+      { name: 'campaignId', in: 'path', required: true, schema: uuid },
+      ...tenantHeader,
+    ],
+    get: {
+      tags: ['Tenant campaigns'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Read contextualized campaign results',
+      description:
+        'Requires tenant.campaigns.read (or manage) and the campaigns capability. ' +
+        'Returns aggregate metrics derived from persisted states only. `buckets` are ' +
+        'mutually exclusive; `evidence` is cumulative (delivered includes read). ' +
+        'Rates with a zero denominator are null, never 0. A foreign campaign UUID is ' +
+        'an opaque 404. Cache-Control is private, no-store.',
+      responses: {
+        200: jsonResponse(
+          'Campaign results: audience, exclusive buckets, cumulative evidence, processing completion and documented denominators',
+          object(
+            {
+              campaignId: uuid,
+              tenantId: uuid,
+              audience: { type: 'object' },
+              buckets: { type: 'object' },
+              evidence: { type: 'object' },
+              processing: { type: 'object' },
+              rates: { type: 'object' },
+              denominators: { type: 'object' },
+            },
+            ['campaignId', 'tenantId', 'audience', 'buckets', 'evidence', 'processing', 'rates', 'denominators'],
+          ),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, campaign permission or campaigns capability denied'),

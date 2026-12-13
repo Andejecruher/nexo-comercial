@@ -12,6 +12,7 @@ import {
 import { Router, type Express, type Request, type Response } from 'express';
 
 import { env } from '../config/env.config';
+import { requireActiveSession } from '../middlewares/require-active-session.middleware';
 import { AnalyticsController } from '../controllers/analytics.controller';
 import { ConversationsController } from '../controllers/conversations.controller';
 import { HandoverController } from '../controllers/handover.controller';
@@ -44,8 +45,11 @@ import { TenantService } from '../services/tenants/tenant.service';
 import { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
 import { TenantContextService } from '../services/tenants/tenant-context.service';
 import { TenantCapabilityService } from '../services/tenants/tenant-capability.service';
+import { CampaignExecutionGuard } from '../services/campaigns/campaign-execution.guard';
 import { TenantOutboundMessagingGate } from '../services/tenants/tenant-messaging-availability';
 import { TenantOutboundMessagingService } from '../services/tenants/tenant-outbound-messaging.service';
+import { BulkActionQueue } from '../services/bulk/bulk-action-queue.service';
+import { TenantBulkActionService } from '../services/bulk/tenant-bulk-action.service';
 import {
   createOwnerTenantsRouter,
   createPublicTenantsRouter,
@@ -75,11 +79,17 @@ import { MailtrapEmailProvider } from '../services/email/mailtrap-email.provider
 import { EventService } from '../services/event.service';
 import { InboxProcessorService } from '../services/events/inbox-processor.service';
 import { OutboxProcessorService } from '../services/events/outbox-processor.service';
+import { OutboxAdmissionService } from '../services/events/outbox-admission.service';
+import { DistributedSemaphore } from '../services/concurrency/distributed-semaphore.service';
 import { LockoutService } from '../services/lockout.service';
 import { MessageService } from '../services/message.service';
 import { NeighborhoodsService } from '../services/neighborhoods.service';
 import { NewsletterService } from '../services/newsletter.service';
 import { PostgresRateLimiter } from '../services/postgres-rate-limiter.service';
+import {
+  DistributedRateLimiter,
+  outboundMessagePolicy,
+} from '../services/rate-limit/distributed-rate-limiter.service';
 import { ConversationStateMachine } from '../services/orchestrator/conversation-state-machine';
 import { PasswordResetService } from '../services/password-reset.service';
 import { PrismaService } from '../services/prisma.service';
@@ -125,6 +135,7 @@ import { createTicketsRouter } from './tickets.routes';
 import { createUsersRouter, createUserProfileRouter } from './users.routes';
 import { createTemplatesRouter } from './templates.routes';
 import { createTenantMessagingRouter } from './tenant-messaging.routes';
+import { createTenantBulkRouter } from './tenant-bulk.routes';
 import { createTenantCrmRouter } from './tenant-crm.routes';
 import { createTenantTicketsRouter } from './tenant-tickets.routes';
 import { createTenantNotificationsRouter } from './tenant-notifications.routes';
@@ -144,8 +155,44 @@ export function registerRoutes(
   const apiRouter = Router();
   const taskDispatcher = createBackgroundTaskDispatcher();
 
+  // Phase 2.7E (SI-03): one authoritative session policy for every protected
+  // API surface. Public authentication flows are skipped because their
+  // credential is not an access token (a stale Authorization header must not
+  // block login/refresh/recovery). Webhooks and Pub/Sub push authenticate with
+  // their own mechanisms and do not carry a user Bearer token.
+  const sessionGuard = requireActiveSession(deps.prisma, {
+    requireToken: false,
+    skipPaths: [
+      '/auth/login',
+      '/auth/refresh',
+      '/auth/forgot-password',
+      '/auth/reset-password',
+      '/auth/activate-account',
+    ],
+  });
+  apiRouter.use((req, res, next) => {
+    void sessionGuard(req, res, next);
+  });
+
   // ── Servicios base ─────────────────────────────────────────────────────────
   const rateLimiter = new PostgresRateLimiter(deps.prisma);
+  const distributedRateLimiter = new DistributedRateLimiter(deps.prisma, [
+    outboundMessagePolicy({
+      linePerSecond: env.OUTBOUND_LINE_RATE_PER_SECOND,
+      burst: env.OUTBOUND_LINE_BURST,
+      tenantPerSecond: env.OUTBOUND_TENANT_RATE_PER_SECOND,
+      tenantBurst: env.OUTBOUND_TENANT_BURST,
+    }),
+  ]);
+  const distributedSemaphore = new DistributedSemaphore(deps.prisma, {
+    globalCapacity: env.OUTBOUND_CONCURRENCY_GLOBAL,
+    tenantCapacity: env.OUTBOUND_CONCURRENCY_TENANT,
+    lineCapacity: env.OUTBOUND_CONCURRENCY_LINE,
+    leaseSeconds: env.OUTBOUND_CONCURRENCY_LEASE_SECONDS,
+  });
+  const outboxAdmission = new OutboxAdmissionService(deps.prisma, {
+    limit: env.OUTBOUND_TENANT_QUEUE_LIMIT,
+  });
   const whatsappLineConfigResolver = new WhatsAppLineConfigResolver(deps.prisma);
   const whatsappProvider = new WhatsAppProvider(rateLimiter, whatsappLineConfigResolver);
   const lockoutService = new LockoutService(deps.prisma);
@@ -247,11 +294,24 @@ export function registerRoutes(
   );
 
   // outboxProcessor se crea antes de inboxProcessor para inyectarlo como dep
+  const campaignGuard = new CampaignExecutionGuard(deps.prisma, {
+    provider: whatsappProvider,
+    capabilities: tenantCapabilities,
+    outboundEnabled: () => env.TENANT_OUTBOUND_MESSAGING_ENABLED,
+    distributedRateLimiter,
+  });
   const outboxProcessor = new OutboxProcessorService(
     deps.prisma,
     whatsappProvider,
     taskDispatcher,
-    { pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS, realtimeNotifier, tenantCapabilities },
+    {
+      pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS,
+      realtimeNotifier,
+      tenantCapabilities,
+      campaignGuard,
+      distributedRateLimiter,
+      distributedSemaphore,
+    },
   );
 
   // Late-bound: the inbox processor is created before the ingestion service.
@@ -392,6 +452,12 @@ export function registerRoutes(
     ),
   );
   const tenantOutboundGate = TenantOutboundMessagingGate.fromServerConfig();
+  const tenantOutboundMessaging = new TenantOutboundMessagingService(
+    deps.prisma,
+    outboxProcessor,
+    tenantOutboundGate,
+    outboxAdmission,
+  );
   apiRouter.use(
     '/tenant/messaging',
     createTenantMessagingRouter({
@@ -400,12 +466,21 @@ export function registerRoutes(
       capabilities: tenantCapabilities,
       outbound: {
         gate: tenantOutboundGate,
-        service: new TenantOutboundMessagingService(
-          deps.prisma,
-          outboxProcessor,
-          tenantOutboundGate,
-        ),
+        service: tenantOutboundMessaging,
       },
+    }),
+  );
+  apiRouter.use(
+    '/tenant/bulk',
+    createTenantBulkRouter({
+      contexts: tenantContextService,
+      service: new TenantBulkActionService(
+        deps.prisma,
+        new BulkActionQueue(deps.prisma),
+        { service: tenantOutboundMessaging, gate: tenantOutboundGate },
+        tenantCapabilities,
+        realtimeNotifier,
+      ),
     }),
   );
   apiRouter.use(
@@ -439,6 +514,8 @@ export function registerRoutes(
       contexts: tenantContextService,
       prisma: deps.prisma,
       capabilities: tenantCapabilities,
+      outboundGate: TenantOutboundMessagingGate.fromServerConfig(),
+      outboxAdmission,
     }),
   );
   apiRouter.use(

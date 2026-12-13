@@ -57,7 +57,7 @@ export class LockoutService {
     );
 
     if (count > env.AUTH_RATE_LIMIT_MAX) {
-      const ttl = this.rateLimiter.remainingSeconds(
+      const ttl = await this.rateLimiter.remainingSeconds(
         SCOPES.loginIp,
         ip,
         env.AUTH_RATE_LIMIT_WINDOW_SECONDS,
@@ -88,7 +88,7 @@ export class LockoutService {
     const count = await this.rateLimiter.increment(SCOPES.refreshIp, ip, windowSeconds);
 
     if (count > max) {
-      const ttl = this.rateLimiter.remainingSeconds(SCOPES.refreshIp, ip, windowSeconds);
+      const ttl = await this.rateLimiter.remainingSeconds(SCOPES.refreshIp, ip, windowSeconds);
       logSecurityEvent({
         type: 'RATE_LIMIT_EXCEEDED',
         ip,
