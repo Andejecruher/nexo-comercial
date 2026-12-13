@@ -29,8 +29,12 @@ import {
 } from '../tasks/cloud-tasks-dispatcher.service';
 import { WhatsAppProvider } from '../whatsapp/whatsapp.provider';
 import { OutboxProcessorService } from './outbox-processor.service';
-import { TENANT_CAPABILITY } from '../tenants/tenant-capability.catalog';
 import type { TenantCapabilityService } from '../tenants/tenant-capability.service';
+import {
+  parkReasonCode,
+  resolveInboundExecution,
+  type InboundParkReason,
+} from '../ingress/inbound-execution-boundary';
 
 const BATCH_WINDOW_LEASE_MS = 5 * 60_000;
 
@@ -42,6 +46,7 @@ interface InboxWorkItem {
   parsedMessage: ParsedWebhookMessage;
   retryCount: number;
   correlationId: string;
+  lockToken?: string;
 }
 
 type InboxClaimRow = {
@@ -49,6 +54,7 @@ type InboxClaimRow = {
   payload: Prisma.JsonValue;
   retryCount: number;
   idempotencyKey: string | null;
+  lockedBy: string | null;
 };
 
 export class InboxProcessorService {
@@ -121,6 +127,17 @@ export class InboxProcessorService {
       throw new Error('Inbox event is still being processed');
     }
 
+    // Bounded parking backoff: a task redelivery for an event that was parked
+    // moments ago must not re-run the whole authorization attempt. The poller
+    // applies the same rule with the database clock; this is a cheap damper.
+    if (
+      event.status === 'pending' &&
+      event.parkedUntil &&
+      event.parkedUntil.getTime() > Date.now()
+    ) {
+      return 'noop';
+    }
+
     const parsedMessage = event.payload as unknown as ParsedWebhookMessage;
     if (!isParsedWebhookMessage(parsedMessage)) {
       await this.prisma.inboxEvent.updateMany({
@@ -135,31 +152,16 @@ export class InboxProcessorService {
       return 'processed';
     }
 
-    // Inbound capability: park the durable event without running any consumer.
-    // It stays pending and is resumed only when the capability is enabled again.
-    if (
-      event.tenantId &&
-      this.tenantCapabilities &&
-      !(await this.tenantCapabilities.isEnabledForTenant(
-        event.tenantId,
-        TENANT_CAPABILITY.messagingInbound,
-      ))
-    ) {
-      log('debug', 'inbox.parked_capability_disabled', event.id, {
-        inboxEventId,
-        tenantId: event.tenantId,
-      });
+    // One execution boundary for every transport: Cloud Tasks, polling,
+    // batching and lease recovery decide from the same persisted ownership.
+    const decision = await resolveInboundExecution(
+      this.prisma,
+      this.tenantCapabilities,
+      event,
+    );
+    if (!decision.allowed) {
+      await this.parkEvent(event.id, decision.reason);
       return 'noop';
-    }
-
-    // Controlled recovery: a parked event was persisted before its commercial
-    // state existed. Re-running the idempotent ingestion (same wamid) recreates
-    // it with the persisted owner, never a historical fallback.
-    if (event.tenantId && !event.ingestedAt && this.resumeIngestion) {
-      await this.resumeIngestion(
-        parsedMessage,
-        event.correlationId ?? event.idempotencyKey ?? inboxEventId,
-      );
     }
 
     // En modo batching positivo redirigimos al agregador por conversación en lugar de procesar un turno único.
@@ -186,6 +188,7 @@ export class InboxProcessorService {
         parsedMessage,
         retryCount: event.retryCount,
         correlationId: event.correlationId ?? event.idempotencyKey ?? inboxEventId,
+        lockToken: `worker-${process.pid}`,
       },
       true,
     );
@@ -240,6 +243,31 @@ export class InboxProcessorService {
     const correlationId = item.correlationId;
 
     try {
+      // Re-read persisted ownership. The message payload is never an input to
+      // the owner decision, and every transport runs this same boundary.
+      const event = await this.prisma.inboxEvent.findUnique({ where: { id: inboxEventId } });
+      if (!event) return;
+      const decision = await resolveInboundExecution(
+        this.prisma,
+        this.tenantCapabilities,
+        event,
+      );
+      if (!decision.allowed) {
+        await this.parkEvent(inboxEventId, decision.reason, item.lockToken);
+        return;
+      }
+
+      // Controlled recovery: a parked event was persisted before its
+      // commercial state existed. Re-running the idempotent ingestion (same
+      // wamid) recreates it with the persisted owner, never a historical
+      // fallback, and never duplicates the message.
+      if (event.tenantId && !event.ingestedAt && this.resumeIngestion) {
+        await this.resumeIngestion(
+          parsedMessage,
+          event.correlationId ?? event.idempotencyKey ?? inboxEventId,
+        );
+      }
+
       const orchestrator = await this.buildOrchestrator(correlationId);
       await orchestrator.handleInboundMessage(
         parsedMessage.phone,
@@ -289,12 +317,55 @@ export class InboxProcessorService {
     }
   }
 
+  /**
+   * Releases a claimed event back to `pending` without running any consumer.
+   * Ownership, line, reason and the event itself are preserved; no retry budget
+   * is consumed and no commercial effect is produced.
+   */
+  private async parkEvent(
+    inboxEventId: string,
+    reason: InboundParkReason,
+    lockToken?: string,
+  ): Promise<void> {
+    const code = parkReasonCode(reason);
+    // Bounded exponential backoff: a permanently ineligible event is retried
+    // at most every `INBOX_PARKED_BACKOFF_MAX_SECONDS`, so it cannot monopolize
+    // the polling batch. It never consumes the provider retry budget and the
+    // event is never discarded.
+    const baseSeconds = env.INBOX_PARKED_BACKOFF_SECONDS;
+    const maxSeconds = env.INBOX_PARKED_BACKOFF_MAX_SECONDS;
+    const ownership = lockToken
+      ? Prisma.sql`status = 'processing' AND locked_by = ${lockToken}`
+      : Prisma.sql`status IN ('pending', 'failed')`;
+    await this.prisma.$executeRaw`
+      UPDATE inbox_events
+      SET status = 'pending',
+          locked_at = NULL,
+          locked_by = NULL,
+          last_error = ${code},
+          last_error_at = clock_timestamp(),
+          park_count = park_count + 1,
+          parked_until = clock_timestamp() + make_interval(
+            secs => LEAST(
+              ${maxSeconds}::double precision,
+              ${baseSeconds}::double precision * power(2, LEAST(park_count, 10))
+            ) + random() * ${baseSeconds}::double precision * 0.2
+          )
+      WHERE id = ${inboxEventId}::uuid
+        AND ${ownership}
+    `;
+    log('debug', 'inbox.parked', inboxEventId, { inboxEventId, reason: code });
+  }
+
   private async claimDbBatch(): Promise<InboxWorkItem[]> {
     const rows = await this.prisma.$queryRaw<InboxClaimRow[]>(Prisma.sql`
       WITH eligible AS (
         SELECT ie.id
         FROM inbox_events ie
-        WHERE ie.status = 'pending'
+        WHERE (
+            ie.status = 'pending'
+            AND (ie.parked_until IS NULL OR ie.parked_until <= now())
+          )
           OR (
             ie.status = 'failed'
             AND ie.retry_count <= ${QUEUE_CONFIG.MAX_RETRIES}
@@ -322,7 +393,8 @@ export class InboxProcessorService {
         ie.id,
         ie.payload,
         ie.retry_count AS "retryCount",
-        ie.idempotency_key AS "idempotencyKey"
+        ie.idempotency_key AS "idempotencyKey",
+        ie.locked_by AS "lockedBy"
     `);
 
     return rows.map((row) => ({
@@ -330,6 +402,7 @@ export class InboxProcessorService {
       parsedMessage: row.payload as unknown as ParsedWebhookMessage,
       retryCount: row.retryCount,
       correlationId: row.idempotencyKey ?? row.id,
+      lockToken: row.lockedBy ?? 'inbox-poller',
     }));
   }
 
@@ -427,6 +500,11 @@ export class InboxProcessorService {
           payload: Prisma.JsonValue;
           retry_count: number;
           created_at: Date;
+          tenant_id: string | null;
+          communication_line_id: string | null;
+          wamid: string;
+          correlation_id: string | null;
+          idempotency_key: string | null;
         }>
       >(
         Prisma.sql`
@@ -435,7 +513,16 @@ export class InboxProcessorService {
             FROM inbox_events ie
             WHERE ie.phone = ${phone}
               AND ie.batch_generation = ${generation}
-              AND ie.status IN ('pending', 'failed', 'processing')
+              AND (
+                ie.status IN ('pending', 'failed')
+                OR (
+                  ie.status = 'processing'
+                  AND (
+                    ie.locked_at IS NULL
+                    OR ie.locked_at <= now() - make_interval(secs => ${QUEUE_LEASE_MS / 1000})
+                  )
+                )
+              )
             ORDER BY ie.created_at ASC, ie.id ASC
             FOR UPDATE SKIP LOCKED
           ),
@@ -444,9 +531,12 @@ export class InboxProcessorService {
             SET status = 'processing', locked_at = now(), locked_by = ${claimToken}
             FROM eligible
             WHERE ie.id = eligible.id
-            RETURNING ie.id, ie.payload, ie.retry_count, ie.created_at
+            RETURNING ie.id, ie.payload, ie.retry_count, ie.created_at,
+              ie.tenant_id, ie.communication_line_id, ie.wamid, ie.correlation_id,
+              ie.idempotency_key
           )
-          SELECT id, payload, retry_count, created_at
+          SELECT id, payload, retry_count, created_at, tenant_id,
+            communication_line_id, wamid, correlation_id, idempotency_key
           FROM updated
           ORDER BY created_at ASC, id ASC
         `,
@@ -457,8 +547,33 @@ export class InboxProcessorService {
         return 'processed';
       }
 
+      // Batch processing is not exempt from the inbound execution boundary.
+      // Unauthorized fragments are parked individually; authorized fragments
+      // keep their original membership and order.
+      const authorized: typeof rows = [];
+      for (const row of rows) {
+        const decision = await resolveInboundExecution(this.prisma, this.tenantCapabilities, {
+          id: row.id,
+          tenantId: row.tenant_id,
+          communicationLineId: row.communication_line_id,
+          wamid: row.wamid,
+          correlationId: row.correlation_id,
+          idempotencyKey: row.idempotency_key,
+          createdAt: row.created_at,
+        });
+        if (!decision.allowed) {
+          await this.parkEvent(row.id, decision.reason, claimToken);
+          continue;
+        }
+        authorized.push(row);
+      }
+      if (authorized.length === 0) {
+        await this.completeBatchClaim(phone, generation, claimToken);
+        return 'noop';
+      }
+
       const orchestrator = await this.buildOrchestrator(`batch:${phone}:${generation}`);
-      const fragments = rows.map((row) => ({
+      const fragments = authorized.map((row) => ({
         ...(row.payload as unknown as ParsedWebhookMessage),
         inboxEventId: row.id,
         createdAt: row.created_at,

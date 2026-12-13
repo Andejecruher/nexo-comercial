@@ -50,6 +50,10 @@ function buildProcessor() {
         retryCount: 0,
         correlationId: 'corr-1',
         idempotencyKey: null,
+        tenantId: null,
+        communicationLineId: null,
+        wamid: 'wamid-1',
+        createdAt: new Date('2026-01-01T00:00:00Z'),
       })),
       updateMany,
     },
@@ -149,6 +153,11 @@ describe('InboxProcessorService poison-pill handling', () => {
             payload,
             retry_count: 0,
             created_at: new Date(),
+            tenant_id: null,
+            communication_line_id: null,
+            wamid: 'wamid-1',
+            correlation_id: 'corr-1',
+            idempotency_key: null,
           },
         ];
       }
