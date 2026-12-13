@@ -109,7 +109,8 @@ enum UserInvitationStatus {
 }
 
 model User {
-  campaigns      Campaign[]
+  campaigns          Campaign[]
+  campaignExecutions CampaignExecution[] @relation("CampaignExecutionActor")
   id             String     @id @default(uuid()) @db.Uuid
   email          String     @unique @db.VarChar(255)
   hashedPassword String     @map("hashed_password") @db.VarChar(255)
@@ -182,6 +183,9 @@ model ExportJob {
   errorCode               String?         @map("error_code") @db.VarChar(80)
   lastError               String?         @map("last_error") @db.Text
   requestedByUserId       String          @map("requested_by_user_id") @db.Uuid
+  /// Explicit authorization class. NULL is a legacy, unclassified row and is
+  /// contained (never executed or downloaded). New rows must be classified.
+  authorizationKind      String?         @map("authorization_kind") @db.VarChar(32)
   requestedAt             DateTime        @default(now()) @map("requested_at") @db.Timestamptz(6)
   expiresAt               DateTime        @map("expires_at") @db.Timestamptz(6)
   completedAt             DateTime?       @map("completed_at") @db.Timestamptz(6)
@@ -191,6 +195,7 @@ model ExportJob {
   @@index([requestedByUserId, createdAt])
   @@index([status, expiresAt])
   @@index([status, completedAt])
+  @@index([authorizationKind, status])
   @@map("export_jobs")
 }
 
@@ -766,6 +771,11 @@ model InboxEvent {
   lastError           String?          @map("last_error") @db.Text
   lockedAt            DateTime?        @map("locked_at") @db.Timestamptz(6)
   lockedBy            String?          @map("locked_by") @db.VarChar(255)
+  /// Bounded parking backoff. A parked event is not re-selected before this
+  /// instant; it never consumes the provider retry budget.
+  parkedUntil         DateTime?        @map("parked_until") @db.Timestamptz(6)
+  /// Number of times the event was parked (backoff exponent only, not retries).
+  parkCount           Int              @default(0) @map("park_count")
   idempotencyKey      String?          @map("idempotency_key") @db.VarChar(255)
   createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   processedAt         DateTime?        @map("processed_at") @db.Timestamptz(6)
@@ -773,6 +783,7 @@ model InboxEvent {
   @@index([phone])
   @@index([createdAt])
   @@index([status, createdAt])
+  @@index([status, parkedUntil])
   @@index([messageId])
   @@index([tenantId])
   @@index([communicationLineId])
@@ -830,6 +841,9 @@ model OutboxEvent {
   messageId           String?           @map("message_id") @db.Uuid
   communicationLineId String?           @map("communication_line_id") @db.Uuid
   actorUserId         String?           @map("actor_user_id") @db.Uuid
+  /// Campaign-origin intent. When set, the worker must revalidate the campaign
+  /// execution before any provider call; a tampered payload is never trusted.
+  campaignRecipientId String?          @unique @map("campaign_recipient_id") @db.Uuid
   correlationId       String?           @map("correlation_id") @db.VarChar(255)
   phone               String            @db.VarChar(30)
   payload             Json              @db.JsonB
@@ -849,13 +863,16 @@ model OutboxEvent {
   idempotencyKey      String            @map("idempotency_key") @db.VarChar(255)
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   sentAt              DateTime?         @map("sent_at") @db.Timestamptz(6)
+  campaignRecipient   CampaignRecipient? @relation(fields: [campaignRecipientId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([phone])
   @@index([status, nextRetryAt])
   @@index([conversationId])
+  @@index([tenantId, createdAt])
   @@index([tenantId, status, nextRetryAt])
   @@index([tenantId, messageId])
   @@index([tenantId, communicationLineId])
+  @@index([campaignRecipientId])
   @@map("outbox_events")
 }
 
@@ -889,6 +906,67 @@ model RealtimeOutboxEvent {
   @@index([tenantId, createdAt])
   @@index([conversationId])
   @@map("realtime_outbox_events")
+}
+
+/// Closed catalog of authorization subjects that can be invalidated.
+/// A subject names the resource whose derived authorization must be
+/// re-evaluated; the event never carries the effective authorization itself.
+enum AuthorizationInvalidationSubject {
+  session
+  user
+  membership
+  role
+  permission
+  capability
+  tenant
+  line
+  credential
+  platform_authorization
+
+  @@map("authorization_invalidation_subject")
+}
+
+enum AuthorizationInvalidationStatus {
+  pending
+  publishing
+  published
+  failed
+  dead_lettered
+
+  @@map("authorization_invalidation_status")
+}
+
+/// Durable intent to invalidate cached/derived authorization across every
+/// process. It is written in the same transaction as the authorization
+/// mutation; a relay publishes it to Pub/Sub afterwards. Consumers never apply
+/// the payload as a state snapshot: they drop derived state and re-read
+/// PostgreSQL, so duplicates, delays and out-of-order delivery are safe.
+model AuthorizationInvalidationEvent {
+  id            String                           @id @default(uuid()) @db.Uuid
+  /// Monotonic insertion order used only as a per-instance catch-up cursor.
+  /// It is never an authorization decision or an ordering authority.
+  sequence      BigInt                           @unique @default(autoincrement())
+  subject       AuthorizationInvalidationSubject
+  subjectId     String                           @map("subject_id") @db.VarChar(255)
+  tenantId      String?                          @map("tenant_id") @db.Uuid
+  reason        String?                          @db.VarChar(100)
+  correlationId String                           @map("correlation_id") @db.VarChar(255)
+  occurredAt    DateTime                         @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  status        AuthorizationInvalidationStatus   @default(pending)
+  attempts      Int                              @default(0)
+  nextRetryAt   DateTime?                        @map("next_retry_at") @db.Timestamptz(6)
+  lockedAt      DateTime?                        @map("locked_at") @db.Timestamptz(6)
+  lockedBy      String?                          @map("locked_by") @db.VarChar(255)
+  publishedAt   DateTime?                        @map("published_at") @db.Timestamptz(6)
+  lastError     String?                          @map("last_error") @db.Text
+  createdAt     DateTime                         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime                         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status, nextRetryAt])
+  @@index([tenantId, occurredAt])
+  @@index([subject, subjectId])
+  @@index([occurredAt])
+  @@map("authorization_invalidation_events")
 }
 
 /// Notificaciones del centro de notificaciones del panel admin.
@@ -1243,6 +1321,7 @@ model Assignment {
 
 model CommunicationLine {
   campaigns                 Campaign[]
+  campaignExecutions        CampaignExecution[]
   id                        String              @id @default(uuid()) @db.Uuid
   tenantId                  String?             @map("communication_line_tenant_id") @db.Uuid
   channel                   ConversationChannel @default(whatsapp)
@@ -1646,6 +1725,7 @@ model RefreshSession {
 
   @@unique([userId, deviceId, jti])
   @@index([userId, createdAt])
+  @@index([jti])
   @@index([expiresAt])
   @@map("refresh_sessions")
 }
@@ -1662,6 +1742,82 @@ model RateLimitCounter {
   @@id([scope, bucketKey, windowStart])
   @@index([scope, windowStart])
   @@map("rate_limit_counters")
+}
+
+/// Token bucket distribuido para presupuestos técnicos compartidos entre
+/// procesos (Fase 2.7C). `tokens` está en mili-tokens (1 token = 1000) y
+/// `updated_at` lo escribe el reloj de PostgreSQL, nunca el reloj del worker.
+/// La identidad (policy, dimension, bucketKey) se deriva de recursos
+/// persistidos; nunca de un payload arbitrario.
+model RateLimitBucket {
+  policy     String   @db.VarChar(50)
+  dimension  String   @db.VarChar(30)
+  bucketKey  String   @map("bucket_key") @db.VarChar(255)
+  tokens     Int
+  updatedAt  DateTime @map("updated_at") @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Persisted effective configuration. Capacity/refill can only decrease:
+  /// a process with a stale larger configuration never increases the shared
+  /// budget. NULL exists only for pre-2.7E rows; the next acquisition adopts
+  /// the incoming value with the same LEAST rule.
+  capacityMilli        Int? @map("capacity_milli")
+  refillMilliPerSecond  Int? @map("refill_milli_per_second")
+
+  @@id([policy, dimension, bucketKey])
+  @@index([updatedAt])
+  @@map("rate_limit_buckets")
+}
+
+/// Durable round-robin cursor for fair outbound tenant selection (Phase 2.7D).
+/// `deferredUntil` is a bounded backoff set when a tenant is rate-limited or
+/// has no concurrency capacity; it never hides or deletes work.
+model TenantWorkScheduler {
+  tenantId        String    @id @map("tenant_id") @db.Uuid
+  lastServedAt    DateTime? @map("last_served_at") @db.Timestamptz(6)
+  deferredUntil   DateTime? @map("deferred_until") @db.Timestamptz(6)
+  lastDeferReason String?   @map("last_defer_reason") @db.VarChar(100)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([lastServedAt])
+  @@index([deferredUntil])
+  @@map("tenant_work_scheduler")
+}
+
+/// Effective capacity of a shared concurrency resource. Capacity changes are
+/// applied conservatively: a decrease is immediate, an increase only when no
+/// active lease exists, so a rolling deploy never over-admits.
+model ConcurrencyResource {
+  resourceType String   @map("resource_type") @db.VarChar(30)
+  resourceKey  String   @map("resource_key") @db.VarChar(255)
+  capacity     Int
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@id([resourceType, resourceKey])
+  @@map("concurrency_resources")
+}
+
+/// One admitted in-flight operation. Owned by (holderId, holderToken); release
+/// and renewal are token-fenced so an obsolete holder cannot free another
+/// worker's slot. Expiry is a conservative recovery bound, not proof that the
+/// external provider finished.
+model ConcurrencyLease {
+  id           String   @id @default(uuid()) @db.Uuid
+  resourceType String   @map("resource_type") @db.VarChar(30)
+  resourceKey  String   @map("resource_key") @db.VarChar(255)
+  holderId     String   @map("holder_id") @db.VarChar(255)
+  holderToken  String   @unique @map("holder_token") @db.VarChar(64)
+  jobKind      String   @map("job_kind") @db.VarChar(30)
+  jobId        String?  @map("job_id") @db.Uuid
+  acquiredAt   DateTime @map("acquired_at") @db.Timestamptz(6)
+  renewedAt    DateTime @map("renewed_at") @db.Timestamptz(6)
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@index([resourceType, resourceKey, expiresAt])
+  @@index([expiresAt])
+  @@index([jobKind, jobId])
+  @@map("concurrency_leases")
 }
 
 /// Estado de lockout progresivo por identidad (email/phone/IP) sobre PostgreSQL.
@@ -1759,6 +1915,15 @@ enum CampaignDispatchState {
   uncertain
 }
 
+enum CampaignExecutionStatus {
+  authorized
+  preparing
+  prepared
+  revoked
+
+  @@map("campaign_execution_status")
+}
+
 model Campaign {
   attachment         CampaignAttachment?
   id                 String              @id @default(uuid()) @db.Uuid
@@ -1782,6 +1947,7 @@ model Campaign {
   createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
   recipients         CampaignRecipient[]
+  executions         CampaignExecution[]
   creator            User                @relation(fields: [createdBy], references: [id], onDelete: Restrict)
   line               CommunicationLine   @relation(fields: [lineId], references: [id], onDelete: Restrict)
   tenant             Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -1802,6 +1968,11 @@ model Campaign {
 model CampaignRecipient {
   id            String                @id @default(uuid()) @db.Uuid
   campaignId    String                @map("campaign_id") @db.Uuid
+  /// Durable execution authorization this recipient intent belongs to. The
+  /// database trigger requires the execution to belong to the same campaign.
+  executionId   String?               @map("execution_id") @db.Uuid
+  authorizedAt  DateTime?             @map("authorized_at") @db.Timestamptz(6)
+  eligibilityCode String?             @map("eligibility_code") @db.VarChar(80)
   citizenId     String?               @map("citizen_id") @db.Uuid
   phone         String                @db.VarChar(16)
   // Resolved at creation: edits to CSV/citizen data cannot change a queued send.
@@ -1822,10 +1993,13 @@ model CampaignRecipient {
   updatedAt     DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
   campaign      Campaign              @relation(fields: [campaignId], references: [id], onDelete: Restrict)
   citizen       Citizen?              @relation(fields: [citizenId], references: [id], onDelete: SetNull)
+  execution     CampaignExecution?    @relation(fields: [executionId], references: [id], onDelete: Restrict)
+  outboxEvent   OutboxEvent?
 
   @@unique([campaignId, phone])
   @@index([campaignId, status])
   @@index([campaignId, dispatchState, nextAttemptAt])
+  @@index([executionId])
   @@map("campaign_recipients")
 }
 
@@ -1845,6 +2019,11 @@ model CampaignAttachment {
   mediaType  String            @map("media_type") @db.VarChar(20)
   url        String            @db.Text
   viewUrl    String            @map("view_url") @db.Text
+  /// Provider media id materialized for this private attachment. It is bound to
+  /// the line that uploaded it and is never reused across tenants or lines.
+  providerMediaId       String?   @map("provider_media_id") @db.VarChar(255)
+  providerMediaLineId   String?   @map("provider_media_line_id") @db.Uuid
+  providerMediaAt       DateTime? @map("provider_media_at") @db.Timestamptz(6)
   createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   campaignId String?           @unique @map("campaign_id") @db.Uuid
   campaign   Campaign?         @relation(fields: [campaignId], references: [id], onDelete: Restrict)
@@ -1859,17 +2038,82 @@ model CampaignAttachment {
   @@map("campaign_attachments")
 }
 
-// Durable administrative queue. Items are claimed before invoking domain services.
-model ConversationBulkJob {
-  id          String                 @id @default(uuid()) @db.Uuid
-  actorId     String                 @db.Uuid
-  requestKey  String                 @db.Uuid
-  payloadHash String
-  payload     Json
-  createdAt   DateTime               @default(now()) @db.Timestamptz(6)
-  items       ConversationBulkItem[]
+/// Durable authorization for one commercial execution of a prepared campaign.
+/// It records who authorized it and for which tenant/line/template, never a
+/// credential or a signed URL. Ownership is immutable (database trigger).
+model CampaignExecution {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  tenantId            String                  @map("tenant_id") @db.Uuid
+  campaignId          String                  @map("campaign_id") @db.Uuid
+  actorUserId         String                  @map("actor_user_id") @db.Uuid
+  communicationLineId String                  @map("communication_line_id") @db.Uuid
+  templateId          String                  @map("template_id") @db.VarChar(100)
+  correlationId       String                  @map("correlation_id") @db.VarChar(255)
+  idempotencyKey      String                  @map("idempotency_key") @db.VarChar(255)
+  status              CampaignExecutionStatus @default(authorized)
+  authorizedAt        DateTime                @default(now()) @map("authorized_at") @db.Timestamptz(6)
+  preparedAt          DateTime?               @map("prepared_at") @db.Timestamptz(6)
+  revokedAt           DateTime?               @map("revoked_at") @db.Timestamptz(6)
+  revokeReason        String?                 @map("revoke_reason") @db.VarChar(80)
+  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@unique([actorId, requestKey])
+  tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  campaign Campaign            @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  actor    User                @relation("CampaignExecutionActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  line     CommunicationLine   @relation(fields: [communicationLineId], references: [id], onDelete: Restrict)
+  recipients CampaignRecipient[]
+
+  @@unique([tenantId, campaignId], map: "uq_campaign_executions_tenant_campaign")
+  @@unique([tenantId, id], map: "uq_campaign_executions_tenant_id_id")
+  @@unique([tenantId, idempotencyKey], map: "uq_campaign_executions_tenant_idempotency")
+  @@index([tenantId, status])
+  @@index([campaignId])
+  @@map("campaign_executions")
+}
+
+/// Tenant-scoped do-not-contact entry. A phone number excluded by tenant A has
+/// no effect on tenant B: there is no global identity.
+model CampaignExclusion {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  channel           String   @default("whatsapp") @db.VarChar(20)
+  recipientIdentity String   @map("recipient_identity") @db.VarChar(32)
+  excludedAt        DateTime @default(now()) @map("excluded_at") @db.Timestamptz(6)
+  source            String   @db.VarChar(40)
+  reason            String?  @db.VarChar(255)
+  evidence          Json     @default("{}") @db.JsonB
+  createdBy         String?  @map("created_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, channel, recipientIdentity], map: "uq_campaign_exclusions_tenant_channel_identity")
+  @@index([tenantId, recipientIdentity])
+  @@map("campaign_exclusions")
+}
+
+// Durable administrative queue. Items are claimed before invoking domain services.
+// tenantId is the durable owner: NULL means the explicit platform-historical path.
+// It is never inferred from actorId (a user can belong to several companies).
+model ConversationBulkJob {
+  id           String                 @id @default(uuid()) @db.Uuid
+  actorId      String                 @db.Uuid
+  tenantId     String?                @map("tenant_id") @db.Uuid
+  membershipId String?                @map("membership_id") @db.Uuid
+  requestKey   String                 @db.Uuid
+  payloadHash  String
+  payload      Json
+  createdAt    DateTime               @default(now()) @db.Timestamptz(6)
+  items        ConversationBulkItem[]
+  tenant       Tenant?                @relation("TenantConversationBulkJobs", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  membership   TenantMembership?      @relation("MembershipConversationBulkJobs", fields: [tenantId, membershipId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  // Idempotency is owner-scoped through partial unique indexes (migration 87):
+  // (tenant_id, actorId, requestKey) for tenant jobs and (actorId, requestKey)
+  // for the historical partition. Prisma cannot model partial indexes.
+  @@unique([tenantId, id], map: "uq_conversation_bulk_jobs_tenant_id_id")
+  @@index([tenantId, createdAt])
   @@map("conversation_bulk_jobs")
 }
 
@@ -1880,7 +2124,15 @@ model ConversationBulkItem {
   status         String              @default("pending")
   error          String?
   claimedAt      DateTime?           @db.Timestamptz(6)
-  job            ConversationBulkJob @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "conversation_bulk_items_jobId_fkey")
+  /// Random identity of the current execution attempt. It is written by the
+  /// claim and required by every terminal/deferral/intent write, so a late
+  /// writer whose lease was reassigned can never match the current attempt
+  /// (millisecond timestamps are not a sufficient fence).
+  attemptToken   String?             @map("attempt_token")
+  attempts       Int                 @default(0)
+  result         Json?
+  finishedAt     DateTime?           @db.Timestamptz(6)
+  job            ConversationBulkJob @relation(fields: [jobId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "conversation_bulk_items_jobId_fkey")
 
   @@unique([jobId, conversationId])
   @@index([status, claimedAt])
@@ -1923,9 +2175,12 @@ model Tenant {
   conversations        Conversation[]
   attachments          Attachment[]
   capabilities         TenantCapability[]
+  conversationBulkJobs ConversationBulkJob[] @relation("TenantConversationBulkJobs")
   tickets              Ticket[]
   notifications        Notification[]
   campaigns            Campaign[]
+  campaignExecutions   CampaignExecution[]
+  campaignExclusions   CampaignExclusion[]
   campaignAttachments  CampaignAttachment[]
   managedTemplates     ManagedTemplate[]
   templateStatusEvents TemplateStatusEvent[]
@@ -2011,6 +2266,7 @@ model TenantMembership {
   tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   user        User                   @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   tenantRoles TenantMembershipRole[]
+  conversationBulkJobs ConversationBulkJob[] @relation("MembershipConversationBulkJobs")
 
   @@unique([tenantId, userId], map: "uq_tenant_memberships_tenant_user")
   @@unique([tenantId, id], map: "uq_tenant_memberships_tenant_id")
