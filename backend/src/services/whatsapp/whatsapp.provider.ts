@@ -1,4 +1,5 @@
 import { META_GRAPH_BASE_URL } from '../../config/meta.config';
+import { createHash } from 'crypto';
 import { Readable } from 'stream';
 import { assertProviderMediaUrl, boundedMediaBody, MEDIA_POLICY } from './media-policy';
 /**
@@ -33,6 +34,7 @@ import {
   parseMetaError,
 } from '../../utils/meta-error-parser';
 import { formatPhoneForMeta, maskPhone } from '../../utils/phone-normalizer';
+import { AppError } from '../../utils/app-error';
 import { PostgresRateLimiter } from '../postgres-rate-limiter.service';
 import { WhatsAppLineConfigResolver, WhatsAppLineContext } from './whatsapp-line-config.resolver';
 
@@ -60,10 +62,26 @@ export class WhatsAppProvider {
 
   // ─── Rate limiter helper ───────────────────────────────────────────────────
 
-  private async checkRateLimit(phone: string): Promise<void> {
-    const count = await this.rateLimiter.increment('outbound_phone', phone, 1);
-    if (count > QUEUE_CONFIG.OUTBOUND_RATE_PER_SECOND) {
-      throw new Error(`Rate limit exceeded for phone ${phone}: ${count} msgs/s`);
+  private async checkRateLimit(to: string, lineContext?: WhatsAppLineContext): Promise<void> {
+    // Anti-spam por destino, acotado a la línea: dos tenants que escriben al
+    // mismo número no comparten accidentalmente este contador. El destino se
+    // guarda como hash irreversible (nunca el teléfono completo).
+    const lineKey = lineContext?.lineId ?? lineContext?.lineExternalIdentifier ?? 'default';
+    const destinationHash = createHash('sha256').update(to).digest('hex');
+    const { allowed } = await this.rateLimiter.tryConsume(
+      'outbound_destination',
+      `${lineKey}:${destinationHash}`,
+      1,
+      QUEUE_CONFIG.OUTBOUND_RATE_PER_SECOND,
+    );
+    if (!allowed) {
+      // Error definitivo y reintentable: nunca debe tratarse como resultado
+      // incierto de una operación externa que pudo haber comenzado.
+      throw new AppError(
+        'Límite de envío por destino alcanzado; reintentar más tarde',
+        429,
+        'RATE_LIMITED',
+      );
     }
   }
 
@@ -84,6 +102,9 @@ export class WhatsAppProvider {
     payload: WaOutboundMessage | WaReadReceipt,
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
+    if ('to' in payload && typeof payload.to === 'string') {
+      await this.checkRateLimit(payload.to, lineContext);
+    }
     const runtimeConfig = await this.lineConfigResolver.resolve({
       ...lineContext,
       allowDefault: lineContext?.allowDefault ?? true,
@@ -141,7 +162,6 @@ export class WhatsAppProvider {
     previewUrl = false,
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaTextOutbound = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
@@ -159,7 +179,6 @@ export class WhatsAppProvider {
     opts: { id?: string; link?: string; caption?: string },
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaMediaOutbound = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
@@ -175,7 +194,6 @@ export class WhatsAppProvider {
     opts: { id?: string; link?: string; caption?: string },
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaMediaOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -190,7 +208,6 @@ export class WhatsAppProvider {
     opts: { id?: string; link?: string },
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaMediaOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -205,7 +222,6 @@ export class WhatsAppProvider {
     opts: { id?: string; link?: string; caption?: string; filename?: string },
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaMediaOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -220,7 +236,6 @@ export class WhatsAppProvider {
     opts: { id?: string; link?: string },
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaMediaOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -240,7 +255,6 @@ export class WhatsAppProvider {
     address?: string,
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaLocationOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -257,7 +271,6 @@ export class WhatsAppProvider {
     contacts: WaContact[],
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaContactsOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -275,7 +288,6 @@ export class WhatsAppProvider {
     emoji: string,
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaReactionOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -294,7 +306,6 @@ export class WhatsAppProvider {
     opts?: { header?: string; footer?: string },
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaInteractiveOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -323,7 +334,6 @@ export class WhatsAppProvider {
     opts?: { header?: string; footer?: string },
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaInteractiveOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -348,7 +358,6 @@ export class WhatsAppProvider {
     opts?: { footer?: string },
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaInteractiveOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -377,7 +386,6 @@ export class WhatsAppProvider {
     bodyText: string,
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaInteractiveOutbound = {
       messaging_product: 'whatsapp',
       to,
@@ -400,7 +408,6 @@ export class WhatsAppProvider {
     components?: WaTemplateOutbound['template']['components'],
     lineContext?: WhatsAppLineContext,
   ): Promise<WaSendMessageResponse> {
-    await this.checkRateLimit(to);
     const payload: WaTemplateOutbound = {
       messaging_product: 'whatsapp',
       to,

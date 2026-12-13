@@ -166,13 +166,26 @@ export class GcsMediaStorage {
     }
   }
 
+  /**
+   * Reads a validated private object for server-side materialization (for
+   * example uploading campaign media to WhatsApp). The object name is still
+   * validated by `objectName`; callers must also prove row ownership.
+   */
+  async download(key: string, maxBytes = 17 * 1024 * 1024): Promise<Buffer> {
+    const file = this.file(key);
+    const [metadata] = await file.getMetadata();
+    if (Number(metadata.size) > maxBytes) throw new Error('MEDIA_SIZE_EXCEEDED');
+    const [contents] = await file.download();
+    if (contents.length > maxBytes) throw new Error('MEDIA_SIZE_EXCEEDED');
+    return contents;
+  }
+
   async getSignedUrl(
     objectName: string,
     filename: string,
     mimeType: string,
     download = false,
-  ): Promise<{ url: string; expiresAt: string }> {
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  ): Promise<{ url: string; expiresAt: string }> {    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
     const inline =
       !download &&
       /^(image\/(jpeg|png|webp)|audio\/(ogg|mpeg|mp4|aac)|video\/(mp4|3gpp)|application\/pdf)$/.test(

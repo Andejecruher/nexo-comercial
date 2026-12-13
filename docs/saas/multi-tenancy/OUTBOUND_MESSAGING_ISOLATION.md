@@ -231,3 +231,17 @@ started.
 Details and evidence:
 [CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md](CAMPAIGN_TEMPLATE_AND_MEDIA_ISOLATION.md).
 
+
+
+## Phase 2.6F update
+
+Campaign-origin outbox events now carry `campaign_recipient_id`; the same tenant outbox worker revalidates the campaign execution before send. No second dispatcher exists.
+
+Status: technically implemented and verified with fixtures and a fake provider. No tenant was enabled, no real WhatsApp message was sent and `TENANT_OUTBOUND_MESSAGING_ENABLED=false`. Details: [CAMPAIGN_EXECUTION_AND_OUTBOX.md](CAMPAIGN_EXECUTION_AND_OUTBOX.md), [CAMPAIGN_RECIPIENT_ELIGIBILITY.md](CAMPAIGN_RECIPIENT_ELIGIBILITY.md).
+
+## Phase 2.7C update
+
+Individual tenant messaging and campaign intents now share a per-line token
+bucket plus a per-tenant quota. The destination anti-spam counter is scoped by
+line and hashed. The historical campaign worker and direct provider callers
+remain outside the shared budget; no global coverage is claimed.

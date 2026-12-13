@@ -17,6 +17,7 @@ const asyncMock = <T = unknown>() => jest.fn<(...args: unknown[]) => Promise<T>>
 function makeRateLimiterMock() {
   return {
     increment: asyncMock().mockResolvedValue(1),
+    tryConsume: asyncMock().mockResolvedValue({ allowed: true, count: 1, retryAfterSeconds: 0 }),
     remainingSeconds: asyncMock().mockResolvedValue(60),
     prune: asyncMock().mockResolvedValue(0),
     windowStart: jest.fn(() => Date.now()),

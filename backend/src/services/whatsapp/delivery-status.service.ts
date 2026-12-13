@@ -13,6 +13,7 @@ import {
 } from '../realtime/realtime-event.contracts';
 import { eventBus } from '../events/event-bus.service';
 import { startExclusiveInterval } from '../../utils/exclusive-interval';
+import { projectCampaignDelivery } from '../campaigns/campaign-delivery';
 
 export const DELIVERY_STATUS_RECONCILE_BATCH_SIZE = 50;
 export const DELIVERY_STATUS_CRON_RECONCILE_BATCH_SIZE = 200;
@@ -36,7 +37,7 @@ export class DeliveryStatusService {
 
   private async repositoryFor(
     phoneNumberId: string,
-  ): Promise<{ repository: MessageRepository; lineId: string } | null> {
+  ): Promise<{ repository: MessageRepository; lineId: string; tenantId: string | null } | null> {
     if (!phoneNumberId) return null;
     const line = await this.prisma.communicationLine.findFirst({
       where: { whatsappPhoneNumberId: phoneNumberId },
@@ -51,9 +52,10 @@ export class DeliveryStatusService {
           verifiedTenantMessagingScope(line.tenantId, 'webhook.delivery_status', 'write'),
         ),
         lineId: line.id,
+        tenantId: line.tenantId,
       };
     }
-    return { repository: this.historicalRepository, lineId: line.id };
+    return { repository: this.historicalRepository, lineId: line.id, tenantId: null };
   }
 
   async apply(statuses: ParsedWebhookStatus[]): Promise<boolean> {
@@ -80,6 +82,56 @@ export class DeliveryStatusService {
             return;
           }
           if (!outcome.created) return;
+          // Project the verified provider evidence onto the owning campaign
+          // recipient in the same transaction. Unknown wamids are not guessed:
+          // the durable webhook log stays retryable until the intent exists.
+          if (resolved.tenantId) {
+            const projected = await projectCampaignDelivery(tx as Prisma.TransactionClient, {
+              tenantId: resolved.tenantId,
+              lineId: resolved.lineId,
+              wamid: status.wamid,
+              status: status.status,
+              timestamp: new Date(Number(status.timestamp) * 1000),
+              errorCode: status.errorCode,
+              errorTitle: status.errorTitle,
+            });
+            // Campaign progress is a separate, minimal event routed to the
+            // campaign room of the persisted tenant. It never carries the
+            // message payload, phone or media.
+            if (
+              projected.applied &&
+              projected.campaignId &&
+              projected.executionId &&
+              projected.recipientId &&
+              projected.status &&
+              projected.dispatchState &&
+              this.notifier?.isEnabled()
+            ) {
+              await this.notifier.notifyCritical(tx as Prisma.TransactionClient, {
+                eventId: randomUUID(),
+                correlationId: `campaign:${projected.campaignId}:recipient:${projected.recipientId}`,
+                schemaVersion: 1,
+                eventType: CriticalEventType.CampaignProgress,
+                socketEventName: SocketEventName.CampaignProgress,
+                occurredAt: new Date().toISOString(),
+                source: 'delivery-status.service',
+                campaignId: projected.campaignId,
+                campaignPatch: {
+                  campaignId: projected.campaignId,
+                  executionId: projected.executionId,
+                  recipientId: projected.recipientId,
+                  status: projected.status,
+                  dispatchState: projected.dispatchState as
+                    | 'queued'
+                    | 'sending'
+                    | 'accepted'
+                    | 'finished'
+                    | 'uncertain',
+                  occurredStatus: status.status,
+                },
+              });
+            }
+          }
           const event: RealtimeDurableEvent = {
             eventId: randomUUID(),
             correlationId: status.wamid,

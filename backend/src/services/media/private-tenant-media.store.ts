@@ -135,6 +135,35 @@ export class PrivateTenantMediaStore {
   }
 
   /**
+   * Reads an object created by this tenant namespace for authorized
+   * server-side materialization. It is not a public URL and not a signed URL.
+   */
+  async read(input: {
+    tenantId: string;
+    category: PrivateMediaCategory;
+    storageKey: string;
+    attachmentId: string;
+    maxBytes?: number;
+  }): Promise<Buffer> {
+    const bucket = this.assertConfigured();
+    this.assertKeyOwner(input.tenantId, input.category, input.storageKey);
+    if (!input.storageKey.includes(`/${input.attachmentId}/`)) {
+      throw AppError.forbidden('El archivo no pertenece a este adjunto');
+    }
+    const storage = this.storageFactory(bucket) as PrivateMediaStorage & {
+      download?: (key: string, maxBytes?: number) => Promise<Buffer>;
+    };
+    if (typeof storage.download !== 'function') {
+      throw new AppError(
+        'El almacenamiento privado no permite lectura',
+        503,
+        'PRIVATE_MEDIA_READ_UNAVAILABLE',
+      );
+    }
+    return storage.download(input.storageKey, input.maxBytes);
+  }
+
+  /**
    * Compensating delete. Only an object created by this operation may be
    * removed: the key must match the tenant namespace and the expected id.
    */
