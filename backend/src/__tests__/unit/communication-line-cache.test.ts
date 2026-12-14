@@ -92,3 +92,24 @@ it('rejects a deactivated line even when it is still cached', async () => {
     resolver.resolve({ lineId, allowDefault: false, bypassCache: true }),
   ).rejects.toThrow(/inactive/);
 });
+
+it('never serves a tenant line to the historical owner (or the reverse)', async () => {
+  const tenantId = '550e8400-e29b-41d4-a716-4466554400bb';
+  const { prisma, findFirst } = fakePrisma([line('tenant-token'), line('historical-token')]);
+
+  const tenantLookup = await getCommunicationLineCached(prisma, {
+    externalIdentifier,
+    tenantId,
+  });
+  expect(tenantLookup?.whatsappAccessToken).toBe('tenant-token');
+  expect(findFirst).toHaveBeenCalledWith(
+    expect.objectContaining({ where: expect.objectContaining({ tenantId }) }),
+  );
+
+  const historicalLookup = await getCommunicationLineCached(prisma, {
+    externalIdentifier,
+    tenantId: null,
+  });
+  expect(historicalLookup?.whatsappAccessToken).toBe('historical-token');
+  expect(findFirst).toHaveBeenCalledTimes(2);
+});

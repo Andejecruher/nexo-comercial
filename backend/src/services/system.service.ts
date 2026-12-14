@@ -14,7 +14,6 @@
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
-import { env } from '../config/env.config';
 import { SystemPrismaLike, SystemRepository } from '../repositories/system.repository';
 import { AppError, NotFoundError } from '../utils/app-error';
 import type { BackgroundTaskDispatcher } from './tasks/cloud-tasks-dispatcher.service';
@@ -415,22 +414,13 @@ export class SystemService {
         processedAt: null,
         lockedAt: null,
         lockedBy: null,
+        batchKey: null,
+        batchGeneration: null,
       },
       inboxEventSelect,
     );
 
-    if (this.taskDispatcher) {
-      if (env.BATCHING_WINDOW_MS > 0) {
-        // Reproceso manual en modo batching: redirigir al agregador por teléfono para no perder la ventana.
-        const target = Date.now() + env.BATCHING_WINDOW_MS;
-        await this.taskDispatcher.dispatchBatchEvent(updated.phone, 1, {
-          seconds: Math.floor(target / 1000),
-          nanos: (target % 1000) * 1_000_000,
-        });
-      } else {
-        await this.taskDispatcher.dispatchInboxEvent(id);
-      }
-    }
+    await this.taskDispatcher?.dispatchInboxEvent(id);
 
     return this.toInboxEventResponse(updated);
   }

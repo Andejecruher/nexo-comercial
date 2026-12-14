@@ -80,6 +80,8 @@ describe('default deny', () => {
       campaigns: false,
       templates: false,
       messagingRealtime: false,
+      aiExecution: false,
+      workflowsExecution: false,
     });
   });
 

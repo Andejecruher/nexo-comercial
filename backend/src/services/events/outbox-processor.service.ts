@@ -1335,7 +1335,7 @@ export class OutboxProcessorService {
     if (!wamid) return undefined;
 
     await this.prisma.outboxEvent.updateMany({
-      where: { id: item.outboxEventId, status: 'sending' },
+      where: { id: item.outboxEventId, status: 'sending', sendAttemptToken: item.sendAttemptToken },
       data: { wamid },
     });
 
@@ -1454,49 +1454,33 @@ export class OutboxProcessorService {
   }
 
   private async resolveLineContext(item: OutboxWorkItem): Promise<WhatsAppLineContext> {
-    let lineId = item.lineContext?.lineId;
-    let lineExternalIdentifier = item.lineContext?.lineExternalIdentifier;
-
-    if (!lineId || !lineExternalIdentifier) {
-      const outboxEvent = await this.prisma.outboxEvent.findUnique({
-        where: { id: item.outboxEventId },
-        select: { conversationId: true },
+    const outboxEvent = await this.prisma.outboxEvent.findUnique({
+      where: { id: item.outboxEventId },
+      select: { conversationId: true, tenantId: true, communicationLineId: true },
+    });
+    if (!outboxEvent || outboxEvent.tenantId) {
+      throw AppError.forbidden('Outbox owner is not historical');
+    }
+    if (outboxEvent.conversationId) {
+      const conversation = await this.prisma.conversation.findFirst({
+        where: { id: outboxEvent.conversationId, tenantId: null },
+        select: { communicationLineId: true },
       });
-
-      const conversationId = outboxEvent?.conversationId;
-
-      if (conversationId) {
-        type ConversationLineRow = {
-          communicationLineId: string | null;
-          externalIdentifier: string | null;
-        };
-
-        const rows = await this.prisma.$queryRaw<ConversationLineRow[]>(Prisma.sql`
-          SELECT
-            cm.communication_line_id AS "communicationLineId",
-            cl.external_identifier AS "externalIdentifier"
-          FROM conversation_meta cm
-          LEFT JOIN communication_lines cl ON cl.id = cm.communication_line_id
-          WHERE cm.conversation_id = ${conversationId}::uuid
-          LIMIT 1
-        `);
-
-        const conversationLine = rows[0];
-
-        if (!lineId && typeof conversationLine?.communicationLineId === 'string') {
-          lineId = conversationLine.communicationLineId;
-        }
-
-        if (!lineExternalIdentifier && typeof conversationLine?.externalIdentifier === 'string') {
-          lineExternalIdentifier = conversationLine.externalIdentifier;
-        }
+      const lineId = conversation?.communicationLineId ?? undefined;
+      if (!lineId || (outboxEvent.communicationLineId && outboxEvent.communicationLineId !== lineId)) {
+        throw AppError.forbidden('Outbox conversation has no matching historical line');
       }
+      return { lineId, tenantId: null, allowDefault: false, bypassCache: true };
     }
 
+    const lineId = outboxEvent.communicationLineId ?? item.lineContext?.lineId;
+    const lineExternalIdentifier = lineId ? undefined : item.lineContext?.lineExternalIdentifier;
     return {
-      ...(lineId ? { lineId } : {}),
-      ...(lineExternalIdentifier ? { lineExternalIdentifier } : {}),
-      allowDefault: true,
+      lineId,
+      lineExternalIdentifier,
+      tenantId: null,
+      allowDefault: !lineId && !lineExternalIdentifier,
+      bypassCache: true,
     };
   }
 }

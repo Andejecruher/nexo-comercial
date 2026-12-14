@@ -140,9 +140,12 @@ describe('InboxProcessorService poison-pill handling', () => {
   });
 
   it('dead-letters the poisoned batch and completes the claim so recovery stops', async () => {
+    const lineId = '550e8400-e29b-41d4-a716-446655440000';
+    const conversationId = '550e8400-e29b-41d4-a716-446655440001';
     const queryRaw = jest.fn(async (query: unknown) => {
       const text = sqlText(query);
       if (text.includes('clock_timestamp() AS now')) return [{ now: new Date() }];
+      if (text.includes('AS active')) return [{ active: true }];
       if (text.includes('SELECT batch_generation, batch_ready_at FROM batch_windows')) {
         return [{ batch_generation: 3, batch_ready_at: new Date(Date.now() - 1_000) }];
       }
@@ -154,7 +157,10 @@ describe('InboxProcessorService poison-pill handling', () => {
             retry_count: 0,
             created_at: new Date(),
             tenant_id: null,
-            communication_line_id: null,
+            communication_line_id: lineId,
+            conversation_id: conversationId,
+            external_identifier: 'line',
+            recipient_phone: PHONE,
             wamid: 'wamid-1',
             correlation_id: 'corr-1',
             idempotency_key: null,
@@ -177,6 +183,7 @@ describe('InboxProcessorService poison-pill handling', () => {
       inboxEvent: { count: jest.fn(async () => 0), updateMany: jest.fn(async () => ({})) },
     };
     const prisma = {
+      communicationLine: { findUnique: jest.fn(async () => ({ id: lineId, tenantId: null, isActive: true })) },
       $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
       $queryRaw: queryRaw,
       $executeRaw: executeRaw,
@@ -208,7 +215,7 @@ describe('InboxProcessorService poison-pill handling', () => {
           }) as never,
       );
 
-    await expect(processor.processBatch(PHONE, 3)).resolves.toBe('processed');
+    await expect(processor.processBatch(`v1:historical:${lineId}:${conversationId}`, 3)).resolves.toBe('processed');
 
     const sql = executeRaw.mock.calls.map((call) => sqlText(call[0])).join('\n');
     expect(sql).toContain('dead_lettered');

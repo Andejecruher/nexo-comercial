@@ -36,6 +36,8 @@ function context(permissions: string[]): Extract<TenantContext, { kind: 'tenant'
       messagingOutbound: false,
       messagingMedia: false,
       messagingRealtime: false,
+      aiExecution: false,
+      workflowsExecution: false,
     },
     branding: { primaryColor: '#000000', secondaryColor: '#ffffff' },
   };

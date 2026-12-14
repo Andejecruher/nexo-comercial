@@ -27,6 +27,8 @@ export const INBOUND_PARK_REASONS = {
   tenantNotActive: 'TENANT_NOT_ACTIVE',
   capabilityUnavailable: 'CAPABILITY_UNAVAILABLE',
   inboundCapabilityDisabled: 'INBOUND_CAPABILITY_DISABLED',
+  batchScopeMismatch: 'BATCH_SCOPE_MISMATCH',
+  aiRuntimeBlocked: 'AI_RUNTIME_BLOCKED',
 } as const;
 
 export type InboundParkReason =
@@ -38,6 +40,7 @@ export type InboundExecutionDecision =
       context: DurableJobContext;
       tenantId: string | null;
       lineId: string | null;
+      lineExternalIdentifier?: string;
     }
   | {
       allowed: false;
@@ -123,6 +126,7 @@ export async function resolveInboundExecution(
       allowed: true,
       tenantId,
       lineId,
+      lineExternalIdentifier: line?.externalIdentifier,
       context: createProviderJobContext({
         kind: 'provider',
         jobId: event.id,
@@ -142,6 +146,7 @@ export async function resolveInboundExecution(
     allowed: true,
     tenantId: null,
     lineId,
+    lineExternalIdentifier: line?.externalIdentifier,
     context: createHistoricalJobContext({
       kind: 'historical',
       jobId: event.id,

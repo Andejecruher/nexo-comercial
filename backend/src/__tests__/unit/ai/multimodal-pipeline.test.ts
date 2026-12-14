@@ -51,8 +51,52 @@ function setup() {
     inboundMessages: [image],
   };
   const enqueue = jest.fn(async (..._args: unknown[]) => undefined);
+  const dispatchEvent = jest.fn(async (..._args: unknown[]) => undefined);
   const persist = jest.fn(async (_data: unknown) => ({ id: 'out-1' }));
+  const persistTx = jest.fn(async (_tx: unknown, data: Record<string, unknown>) => ({
+    id: 'msg-out',
+    ...data,
+    createdAt: new Date(),
+  }));
   const ticketMutation = jest.fn();
+  // Phase 2.8D.1: an admitted run persists its reply inside the authorized
+  // transaction (authorization.commitReply), not through the legacy enqueue.
+  const tx = {
+    message: {
+      findUnique: jest.fn(async (args: { where: { id?: string } }) =>
+        args?.where?.id ? { ticketId: null } : null,
+      ),
+    },
+    conversation: {
+      findUniqueOrThrow: jest.fn(async () => ({
+        id: context.conversationId,
+        meta: { flowState: 'BOT_FLOW' },
+        citizen: { phone: context.phone },
+      })),
+    },
+    outboxEvent: { create: jest.fn(async () => ({ id: 'out-1' })) },
+  };
+  const authorization = {
+    finish: jest.fn(async () => true),
+    commitReply: jest.fn(
+      async (
+        _tx: unknown,
+        _scope: unknown,
+        writeReply: (resource: {
+          conversationId: string;
+          phone: string;
+          lineId: string;
+        }) => Promise<void>,
+      ) => {
+        await writeReply({
+          conversationId: context.conversationId,
+          phone: context.phone,
+          lineId: 'line-1',
+        });
+        return true;
+      },
+    ),
+  };
   const get = jest.fn(async (..._args: unknown[]) => Buffer.from('media'));
   const logger = {
     startRun: jest.fn(async () => 'run-1'),
@@ -67,8 +111,21 @@ function setup() {
     })),
   };
   const service = new AIService({
-    prisma: {} as never,
-    messageRepo: { create: persist, findRecentForAiContext: jest.fn(async () => []) } as never,
+    prisma: {
+      conversation: {
+        findFirst: jest.fn(async () => ({
+          communicationLineId: 'line-1',
+          citizen: { phone: context.phone },
+        })),
+      },
+      outboxEvent: { findFirst: jest.fn(async () => ({ id: 'out-1' })) },
+      $transaction: jest.fn(async (work: (client: unknown) => Promise<unknown>) => work(tx)),
+    } as never,
+    messageRepo: {
+      create: persist,
+      createInTransaction: persistTx,
+      findRecentForAiContext: jest.fn(async () => []),
+    } as never,
     conversationRepo: {} as never,
     citizenRepo: {} as never,
     ticketService: {
@@ -76,7 +133,7 @@ function setup() {
       closeTicket: ticketMutation,
       updateTicket: ticketMutation,
     } as never,
-    outboxProcessor: { enqueue } as never,
+    outboxProcessor: { enqueue, dispatchEvent } as never,
     multimodal: new MultimodalService(
       {} as never,
       new NvidiaService({ transcriber: { transcribeAudio: transcribeMock } }),
@@ -85,6 +142,7 @@ function setup() {
   });
   const resolveLineAgent = jest.fn(async () => ({
     lineId: 'line-1',
+    externalIdentifier: 'phone-number-id',
     agent: {
       id: 'agent-1',
       name: 'Nexo Comercial',
@@ -94,6 +152,7 @@ function setup() {
     },
   }));
   Object.assign(service, {
+    authorization,
     agentRegistry: { resolveLineAgent },
     orchestrator: new AIOrchestrator(
       new ProviderFactory(),
@@ -101,9 +160,38 @@ function setup() {
       { getToolsForTopic: jest.fn(async () => []) } as never,
       {} as never,
       logger as never,
+      undefined,
+      {
+        start: jest.fn(async () => ({
+          kind: 'admitted',
+          scope: {
+            executionId: 'run-1',
+            attemptToken: '00000000-0000-4000-8000-000000000001',
+            deadline: new Date(Date.now() + 60_000),
+            principal: { kind: 'historical_compat', trigger: 'historical_inbound_message' },
+          },
+          tools: [],
+        })),
+        nextStep: jest.fn(async () => true),
+        revalidate: jest.fn(async () => true),
+        finish: jest.fn(async () => true),
+        cancel: jest.fn(async () => {}),
+      } as never,
     ),
   });
-  return { service, context, enqueue, persist, get, logger, resolveLineAgent, ticketMutation };
+  return {
+    service,
+    context,
+    enqueue,
+    dispatchEvent,
+    persist,
+    persistTx,
+    get,
+    logger,
+    resolveLineAgent,
+    ticketMutation,
+    authorization,
+  };
 }
 
 Object.assign(env, {
@@ -139,7 +227,7 @@ describe('Pipeline multimedia → Nemotron → outbox', () => {
     { kind: 'audio', message: audio, tag: 'AUDIO_TRANSCRITO' },
     { kind: 'image', message: image, tag: 'IMAGEN_ANALIZADA' },
   ])('procesa $kind y entrega la respuesta por la línea original', async ({ message, tag }) => {
-    const { service, context, enqueue, persist, logger } = setup();
+    const { service, context, enqueue, dispatchEvent, persistTx, authorization } = setup();
     context.inboundMessages = [message];
     expect(await service.handleMessage(context)).toEqual({ handled: true, runId: 'run-1' });
     const chatPayload = createMock.mock.calls
@@ -150,28 +238,26 @@ describe('Pipeline multimedia → Nemotron → outbox', () => {
     expect(chatPayload?.messages[0]?.content).toBe(NEMOTRON_SYSTEM_PROMPT);
     expect(chatPayload?.messages.at(-1)?.content).toContain(`[TIPO: ${tag}]`);
     expect(chatPayload?.messages.at(-1)?.content).toContain('[MENSAJE DEL USUARIO]');
-    expect(persist).toHaveBeenCalledWith(
+    // The admitted run commits its outbound message and completion together.
+    expect(authorization.commitReply).toHaveBeenCalledTimes(1);
+    expect(persistTx).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({ idempotencyKey: 'ai:conv-1:msg-1' }),
     );
-    expect(enqueue).toHaveBeenCalledWith(
-      context.phone,
-      expect.objectContaining({ type: 'text' }),
-      'ai:conv-1:msg-1',
-      'conv-1',
-      { lineExternalIdentifier: 'phone-number-id' },
-    );
-    expect(logger.completeRun).toHaveBeenCalledTimes(1);
+    expect(dispatchEvent).toHaveBeenCalledWith('out-1');
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
   it('procesa un lote mixto y conserva su llave de idempotencia', async () => {
-    const { service, context, enqueue } = setup();
+    const { service, context, persistTx } = setup();
     context.inboundMessages = [audio, image];
     context.batchGeneration = 42;
     await service.handleMessage(context);
     const payload = createMock.mock.calls.at(-1)?.[0] as { messages: { content: string }[] };
     expect(payload.messages.at(-1)?.content).toContain('[TIPO: AUDIO_TRANSCRITO]');
     expect(payload.messages.at(-1)?.content).toContain('[TIPO: IMAGEN_ANALIZADA]');
-    expect(enqueue.mock.calls[0]?.[2]).toBe('ai:conv-1:batch:42');
+    // The durable commit keeps the same batch idempotency key.
+    expect(persistTx.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: 'ai:conv-1:batch:42' });
     expect(createMock).toHaveBeenCalledTimes(2);
     expect(transcribeMock).toHaveBeenCalledTimes(1);
   });

@@ -117,12 +117,13 @@ describe('CloudTasksDispatcher', () => {
     });
   });
 
-  it('dispatches a batch event to /tasks/process-batch with phone, generation and scheduleTime', async () => {
+  it('dispatches a batch event to /tasks/process-batch with scope, generation and scheduleTime', async () => {
     const client = createClient();
     const dispatcher = createDispatcher(client);
     const scheduleTime = new Date('2026-09-22T12:00:00.500Z');
+    const batchKey = 'v1:historical:550e8400-e29b-41d4-a716-446655440000:550e8400-e29b-41d4-a716-446655440001';
 
-    await dispatcher.dispatchBatchEvent('521999888777', 3, {
+    await dispatcher.dispatchBatchEvent(batchKey, 3, {
       seconds: Math.floor(scheduleTime.getTime() / 1000),
       nanos: (scheduleTime.getTime() % 1000) * 1_000_000,
     });
@@ -139,7 +140,7 @@ describe('CloudTasksDispatcher', () => {
       'https://nexo-worker.example.run.app/tasks/process-batch',
     );
     expect(Buffer.from(request.task.httpRequest.body, 'base64').toString('utf8')).toBe(
-      '{"phone":"521999888777","generation":3}',
+      JSON.stringify({ batchKey, generation: 3 }),
     );
     expect(request.task.scheduleTime).toEqual({
       seconds: 1_790_078_400,

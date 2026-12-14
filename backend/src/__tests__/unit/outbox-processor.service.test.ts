@@ -37,6 +37,7 @@ function makePrisma() {
   };
 
   const prisma = {
+    conversation: { findFirst: jest.fn(async () => ({ communicationLineId: EVENT_ID })) },
     outboxEvent: {
       findUnique: jest.fn(async () => makeEvent()),
       updateMany: jest.fn(async () => ({ count: 1 })),
@@ -66,7 +67,7 @@ describe('OutboxProcessorService — persistencia de wamid', () => {
     expect(waSend).toHaveBeenCalledTimes(1);
     expect(prisma.outboxEvent.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: EVENT_ID, status: 'sending' },
+        where: { id: EVENT_ID, status: 'sending', sendAttemptToken: expect.any(String) },
         data: { wamid: 'wamid.out' },
       }),
     );

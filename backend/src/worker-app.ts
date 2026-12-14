@@ -6,6 +6,7 @@ import { PrismaService } from './services/prisma.service';
 import { RealtimeOutboxRelay } from './services/realtime/realtime-outbox-relay.service';
 import { BackgroundTaskReconciliationResult } from './services/tasks/background-task-reconciler.service';
 import { BackgroundTaskResult } from './services/tasks/cloud-tasks-dispatcher.service';
+import { parseInboxBatchKey } from './services/events/inbox-batch-key';
 
 type ExportProcessor = { processJobById(id: string): Promise<BackgroundTaskResult> };
 type CronTask = () => Promise<unknown>;
@@ -13,8 +14,8 @@ type CronTask = () => Promise<unknown>;
 const taskBodySchema = z.object({ id: z.string().uuid() }).strict();
 const batchTaskBodySchema = z
   .object({
-    phone: z.string().trim().min(1).max(30).regex(/^\d+$/, 'phone debe ser solo dígitos'),
-    generation: z.number().int().nonnegative(),
+    batchKey: z.string().max(128).refine((key) => parseInboxBatchKey(key) !== undefined),
+    generation: z.number().int().positive(),
   })
   .strict();
 
@@ -138,13 +139,13 @@ function registerCronRoute(app: Express, path: string, task: CronTask): void {
 
 function registerBatchTaskRoute(
   app: Express,
-  processBatch: (phone: string, generation: number) => Promise<BackgroundTaskResult>,
+  processBatch: (batchKey: string, generation: number) => Promise<BackgroundTaskResult>,
 ): void {
   app.post('/tasks/process-batch', (req: Request, res: Response): void => {
     void (async () => {
       try {
-        const { phone, generation } = batchTaskBodySchema.parse(req.body);
-        const result = await processBatch(phone, generation);
+        const { batchKey, generation } = batchTaskBodySchema.parse(req.body);
+        const result = await processBatch(batchKey, generation);
         if (result === 'not_found') {
           res.status(200).json({ status: 'not_found' });
           return;

@@ -9,7 +9,7 @@ export interface BackgroundTaskDispatcher {
   dispatchCampaign?(id: string, scheduleTime?: ITimestamp): Promise<void>;
   dispatchExportJob(id: string): Promise<void>;
   dispatchInboxEvent(id: string, scheduleTime?: ITimestamp): Promise<void>;
-  dispatchBatchEvent(phone: string, generation: number, scheduleTime?: ITimestamp): Promise<void>;
+  dispatchBatchEvent(batchKey: string, generation: number, scheduleTime?: ITimestamp): Promise<void>;
   dispatchOutboxEvent(id: string): Promise<void>;
   dispatchRealtimeEvent(id: string): Promise<void>;
 }
@@ -58,11 +58,11 @@ export class CloudTasksDispatcher implements BackgroundTaskDispatcher {
   }
 
   async dispatchBatchEvent(
-    phone: string,
+    batchKey: string,
     generation: number,
     scheduleTime?: ITimestamp,
   ): Promise<void> {
-    await this.dispatch('/tasks/process-batch', { phone, generation }, scheduleTime);
+    await this.dispatch('/tasks/process-batch', { batchKey, generation }, scheduleTime);
   }
 
   async dispatchOutboxEvent(id: string): Promise<void> {

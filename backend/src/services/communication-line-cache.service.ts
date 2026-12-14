@@ -15,10 +15,20 @@ type CacheEntry = { value: CachedCommunicationLine | null; expiresAt: number };
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<CachedCommunicationLine | null>>();
 
-function makeKey(opts: { lineId?: string; id?: string; externalIdentifier?: string }) {
-  if (opts.lineId) return `line:${opts.lineId}`;
-  if (opts.id) return `id:${opts.id}`;
-  if (opts.externalIdentifier) return `ext:${opts.externalIdentifier}`;
+function makeKey(opts: {
+  lineId?: string;
+  id?: string;
+  externalIdentifier?: string;
+  tenantId?: string | null;
+}) {
+  // The owner constraint is part of the key: a historical lookup can never be
+  // served a tenant line (or the reverse) from a cache entry.
+  const owner = Object.prototype.hasOwnProperty.call(opts, 'tenantId')
+    ? opts.tenantId ?? 'historical'
+    : 'any';
+  if (opts.lineId) return `line:${opts.lineId}@${owner}`;
+  if (opts.id) return `id:${opts.id}@${owner}`;
+  if (opts.externalIdentifier) return `ext:${opts.externalIdentifier}@${owner}`;
   throw new Error('lineId, id or externalIdentifier required');
 }
 
@@ -41,6 +51,8 @@ export async function getCommunicationLineCached(
     lineId?: string;
     id?: string;
     externalIdentifier?: string;
+    /** Owner constraint: null = historical partition, UUID = tenant, absent = unconstrained. */
+    tenantId?: string | null;
     ttlMs?: number;
     /**
      * Security-sensitive callers (tenant sends, media downloads, HMAC
@@ -59,11 +71,14 @@ export async function getCommunicationLineCached(
   if (inflight.has(key)) return inflight.get(key)!;
 
   const p = (async () => {
+    const ownerFilter = Object.prototype.hasOwnProperty.call(opts, 'tenantId')
+      ? { tenantId: opts.tenantId }
+      : {};
     const where = opts.lineId
-      ? { id: opts.lineId }
+      ? { id: opts.lineId, ...ownerFilter }
       : opts.id
-        ? { whatsappPhoneNumberId: opts.id }
-        : { externalIdentifier: opts.externalIdentifier };
+        ? { whatsappPhoneNumberId: opts.id, ...ownerFilter }
+        : { externalIdentifier: opts.externalIdentifier, ...ownerFilter };
 
     const line = (await (prisma.communicationLine as any).findFirst({
       where,
@@ -111,21 +126,24 @@ export async function getCommunicationLineCached(
     const expiresAt = Date.now() + ttl;
     cache.set(key, { value: cached, expiresAt });
 
+    const owner = Object.prototype.hasOwnProperty.call(opts, 'tenantId')
+      ? opts.tenantId ?? 'historical'
+      : 'any';
     const lineId = typeof cached.id === 'string' ? cached.id : undefined;
     if (lineId) {
-      cache.set(`line:${lineId}`, { value: cached, expiresAt });
+      cache.set(`line:${lineId}@${owner}`, { value: cached, expiresAt });
     }
 
     const externalIdentifier =
       typeof cached.externalIdentifier === 'string' ? cached.externalIdentifier : undefined;
     if (externalIdentifier) {
-      cache.set(`ext:${externalIdentifier}`, { value: cached, expiresAt });
+      cache.set(`ext:${externalIdentifier}@${owner}`, { value: cached, expiresAt });
     }
 
     const phoneNumberId =
       typeof cached.whatsappPhoneNumberId === 'string' ? cached.whatsappPhoneNumberId : undefined;
     if (phoneNumberId) {
-      cache.set(`id:${phoneNumberId}`, { value: cached, expiresAt });
+      cache.set(`id:${phoneNumberId}@${owner}`, { value: cached, expiresAt });
     }
 
     return cached;
@@ -163,10 +181,17 @@ export function invalidateCommunicationLineCacheById(id: string): void {
 }
 
 export function invalidateCommunicationLineCacheByExternalIdentifier(ext: string): void {
-  const entry = cache.get(`ext:${ext}`);
-  cache.delete(`ext:${ext}`);
-  const lineId = entry?.value?.id;
-  if (typeof lineId === 'string') invalidateCommunicationLineCacheById(lineId);
+  // Aliases are owner-suffixed (`ext:<id>@<owner>`), so every owner variant
+  // must be dropped, not only the unconstrained key.
+  const prefix = `ext:${ext}@`;
+  let lineId: string | undefined;
+  for (const [key, entry] of cache) {
+    if (key === `ext:${ext}` || key.startsWith(prefix)) {
+      if (typeof entry.value?.id === 'string') lineId = entry.value.id;
+      cache.delete(key);
+    }
+  }
+  if (lineId) invalidateCommunicationLineCacheById(lineId);
 }
 
 /** Test/ops helper: drops the whole in-process cache. */

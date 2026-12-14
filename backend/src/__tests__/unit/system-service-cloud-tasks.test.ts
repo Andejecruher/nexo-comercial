@@ -102,7 +102,7 @@ describe('SystemService Cloud Tasks retries', () => {
     }
   });
 
-  it('redirects manual reprocess to batch dispatch when batching is enabled', async () => {
+  it('re-admits the persisted event instead of guessing a batch when batching is enabled', async () => {
     jest.resetModules();
     jest.doMock('../../config/env.config', () => ({
       env: { BATCHING_WINDOW_MS: 2500, BATCHING_MAX_WAIT_MS: 5000 },
@@ -138,11 +138,7 @@ describe('SystemService Cloud Tasks retries', () => {
 
     await service.reprocessInboxEvent(inboxEvent.id);
 
-    expect(dispatcher.dispatchBatchEvent).toHaveBeenCalledWith(
-      '5215550000001',
-      expect.any(Number),
-      expect.objectContaining({ seconds: expect.any(Number), nanos: expect.any(Number) }),
-    );
-    expect(dispatcher.dispatchInboxEvent).not.toHaveBeenCalled();
+    expect(dispatcher.dispatchBatchEvent).not.toHaveBeenCalled();
+    expect(dispatcher.dispatchInboxEvent).toHaveBeenCalledWith(inboxEvent.id);
   });
 });

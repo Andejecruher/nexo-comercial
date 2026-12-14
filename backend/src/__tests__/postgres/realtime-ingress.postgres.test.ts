@@ -326,10 +326,13 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     const message = input();
     const inbox = await ingress.ingest(message, 'cap');
     await batch.enqueue(message, inbox.id);
+    const key = (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: inbox.id } })).batchKey!;
     const opened = new Date(Date.now() - 28_000);
-    await prisma.batchWindow.update({ where: { phone }, data: { windowOpenedAt: opened } });
-    await batch.enqueue(message, inbox.id);
-    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
+    await prisma.batchWindow.update({ where: { key }, data: { windowOpenedAt: opened } });
+    const nextMessage = input('next arrival');
+    const next = await ingress.ingest(nextMessage, 'cap-next');
+    await batch.enqueue(nextMessage, next.id);
+    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { key } });
     expect(window.batchReadyAt!.getTime()).toBeLessThanOrEqual(opened.getTime() + 30_000);
     expect(window.batchReadyAt!.getTime()).toBeGreaterThan(opened.getTime() + 29_000);
   });
@@ -338,12 +341,13 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     const first = input('old window');
     const oldInbox = await ingress.ingest(first, 'old');
     await batch.enqueue(first, oldInbox.id);
-    const oldWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
-    await prisma.$executeRaw`UPDATE batch_windows SET batch_ready_at = clock_timestamp() WHERE phone = ${phone}`;
+    const key = (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: oldInbox.id } })).batchKey!;
+    const oldWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { key } });
+    await prisma.$executeRaw`UPDATE batch_windows SET batch_ready_at = clock_timestamp() WHERE phone = ${key}`;
     const second = input('successor');
     const newInbox = await ingress.ingest(second, 'new');
     await batch.enqueue(second, newInbox.id);
-    const currentWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
+    const currentWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { key } });
     expect(currentWindow.batchGeneration).toBe(oldWindow.batchGeneration + 1);
     expect(
       (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: oldInbox.id } })).batchGeneration,
@@ -351,10 +355,10 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     expect(
       (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: newInbox.id } })).batchGeneration,
     ).toBe(currentWindow.batchGeneration);
-    await expect(batch.processBatch(phone, currentWindow.batchGeneration)).rejects.toThrow(
+    await expect(batch.processBatch(key, currentWindow.batchGeneration)).rejects.toThrow(
       'An earlier batch has not finished',
     );
-    await batch.processBatch(phone, oldWindow.batchGeneration);
+    await batch.processBatch(key, oldWindow.batchGeneration);
     const fragments = handleBatch.mock.calls[0][1] as ParsedWebhookMessage[];
     expect(fragments.map((fragment) => fragment.wamid)).toEqual([first.wamid]);
   });
@@ -384,21 +388,22 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     const first = input('exhausted');
     const inbox = await ingress.ingest(first, 'exhausted');
     await batch.enqueue(first, inbox.id);
-    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
+    const key = (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: inbox.id } })).batchKey!;
+    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { key } });
     await prisma.inboxEvent.update({ where: { id: inbox.id }, data: { retryCount: 5 } });
-    await prisma.batchWindow.update({ where: { phone }, data: { batchReadyAt: new Date() } });
+    await prisma.batchWindow.update({ where: { key }, data: { batchReadyAt: new Date() } });
     handleBatch.mockRejectedValueOnce(new Error('unavailable'));
-    await expect(batch.processBatch(phone, window.batchGeneration)).rejects.toThrow('unavailable');
+    await expect(batch.processBatch(key, window.batchGeneration)).rejects.toThrow('unavailable');
     expect((await prisma.inboxEvent.findUniqueOrThrow({ where: { id: inbox.id } })).status).toBe(
       'dead_lettered',
     );
-    await batch.processBatch(phone, window.batchGeneration);
+    await batch.processBatch(key, window.batchGeneration);
     const successor = input('next generation');
     const nextInbox = await ingress.ingest(successor, 'next');
     await batch.enqueue(successor, nextInbox.id);
-    const nextWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
-    await prisma.batchWindow.update({ where: { phone }, data: { batchReadyAt: new Date() } });
-    await batch.processBatch(phone, nextWindow.batchGeneration);
+    const nextWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { key } });
+    await prisma.batchWindow.update({ where: { key }, data: { batchReadyAt: new Date() } });
+    await batch.processBatch(key, nextWindow.batchGeneration);
     expect(
       (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: nextInbox.id } })).status,
     ).toBe('processed');
@@ -407,12 +412,14 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
   it('keeps failed-batch membership stable while new fragments form a successor window', async () => {
     const first = input('uno');
     const second = input('dos');
+    let key: string | undefined;
     for (const message of [first, second]) {
       const inbox = await ingress.ingest(message, 'batch');
       await batch.enqueue(message, inbox.id);
+      key = (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: inbox.id } })).batchKey!;
     }
-    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
-    await prisma.batchWindow.update({ where: { phone }, data: { batchReadyAt: new Date() } });
+    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { key } });
+    await prisma.batchWindow.update({ where: { key }, data: { batchReadyAt: new Date() } });
     let fail!: (error: Error) => void;
     handleBatch.mockImplementationOnce(
       () =>
@@ -420,7 +427,7 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
           fail = reject;
         }),
     );
-    const running = batch.processBatch(phone, window.batchGeneration);
+    const running = batch.processBatch(window.key, window.batchGeneration);
     const failure = expect(running).rejects.toThrow('transient AI error');
     await waitForBatch();
     const third = input('tres');
@@ -433,12 +440,43 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     expect((await prisma.inboxEvent.findUniqueOrThrow({ where: { id: inbox.id } })).status).toBe(
       'pending',
     );
-    await batch.processBatch(phone, window.batchGeneration);
+    await batch.processBatch(window.key, window.batchGeneration);
     const retried = handleBatch.mock.calls[1] as unknown as [string, ParsedWebhookMessage[]];
     expect(retried[1].map((fragment) => fragment.wamid)).toEqual([first.wamid, second.wamid]);
     expect((await prisma.inboxEvent.findUniqueOrThrow({ where: { id: inbox.id } })).status).toBe(
       'pending',
     );
+  });
+
+  it('adopts an expired claim without letting the stale attempt checkpoint its fragments', async () => {
+    const inbound = input('lease fixture');
+    const event = await ingress.ingest(inbound, 'batch-lease');
+    await batch.enqueue(inbound, event.id);
+    const member = await prisma.inboxEvent.findUniqueOrThrow({ where: { id: event.id } });
+    const key = member.batchKey!;
+    const generation = member.batchGeneration!;
+    await prisma.batchWindow.update({ where: { key }, data: { batchReadyAt: new Date(0) } });
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    handleBatch.mockImplementationOnce(() => barrier);
+    const stale = batch.processBatch(key, generation);
+    try {
+      await Promise.race([waitForBatch(), stale.then(() => { throw new Error('Claim did not reach the barrier'); })]);
+      await prisma.batchWindowClaim.update({
+        where: { key_batchGeneration: { key, batchGeneration: generation } },
+        data: { claimLeaseUntil: new Date(0) },
+      });
+      await expect(batch.processBatch(key, generation)).resolves.toBe('processed');
+      const winner = await prisma.inboxEvent.findUniqueOrThrow({ where: { id: event.id } });
+      expect(winner.status).toBe('processed');
+      release();
+      await stale;
+      expect((await prisma.inboxEvent.findUniqueOrThrow({ where: { id: event.id } })).processedAt)
+        .toEqual(winner.processedAt);
+    } finally {
+      release();
+      await stale;
+    }
   });
 
   (process.env.PUBSUB_EMULATOR_HOST ? it : it.skip)(

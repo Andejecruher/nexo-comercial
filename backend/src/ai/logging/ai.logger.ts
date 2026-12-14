@@ -15,10 +15,29 @@ export interface CreateRunInput {
   correlationId: string;
 }
 
+/**
+ * Reason written on every row produced by the retired writer.
+ *
+ * Phase 2.8D.1 (PRE-2). `AILogger.startRun` is kept for compatibility with the
+ * historical audit shape, but it can no longer produce an executable run:
+ *   - the row is inserted already terminal (`skipped`) with `finished_at`;
+ *   - it has no principal (`principal_kind` NULL), no source message, no
+ *     configuration digest, no attempt token and no lease, so migration 91's
+ *     `ai_runs_execution_coherent` NULL branch is the only one it satisfies;
+ *   - `AiRunRecovery` only scans `status = 'running'` rows, so it is not
+ *     recoverable as an authorized job;
+ *   - `ToolRunner` only accepts an in-memory `AiExecutionScope`, which is minted
+ *     exclusively by `AiExecutionAuthorization.start`.
+ *
+ * A row written here is an audit artifact, never an authorized execution.
+ */
+export const AI_LEGACY_WRITER_CONTAINMENT_REASON = 'legacy_writer_contained';
+
 export class AILogger {
   constructor(private readonly prisma: PrismaService) {}
 
   async startRun(input: CreateRunInput): Promise<string> {
+    const now = new Date();
     const run = await this.prisma.aiRun.create({
       data: {
         conversationId: input.conversationId,
@@ -29,11 +48,13 @@ export class AILogger {
         promptId: input.promptId,
         provider: input.provider,
         model: input.model,
-        status: 'running',
+        status: 'skipped',
         inputMessage: input.inputMessage,
         promptSnapshot: input.promptSnapshot,
         maxSteps: input.maxSteps,
         correlationId: input.correlationId,
+        errorMessage: AI_LEGACY_WRITER_CONTAINMENT_REASON,
+        finishedAt: now,
       },
     });
 

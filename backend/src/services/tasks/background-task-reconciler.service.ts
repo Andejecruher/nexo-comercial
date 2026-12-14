@@ -156,7 +156,7 @@ async function reconcileBatchWindows(
     const rows = await prisma.$queryRaw<BatchWindowRow[]>(Prisma.sql`
       SELECT phone, batch_generation AS generation, batch_ready_at AS ready_at
       FROM batch_windows
-      WHERE batch_ready_at <= ${now}
+      WHERE phone LIKE 'v1:%' AND batch_ready_at <= ${now}
         AND NOT EXISTS (
           SELECT 1 FROM batch_window_claims
           WHERE batch_window_claims.phone = batch_windows.phone
@@ -165,7 +165,7 @@ async function reconcileBatchWindows(
         )
       UNION ALL
       SELECT phone, batch_generation AS generation, claim_lease_until AS ready_at
-      FROM batch_window_claims WHERE completed_at IS NULL AND claim_lease_until <= ${now}
+      FROM batch_window_claims WHERE phone LIKE 'v1:%' AND completed_at IS NULL AND claim_lease_until <= ${now}
       ORDER BY ready_at ASC, phone ASC
       LIMIT ${currentPageSize + 1}
       OFFSET ${offset}

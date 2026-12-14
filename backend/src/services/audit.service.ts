@@ -70,7 +70,9 @@ export type AuditAction =
   | 'tenant.status.change'
   | 'tenant.branding.update'
   | 'tenant.logo.upload'
-  | 'tenant.logo.delete';
+  | 'tenant.logo.delete'
+  // AI configuration (Phase 2.8B): metadata only, never prompt or secret values.
+  | 'ai.configuration.change';
 
 export interface AuditEntry {
   actorId?: string | null;

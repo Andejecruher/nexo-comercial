@@ -41,8 +41,11 @@ it('a worker that lost its lease cannot overwrite the winner state', async () =>
   const citizen = await db.citizen.create({
     data: { phone: WA_PAYLOAD.to },
   });
+  const line = await db.communicationLine.create({ data: {
+    displayName: 'Synthetic fencing line', externalIdentifier: `fencing-${randomUUID()}`,
+  } });
   const conversation = await db.conversation.create({
-    data: { citizenId: citizen.id, isCanonical: true },
+    data: { citizenId: citizen.id, isCanonical: true, meta: { create: { communicationLineId: line.id } } },
   });
   await db.message.create({
     data: {
@@ -84,10 +87,6 @@ it('a worker that lost its lease cannot overwrite the winner state', async () =>
     },
   };
 
-  const processorA = new OutboxProcessorService(
-    db as unknown as PrismaService,
-    provider as never,
-  );
   const processorB = new OutboxProcessorService(
     db as unknown as PrismaService,
     provider as never,
@@ -118,7 +117,10 @@ it('a worker that lost its lease cannot overwrite the winner state', async () =>
               });
               const released = await delegate.updateMany(args as never);
               bPromise = processorB.processEventById(event.id);
-              await bAtProvider;
+              await Promise.race([
+                bAtProvider,
+                bPromise.then(() => { throw new Error('Worker B did not reach the provider'); }),
+              ]);
               return released;
             }
             return delegate.updateMany(args as never);

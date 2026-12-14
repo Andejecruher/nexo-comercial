@@ -28,7 +28,7 @@ export interface AIToolDefinition {
 export interface AIToolCall {
   id: string;
   name: string;
-  input: Record<string, unknown>;
+  input: Record<string, unknown> | undefined;
 }
 
 export interface AIUsage {

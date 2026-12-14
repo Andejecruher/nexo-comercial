@@ -391,6 +391,7 @@ export class MessageOrchestratorService {
     fragments: (ParsedWebhookMessage & { createdAt: Date; inboxEventId: string })[],
     generation: number,
     lineExternalIdentifier?: string,
+    expectedConversationId?: string,
   ): Promise<void> {
     if (fragments.length === 0) return;
     await this.assertTenantAwareLine([
@@ -412,13 +413,17 @@ export class MessageOrchestratorService {
     }
     lineExternalIdentifier = fragments[0].phoneNumberId || lineExternalIdentifier;
 
+    const ingested = await this.messageRepo.findByExternalId(fragments[0].message.id);
+    if (expectedConversationId && ingested?.conversationId !== expectedConversationId) {
+      throw new ConflictError('Batch conversation binding changed');
+    }
+
     // 1. Ciudadano y conversación canónica
     const citizen = await this.citizenRepo.findOrCreate(
       phone,
       fragments[0]?.profileName,
       this.historicalCrmScope,
     );
-    const ingested = await this.messageRepo.findByExternalId(fragments[0].message.id);
     const line = lineExternalIdentifier
       ? await this.conversationRepo.findActiveCommunicationLineByExternalIdentifier(
           lineExternalIdentifier,

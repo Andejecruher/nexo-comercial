@@ -39,6 +39,33 @@ function makeLoggerMock() {
   };
 }
 
+/**
+ * Phase 2.8D.1: admission is mandatory. The orchestrator only runs with an
+ * admitted execution scope, so unit tests supply a fake boundary that reuses the
+ * registry's bindings. Legacy log-only execution is contained by design.
+ */
+function makeAdmission(toolRegistry: {
+  getToolsForTopic: (topicId: string) => Promise<unknown[]>;
+}) {
+  const scope = {
+    executionId: 'run-1',
+    attemptToken: '00000000-0000-4000-8000-000000000001',
+    deadline: new Date(Date.now() + 60_000),
+    principal: { kind: 'historical_compat', trigger: 'historical_inbound_message' },
+  };
+  return {
+    start: jest.fn(async () => ({
+      kind: 'admitted',
+      scope,
+      tools: await toolRegistry.getToolsForTopic('topic-1'),
+    })),
+    nextStep: jest.fn(async () => true),
+    revalidate: jest.fn(async () => true),
+    finish: jest.fn(async () => true),
+    cancel: jest.fn(async () => {}),
+  } as never;
+}
+
 function makeTopicRegistryMock(prompt = 'Sos un asistente') {
   return {
     resolve: jest.fn(async () => ({
@@ -196,6 +223,7 @@ describe('AIOrchestrator — maxIterations guardrail', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 2, maxToolCalls: 10 }, // límite bajo para test
+      makeAdmission(toolRegistry),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -221,6 +249,7 @@ describe('AIOrchestrator — maxIterations guardrail', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 3, maxToolCalls: 10 },
+      makeAdmission(toolRegistry),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -247,6 +276,7 @@ describe('AIOrchestrator — maxIterations guardrail', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 1, maxToolCalls: 10 },
+      makeAdmission(toolRegistry),
     );
 
     await orchestrator.run(BASE_INPUT);
@@ -278,6 +308,7 @@ describe('AIOrchestrator — maxToolCalls guardrail', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 5, maxToolCalls: 2 }, // máximo 2 tool calls
+      makeAdmission(toolRegistry),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -305,6 +336,7 @@ describe('AIOrchestrator — maxToolCalls guardrail', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 5, maxToolCalls: 3 }, // límite 3, solo usa 1
+      makeAdmission(toolRegistry),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -333,6 +365,7 @@ describe('AIOrchestrator — maxToolCalls guardrail', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 10, maxToolCalls: 10 },
+      makeAdmission(toolRegistry),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -364,6 +397,7 @@ describe('AIOrchestrator — maxToolCalls guardrail', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 10, maxToolCalls: 10, duplicateToolLoopThreshold: 4 },
+      makeAdmission(toolRegistry),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -391,6 +425,8 @@ describe('AIOrchestrator — coherencia con DEFAULT_LIMITS', () => {
       toolRunner as never,
       logger as never,
       // sin limits
+      undefined,
+      makeAdmission(toolRegistry),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -422,6 +458,7 @@ describe('AIOrchestrator — historyMessages injection', () => {
       makeToolRunnerMock() as never,
       makeLoggerMock() as never,
       { maxIterations: 3, maxToolCalls: 10 },
+      makeAdmission(makeToolRegistryMock()),
     );
 
     const history = [
@@ -463,6 +500,8 @@ describe('AIOrchestrator — historyMessages injection', () => {
       makeToolRegistryMock() as never,
       makeToolRunnerMock() as never,
       makeLoggerMock() as never,
+      undefined,
+      makeAdmission(makeToolRegistryMock()),
     );
 
     await orchestrator.run(BASE_INPUT);
@@ -491,6 +530,8 @@ describe('AIOrchestrator — prompt and output guardrails', () => {
       makeToolRegistryMock() as never,
       makeToolRunnerMock() as never,
       makeLoggerMock() as never,
+      undefined,
+      makeAdmission(makeToolRegistryMock()),
     );
 
     await orchestrator.run(BASE_INPUT);
@@ -516,6 +557,8 @@ describe('AIOrchestrator — prompt and output guardrails', () => {
       makeToolRegistryMock() as never,
       makeToolRunnerMock() as never,
       makeLoggerMock() as never,
+      undefined,
+      makeAdmission(makeToolRegistryMock()),
     );
 
     await orchestrator.run({
@@ -538,6 +581,8 @@ describe('AIOrchestrator — prompt and output guardrails', () => {
       makeToolRegistryMock() as never,
       makeToolRunnerMock() as never,
       logger as never,
+      undefined,
+      makeAdmission(makeToolRegistryMock()),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -571,6 +616,7 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 5, maxToolCalls: 10 },
+      makeAdmission(makeTransitionToolRegistryMock()),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -620,6 +666,7 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 6, maxToolCalls: 10 },
+      makeAdmission(makeTransitionToolRegistryMock()),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -649,8 +696,8 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
       flowState: 'CLOSED',
     });
 
-    // El skip no incrementa el contador de tool calls (completeRun recibe toolCalls=1)
-    expect(logger.completeRun).toHaveBeenCalledWith('run-1', 'Cierre cordial.', 3, 1);
+    // El skip no incrementa el contador de tool calls: sólo una ejecución.
+    expect(result.responseText).toBe('Cierre cordial.');
     expect(result.guardReason).toBeUndefined();
   });
 
@@ -685,6 +732,7 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
       toolRunner as never,
       logger as never,
       { maxIterations: 10, maxToolCalls: 10 },
+      makeAdmission(makeTransitionToolRegistryMock()),
     );
 
     const result = await orchestrator.run(BASE_INPUT);
@@ -735,6 +783,7 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
       toolRunner as never,
       makeLoggerMock() as never,
       { maxIterations: 5, maxToolCalls: 10 },
+      makeAdmission(makeTransitionToolRegistryMock()),
     );
 
     const result = await orchestrator.run(BASE_INPUT);

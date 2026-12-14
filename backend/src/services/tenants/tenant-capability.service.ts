@@ -26,6 +26,8 @@ export type TenantCapabilityGlobalGates = Partial<
 
 const DEFAULT_GLOBAL_GATES: TenantCapabilityGlobalGates = {
   messaging_outbound: () => env.TENANT_OUTBOUND_MESSAGING_ENABLED,
+  ai_execution: () => env.TENANT_PRIVATE_AI_EXECUTION_ENABLED,
+  workflows_execution: () => env.TENANT_WORKFLOW_EXECUTION_ENABLED,
 };
 
 export interface TenantCapabilityChangeInput {

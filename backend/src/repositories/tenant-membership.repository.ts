@@ -33,6 +33,60 @@ export const TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG = 'tenant.campaigns.execut
 export const TENANT_TEMPLATES_READ_PERMISSION_SLUG = 'tenant.templates.read';
 /** Create, edit, delete and upload samples for the authorized tenant templates. */
 export const TENANT_TEMPLATES_MANAGE_PERMISSION_SLUG = 'tenant.templates.manage';
+/**
+ * Read the AI configuration of the authorized tenant (agents, topics, prompts,
+ * tools, bindings, line AI binding). It never authorizes AI execution.
+ */
+export const TENANT_AI_CONFIGURATION_READ_PERMISSION_SLUG = 'tenant.ai.configuration.read';
+/**
+ * Create and edit the AI configuration of the authorized tenant. It is inert
+ * without an execution capability: no AI capability exists in Phase 2.8B.
+ */
+export const TENANT_AI_CONFIGURATION_MANAGE_PERMISSION_SLUG = 'tenant.ai.configuration.manage';
+/**
+ * Authorizes a human-initiated AI execution inside the active tenant. It is a
+ * catalogue row only in Phase 2.8C.1: it is not granted automatically, it never
+ * substitutes for the `ai_execution` capability, and it never authorizes the
+ * concrete domain effect (CRM/tickets permissions still apply).
+ */
+export const TENANT_AI_EXECUTION_PERMISSION_SLUG = 'tenant.ai.execution';
+/**
+ * Read tenant-owned workflow definitions and versions. Configuration only: it
+ * never authorizes executing a workflow, a step or an automation.
+ */
+export const TENANT_WORKFLOWS_CONFIGURATION_READ_PERMISSION_SLUG =
+  'tenant.workflows.configuration.read';
+/**
+ * Create and edit definitions and draft versions. It cannot publish: publishing
+ * validates and freezes an immutable version, which is a distinct authority.
+ */
+export const TENANT_WORKFLOWS_CONFIGURATION_MANAGE_PERMISSION_SLUG =
+  'tenant.workflows.configuration.manage';
+/**
+ * Validate and publish an immutable workflow version. Publishing configuration
+ * is still not execution: no runtime exists in Phase 2.8D.1.
+ */
+export const TENANT_WORKFLOWS_CONFIGURATION_PUBLISH_PERMISSION_SLUG =
+  'tenant.workflows.configuration.publish';
+/**
+ * Admit a durable execution of a published version. It never grants a blocked
+ * step type and never substitutes for the workflow's runtime revalidation.
+ */
+export const TENANT_WORKFLOWS_EXECUTION_START_PERMISSION_SLUG =
+  'tenant.workflows.execution.start';
+/** Read executions, steps and authorized results of the actor's tenant. */
+export const TENANT_WORKFLOWS_EXECUTION_READ_PERMISSION_SLUG =
+  'tenant.workflows.execution.read';
+/** Request cancellation. Confirmed results are never reversed. */
+export const TENANT_WORKFLOWS_EXECUTION_CANCEL_PERMISSION_SLUG =
+  'tenant.workflows.execution.cancel';
+/**
+ * Deliver a validated event to an existing wait. It never transfers the
+ * original principal's authority to the actor who resumes, and it never
+ * enables an autonomous trigger.
+ */
+export const TENANT_WORKFLOWS_EXECUTION_RESUME_PERMISSION_SLUG =
+  'tenant.workflows.execution.resume';
 export const TENANT_ASSIGNABLE_PERMISSION_SLUGS: readonly string[] = [
   TENANT_WORKSPACE_PERMISSION_SLUG,
   TENANT_CRM_READ_PERMISSION_SLUG,
@@ -47,6 +101,16 @@ export const TENANT_ASSIGNABLE_PERMISSION_SLUGS: readonly string[] = [
   TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG,
   TENANT_TEMPLATES_READ_PERMISSION_SLUG,
   TENANT_TEMPLATES_MANAGE_PERMISSION_SLUG,
+  TENANT_AI_CONFIGURATION_READ_PERMISSION_SLUG,
+  TENANT_AI_CONFIGURATION_MANAGE_PERMISSION_SLUG,
+  TENANT_AI_EXECUTION_PERMISSION_SLUG,
+  TENANT_WORKFLOWS_CONFIGURATION_READ_PERMISSION_SLUG,
+  TENANT_WORKFLOWS_CONFIGURATION_MANAGE_PERMISSION_SLUG,
+  TENANT_WORKFLOWS_CONFIGURATION_PUBLISH_PERMISSION_SLUG,
+  TENANT_WORKFLOWS_EXECUTION_START_PERMISSION_SLUG,
+  TENANT_WORKFLOWS_EXECUTION_READ_PERMISSION_SLUG,
+  TENANT_WORKFLOWS_EXECUTION_CANCEL_PERMISSION_SLUG,
+  TENANT_WORKFLOWS_EXECUTION_RESUME_PERMISSION_SLUG,
 ];
 
 export interface TenantOwnerAccess {

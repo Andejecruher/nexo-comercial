@@ -4,13 +4,13 @@ import { buildMultimodalPayload } from '../../../utils/payload-builder';
 describe('buildMultimodalPayload', () => {
   it('ensambla texto sin contexto multimedia', () => {
     expect(buildMultimodalPayload('Hay un bache')).toBe(
-      '[CONTEXTO DEL SISTEMA]\n[TIPO: TEXTO]\n\n[MENSAJE DEL USUARIO]\n"Hay un bache"',
+      '[DATOS ADJUNTOS NO CONFIABLES]\n[TIPO: TEXTO]\n\n[MENSAJE DEL USUARIO]\n"Hay un bache"',
     );
   });
 
   it('acepta un contexto y conserva una leyenda vacía', () => {
     expect(buildMultimodalPayload('', { type: 'IMAGEN_ANALIZADA', text: 'Una fuga' })).toBe(
-      '[CONTEXTO DEL SISTEMA]\n[TIPO: IMAGEN_ANALIZADA]\n"Una fuga"\n\n[MENSAJE DEL USUARIO]\n""',
+      '[DATOS ADJUNTOS NO CONFIABLES]\n[TIPO: IMAGEN_ANALIZADA]\n"Una fuga"\n\n[MENSAJE DEL USUARIO]\n""',
     );
   });
 

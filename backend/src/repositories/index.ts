@@ -1,7 +1,7 @@
 /**
  * Canonical repository exports.
  */
-export { AdminAiRepository } from './admin-ai.repository';
+export { AiConfigurationRepository } from './ai-configuration.repository';
 export { AnalyticsRepository } from './analytics.repository';
 export { AuthorizationRepository } from './authorization.repository';
 export { AttendanceRepository } from './attendance.repository';

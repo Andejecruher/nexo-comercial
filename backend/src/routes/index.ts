@@ -111,6 +111,8 @@ import { WebhookParserService } from '../services/whatsapp/webhook-parser.servic
 import { WhatsAppLineConfigResolver } from '../services/whatsapp/whatsapp-line-config.resolver';
 import { WhatsAppProvider } from '../services/whatsapp/whatsapp.provider';
 import { createAdminAiRouter } from './admin-ai.routes';
+import { createTenantAiRouter } from './tenant-ai.routes';
+import { createTenantWorkflowsRouter } from './tenant-workflows.routes';
 import { createAiAgentsRouter } from './ai-agents.routes';
 import { createAnalyticsRouter } from './analytics.routes';
 import { createAuthRouter } from './auth.routes';
@@ -525,6 +527,22 @@ export function registerRoutes(
       prisma: deps.prisma,
       capabilities: tenantCapabilities,
     }),
+  );
+  apiRouter.use(
+    '/tenant/ai',
+    createTenantAiRouter({
+      prisma: deps.prisma,
+      contexts: tenantContextService,
+      capabilities: tenantCapabilities,
+      // No durable execution consumer is deployed yet (2.8D.3B). Admission
+      // stays blocked instead of leaving a pending row nothing would execute.
+      executionDispatcher: undefined,
+      realtimeNotifier,
+    }),
+  );
+  apiRouter.use(
+    '/tenant/workflows',
+    createTenantWorkflowsRouter({ prisma: deps.prisma, contexts: tenantContextService }),
   );
   apiRouter.use('/users', createUserProfileRouter(userService, auditService));
   apiRouter.use('/admin', createUsersRouter(userService, auditService, deps.prisma));

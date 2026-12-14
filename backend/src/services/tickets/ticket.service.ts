@@ -905,10 +905,30 @@ export class TicketService {
       throw new Error('TicketService requires PrismaService for durable realtime');
     }
 
+    // A caller already inside a transaction keeps it: the event is written in
+    // that same transaction and the outbox relay publishes after commit. No
+    // nested interactive transaction is opened.
+    if (this.inExistingTransaction) {
+      return this.closeTicketInTransaction(
+        this.prisma as unknown as Prisma.TransactionClient,
+        ticketId,
+        options,
+      );
+    }
+
     return withRealtimeTransaction(
       this.prisma,
       this.realtimeNotifier,
-      async (tx) => {
+      async (tx) => this.closeTicketInTransaction(tx, ticketId, options),
+      PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
+    );
+  }
+
+  private async closeTicketInTransaction(
+    tx: Prisma.TransactionClient,
+    ticketId: string,
+    options?: CloseTicketOptions,
+  ): Promise<Ticket> {
         const closedAt = new Date();
         const tenantId = this.tenantId();
         const ticket = await tx.ticket.update({
@@ -940,10 +960,7 @@ export class TicketService {
           ...(options?.reason !== undefined && { reason: options.reason }),
         });
 
-        return ticket as Ticket;
-      },
-      PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
-    );
+    return ticket as Ticket;
   }
 
   /**

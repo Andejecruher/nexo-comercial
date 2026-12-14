@@ -10,6 +10,12 @@ import { PrismaService } from '../prisma.service';
 export interface WhatsAppLineContext {
   lineId?: string;
   lineExternalIdentifier?: string;
+  /**
+   * Owner constraint for the resolved line. `null` means the historical
+   * partition; a UUID means that tenant; `undefined` means unconstrained
+   * (legacy provider webhook paths that already carry a verified line).
+   */
+  tenantId?: string | null;
   allowDefault?: boolean;
   /**
    * Security-sensitive operations (tenant-owned sends, media downloads, HMAC
@@ -78,6 +84,9 @@ export class WhatsAppLineConfigResolver {
     if (input.lineId) {
       const byLineId = await getCommunicationLineCached(this.prisma, {
         lineId: input.lineId,
+        ...(Object.prototype.hasOwnProperty.call(input, 'tenantId')
+          ? { tenantId: input.tenantId }
+          : {}),
         ...cacheOptions,
       });
       if (byLineId) {
@@ -88,6 +97,9 @@ export class WhatsAppLineConfigResolver {
     if (input.lineExternalIdentifier) {
       const byExternalIdentifier = await getCommunicationLineCached(this.prisma, {
         externalIdentifier: input.lineExternalIdentifier,
+        ...(Object.prototype.hasOwnProperty.call(input, 'tenantId')
+          ? { tenantId: input.tenantId }
+          : {}),
         ...cacheOptions,
       });
       if (byExternalIdentifier) {
@@ -101,6 +113,9 @@ export class WhatsAppLineConfigResolver {
 
     const defaultLine = await this.prisma.communicationLine.findFirst({
       where: {
+        ...(Object.prototype.hasOwnProperty.call(input, 'tenantId')
+          ? { tenantId: input.tenantId }
+          : {}),
         channel: ConversationChannel.whatsapp,
         isActive: true,
         isDefault: true,

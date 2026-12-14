@@ -79,7 +79,7 @@ Reglas de validacion en API admin:
 Referencia de implementacion:
 
 - `backend/src/ai/config/agent-metadata.ts`
-- `backend/src/controllers/admin-ai.controller.ts`
+- `backend/src/controllers/ai-configuration.controller.ts`
 
 El endpoint `GET /api/v1/admin/ai/agents/:id/detail` incluye `metadataGuide` para que frontend/admin panel pueda renderizar ayuda contextual.
 

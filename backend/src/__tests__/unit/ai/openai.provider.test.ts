@@ -321,18 +321,24 @@ describe('OpenAIProvider', () => {
     });
   });
 
-  it('loguea debug info en errores 403 y re-lanza', async () => {
-    const error = Object.assign(new Error('Forbidden'), { status: 403, headers: { 'x-req': '1' } });
+  it('propaga el error 403 sin registrar headers, cuerpo ni credenciales', async () => {
+    const secret = 'SYNTHETIC_PROVIDER_ERROR_SECRET';
+    const error = Object.assign(new Error('Forbidden'), {
+      status: 403, headers: { authorization: secret }, response: { data: { error: secret } },
+    });
     openAiCreateMock.mockRejectedValueOnce(error);
 
     const debugSpy = jest.spyOn(console, 'debug').mockImplementation(() => {});
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
 
     const provider = new OpenAIProvider();
     await expect(provider.generate(makeInput({ stream: false, tools: [] }))).rejects.toThrow(
       'Forbidden',
     );
 
-    expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining('403'));
+    expect(JSON.stringify([...debugSpy.mock.calls, ...errorSpy.mock.calls])).not.toContain(secret);
+    expect(debugSpy).not.toHaveBeenCalled();
     debugSpy.mockRestore();
+    errorSpy.mockRestore();
   });
 });

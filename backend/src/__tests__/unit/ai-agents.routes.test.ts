@@ -75,7 +75,7 @@ describe('GET /api/v1/ai-agents', () => {
     });
     expect(prisma.aiAgent.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { isActive: true },
+        where: { isActive: true, ownerScope: 'platform_historical' },
       }),
     );
   });
@@ -108,7 +108,11 @@ describe('GET /api/v1/ai-agents', () => {
     expect(res.status).toBe(200);
     expect(prisma.aiAgent.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { isActive: true, communicationLines: { some: { id: lineId } } },
+        where: {
+          isActive: true,
+          ownerScope: 'platform_historical',
+          communicationLines: { some: { id: lineId, tenantId: null } },
+        },
       }),
     );
   });

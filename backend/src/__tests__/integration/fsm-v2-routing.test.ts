@@ -98,7 +98,7 @@ describe('InboxProcessorService.buildOrchestrator — FSM V2 only', () => {
     expect(MockConversationStateMachine).toHaveBeenCalledTimes(1);
   });
 
-  it('pasa FsmRouterV2 a toolRunner.setFsmRouter y MessageOrchestratorService', async () => {
+  it('entrega FsmRouterV2 al orquestador sin otorgar transiciones directas al ToolRunner', async () => {
     const fsmRouterV2Instance = { _type: 'FsmRouterV2' };
     mockFsmRouterV2Constructor.mockReturnValueOnce(fsmRouterV2Instance);
 
@@ -114,7 +114,7 @@ describe('InboxProcessorService.buildOrchestrator — FSM V2 only', () => {
     const service = makeService();
     await callBuildOrchestrator(service);
 
-    expect(mockSetFsmRouter).toHaveBeenCalledWith(fsmRouterV2Instance);
+    expect(mockSetFsmRouter).not.toHaveBeenCalled();
 
     const { MessageOrchestratorService } =
       await import('../../services/orchestrator/message-orchestrator.service');

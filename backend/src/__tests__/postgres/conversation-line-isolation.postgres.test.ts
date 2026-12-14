@@ -10,6 +10,8 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
 import { TicketService } from '../../services/tickets/ticket.service';
 import { AgentRegistry } from '../../ai/registry/agent.registry';
 import { MessageService } from '../../services/message.service';
+import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
+import { WhatsAppLineConfigResolver, type WhatsAppLineContext } from '../../services/whatsapp/whatsapp-line-config.resolver';
 import type { ParsedWebhookMessage } from '../../utils/wa-message-parser';
 
 describe('WhatsApp line isolation — real PostgreSQL', () => {
@@ -242,6 +244,7 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
     const registry = new AgentRegistry(db);
     expect(
       await registry.resolveLineAgent({
+        owner: { kind: 'platform-historical' },
         channel: 'whatsapp',
         externalIdentifier: 'unknown',
         phoneNumber: phone,
@@ -252,6 +255,7 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
       [b, 'B'],
     ] as const) {
       const agent = await registry.resolveLineAgent({
+        owner: { kind: 'platform-historical' },
         channel: 'whatsapp',
         externalIdentifier: line.externalIdentifier,
         phoneNumber: phone,
@@ -306,6 +310,48 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
       }
     } finally {
       await prisma.user.delete({ where: { id: user.id } });
+    }
+  });
+
+  it('AIR-02: sends on the persisted historical conversation line and never falls back for a foreign explicit line', async () => {
+    const message = await ingest(a, 'AIR-02 origin');
+    const tenant = await prisma.tenant.create({ data: {
+      name: 'Synthetic Outbox', slug: `outbox-${randomUUID()}`, timezone: 'UTC',
+      currency: 'MXN', contactEmail: 'air-02@example.test', status: 'active',
+    } });
+    const foreign = await prisma.communicationLine.create({ data: {
+      tenantId: tenant.id, displayName: 'Foreign fake line', externalIdentifier: randomUUID(),
+    } });
+    await prisma.communicationLine.update({ where: { id: a.id }, data: {
+      whatsappAccessToken: 'synthetic-access', whatsappAppSecret: 'synthetic-app-secret',
+      whatsappPhoneNumberId: a.externalIdentifier, isDefault: true,
+    } });
+    const resolver = new WhatsAppLineConfigResolver(db);
+    const actualSends: { lineId: string; tenantId?: string | null }[] = [];
+    const send = jest.fn(async (_payload: unknown, context: WhatsAppLineContext) => {
+      const effective = await resolver.resolve(context);
+      actualSends.push({ lineId: effective.lineId, tenantId: effective.tenantId });
+      return { messages: [{ id: `fake-${randomUUID()}` }] };
+    });
+    const worker = new OutboxProcessorService(db, { send } as never);
+    const payload = {
+      waPayload: { messaging_product: 'whatsapp', type: 'template', to: phone, template: { name: 'fixture' } },
+      lineContext: { lineId: foreign.id, lineExternalIdentifier: foreign.externalIdentifier, tenantId: tenant.id },
+    };
+    const linked = await prisma.outboxEvent.create({ data: {
+      phone, payload, idempotencyKey: randomUUID(), conversationId: message.conversationId,
+    } });
+    const unlinked = await prisma.outboxEvent.create({ data: { phone, payload, idempotencyKey: randomUUID() } });
+    try {
+      expect(linked.tenantId).toBeNull();
+      await expect(worker.processEventById(linked.id)).resolves.toBe('processed');
+      await expect(worker.processEventById(unlinked.id)).rejects.toThrow('No communication line resolved');
+      expect(actualSends).toEqual([{ lineId: a.id, tenantId: null }]);
+      expect(send.mock.calls[1][1]).toMatchObject({ tenantId: null, allowDefault: false });
+    } finally {
+      await prisma.outboxEvent.deleteMany({ where: { id: { in: [linked.id, unlinked.id] } } });
+      await prisma.communicationLine.delete({ where: { id: foreign.id } });
+      await prisma.tenant.delete({ where: { id: tenant.id } });
     }
   });
 });

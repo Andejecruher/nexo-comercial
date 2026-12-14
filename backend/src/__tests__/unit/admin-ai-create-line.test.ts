@@ -1,11 +1,11 @@
 /**
- * Unit tests: AdminAiController.createLine
+ * Unit tests: AiConfigurationController.createLine (historical platform surface)
  *
  * Verifies the WhatsApp/Meta payload maps to CommunicationLine columns,
- * encrypts secrets, and stores departmentIds in metadata.
+ * encrypts secrets, stores departmentIds in metadata, passes an explicit
+ * owner scope and never returns credential material.
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { ZodError } from 'zod';
 import { AppError } from '../../utils/app-error';
 
 const AGENT_ID = '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f01';
@@ -18,22 +18,32 @@ jest.mock('../../utils/crypto', () => ({
 
 const mockRepo = {
   findAgentById: jest.fn(
-    async (_id: string): Promise<{ id: string; name: string } | null> => ({
+    async (_scope: unknown, _id: string): Promise<{ id: string; name: string } | null> => ({
       id: AGENT_ID,
       name: 'Agent',
     }),
   ),
   findLineByChannelAndExternalIdentifier: jest.fn(
-    async (_channel: string, _externalIdentifier: string): Promise<{ id: string } | null> => null,
+    async (
+      _scope: unknown,
+      _channel: string,
+      _externalIdentifier: string,
+    ): Promise<{ id: string } | null> => null,
   ),
-  createLine: jest.fn(async (data: Record<string, unknown>) => ({ id: 'line-1', ...data })),
+  createLine: jest.fn(async (_scope: unknown, data: Record<string, unknown>) => ({
+    id: 'line-1',
+    ...data,
+  })),
 };
 
-jest.mock('../../repositories/admin-ai.repository', () => ({
-  AdminAiRepository: jest.fn().mockImplementation(() => mockRepo),
+jest.mock('../../repositories/ai-configuration.repository', () => ({
+  AiConfigurationRepository: jest.fn().mockImplementation(() => mockRepo),
 }));
 
-import { AdminAiController } from '../../controllers/admin-ai.controller';
+import {
+  AiConfigurationController,
+  historicalAiConfigurationScope,
+} from '../../controllers/ai-configuration.controller';
 
 function makeRes() {
   const res: {
@@ -76,8 +86,8 @@ const CREATE_BODY = {
   departmentIds: DEPARTMENT_IDS,
 };
 
-describe('AdminAiController.createLine', () => {
-  let controller: AdminAiController;
+describe('AiConfigurationController.createLine', () => {
+  let controller: AiConfigurationController;
   let next: jest.Mock;
 
   beforeEach(() => {
@@ -85,11 +95,11 @@ describe('AdminAiController.createLine', () => {
     mockEncrypt.mockImplementation((plain: string) => `encrypted:${plain}`);
     mockRepo.findAgentById.mockResolvedValue({ id: AGENT_ID, name: 'Agent' });
     mockRepo.findLineByChannelAndExternalIdentifier.mockResolvedValue(null);
-    mockRepo.createLine.mockImplementation(async (data: Record<string, unknown>) => ({
+    mockRepo.createLine.mockImplementation(async (_scope: unknown, data: Record<string, unknown>) => ({
       id: 'line-1',
       ...data,
     }));
-    controller = new AdminAiController({} as never);
+    controller = new AiConfigurationController({} as never, historicalAiConfigurationScope);
     next = jest.fn();
   });
 
@@ -100,11 +110,14 @@ describe('AdminAiController.createLine', () => {
     await controller.createLine(req, res as never, next as never);
 
     expect(next).not.toHaveBeenCalled();
+    const scope = expect.objectContaining({ kind: 'platform-historical' });
     expect(mockRepo.findLineByChannelAndExternalIdentifier).toHaveBeenCalledWith(
+      scope,
       'whatsapp',
       '1204681739405005',
     );
     expect(mockRepo.createLine).toHaveBeenCalledWith(
+      scope,
       expect.objectContaining({
         channel: 'whatsapp',
         provider: 'meta',
@@ -130,8 +143,11 @@ describe('AdminAiController.createLine', () => {
       line: expect.objectContaining({
         externalIdentifier: '1204681739405005',
         whatsappPhoneNumberId: '1204681739405005',
+        credentials: { accessTokenConfigured: true, appSecretConfigured: true },
       }),
     });
+    expect(JSON.stringify(res.body)).not.toContain('dummy-access-token');
+    expect(JSON.stringify(res.body)).not.toContain('dummy-app-secret');
   });
 
   it('rejects aiEnabled without agentId', async () => {
@@ -141,7 +157,8 @@ describe('AdminAiController.createLine', () => {
     await controller.createLine(req, res as never, next as never);
 
     expect(mockRepo.createLine).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledWith(expect.any(ZodError));
+    expect(next).toHaveBeenCalledWith(expect.any(AppError));
+    expect((next.mock.calls[0][0] as AppError).statusCode).toBe(400);
   });
 
   it('rejects duplicate channel + whatsappPhoneNumberId', async () => {

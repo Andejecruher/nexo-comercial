@@ -9,6 +9,7 @@ import { TenantCapabilityService } from '../../services/tenants/tenant-capabilit
 import { InboxProcessorService } from '../../services/events/inbox-processor.service';
 import type { ParsedWebhookMessage } from '../../utils/wa-message-parser';
 import { env } from '../../config/env.config';
+import { AppError } from '../../utils/app-error';
 import { withEnvConfig } from '../helpers/with-env';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
 
@@ -284,22 +285,84 @@ describe('SI-02 inbox execution parity', () => {
 
   it('batch processing preserves the same guarantees', async () => {
     const tenant = await makeTenant('batch-park');
-    await setInbound(tenant.id, false);
+    await setInbound(tenant.id, true);
     const created = await ingestion.ingest(inbound(tenant.line, `+5255${Date.now()}10`), randomUUID());
+    const message = await db.message.findUniqueOrThrow({ where: { id: created.messageId! } });
+    const key = `v1:${tenant.id}:${tenant.line.id}:${message.conversationId}`;
     await db.batchWindow.create({
-      data: { phone: created.phone, batchGeneration: 1, batchReadyAt: new Date(Date.now() - 1_000) },
+      data: { key, batchGeneration: 1, batchReadyAt: new Date(Date.now() - 1_000) },
     });
     await db.inboxEvent.update({
       where: { id: created.id },
-      data: { batchGeneration: 1 },
+      data: { batchKey: key, batchGeneration: 1 },
     });
+    await setInbound(tenant.id, false);
     const service = processor();
     const calls = stubOrchestrator(service);
 
-    await expect(service.processBatch(created.phone, 1)).resolves.toBe('noop');
+    await expect(service.processBatch(key, 1)).resolves.toBe('noop');
     expect(calls.handleInboundBatch).not.toHaveBeenCalled();
     expect((await event(created.id)).status).toBe('pending');
     expect((await event(created.id)).lastError).toBe('INBOUND_PARK_INBOUND_CAPABILITY_DISABLED');
+  });
+
+  it('parks unavailable private AI turns without consuming the inbox retry budget', async () => {
+    const tenant = await makeTenant('ai-runtime-park');
+    await setInbound(tenant.id, true);
+    const created = await ingestion.ingest(inbound(tenant.line, '+525512345679'), randomUUID());
+    const service = processor();
+    const calls = stubOrchestrator(service);
+    calls.handleInboundMessage.mockRejectedValueOnce(
+      new AppError('Private AI runtime is disabled', 409, 'TENANT_AWARE_INBOUND_BLOCKED'),
+    );
+    await expect(service.processEventById(created.id)).resolves.toBe('processed');
+    expect(await event(created.id)).toMatchObject({
+      status: 'pending', retryCount: 0, lastError: 'INBOUND_PARK_AI_RUNTIME_BLOCKED',
+      tenantId: tenant.id, communicationLineId: tenant.line.id,
+    });
+  });
+
+  it('scopes same-phone batches by persisted tenant, line and conversation even with altered task input', async () => {
+    const [a, b] = await Promise.all([makeTenant('batch-A'), makeTenant('batch-B')]);
+    await Promise.all([setInbound(a.id, true), setInbound(b.id, true)]);
+    const lineId = `extra-${randomUUID()}`;
+    const extra = await db.communicationLine.create({ data: {
+      tenantId: a.id, displayName: 'Second line', externalIdentifier: lineId, whatsappPhoneNumberId: lineId,
+    } });
+    const service = processor();
+    const calls = stubOrchestrator(service);
+    const phone = '+525512345678';
+    const inputs = [inbound(a.line, phone), inbound(b.line, phone), inbound({ phoneNumberId: lineId }, phone), inbound(a.line, phone)];
+    const restore = withEnvConfig(env, { BATCHING_WINDOW_MS: 5_000 });
+    try {
+      const events = [];
+      for (const message of inputs) {
+        const stored = await ingestion.ingest(message, randomUUID());
+        await service.enqueue({ ...message, phone: 'forged', phoneNumberId: b.line.phoneNumberId }, stored.id);
+        events.push(await event(stored.id));
+      }
+      const [first, second, third, fourth] = events;
+      expect(new Set(events.map((row) => row.batchKey)).size).toBe(3);
+      expect(first.batchKey).toBe(fourth.batchKey);
+      expect(third.batchKey?.startsWith(`v1:${a.id}:${extra.id}:`)).toBe(true);
+      await expect(db.$executeRaw`UPDATE inbox_events SET batch_key = ${first.batchKey} WHERE id = ${second.id}::uuid`)
+        .rejects.toMatchObject({ meta: { code: '23514' } });
+      await db.batchWindow.updateMany({
+        where: { key: { in: [first.batchKey!, second.batchKey!, third.batchKey!] } },
+        data: { batchReadyAt: new Date(0) },
+      });
+      for (const row of [first, second, third]) {
+        await expect(service.processBatch(row.batchKey!, row.batchGeneration!)).resolves.toBe('processed');
+      }
+      const groups = (calls.handleInboundBatch.mock.calls as unknown as [string, ParsedWebhookMessage[]][])
+        .map(([, fragments]) => fragments.map((fragment) => fragment.wamid));
+      expect(groups).toEqual([[inputs[0].wamid, inputs[3].wamid], [inputs[1].wamid], [inputs[2].wamid]]);
+      expect(await db.batchWindowClaim.count({
+        where: { key: { in: [first.batchKey!, second.batchKey!, third.batchKey!] }, completedAt: { not: null } },
+      })).toBe(3);
+    } finally {
+      restore();
+    }
   });
 
   it('lease recovery reapplies authorization', async () => {

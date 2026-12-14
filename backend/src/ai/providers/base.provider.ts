@@ -72,7 +72,7 @@ export abstract class BaseProvider implements AIProvider {
     return '';
   }
 
-  protected parseToolInput(input: unknown): Record<string, unknown> {
+  protected parseToolInput(input: unknown): Record<string, unknown> | undefined {
     if (typeof input === 'string') {
       try {
         const parsed = JSON.parse(input) as unknown;
@@ -80,16 +80,16 @@ export abstract class BaseProvider implements AIProvider {
           return parsed as Record<string, unknown>;
         }
       } catch {
-        return {};
+        return undefined;
       }
-      return {};
+      return undefined;
     }
 
     if (input && typeof input === 'object' && !Array.isArray(input)) {
       return input as Record<string, unknown>;
     }
 
-    return {};
+    return undefined;
   }
 
   protected normalizeToolCalls(value: unknown): AIToolCall[] {

@@ -3,6 +3,12 @@ import { MessageDirection } from '@prisma/client';
 import type { AIExecutionContext } from '../../../ai/core/types';
 import { AIService } from '../../../ai/services/ai.service';
 
+function historicalDb() {
+  return { conversation: { findFirst: jest.fn(async () => ({
+    communicationLineId: 'line-1', citizen: { phone: '5210000000000' },
+  })) } } as never;
+}
+
 function buildContext(): AIExecutionContext {
   return {
     conversationId: 'conv-1',
@@ -35,7 +41,7 @@ function buildService(params: {
   const findByIdempotencyKey = jest.fn(async () => null);
 
   const service = new AIService({
-    prisma: {} as never,
+    prisma: historicalDb(),
     outboxProcessor: { enqueue } as never,
     messageRepo: { findRecentForAiContext: findRecent, create, findByIdempotencyKey } as never,
     citizenRepo: {} as never,
@@ -67,7 +73,7 @@ describe('AIService batch context contracts', () => {
     const enqueue = jest.fn(async () => undefined);
     const create = jest.fn(async () => ({ id: 'msg-out-1' }));
     const service = new AIService({
-      prisma: {} as never,
+      prisma: historicalDb(),
       outboxProcessor: { enqueue } as never,
       messageRepo: {
         findRecentForAiContext: findRecent,
@@ -107,7 +113,7 @@ describe('AIService batch context contracts', () => {
     const enqueue = jest.fn(async () => undefined);
     const create = jest.fn(async () => ({ id: 'msg-out-1' }));
     const service = new AIService({
-      prisma: {} as never,
+      prisma: historicalDb(),
       outboxProcessor: { enqueue } as never,
       messageRepo: {
         findRecentForAiContext: findRecent,
@@ -151,7 +157,7 @@ describe('AIService batch context contracts', () => {
     const enqueue = jest.fn(async () => undefined);
     const create = jest.fn(async () => ({ id: 'msg-out-1' }));
     const service = new AIService({
-      prisma: {} as never,
+      prisma: historicalDb(),
       outboxProcessor: { enqueue } as never,
       messageRepo: {
         findRecentForAiContext: findRecent,
@@ -201,7 +207,7 @@ describe('AIService batch context contracts', () => {
     const enqueue = jest.fn(async () => undefined);
     const create = jest.fn(async () => ({ id: 'msg-out-1' }));
     const service = new AIService({
-      prisma: {} as never,
+      prisma: historicalDb(),
       outboxProcessor: { enqueue } as never,
       messageRepo: {
         findRecentForAiContext: findRecent,

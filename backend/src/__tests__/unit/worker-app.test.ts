@@ -5,6 +5,7 @@ import { ConversationRepository } from '../../repositories/conversation.reposito
 import { historicalPlatformMessagingScope } from '../../repositories/messaging-scope';
 
 const id = '550e8400-e29b-41d4-a716-446655440000';
+const batchKey = `v1:historical:${id}:${id}`;
 
 function appWith(overrides: Record<string, unknown> = {}) {
   return createWorkerApp({
@@ -44,7 +45,7 @@ describe('Cloud Tasks worker HTTP handlers', () => {
         appWith({ inboxProcessor: { processEventById: process, processBatch: process } }),
       )
         .post(path)
-        .send(path === '/tasks/process-inbox' ? { id } : { phone: '521999888777', generation: 3 });
+        .send(path === '/tasks/process-inbox' ? { id } : { batchKey, generation: 3 });
 
       expect(response.status).toBe(200);
       expect(response.body).toEqual({ status: 'invalid_payload' });
@@ -165,7 +166,7 @@ describe('Cloud Tasks worker HTTP handlers', () => {
       }),
     )
       .post('/tasks/process-batch')
-      .send({ phone: '521999888777', generation: 3 });
+      .send({ batchKey, generation: 3 });
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'processed' });
@@ -174,16 +175,16 @@ describe('Cloud Tasks worker HTTP handlers', () => {
   it('returns 200 for /tasks/process-batch with missing fields', async () => {
     const response = await request(appWith())
       .post('/tasks/process-batch')
-      .send({ phone: '521999888777' });
+      .send({ batchKey });
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'invalid_payload' });
   });
 
-  it('returns 200 for /tasks/process-batch with a non-numeric phone', async () => {
+  it('acknowledges legacy phone-only jobs without processing them', async () => {
     const response = await request(appWith())
       .post('/tasks/process-batch')
-      .send({ phone: 'not-a-phone', generation: 1 });
+      .send({ phone: '521999888777', generation: 1 });
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'invalid_payload' });
@@ -201,7 +202,7 @@ describe('Cloud Tasks worker HTTP handlers', () => {
       }),
     )
       .post('/tasks/process-batch')
-      .send({ phone: '521999888777', generation: 3 });
+      .send({ batchKey, generation: 3 });
 
     // El 22P02 original era permanente: sin esto Cloud Tasks consumía los
     // reintentos completos contra un payload que nunca iba a ser válido.
@@ -221,7 +222,7 @@ describe('Cloud Tasks worker HTTP handlers', () => {
       }),
     )
       .post('/tasks/process-batch')
-      .send({ phone: '521999888777', generation: 3 });
+      .send({ batchKey, generation: 3 });
 
     expect(response.status).toBe(500);
     expect(response.body).toEqual({ status: 'processing_failed' });
@@ -247,7 +248,7 @@ describe('Cloud Tasks worker HTTP handlers', () => {
       }),
     )
       .post('/tasks/process-batch')
-      .send({ phone: '521999888777', generation: 372 });
+      .send({ batchKey, generation: 372 });
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'duplicate' });
@@ -267,7 +268,7 @@ describe('Cloud Tasks worker HTTP handlers', () => {
       }),
     )
       .post('/tasks/process-batch')
-      .send({ phone: '521999888777', generation: 372 });
+      .send({ batchKey, generation: 372 });
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'duplicate' });
@@ -329,7 +330,7 @@ describe('Cloud Tasks worker HTTP handlers', () => {
       }),
     )
       .post('/tasks/process-batch')
-      .send({ phone: '521999888777', generation: 372 });
+      .send({ batchKey, generation: 372 });
 
     expect(response.status).toBe(500);
     expect(response.body).toEqual({ status: 'processing_failed' });

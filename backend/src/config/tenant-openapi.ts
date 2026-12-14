@@ -377,6 +377,190 @@ export const tenantSchemas = {
     },
     ['data', 'pagination'],
   ),
+  AiExecutionAdmission: object(
+    {
+      executionId: uuid,
+      status: { type: 'string', enum: ['pending', 'running', 'completed', 'failed', 'skipped'] },
+      correlationId: { type: 'string', nullable: true },
+      replay: { type: 'boolean' },
+      statusUrl: { type: 'string' },
+    },
+    ['executionId', 'status', 'correlationId', 'replay', 'statusUrl'],
+  ),
+  AiExecutionStatus: object(
+    {
+      executionId: uuid,
+      status: { type: 'string', enum: ['pending', 'running', 'completed', 'failed', 'skipped'] },
+      stopReason: { type: 'string', nullable: true },
+      createdAt: dateTime,
+      finishedAt: { ...dateTime, nullable: true },
+      correlationId: { type: 'string', nullable: true },
+      sourceMessageId: uuid,
+      statusUrl: { type: 'string' },
+    },
+    [
+      'executionId',
+      'status',
+      'stopReason',
+      'createdAt',
+      'finishedAt',
+      'correlationId',
+      'sourceMessageId',
+      'statusUrl',
+    ],
+  ),
+  AiExecutionResult: object(
+    {
+      executionId: uuid,
+      status: { type: 'string', enum: ['pending', 'running', 'completed', 'failed', 'skipped'] },
+      stopReason: { type: 'string', nullable: true },
+      finishedAt: { ...dateTime, nullable: true },
+      summary: { type: 'string', nullable: true, maxLength: 500 },
+      truncated: { type: 'boolean' },
+    },
+    ['executionId', 'status', 'stopReason', 'finishedAt', 'summary', 'truncated'],
+  ),
+  AiExecutionCancellation: object(
+    {
+      executionId: uuid,
+      status: { type: 'string', enum: ['pending', 'running', 'completed', 'failed', 'skipped'] },
+      stopReason: { type: 'string', nullable: true },
+      accepted: { type: 'boolean' },
+    },
+    ['executionId', 'status', 'stopReason', 'accepted'],
+  ),
+  WorkflowDefinition: object(
+    {
+      id: uuid,
+      name: { type: 'string', maxLength: 150 },
+      slug: { type: 'string', maxLength: 100 },
+      description: { type: 'string', nullable: true },
+      status: { type: 'string', enum: ['active', 'inactive'] },
+      publishedVersionId: { ...uuid, nullable: true },
+      createdAt: dateTime,
+      updatedAt: dateTime,
+    },
+    ['id', 'name', 'slug', 'description', 'status', 'publishedVersionId', 'createdAt', 'updatedAt'],
+  ),
+  WorkflowVersion: object(
+    {
+      id: uuid,
+      definitionId: uuid,
+      version: { type: 'integer', minimum: 1 },
+      status: { type: 'string', enum: ['draft', 'published'] },
+      graph: { type: 'object', description: 'Closed declarative DAG. Never executed by configuration.' },
+      inputSchema: { type: 'object' },
+      outputSchema: { type: 'object' },
+      references: { type: 'object' },
+      digest: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+      publishedAt: { ...dateTime, nullable: true },
+      createdAt: dateTime,
+    },
+    [
+      'id',
+      'definitionId',
+      'version',
+      'status',
+      'graph',
+      'inputSchema',
+      'outputSchema',
+      'references',
+      'digest',
+      'publishedAt',
+      'createdAt',
+    ],
+  ),
+  WorkflowExecution: object(
+    {
+      id: uuid,
+      definitionId: uuid,
+      workflowVersionId: uuid,
+      versionDigest: { type: 'string', pattern: '^[0-9a-f]{64}$' },
+      principalKind: { type: 'string', enum: ['human_initiated'] },
+      triggerIdentity: { type: 'string' },
+      correlationId: uuid,
+      status: {
+        type: 'string',
+        enum: ['pending', 'running', 'succeeded', 'failed', 'cancelled', 'revoked', 'blocked'],
+      },
+      stopReason: { type: 'string', nullable: true },
+      deadlineAt: { ...dateTime, nullable: true },
+      startedAt: { ...dateTime, nullable: true },
+      finishedAt: { ...dateTime, nullable: true },
+      createdAt: dateTime,
+    },
+    [
+      'id',
+      'definitionId',
+      'workflowVersionId',
+      'versionDigest',
+      'principalKind',
+      'triggerIdentity',
+      'correlationId',
+      'status',
+      'stopReason',
+      'deadlineAt',
+      'startedAt',
+      'finishedAt',
+      'createdAt',
+    ],
+  ),
+  WorkflowExecutionStep: object(
+    {
+      stepId: { type: 'string' },
+      type: {
+        type: 'string',
+        enum: [
+          'validate_input',
+          'transform_data',
+          'condition',
+          'ai_execution',
+          'domain_tool',
+          'wait_for_event',
+          'finish',
+        ],
+      },
+      status: {
+        type: 'string',
+        enum: ['pending', 'ready', 'running', 'waiting', 'succeeded', 'skipped', 'failed', 'uncertain', 'blocked', 'cancelled'],
+      },
+      attemptCount: { type: 'integer', minimum: 0 },
+      failureCount: { type: 'integer', minimum: 0 },
+      maxAttempts: { type: 'integer', minimum: 1 },
+      blockReason: { type: 'string', nullable: true },
+      decision: {
+        type: 'object',
+        nullable: true,
+        description: 'Persisted condition decision: branch, selected step id and result.',
+      },
+      outputHash: { type: 'string', nullable: true },
+      startedAt: { ...dateTime, nullable: true },
+      finishedAt: { ...dateTime, nullable: true },
+    },
+    ['stepId', 'type', 'status', 'attemptCount', 'failureCount', 'maxAttempts', 'outputHash'],
+  ),
+  WorkflowExecutionResult: object(
+    {
+      executionId: uuid,
+      status: { type: 'string' },
+      result: { type: 'object', nullable: true },
+      resultHash: { type: 'string', nullable: true },
+      finishedAt: { ...dateTime, nullable: true },
+    },
+    ['executionId', 'status', 'result', 'resultHash', 'finishedAt'],
+  ),
+  WorkflowWait: object(
+    {
+      id: uuid,
+      stepId: { type: 'string' },
+      status: { type: 'string', enum: ['waiting', 'consumed', 'expired', 'cancelled', 'revoked'] },
+      eventType: { type: 'string' },
+      expiresAt: dateTime,
+      consumedAt: { ...dateTime, nullable: true },
+      createdAt: dateTime,
+    },
+    ['id', 'stepId', 'status', 'eventType', 'expiresAt', 'consumedAt', 'createdAt'],
+  ),
 };
 
 const json = (schema: object) => ({ 'application/json': { schema } });
@@ -1725,6 +1909,488 @@ export const tenantPaths = {
         403: error('Tenant context, template permission or templates capability denied'),
         404: error('Line or template not found in the authorized tenant'),
         502: error('Provider rejected the operation'),
+      },
+    },
+  },
+  '/api/v1/tenant/ai/executions': {
+    parameters: tenantHeader,
+    post: {
+      tags: ['Tenant AI execution'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Request one authenticated manual AI execution',
+      description:
+        'Requires tenant.ai.execution, the ai_execution tenant capability and the ' +
+        'TENANT_PRIVATE_AI_EXECUTION_ENABLED gate. The request only references a message; ' +
+        'the server resolves the conversation, line, agent, topic and prompt. Returns 202 ' +
+        'only when the run was durably accepted by a consumer; without a consumer it ' +
+        'returns 503 and creates no row.',
+      requestBody: body(
+        json(
+          object(
+            {
+              messageId: uuid,
+              conversationId: uuid,
+              agentId: uuid,
+            },
+            ['messageId'],
+          ),
+        ),
+      ),
+      responses: {
+        202: jsonResponse('Accepted admission', ref('AiExecutionAdmission')),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context, execution permission, capability or feature gate denied'),
+        404: error('Opaque NOT_FOUND for a missing or foreign message, agent or conversation'),
+        409: error('EXECUTION_STATE_INCOMPATIBLE or IDEMPOTENCY_CONFLICT'),
+        503: error('EXECUTION_CONSUMER_UNAVAILABLE: no durable execution consumer'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/ai/executions/{executionId}': {
+    parameters: [...tenantHeader, { name: 'executionId', in: 'path', required: true, schema: uuid }],
+    get: {
+      tags: ['Tenant AI execution'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Read the status of an execution initiated by the caller',
+      responses: {
+        200: jsonResponse('Execution status', ref('AiExecutionStatus')),
+        401: error('Authentication required'),
+        403: error('Tenant context or execution permission denied'),
+        404: error('Opaque NOT_FOUND for a missing or foreign execution'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/ai/executions/{executionId}/result': {
+    parameters: [...tenantHeader, { name: 'executionId', in: 'path', required: true, schema: uuid }],
+    get: {
+      tags: ['Tenant AI execution'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Read the bounded, redacted result summary',
+      description:
+        'Only a terminal run exposes a summary. Structured model output, tool arguments or ' +
+        'provider payloads are never projected, and credentials are redacted.',
+      responses: {
+        200: jsonResponse('Execution result', ref('AiExecutionResult')),
+        401: error('Authentication required'),
+        403: error('Tenant context or execution permission denied'),
+        404: error('Opaque NOT_FOUND for a missing or foreign execution'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/ai/executions/{executionId}/cancel': {
+    parameters: [...tenantHeader, { name: 'executionId', in: 'path', required: true, schema: uuid }],
+    post: {
+      tags: ['Tenant AI execution'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Cancel a running execution initiated by the caller',
+      description:
+        'Stops further steps. It never transfers authority and never claims to revert a ' +
+        'confirmed domain effect.',
+      responses: {
+        202: jsonResponse('Cancellation accepted', ref('AiExecutionCancellation')),
+        401: error('Authentication required'),
+        403: error('Tenant context or execution permission denied'),
+        404: error('Opaque NOT_FOUND for a missing or foreign execution'),
+        409: error('EXECUTION_TERMINAL: the execution already finished'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows': {
+    parameters: tenantHeader,
+    get: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List tenant-owned workflow definitions',
+      description:
+        'Configuration only. Requires tenant.workflows.configuration.read. This endpoint ' +
+        'never executes a workflow.',
+      responses: {
+        200: jsonResponse('Definitions', {
+          type: 'array',
+          items: ref('WorkflowDefinition'),
+        }),
+        401: error('Authentication required'),
+        403: error('Tenant context or workflow configuration permission denied'),
+        500: failed,
+      },
+    },
+    post: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Create a workflow definition',
+      description:
+        'Requires tenant.workflows.configuration.manage. Ownership comes from the tenant ' +
+        'context, never from the payload.',
+      requestBody: body(
+        json(
+          object(
+            {
+              name: { type: 'string', minLength: 1, maxLength: 150 },
+              slug: { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z0-9][a-z0-9-]{1,63}$' },
+              description: { type: 'string', maxLength: 2000 },
+            },
+            ['name', 'slug'],
+          ),
+        ),
+      ),
+      responses: {
+        201: jsonResponse('Definition created', ref('WorkflowDefinition')),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context or workflow configuration permission denied'),
+        409: error('WORKFLOW_SLUG_TAKEN: the slug already exists in this tenant'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/{id}': {
+    parameters: [...tenantHeader, { name: 'id', in: 'path', required: true, schema: uuid }],
+    get: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Get an owned workflow definition',
+      responses: {
+        200: jsonResponse('Definition', ref('WorkflowDefinition')),
+        401: error('Authentication required'),
+        403: error('Tenant context or workflow configuration permission denied'),
+        404: error('WORKFLOW_NOT_FOUND: missing or foreign definition'),
+        500: failed,
+      },
+    },
+    patch: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Update an owned workflow definition',
+      requestBody: body(
+        json(
+          object({
+            name: { type: 'string', minLength: 1, maxLength: 150 },
+            description: { type: 'string', maxLength: 2000, nullable: true },
+            status: { type: 'string', enum: ['active', 'inactive'] },
+          }),
+        ),
+      ),
+      responses: {
+        200: jsonResponse('Definition updated', ref('WorkflowDefinition')),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Tenant context or workflow configuration permission denied'),
+        404: error('WORKFLOW_NOT_FOUND: missing or foreign definition'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/{id}/deactivate': {
+    parameters: [...tenantHeader, { name: 'id', in: 'path', required: true, schema: uuid }],
+    post: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Deactivate a definition while preserving published evidence',
+      responses: {
+        200: jsonResponse('Definition deactivated', ref('WorkflowDefinition')),
+        401: error('Authentication required'),
+        403: error('Tenant context or workflow configuration permission denied'),
+        404: error('WORKFLOW_NOT_FOUND: missing or foreign definition'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/{id}/versions': {
+    parameters: [...tenantHeader, { name: 'id', in: 'path', required: true, schema: uuid }],
+    get: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List the versions of an owned definition',
+      responses: {
+        200: jsonResponse('Versions', { type: 'array', items: ref('WorkflowVersion') }),
+        401: error('Authentication required'),
+        403: error('Tenant context or workflow configuration permission denied'),
+        404: error('WORKFLOW_NOT_FOUND: missing or foreign definition'),
+        500: failed,
+      },
+    },
+    post: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Create the next draft version',
+      description:
+        'Requires tenant.workflows.configuration.manage. The graph is validated as a ' +
+        'closed declarative DAG and every referenced agent, topic, prompt and tool must ' +
+        'belong to the tenant. A version is configuration, never a runnable process.',
+      requestBody: body(
+        json(
+          object(
+            {
+              graph: { type: 'object', description: 'Closed DAG: start + steps with typed config' },
+              inputSchema: { type: 'object', description: 'Must match the entry validate_input schema' },
+              outputSchema: { type: 'object' },
+            },
+            ['graph', 'inputSchema', 'outputSchema'],
+          ),
+        ),
+      ),
+      responses: {
+        201: jsonResponse('Draft created', ref('WorkflowVersion')),
+        400: error('WORKFLOW_GRAPH_INVALID or WORKFLOW_REFERENCE_INVALID'),
+        401: error('Authentication required'),
+        403: error('Tenant context or workflow configuration permission denied'),
+        404: error('WORKFLOW_NOT_FOUND: missing or foreign definition'),
+        409: error('WORKFLOW_INACTIVE: the definition is inactive'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/{id}/versions/{versionId}': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'id', in: 'path', required: true, schema: uuid },
+      { name: 'versionId', in: 'path', required: true, schema: uuid },
+    ],
+    get: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Get an owned version',
+      responses: {
+        200: jsonResponse('Version', ref('WorkflowVersion')),
+        401: error('Authentication required'),
+        403: error('Tenant context or workflow configuration permission denied'),
+        404: error('WORKFLOW_VERSION_NOT_FOUND: missing or foreign version'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/{id}/versions/{versionId}/publish': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'id', in: 'path', required: true, schema: uuid },
+      { name: 'versionId', in: 'path', required: true, schema: uuid },
+    ],
+    post: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Validate and publish a version immutably',
+      description:
+        'Requires the distinct tenant.workflows.configuration.publish permission. The ' +
+        'version is revalidated against live ownership inside the transaction and frozen. ' +
+        'Publishing configuration never authorizes execution: no workflow runtime exists.',
+      responses: {
+        200: jsonResponse('Published version', ref('WorkflowVersion')),
+        400: error('WORKFLOW_GRAPH_INVALID or WORKFLOW_REFERENCE_INVALID'),
+        401: error('Authentication required'),
+        403: error('Tenant context or publish permission denied'),
+        404: error('WORKFLOW_VERSION_NOT_FOUND: missing or foreign version'),
+        409: error('WORKFLOW_INACTIVE or WORKFLOW_VERSION_CONFLICT'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/{definitionId}/executions': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'definitionId', in: 'path', required: true, schema: uuid },
+    ],
+    post: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Admit a durable execution of a published version',
+      description:
+        'Requires tenant.workflows.execution.start, the workflows_execution capability ' +
+        '(TENANT_WORKFLOW_EXECUTION_ENABLED) and a running durable consumer. The tenant, the ' +
+        'actor and the version are resolved on the server. The body can select an owned ' +
+        'published version and provide input; it can never provide a tenant, principal, ' +
+        'permission, scope or credential as authority. Blocked step types are rejected. ' +
+        'A compatible replay returns the same execution; an incompatible one returns 409.',
+      requestBody: {
+        required: true,
+        content: json({
+          type: 'object',
+          additionalProperties: false,
+          required: ['input', 'idempotencyKey'],
+          properties: {
+            input: { type: 'object' },
+            idempotencyKey: { type: 'string', maxLength: 128 },
+            versionId: { ...uuid, description: 'Optional explicit owned published version.' },
+            correlationId: uuid,
+            deadlineSeconds: { type: 'integer', minimum: 1, maximum: 3600 },
+          },
+        }),
+      },
+      responses: {
+        202: jsonResponse('Execution durably admitted', ref('WorkflowExecution')),
+        200: jsonResponse('Compatible idempotent replay', ref('WorkflowExecution')),
+        400: error('VALIDATION_ERROR'),
+        401: error('Authentication required'),
+        403: error('TENANT_CAPABILITY_DISABLED or permission/scope denied'),
+        404: error('WORKFLOW_EXECUTION_NOT_FOUND: missing or foreign definition'),
+        409: error('WORKFLOW_IDEMPOTENCY_CONFLICT or WORKFLOW_VERSION_NOT_PUBLISHED'),
+        422: error('WORKFLOW_INPUT_INVALID or WORKFLOW_STEP_TYPE_BLOCKED'),
+        429: error('WORKFLOW_EXECUTION_BACKPRESSURE'),
+        503: error('EXECUTION_CONSUMER_UNAVAILABLE'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/executions/{executionId}': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+    ],
+    get: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Read one execution',
+      description:
+        'Requires tenant.workflows.execution.read. A foreign UUID is indistinguishable from a missing one (404).',
+      responses: {
+        200: jsonResponse('Execution', ref('WorkflowExecution')),
+        401: error('Authentication required'),
+        403: error('Tenant context or read permission denied'),
+        404: error('WORKFLOW_EXECUTION_NOT_FOUND'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/executions/{executionId}/steps': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+    ],
+    get: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List the logical steps of an execution',
+      description:
+        'Requires tenant.workflows.execution.read. Attempt tokens, leases and raw inputs are never exposed.',
+      responses: {
+        200: jsonResponse('Steps', { type: 'array', items: ref('WorkflowExecutionStep') }),
+        401: error('Authentication required'),
+        403: error('Tenant context or read permission denied'),
+        404: error('WORKFLOW_EXECUTION_NOT_FOUND'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/executions/{executionId}/result': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+    ],
+    get: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Read the authorized result',
+      description:
+        'Requires tenant.workflows.execution.read. Only a succeeded execution exposes its result; any other state returns 409.',
+      responses: {
+        200: jsonResponse('Authorized result', ref('WorkflowExecutionResult')),
+        401: error('Authentication required'),
+        403: error('Tenant context or read permission denied'),
+        404: error('WORKFLOW_EXECUTION_NOT_FOUND'),
+        409: error('WORKFLOW_EXECUTION_NOT_SUCCEEDED'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/executions/{executionId}/cancel': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+    ],
+    post: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Request cancellation',
+      description:
+        'Requires tenant.workflows.execution.cancel. New steps stop and a running attempt is fenced. Already confirmed results are never reversed. Repeating the request is idempotent.',
+      requestBody: {
+        required: false,
+        content: json({
+          type: 'object',
+          additionalProperties: false,
+          properties: { reason: { type: 'string', maxLength: 100 } },
+        }),
+      },
+      responses: {
+        200: jsonResponse('Execution after cancellation', ref('WorkflowExecution')),
+        400: error('VALIDATION_ERROR'),
+        401: error('Authentication required'),
+        403: error('Tenant context or cancel permission denied'),
+        404: error('WORKFLOW_EXECUTION_NOT_FOUND'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/executions/{executionId}/waits': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+    ],
+    get: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'List the waits of an execution',
+      description:
+        'Requires tenant.workflows.execution.read. Correlation keys, expected schemas, payloads, resource ids and the resuming actor are never exposed.',
+      responses: {
+        200: jsonResponse('Waits', { type: 'array', items: ref('WorkflowWait') }),
+        401: error('Authentication required'),
+        403: error('Tenant context or read permission denied'),
+        404: error('WORKFLOW_EXECUTION_NOT_FOUND'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/tenant/workflows/executions/{executionId}/waits/{waitId}/resume': {
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+      { name: 'waitId', in: 'path', required: true, schema: uuid },
+    ],
+    post: {
+      tags: ['Tenant workflows'],
+      security: [{ bearerAuth: [] }],
+      summary: 'Deliver a validated event to one wait',
+      description:
+        'Requires tenant.workflows.execution.resume plus the workflows_execution capability and the ' +
+        'global gate. The original principal authority is revalidated: the event never transfers it ' +
+        'to the resuming actor. The body never names a tenant, actor, principal, scope, permission or ' +
+        'step. A compatible replay with the same idempotency key returns 200; an incompatible one ' +
+        'returns 409.',
+      requestBody: {
+        required: true,
+        content: json({
+          type: 'object',
+          additionalProperties: false,
+          required: ['payload', 'idempotencyKey'],
+          properties: {
+            payload: { type: 'object' },
+            idempotencyKey: { type: 'string', maxLength: 128 },
+          },
+        }),
+      },
+      responses: {
+        202: jsonResponse('Event consumed and checkpoint confirmed', {
+          type: 'object',
+          properties: {
+            waitId: uuid,
+            status: { type: 'string', enum: ['consumed'] },
+            executionStatus: { type: 'string' },
+            replay: { type: 'boolean' },
+          },
+        }),
+        200: jsonResponse('Compatible idempotent replay', { type: 'object' }),
+        400: error('VALIDATION_ERROR'),
+        401: error('Authentication required'),
+        403: error('TENANT_CAPABILITY_DISABLED, permission denied or WORKFLOW_WAIT_AUTHORITY_REVOKED'),
+        404: error('WORKFLOW_WAIT_NOT_FOUND: missing or foreign wait'),
+        409: error('WORKFLOW_WAIT_NOT_ACTIVE, WORKFLOW_WAIT_EXPIRED or WORKFLOW_WAIT_CONFLICT'),
+        422: error('WORKFLOW_WAIT_PAYLOAD_INVALID'),
+        500: failed,
       },
     },
   },

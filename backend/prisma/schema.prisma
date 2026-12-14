@@ -111,15 +111,15 @@ enum UserInvitationStatus {
 model User {
   campaigns          Campaign[]
   campaignExecutions CampaignExecution[] @relation("CampaignExecutionActor")
-  id             String     @id @default(uuid()) @db.Uuid
-  email          String     @unique @db.VarChar(255)
-  hashedPassword String     @map("hashed_password") @db.VarChar(255)
-  fullName       String?    @map("full_name") @db.VarChar(255)
-  phone          String?    @db.VarChar(30)
-  isActive       Boolean    @default(true) @map("is_active")
-  isSuperuser    Boolean    @default(false) @map("is_superuser")
-  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                 String              @id @default(uuid()) @db.Uuid
+  email              String              @unique @db.VarChar(255)
+  hashedPassword     String              @map("hashed_password") @db.VarChar(255)
+  fullName           String?             @map("full_name") @db.VarChar(255)
+  phone              String?             @db.VarChar(30)
+  isActive           Boolean             @default(true) @map("is_active")
+  isSuperuser        Boolean             @default(false) @map("is_superuser")
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   userRoles         UserRole[]
   tenantMemberships TenantMembership[]
@@ -135,18 +135,24 @@ model User {
 
   auditLogs AuditLog[] @relation("AuditLogActor")
 
-  assignedConversations   Conversation[]              @relation("ConversationAssignedUser")
-  assignedCitizenTags     CitizenTag[]                @relation("CitizenTagAssignedBy")
-  uploadedAttachments     Attachment[]                @relation("AttachmentUploadedBy")
-  campaignAttachments     CampaignAttachment[]        @relation("CampaignAttachmentCreatedBy")
-  assignments             Assignment[]                @relation("AssignmentUser")
-  organizedEvents         Event[]                     @relation("EventOrganizer")
-  eventCheckins           EventCheckin[]              @relation("EventCheckinByUser")
-  assignedTickets         Ticket[]                    @relation("TicketAssignedUser")
-  sentMessages            Message[]                   @relation("MessageSendBy")
-  conversationReads       ConversationRead[]          @relation("ConversationReadUser")
-  notificationPreferences UserNotificationPreference? @relation("UserNotificationPreferences")
-  receivedNotifications   Notification[]              @relation("NotificationRecipient")
+  assignedConversations      Conversation[]              @relation("ConversationAssignedUser")
+  assignedCitizenTags        CitizenTag[]                @relation("CitizenTagAssignedBy")
+  uploadedAttachments        Attachment[]                @relation("AttachmentUploadedBy")
+  campaignAttachments        CampaignAttachment[]        @relation("CampaignAttachmentCreatedBy")
+  assignments                Assignment[]                @relation("AssignmentUser")
+  organizedEvents            Event[]                     @relation("EventOrganizer")
+  eventCheckins              EventCheckin[]              @relation("EventCheckinByUser")
+  assignedTickets            Ticket[]                    @relation("TicketAssignedUser")
+  startedAiRuns              AiRun[]                     @relation("AiRunActorUser")
+  createdWorkflowDefinitions WorkflowDefinition[]        @relation("WorkflowDefinitionCreator")
+  createdWorkflowVersions    WorkflowVersion[]           @relation("WorkflowVersionCreator")
+  workflowExecutionsInitiated WorkflowExecution[]       @relation("WorkflowExecutionInitiator")
+  publishedWorkflowVersions  WorkflowVersion[]           @relation("WorkflowVersionPublisher")
+  resumedWorkflowWaits       WorkflowWait[]              @relation("WorkflowWaitResumedBy")
+  sentMessages               Message[]                   @relation("MessageSendBy")
+  conversationReads          ConversationRead[]          @relation("ConversationReadUser")
+  notificationPreferences    UserNotificationPreference? @relation("UserNotificationPreferences")
+  receivedNotifications      Notification[]              @relation("NotificationRecipient")
 
   @@index([email])
   @@map("users")
@@ -185,7 +191,7 @@ model ExportJob {
   requestedByUserId       String          @map("requested_by_user_id") @db.Uuid
   /// Explicit authorization class. NULL is a legacy, unclassified row and is
   /// contained (never executed or downloaded). New rows must be classified.
-  authorizationKind      String?         @map("authorization_kind") @db.VarChar(32)
+  authorizationKind       String?         @map("authorization_kind") @db.VarChar(32)
   requestedAt             DateTime        @default(now()) @map("requested_at") @db.Timestamptz(6)
   expiresAt               DateTime        @map("expires_at") @db.Timestamptz(6)
   completedAt             DateTime?       @map("completed_at") @db.Timestamptz(6)
@@ -475,6 +481,8 @@ model Message {
   statuses                MessageStatus[]
   ticketMessages          TicketMessage[] @relation("MessageTickets")
 
+  sourceAiRun AiRun? @relation("AiRunSourceMessage")
+
   @@index([conversationId, createdAt, id])
   @@index([conversationId, direction, createdAt])
   @@index([tenantId])
@@ -687,6 +695,7 @@ enum AIToolHttpMethod {
 }
 
 enum AIRunStatus {
+  pending
   running
   completed
   failed
@@ -702,6 +711,25 @@ enum AIToolCallStatus {
   blocked
 
   @@map("ai_tool_call_status")
+}
+
+/// Phase 2.8B ownership classification for AI configuration rows.
+///
+/// - platform_catalog: reusable platform definition. Only an internal tool
+///   without external URL, headers or credential reference may use it.
+/// - platform_historical: pre-ownership legacy row (tenant_id NULL). It is the
+///   historical partition, never a shared platform catalogue.
+/// - tenant: owned by exactly one Tenant (tenant_id NOT NULL).
+///
+/// Relational children (ai_agent_topics, ai_topic_tools, ai_runs,
+/// ai_tool_calls) derive their owner from their parents and are validated by
+/// database triggers, not by this enum.
+enum AiConfigurationOwnerScope {
+  platform_catalog
+  platform_historical
+  tenant
+
+  @@map("ai_configuration_owner_scope")
 }
 
 /// Extiende Conversation con estado de la máquina de estados de orquestación.
@@ -755,6 +783,7 @@ model MessageStatus {
 
 /// Eventos entrantes del webhook de Meta — inbox queue persistente.
 model InboxEvent {
+  batchKey            String?          @map("batch_key") @db.VarChar(128)
   batchGeneration     Int?             @map("batch_generation")
   ingestedAt          DateTime?        @map("ingested_at") @db.Timestamptz(6)
   messageId           String?          @map("message_id") @db.Uuid
@@ -788,12 +817,13 @@ model InboxEvent {
   @@index([tenantId])
   @@index([communicationLineId])
   @@index([phone, batchGeneration, status])
+  @@index([batchKey, batchGeneration, status])
   @@map("inbox_events")
 }
 
-/// Ventana de batching durable por teléfono.
+/// Durable window for a verified owner, receiving line and conversation.
 model BatchWindow {
-  phone           String    @id @db.VarChar(30)
+  key             String    @id @map("phone") @db.VarChar(128)
   batchGeneration Int       @default(0) @map("batch_generation")
   batchReadyAt    DateTime? @map("batch_ready_at") @db.Timestamptz(6)
   windowOpenedAt  DateTime? @map("window_opened_at") @db.Timestamptz(6)
@@ -806,7 +836,7 @@ model BatchWindow {
 
 /// Historial de claims para ventanas de batching.
 model BatchWindowClaim {
-  phone           String    @map("phone") @db.VarChar(30)
+  key             String    @map("phone") @db.VarChar(128)
   batchGeneration Int       @map("batch_generation")
   claimToken      String?   @map("claim_token") @db.VarChar(64)
   claimLeaseUntil DateTime? @map("claim_lease_until") @db.Timestamptz(6)
@@ -815,9 +845,9 @@ model BatchWindowClaim {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@id([phone, batchGeneration])
+  @@id([key, batchGeneration])
   @@index([claimLeaseUntil, completedAt], map: "batch_window_claims_lease_idx")
-  @@index([phone, completedAt, batchGeneration], map: "batch_window_claims_phone_completion_idx")
+  @@index([key, completedAt, batchGeneration], map: "batch_window_claims_phone_completion_idx")
   @@map("batch_window_claims")
 }
 
@@ -835,34 +865,34 @@ model BatchWindowClaim {
 /// SQL (one per partition), not by a single global constraint: the same client
 /// key can be used independently by two tenants without colliding.
 model OutboxEvent {
-  id                  String            @id @default(uuid()) @db.Uuid
-  tenantId            String?           @map("tenant_id") @db.Uuid
-  conversationId      String?           @map("conversation_id") @db.Uuid
-  messageId           String?           @map("message_id") @db.Uuid
-  communicationLineId String?           @map("communication_line_id") @db.Uuid
-  actorUserId         String?           @map("actor_user_id") @db.Uuid
+  id                  String             @id @default(uuid()) @db.Uuid
+  tenantId            String?            @map("tenant_id") @db.Uuid
+  conversationId      String?            @map("conversation_id") @db.Uuid
+  messageId           String?            @map("message_id") @db.Uuid
+  communicationLineId String?            @map("communication_line_id") @db.Uuid
+  actorUserId         String?            @map("actor_user_id") @db.Uuid
   /// Campaign-origin intent. When set, the worker must revalidate the campaign
   /// execution before any provider call; a tampered payload is never trusted.
-  campaignRecipientId String?          @unique @map("campaign_recipient_id") @db.Uuid
-  correlationId       String?           @map("correlation_id") @db.VarChar(255)
-  phone               String            @db.VarChar(30)
-  payload             Json              @db.JsonB
-  status              OutboxEventStatus @default(pending)
-  retryCount          Int               @default(0) @map("retry_count")
-  nextRetryAt         DateTime?         @map("next_retry_at") @db.Timestamptz(6)
-  lastError           String?           @map("last_error") @db.Text
-  lockedAt            DateTime?         @map("locked_at") @db.Timestamptz(6)
-  lockedBy            String?           @map("locked_by") @db.VarChar(255)
-  wamid               String?           @map("wamid") @db.VarChar(255) // id retornado por Meta
+  campaignRecipientId String?            @unique @map("campaign_recipient_id") @db.Uuid
+  correlationId       String?            @map("correlation_id") @db.VarChar(255)
+  phone               String             @db.VarChar(30)
+  payload             Json               @db.JsonB
+  status              OutboxEventStatus  @default(pending)
+  retryCount          Int                @default(0) @map("retry_count")
+  nextRetryAt         DateTime?          @map("next_retry_at") @db.Timestamptz(6)
+  lastError           String?            @map("last_error") @db.Text
+  lockedAt            DateTime?          @map("locked_at") @db.Timestamptz(6)
+  lockedBy            String?            @map("locked_by") @db.VarChar(255)
+  wamid               String?            @map("wamid") @db.VarChar(255) // id retornado por Meta
   /// Durable send-attempt fence. It is written BEFORE the external provider
   /// call and cleared only on a definitive pre-acceptance failure. A recovered
   /// lease with an attempt recorded and no provider id is quarantined as
   /// uncertain instead of being resent.
-  sendAttemptedAt     DateTime?         @map("send_attempted_at") @db.Timestamptz(6)
-  sendAttemptToken    String?           @map("send_attempt_token") @db.VarChar(64)
-  idempotencyKey      String            @map("idempotency_key") @db.VarChar(255)
-  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  sentAt              DateTime?         @map("sent_at") @db.Timestamptz(6)
+  sendAttemptedAt     DateTime?          @map("send_attempted_at") @db.Timestamptz(6)
+  sendAttemptToken    String?            @map("send_attempt_token") @db.VarChar(64)
+  idempotencyKey      String             @map("idempotency_key") @db.VarChar(255)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt              DateTime?          @map("sent_at") @db.Timestamptz(6)
   campaignRecipient   CampaignRecipient? @relation(fields: [campaignRecipientId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([phone])
@@ -952,7 +982,7 @@ model AuthorizationInvalidationEvent {
   reason        String?                          @db.VarChar(100)
   correlationId String                           @map("correlation_id") @db.VarChar(255)
   occurredAt    DateTime                         @default(now()) @map("occurred_at") @db.Timestamptz(6)
-  status        AuthorizationInvalidationStatus   @default(pending)
+  status        AuthorizationInvalidationStatus  @default(pending)
   attempts      Int                              @default(0)
   nextRetryAt   DateTime?                        @map("next_retry_at") @db.Timestamptz(6)
   lockedAt      DateTime?                        @map("locked_at") @db.Timestamptz(6)
@@ -1364,96 +1394,115 @@ model CommunicationLine {
 }
 
 model AiAgent {
-  id          String     @id @default(uuid()) @db.Uuid
-  slug        String     @unique @db.VarChar(100)
-  name        String     @db.VarChar(255)
-  description String?    @db.Text
+  id          String                    @id @default(uuid()) @db.Uuid
+  slug        String                    @db.VarChar(100)
+  name        String                    @db.VarChar(255)
+  description String?                   @db.Text
   provider    AIProvider
-  model       String     @db.VarChar(255)
-  temperature Decimal?   @db.Decimal(4, 2)
-  maxTokens   Int?       @map("max_tokens")
-  isActive    Boolean    @default(true) @map("is_active")
-  metadata    Json       @default("{}") @db.JsonB
-  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  model       String                    @db.VarChar(255)
+  temperature Decimal?                  @db.Decimal(4, 2)
+  maxTokens   Int?                      @map("max_tokens")
+  isActive    Boolean                   @default(true) @map("is_active")
+  metadata    Json                      @default("{}") @db.JsonB
+  ownerScope  AiConfigurationOwnerScope @default(platform_historical) @map("owner_scope")
+  tenantId    String?                   @map("tenant_id") @db.Uuid
+  createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenant                   Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   topics                   AiAgentTopic[]
   communicationLines       CommunicationLine[] @relation("CommunicationLineAgent")
   legacyCommunicationLines CommunicationLine[] @relation("CommunicationLineLegacyAgent")
   aiRuns                   AiRun[]
 
+  @@unique([tenantId, slug], map: "uq_ai_agents_tenant_slug")
+  @@index([tenantId, isActive])
   @@index([isActive])
   @@map("ai_agents")
 }
 
 model AiTopic {
-  id              String   @id @default(uuid()) @db.Uuid
-  slug            String   @unique @db.VarChar(100)
-  name            String   @db.VarChar(255)
-  description     String?  @db.Text
-  systemPromptId  String?  @map("system_prompt_id") @db.Uuid
-  matcherKeywords String[] @default([]) @map("matcher_keywords") @db.Text
-  isActive        Boolean  @default(true) @map("is_active")
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id              String                    @id @default(uuid()) @db.Uuid
+  slug            String                    @db.VarChar(100)
+  name            String                    @db.VarChar(255)
+  description     String?                   @db.Text
+  systemPromptId  String?                   @map("system_prompt_id") @db.Uuid
+  matcherKeywords String[]                  @default([]) @map("matcher_keywords") @db.Text
+  isActive        Boolean                   @default(true) @map("is_active")
+  ownerScope      AiConfigurationOwnerScope @default(platform_historical) @map("owner_scope")
+  tenantId        String?                   @map("tenant_id") @db.Uuid
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenant       Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   systemPrompt AiPrompt?      @relation("TopicSystemPrompt", fields: [systemPromptId], references: [id], onDelete: SetNull)
   prompts      AiPrompt[]
   tools        AiTopicTool[]
   agentLinks   AiAgentTopic[]
   aiRuns       AiRun[]
 
+  @@unique([tenantId, slug], map: "uq_ai_topics_tenant_slug")
+  @@index([tenantId, isActive])
   @@index([isActive])
   @@index([systemPromptId])
   @@map("ai_topics")
 }
 
 model AiPrompt {
-  id        String       @id @default(uuid()) @db.Uuid
-  topicId   String?      @map("topic_id") @db.Uuid
-  name      String       @db.VarChar(255)
-  type      AIPromptType @default(topic)
-  version   Int          @default(1)
-  content   String       @db.Text
-  isActive  Boolean      @default(true) @map("is_active")
-  metadata  Json         @default("{}") @db.JsonB
-  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id         String                    @id @default(uuid()) @db.Uuid
+  topicId    String?                   @map("topic_id") @db.Uuid
+  name       String                    @db.VarChar(255)
+  type       AIPromptType              @default(topic)
+  version    Int                       @default(1)
+  content    String                    @db.Text
+  isActive   Boolean                   @default(true) @map("is_active")
+  metadata   Json                      @default("{}") @db.JsonB
+  ownerScope AiConfigurationOwnerScope @default(platform_historical) @map("owner_scope")
+  tenantId   String?                   @map("tenant_id") @db.Uuid
+  createdAt  DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenant          Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   topic           AiTopic?       @relation(fields: [topicId], references: [id], onDelete: Cascade)
   systemForTopics AiTopic[]      @relation("TopicSystemPrompt")
   agentLinks      AiAgentTopic[]
   aiRuns          AiRun[]
 
   @@unique([topicId, version], map: "uq_ai_prompts_topic_version")
+  @@index([tenantId, isActive])
   @@index([topicId, isActive])
   @@map("ai_prompts")
 }
 
 model AiTool {
-  id                 String              @id @default(uuid()) @db.Uuid
-  name               String              @unique @db.VarChar(120)
-  description        String              @db.Text
-  type               AIToolKind          @default(internal)
-  executionType      AIToolExecutionType @default(function) @map("execution_type")
-  config             Json                @default("{}") @db.JsonB
+  id                 String                    @id @default(uuid()) @db.Uuid
+  name               String                    @db.VarChar(120)
+  description        String                    @db.Text
+  type               AIToolKind                @default(internal)
+  executionType      AIToolExecutionType       @default(function) @map("execution_type")
+  config             Json                      @default("{}") @db.JsonB
   kind               AIToolKind
-  internalKey        String?             @map("internal_key") @db.VarChar(120)
-  externalUrl        String?             @map("external_url") @db.Text
-  externalMethod     AIToolHttpMethod?   @map("external_method")
-  externalHeaders    Json?               @map("external_headers") @db.JsonB
-  externalAuthEnvKey String?             @map("external_auth_env_key") @db.VarChar(120)
-  timeoutMs          Int                 @default(8000) @map("timeout_ms")
-  allowlistDomains   String[]            @default([]) @map("allowlist_domains") @db.Text
-  inputSchema        Json?               @map("input_schema") @db.JsonB
-  outputSchema       Json?               @map("output_schema") @db.JsonB
-  isActive           Boolean             @default(true) @map("is_active")
-  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  internalKey        String?                   @map("internal_key") @db.VarChar(120)
+  externalUrl        String?                   @map("external_url") @db.Text
+  externalMethod     AIToolHttpMethod?         @map("external_method")
+  externalHeaders    Json?                     @map("external_headers") @db.JsonB
+  externalAuthEnvKey String?                   @map("external_auth_env_key") @db.VarChar(120)
+  timeoutMs          Int                       @default(8000) @map("timeout_ms")
+  allowlistDomains   String[]                  @default([]) @map("allowlist_domains") @db.Text
+  inputSchema        Json?                     @map("input_schema") @db.JsonB
+  outputSchema       Json?                     @map("output_schema") @db.JsonB
+  isActive           Boolean                   @default(true) @map("is_active")
+  ownerScope         AiConfigurationOwnerScope @default(platform_historical) @map("owner_scope")
+  tenantId           String?                   @map("tenant_id") @db.Uuid
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenant      Tenant?       @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   topicLinks  AiTopicTool[]
   aiToolCalls AiToolCall[]
 
+  @@unique([tenantId, name], map: "uq_ai_tools_tenant_name")
+  @@index([tenantId, kind, isActive])
   @@index([kind, isActive])
   @@map("ai_tools")
 }
@@ -1499,6 +1548,17 @@ model AiAgentTopic {
 }
 
 model AiRun {
+  dispatchAttempts    Int         @default(0) @map("dispatch_attempts")
+  principalKind       String?     @map("principal_kind") @db.VarChar(32)
+  actorUserId         String?     @map("actor_user_id") @db.Uuid
+  sourceMessageId     String?     @unique @map("source_message_id") @db.Uuid
+  configurationDigest String?     @map("configuration_digest") @db.Char(64)
+  policyIdentity      String?     @map("policy_identity") @db.VarChar(64)
+  deadline            DateTime?   @db.Timestamptz(6)
+  leaseUntil          DateTime?   @map("lease_until") @db.Timestamptz(6)
+  attemptToken        String?     @map("attempt_token") @db.Uuid
+  stopReason          String?     @map("stop_reason") @db.VarChar(40)
+  maxToolCalls        Int?        @map("max_tool_calls")
   id                  String      @id @default(uuid()) @db.Uuid
   conversationId      String      @map("conversation_id") @db.Uuid
   citizenId           String      @map("citizen_id") @db.Uuid
@@ -1526,9 +1586,14 @@ model AiRun {
   agent             AiAgent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
   topic             AiTopic           @relation(fields: [topicId], references: [id], onDelete: Cascade)
   prompt            AiPrompt          @relation(fields: [promptId], references: [id], onDelete: Cascade)
+  actorUser         User?             @relation("AiRunActorUser", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
-  toolCalls AiToolCall[]
+  toolCalls     AiToolCall[]
+  sourceMessage Message?     @relation("AiRunSourceMessage", fields: [sourceMessageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  workflowStep  WorkflowStepExecution?
 
+  @@index([status, createdAt])
+  @@index([actorUserId, createdAt])
   @@index([conversationId, createdAt])
   @@index([communicationLineId, createdAt])
   @@index([agentId, topicId, createdAt])
@@ -1689,25 +1754,443 @@ model TicketMessage {
 }
 
 model AiToolCall {
-  id            String           @id @default(uuid()) @db.Uuid
-  runId         String           @map("run_id") @db.Uuid
-  toolId        String           @map("tool_id") @db.Uuid
-  toolName      String           @map("tool_name") @db.VarChar(120)
-  status        AIToolCallStatus @default(running)
-  inputPayload  Json             @default("{}") @map("input_payload") @db.JsonB
-  outputPayload Json?            @map("output_payload") @db.JsonB
-  errorMessage  String?          @map("error_message") @db.Text
-  durationMs    Int?             @map("duration_ms")
-  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  finishedAt    DateTime?        @map("finished_at") @db.Timestamptz(6)
+  invocationOrdinal Int?             @map("invocation_ordinal")
+  attemptToken      String?          @map("attempt_token") @db.Uuid
+  requestHash       String?          @map("request_hash") @db.Char(64)
+  decisionReason    String?          @map("decision_reason") @db.VarChar(40)
+  id                String           @id @default(uuid()) @db.Uuid
+  runId             String           @map("run_id") @db.Uuid
+  toolId            String           @map("tool_id") @db.Uuid
+  toolName          String           @map("tool_name") @db.VarChar(120)
+  status            AIToolCallStatus @default(running)
+  inputPayload      Json             @default("{}") @map("input_payload") @db.JsonB
+  outputPayload     Json?            @map("output_payload") @db.JsonB
+  errorMessage      String?          @map("error_message") @db.Text
+  durationMs        Int?             @map("duration_ms")
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  finishedAt        DateTime?        @map("finished_at") @db.Timestamptz(6)
 
   run  AiRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
   tool AiTool @relation(fields: [toolId], references: [id], onDelete: Cascade)
 
+  @@unique([runId, invocationOrdinal])
   @@index([runId, createdAt])
   @@index([toolId])
   @@index([status])
   @@map("ai_tool_calls")
+}
+
+// ── Workflow configuration ownership and versioning (Phase 2.8D.1C) ───────────
+//
+// Configuration only. A definition or a published version is NOT an executable
+// workflow: there is no execution aggregate, no step worker and no trigger in
+// this checkpoint. Ownership is a tenant row, never a global definition.
+
+/// Lifecycle of a definition. Deactivation is reversible metadata; published
+/// versions are never destroyed.
+enum WorkflowDefinitionStatus {
+  active
+  inactive
+
+  @@map("workflow_definition_status")
+}
+
+/// A version is either an editable draft or an immutable publication.
+enum WorkflowVersionStatus {
+  draft
+  published
+
+  @@map("workflow_version_status")
+}
+
+/// Tenant-owned workflow identity. Two tenants may reuse the same name or slug
+/// without sharing a definition: uniqueness is `(tenant_id, slug)`.
+model WorkflowDefinition {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  tenantId           String                   @map("tenant_id") @db.Uuid
+  name               String                   @db.VarChar(150)
+  slug               String                   @db.VarChar(100)
+  description        String?                  @db.Text
+  status             WorkflowDefinitionStatus @default(active)
+  /// Immutable owner statement: the actor that created the definition.
+  createdByUserId    String                   @map("created_by_user_id") @db.Uuid
+  /// Active publication pointer. It never authorizes execution.
+  publishedVersionId String?                  @unique(map: "uq_workflow_definitions_published_version") @map("published_version_id") @db.Uuid
+  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  createdByUser    User              @relation("WorkflowDefinitionCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  versions         WorkflowVersion[] @relation("WorkflowDefinitionVersions")
+  publishedVersion WorkflowVersion?  @relation("WorkflowDefinitionPublishedVersion", fields: [publishedVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  executions       WorkflowExecution[] @relation("WorkflowExecutionDefinition")
+
+  @@unique([tenantId, slug], map: "uq_workflow_definitions_tenant_slug")
+  @@unique([tenantId, id], map: "uq_workflow_definitions_tenant_id_id")
+  @@index([tenantId, status, updatedAt, id], map: "idx_workflow_definitions_tenant_status")
+  @@map("workflow_definitions")
+}
+
+/// Immutable published version of a definition.
+///
+/// `tenant_id` is stored directly so ownership is verifiable without trusting
+/// the definition pointer, and the composite FK `(tenant_id, definition_id)`
+/// makes a cross-tenant version physically impossible.
+model WorkflowVersion {
+  id                String                @id @default(uuid()) @db.Uuid
+  tenantId          String                @map("tenant_id") @db.Uuid
+  definitionId      String                @map("definition_id") @db.Uuid
+  version           Int
+  status            WorkflowVersionStatus @default(draft)
+  graph             Json                  @db.JsonB
+  inputSchema       Json                  @map("input_schema") @db.JsonB
+  outputSchema      Json                  @map("output_schema") @db.JsonB
+  references        Json                  @default("{}") @db.JsonB
+  digest            String                @db.Char(64)
+  createdByUserId   String                @map("created_by_user_id") @db.Uuid
+  publishedByUserId String?               @map("published_by_user_id") @db.Uuid
+  publishedAt       DateTime?             @map("published_at") @db.Timestamptz(6)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  definition      WorkflowDefinition  @relation("WorkflowDefinitionVersions", fields: [tenantId, definitionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  createdByUser   User                @relation("WorkflowVersionCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publishedByUser User?               @relation("WorkflowVersionPublisher", fields: [publishedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publishedFor    WorkflowDefinition? @relation("WorkflowDefinitionPublishedVersion")
+  executions      WorkflowExecution[] @relation("WorkflowExecutionVersion")
+
+  @@unique([definitionId, version], map: "uq_workflow_versions_definition_version")
+  @@unique([tenantId, definitionId, id], map: "uq_workflow_versions_tenant_definition_id")
+  @@index([tenantId, definitionId, status, version], map: "idx_workflow_versions_tenant_definition")
+  @@map("workflow_versions")
+}
+
+// ── Workflow execution and step runtime (Phase 2.8D.2) ────────────────────────
+//
+// Execution of an already published, immutable version. The graph is snapshotted
+// as logical step rows at admission: a retry never creates another logical step
+// and a worker can never re-type one. Identity of the execution is durable and
+// separate from the identity of each physical attempt.
+
+/// New principals are closed: only a human-initiated execution exists today.
+enum WorkflowPrincipalKind {
+  human_initiated
+
+  @@map("workflow_principal_kind")
+}
+
+enum WorkflowExecutionStatus {
+  pending
+  running
+  succeeded
+  failed
+  cancelled
+  revoked
+  blocked
+
+  @@map("workflow_execution_status")
+}
+
+enum WorkflowStepStatus {
+  pending
+  ready
+  running
+  /// A child AiRun or effect was durably admitted and is not running a claim.
+  /// It holds no concurrency slot and is not a business wait (`wait_for_event`).
+  waiting
+  succeeded
+  skipped
+  failed
+  /// An effect may have happened but its result cannot be verified. It never
+  /// returns to `ready` automatically and never enables dependents.
+  uncertain
+  blocked
+  cancelled
+
+  @@map("workflow_step_status")
+}
+
+enum WorkflowStepAttemptStatus {
+  running
+  succeeded
+  failed
+  expired
+  abandoned
+  cancelled
+  uncertain
+
+  @@map("workflow_step_attempt_status")
+}
+
+/// Outcome of one logical domain effect. `confirmed` is a durable receipt: the
+/// domain mutation, its receipt and its domain events committed together.
+enum WorkflowEffectStatus {
+  running
+  confirmed
+  uncertain
+  incompatible
+
+  @@map("workflow_effect_status")
+}
+
+/// One admitted execution of one published version.
+model WorkflowExecution {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  tenantId            String                  @map("tenant_id") @db.Uuid
+  definitionId        String                  @map("definition_id") @db.Uuid
+  workflowVersionId   String                  @map("workflow_version_id") @db.Uuid
+  versionDigest       String                  @map("version_digest") @db.Char(64)
+  principalKind       WorkflowPrincipalKind   @default(human_initiated) @map("principal_kind")
+  initiatedByUserId   String                  @map("initiated_by_user_id") @db.Uuid
+  triggerIdentity     String                  @default("manual") @map("trigger_identity") @db.VarChar(64)
+  input               Json                    @db.JsonB
+  requestHash         String                  @map("request_hash") @db.Char(64)
+  idempotencyKey      String                  @map("idempotency_key") @db.VarChar(128)
+  correlationId       String                  @map("correlation_id") @db.Uuid
+  status              WorkflowExecutionStatus @default(pending)
+  deadlineAt          DateTime?               @map("deadline_at") @db.Timestamptz(6)
+  maxStepAttempts     Int                     @default(5) @map("max_step_attempts")
+  stopReason          String?                 @map("stop_reason") @db.VarChar(100)
+  result              Json?                   @db.JsonB
+  resultHash          String?                 @map("result_hash") @db.Char(64)
+  startedAt           DateTime?               @map("started_at") @db.Timestamptz(6)
+  finishedAt          DateTime?               @map("finished_at") @db.Timestamptz(6)
+  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  initiatedBy User                 @relation("WorkflowExecutionInitiator", fields: [initiatedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  definition  WorkflowDefinition   @relation("WorkflowExecutionDefinition", fields: [tenantId, definitionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  version     WorkflowVersion      @relation("WorkflowExecutionVersion", fields: [tenantId, definitionId, workflowVersionId], references: [tenantId, definitionId, id], onDelete: Restrict, onUpdate: NoAction)
+  steps       WorkflowStepExecution[]
+  attempts    WorkflowStepAttempt[]
+  effects     WorkflowStepEffect[]
+  waits       WorkflowWait[]         @relation("WorkflowExecutionWaits")
+
+  @@unique([tenantId, id], map: "uq_workflow_executions_tenant_id_id")
+  @@unique([tenantId, initiatedByUserId, definitionId, idempotencyKey], map: "uq_workflow_executions_idempotency")
+  @@index([tenantId, status, createdAt, id], map: "idx_workflow_executions_tenant_status")
+  @@index([status, createdAt, id], map: "idx_workflow_executions_dispatch")
+  @@map("workflow_executions")
+}
+
+/// One logical step instance inside an execution. There is exactly one row per
+/// graph step id: a retry is another attempt, not another step.
+model WorkflowStepExecution {
+  id            String             @id @default(uuid()) @db.Uuid
+  tenantId      String             @map("tenant_id") @db.Uuid
+  executionId   String             @map("execution_id") @db.Uuid
+  /// Durable link to the one child AiRun of an `ai_execution` step. It is set
+  /// once and never repointed; a retry reuses it instead of creating a run.
+  aiRunId       String?            @unique @map("ai_run_id") @db.Uuid
+  stepId        String             @map("step_id") @db.VarChar(64)
+  stepType      String             @map("step_type") @db.VarChar(32)
+  status        WorkflowStepStatus @default(pending)
+  dependsOn     Json               @default("[]") @map("depends_on") @db.JsonB
+  input         Json?              @db.JsonB
+  inputHash     String?            @map("input_hash") @db.Char(64)
+  output        Json?              @db.JsonB
+  outputHash    String?            @map("output_hash") @db.Char(64)
+  decision      Json?              @db.JsonB
+  blockReason   String?            @map("block_reason") @db.VarChar(200)
+  attemptCount  Int                @default(0) @map("attempt_count")
+  failureCount  Int                @default(0) @map("failure_count")
+  maxAttempts   Int                @default(5) @map("max_attempts")
+  startedAt     DateTime?          @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime?          @map("finished_at") @db.Timestamptz(6)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  execution WorkflowExecution   @relation(fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  attempts  WorkflowStepAttempt[]
+  effects   WorkflowStepEffect[]
+  waits     WorkflowWait[]       @relation("WorkflowStepWaits")
+  aiRun     AiRun?               @relation(fields: [aiRunId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id], map: "uq_workflow_step_executions_tenant_id_id")
+  @@unique([executionId, stepId], map: "uq_workflow_step_executions_execution_step")
+  @@index([executionId, status], map: "idx_workflow_step_executions_execution_status")
+  @@index([status, id], map: "idx_workflow_step_executions_claim")
+  @@map("workflow_step_executions")
+}
+
+/// One physical claim with its own token and lease. Previous attempts are kept
+/// as evidence; timestamps are never reused as fencing tokens.
+model WorkflowStepAttempt {
+  id              String                    @id @default(uuid()) @db.Uuid
+  tenantId        String                    @map("tenant_id") @db.Uuid
+  executionId     String                    @map("execution_id") @db.Uuid
+  stepExecutionId String                    @map("step_execution_id") @db.Uuid
+  attemptNumber   Int                       @map("attempt_number")
+  attemptToken    String                    @map("attempt_token") @db.Uuid
+  workerId        String                    @map("worker_id") @db.VarChar(100)
+  status          WorkflowStepAttemptStatus @default(running)
+  claimedAt       DateTime                  @default(dbgenerated("clock_timestamp()")) @map("claimed_at") @db.Timestamptz(6)
+  leaseExpiresAt  DateTime                  @map("lease_expires_at") @db.Timestamptz(6)
+  heartbeatAt     DateTime?                 @map("heartbeat_at") @db.Timestamptz(6)
+  errorCode       String?                   @map("error_code") @db.VarChar(64)
+  errorMessage    String?                   @map("error_message") @db.Text
+  finishedAt      DateTime?                 @map("finished_at") @db.Timestamptz(6)
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  execution WorkflowExecution     @relation(fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  step      WorkflowStepExecution @relation(fields: [tenantId, stepExecutionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([stepExecutionId, attemptNumber], map: "uq_workflow_step_attempts_step_number")
+  @@unique([attemptToken], map: "uq_workflow_step_attempts_token")
+  @@index([status, leaseExpiresAt], map: "idx_workflow_step_attempts_lease")
+  @@map("workflow_step_attempts")
+}
+
+/// Durable receipt of one logical domain effect. The identity is stable across
+/// retries: a new attempt never authorizes a second application of a confirmed
+/// effect, and incompatible arguments under the same identity are rejected.
+model WorkflowStepEffect {
+  id                String               @id @default(uuid()) @db.Uuid
+  tenantId          String               @map("tenant_id") @db.Uuid
+  executionId       String               @map("execution_id") @db.Uuid
+  stepExecutionId   String               @map("step_execution_id") @db.Uuid
+  stepId            String               @map("step_id") @db.VarChar(64)
+  operation         String               @db.VarChar(64)
+  invocationOrdinal Int                  @default(1) @map("invocation_ordinal")
+  resourceIdentity  String               @map("resource_identity") @db.VarChar(255)
+  requestHash       String               @map("request_hash") @db.Char(64)
+  status            WorkflowEffectStatus @default(running)
+  /// Attempt token of the claim that committed the receipt. A stale token can
+  /// never confirm or overwrite it.
+  attemptToken      String?              @map("attempt_token") @db.Uuid
+  result            Json?                @db.JsonB
+  resultHash        String?              @map("result_hash") @db.Char(64)
+  errorCode         String?              @map("error_code") @db.VarChar(64)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  finishedAt        DateTime?            @map("finished_at") @db.Timestamptz(6)
+
+  execution WorkflowExecution     @relation(fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  step      WorkflowStepExecution @relation(fields: [tenantId, stepExecutionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([executionId, stepId, operation, invocationOrdinal], map: "uq_workflow_step_effects_identity")
+  @@index([tenantId, status])
+  @@index([stepExecutionId])
+  @@map("workflow_step_effects")
+}
+
+// ── Workflow waits and event resume (Phase 2.8D.4) ───────────────────────────
+//
+// A wait is one external dependency of one logical step. It is not the
+// `waiting` status used for a child AiRun: that is internal coordination with a
+// durable child identity, while a wait consumes an authenticated business
+// event. An event is durable transport evidence and never grants authority.
+
+/// One-way lifecycle of an external wait. Terminal states never reopen.
+enum WorkflowWaitStatus {
+  waiting
+  consumed
+  expired
+  cancelled
+  revoked
+
+  @@map("workflow_wait_status")
+}
+
+/// One-way lifecycle of a durable event record.
+enum WorkflowEventStatus {
+  pending
+  consumed
+  rejected
+
+  @@map("workflow_event_status")
+}
+
+/// Closed catalogue of admissible business events. A definition may only name
+/// an event that exists here; `blocked` entries are recognised, not enabled.
+model WorkflowEventCatalog {
+  eventType     String    @id @map("event_type") @db.VarChar(100)
+  resourceKind  String    @map("resource_kind") @db.VarChar(32)
+  producer      String    @db.VarChar(64)
+  /// `enabled` | `blocked` (closed by CHECK).
+  status        String    @db.VarChar(16)
+  manualResume  Boolean   @default(false) @map("manual_resume")
+  payloadSchema Json      @map("payload_schema") @db.JsonB
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  waits  WorkflowWait[]
+  events WorkflowEventInbox[]
+
+  @@map("workflow_event_catalog")
+}
+
+/// Durable record of one authenticated business event. Consumed by at most one
+/// wait; never un-consumed.
+model WorkflowEventInbox {
+  id               String              @id @default(uuid()) @db.Uuid
+  tenantId         String              @map("tenant_id") @db.Uuid
+  eventType        String              @map("event_type") @db.VarChar(100)
+  resourceKind     String              @map("resource_kind") @db.VarChar(32)
+  resourceId       String              @map("resource_id") @db.Uuid
+  producer         String              @db.VarChar(64)
+  occurredAt       DateTime            @map("occurred_at") @db.Timestamptz(6)
+  recordedAt       DateTime            @default(dbgenerated("clock_timestamp()")) @map("recorded_at") @db.Timestamptz(6)
+  externalEventId  String?             @map("external_event_id") @db.VarChar(255)
+  correlationId    String?             @map("correlation_id") @db.Uuid
+  payload          Json                @db.JsonB
+  payloadHash      String              @map("payload_hash") @db.Char(64)
+  status           WorkflowEventStatus @default(pending)
+  consumedByWaitId String?             @unique @map("consumed_by_wait_id") @db.Uuid
+  consumedAt       DateTime?           @map("consumed_at") @db.Timestamptz(6)
+  rejectedAt       DateTime?           @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason  String?             @map("rejection_reason") @db.VarChar(100)
+
+  tenant       Tenant             @relation("WorkflowEventTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  catalog      WorkflowEventCatalog @relation(fields: [eventType], references: [eventType], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id], map: "uq_workflow_event_inbox_tenant_id_id")
+  @@index([tenantId, eventType, resourceKind, resourceId, occurredAt, id], map: "idx_workflow_event_inbox_match")
+  @@index([recordedAt, id], map: "idx_workflow_event_inbox_retention")
+  @@map("workflow_event_inbox")
+}
+
+/// One external wait of one logical step. At most one row per step may be
+/// `waiting` (partial unique index).
+model WorkflowWait {
+  id               String             @id @default(uuid()) @db.Uuid
+  tenantId         String             @map("tenant_id") @db.Uuid
+  executionId      String             @map("execution_id") @db.Uuid
+  stepExecutionId  String             @map("step_execution_id") @db.Uuid
+  stepId           String             @map("step_id") @db.VarChar(64)
+  eventType        String             @map("event_type") @db.VarChar(100)
+  resourceKind     String             @map("resource_kind") @db.VarChar(32)
+  resourceId       String             @map("resource_id") @db.Uuid
+  /// Canonical correlation digest. It never derives from a phone number or a
+  /// display name.
+  correlationKey   String             @map("correlation_key") @db.Char(64)
+  expectedSchema   Json               @map("expected_schema") @db.JsonB
+  /// Earliest event occurrence that may satisfy this wait: the first claim of
+  /// the logical step. Older events are historical and never consumed.
+  notBeforeAt      DateTime           @map("not_before_at") @db.Timestamptz(6)
+  status           WorkflowWaitStatus @default(waiting)
+  consumedEventId  String?            @map("consumed_event_id") @db.Uuid
+  payload          Json?              @db.JsonB
+  payloadHash      String?            @map("payload_hash") @db.Char(64)
+  stopReason       String?            @map("stop_reason") @db.VarChar(100)
+  resumedByUserId  String?            @map("resumed_by_user_id") @db.Uuid
+  createdAt        DateTime           @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  expiresAt        DateTime           @map("expires_at") @db.Timestamptz(6)
+  consumedAt       DateTime?          @map("consumed_at") @db.Timestamptz(6)
+  updatedAt        DateTime           @default(dbgenerated("clock_timestamp()")) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant               @relation("WorkflowWaitTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  execution     WorkflowExecution    @relation("WorkflowExecutionWaits", fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  step          WorkflowStepExecution @relation("WorkflowStepWaits", fields: [tenantId, stepExecutionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  catalog       WorkflowEventCatalog @relation(fields: [eventType], references: [eventType], onDelete: Restrict, onUpdate: Restrict)
+  resumedBy     User?                @relation("WorkflowWaitResumedBy", fields: [resumedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id], map: "uq_workflow_waits_tenant_id_id")
+  @@unique([tenantId, correlationKey], map: "uq_workflow_waits_correlation")
+  @@index([tenantId, executionId, status], map: "idx_workflow_waits_execution")
+  @@index([tenantId, eventType, resourceKind, resourceId, createdAt], map: "idx_workflow_waits_match")
+  @@map("workflow_waits")
 }
 
 /// Sesiones de refresh token multi-dispositivo (reemplaza el storage Redis).
@@ -1750,18 +2233,18 @@ model RateLimitCounter {
 /// La identidad (policy, dimension, bucketKey) se deriva de recursos
 /// persistidos; nunca de un payload arbitrario.
 model RateLimitBucket {
-  policy     String   @db.VarChar(50)
-  dimension  String   @db.VarChar(30)
-  bucketKey  String   @map("bucket_key") @db.VarChar(255)
-  tokens     Int
-  updatedAt  DateTime @map("updated_at") @db.Timestamptz(6)
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  policy               String   @db.VarChar(50)
+  dimension            String   @db.VarChar(30)
+  bucketKey            String   @map("bucket_key") @db.VarChar(255)
+  tokens               Int
+  updatedAt            DateTime @map("updated_at") @db.Timestamptz(6)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   /// Persisted effective configuration. Capacity/refill can only decrease:
   /// a process with a stale larger configuration never increases the shared
   /// budget. NULL exists only for pre-2.7E rows; the next acquisition adopts
   /// the incoming value with the same LEAST rule.
-  capacityMilli        Int? @map("capacity_milli")
-  refillMilliPerSecond  Int? @map("refill_milli_per_second")
+  capacityMilli        Int?     @map("capacity_milli")
+  refillMilliPerSecond Int?     @map("refill_milli_per_second")
 
   @@id([policy, dimension, bucketKey])
   @@index([updatedAt])
@@ -1966,35 +2449,35 @@ model Campaign {
 }
 
 model CampaignRecipient {
-  id            String                @id @default(uuid()) @db.Uuid
-  campaignId    String                @map("campaign_id") @db.Uuid
+  id              String                @id @default(uuid()) @db.Uuid
+  campaignId      String                @map("campaign_id") @db.Uuid
   /// Durable execution authorization this recipient intent belongs to. The
   /// database trigger requires the execution to belong to the same campaign.
-  executionId   String?               @map("execution_id") @db.Uuid
-  authorizedAt  DateTime?             @map("authorized_at") @db.Timestamptz(6)
-  eligibilityCode String?             @map("eligibility_code") @db.VarChar(80)
-  citizenId     String?               @map("citizen_id") @db.Uuid
-  phone         String                @db.VarChar(16)
+  executionId     String?               @map("execution_id") @db.Uuid
+  authorizedAt    DateTime?             @map("authorized_at") @db.Timestamptz(6)
+  eligibilityCode String?               @map("eligibility_code") @db.VarChar(80)
+  citizenId       String?               @map("citizen_id") @db.Uuid
+  phone           String                @db.VarChar(16)
   // Resolved at creation: edits to CSV/citizen data cannot change a queued send.
-  variables     Json                  @db.JsonB
-  messageId     String?               @unique @map("message_id") @db.VarChar(512)
-  status        CampaignMessageStatus @default(pending)
-  dispatchState CampaignDispatchState @default(queued) @map("dispatch_state")
-  attempts      Int                   @default(0)
-  nextAttemptAt DateTime              @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
-  lockedAt      DateTime?             @map("locked_at") @db.Timestamptz(6)
-  errorCode     String?               @map("error_code") @db.VarChar(80)
-  acceptedAt    DateTime?             @map("accepted_at") @db.Timestamptz(6)
-  sentAt        DateTime?             @map("sent_at") @db.Timestamptz(6)
-  deliveredAt   DateTime?             @map("delivered_at") @db.Timestamptz(6)
-  readAt        DateTime?             @map("read_at") @db.Timestamptz(6)
-  failedAt      DateTime?             @map("failed_at") @db.Timestamptz(6)
-  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
-  campaign      Campaign              @relation(fields: [campaignId], references: [id], onDelete: Restrict)
-  citizen       Citizen?              @relation(fields: [citizenId], references: [id], onDelete: SetNull)
-  execution     CampaignExecution?    @relation(fields: [executionId], references: [id], onDelete: Restrict)
-  outboxEvent   OutboxEvent?
+  variables       Json                  @db.JsonB
+  messageId       String?               @unique @map("message_id") @db.VarChar(512)
+  status          CampaignMessageStatus @default(pending)
+  dispatchState   CampaignDispatchState @default(queued) @map("dispatch_state")
+  attempts        Int                   @default(0)
+  nextAttemptAt   DateTime              @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedAt        DateTime?             @map("locked_at") @db.Timestamptz(6)
+  errorCode       String?               @map("error_code") @db.VarChar(80)
+  acceptedAt      DateTime?             @map("accepted_at") @db.Timestamptz(6)
+  sentAt          DateTime?             @map("sent_at") @db.Timestamptz(6)
+  deliveredAt     DateTime?             @map("delivered_at") @db.Timestamptz(6)
+  readAt          DateTime?             @map("read_at") @db.Timestamptz(6)
+  failedAt        DateTime?             @map("failed_at") @db.Timestamptz(6)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  campaign        Campaign              @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  citizen         Citizen?              @relation(fields: [citizenId], references: [id], onDelete: SetNull)
+  execution       CampaignExecution?    @relation(fields: [executionId], references: [id], onDelete: Restrict)
+  outboxEvent     OutboxEvent?
 
   @@unique([campaignId, phone])
   @@index([campaignId, status])
@@ -2005,31 +2488,31 @@ model CampaignRecipient {
 
 // Uploads are owned and scoped before campaign creation; only this file is public.
 model CampaignAttachment {
-  id         String            @id @default(uuid()) @db.Uuid
+  id                  String            @id @default(uuid()) @db.Uuid
   /// Explicit owner of the uploaded file. `createdBy` is audit only: a user may
   /// belong to several tenants. NULL is historical and never reusable.
-  tenantId   String?           @map("tenant_id") @db.Uuid
-  createdBy  String            @map("created_by") @db.Uuid
-  lineId     String            @map("line_id") @db.Uuid
-  templateId String            @map("template_id") @db.VarChar(100)
-  fileId     String            @unique @map("file_id") @db.Text
-  folderId   String            @map("folder_id") @db.Text
-  filename   String            @db.VarChar(255)
-  mimeType   String            @map("mime_type") @db.VarChar(100)
-  mediaType  String            @map("media_type") @db.VarChar(20)
-  url        String            @db.Text
-  viewUrl    String            @map("view_url") @db.Text
+  tenantId            String?           @map("tenant_id") @db.Uuid
+  createdBy           String            @map("created_by") @db.Uuid
+  lineId              String            @map("line_id") @db.Uuid
+  templateId          String            @map("template_id") @db.VarChar(100)
+  fileId              String            @unique @map("file_id") @db.Text
+  folderId            String            @map("folder_id") @db.Text
+  filename            String            @db.VarChar(255)
+  mimeType            String            @map("mime_type") @db.VarChar(100)
+  mediaType           String            @map("media_type") @db.VarChar(20)
+  url                 String            @db.Text
+  viewUrl             String            @map("view_url") @db.Text
   /// Provider media id materialized for this private attachment. It is bound to
   /// the line that uploaded it and is never reused across tenants or lines.
-  providerMediaId       String?   @map("provider_media_id") @db.VarChar(255)
-  providerMediaLineId   String?   @map("provider_media_line_id") @db.Uuid
-  providerMediaAt       DateTime? @map("provider_media_at") @db.Timestamptz(6)
-  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  campaignId String?           @unique @map("campaign_id") @db.Uuid
-  campaign   Campaign?         @relation(fields: [campaignId], references: [id], onDelete: Restrict)
-  creator    User              @relation("CampaignAttachmentCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
-  line       CommunicationLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
-  tenant     Tenant?           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  providerMediaId     String?           @map("provider_media_id") @db.VarChar(255)
+  providerMediaLineId String?           @map("provider_media_line_id") @db.Uuid
+  providerMediaAt     DateTime?         @map("provider_media_at") @db.Timestamptz(6)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  campaignId          String?           @unique @map("campaign_id") @db.Uuid
+  campaign            Campaign?         @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  creator             User              @relation("CampaignAttachmentCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  line                CommunicationLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  tenant              Tenant?           @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([createdBy, createdAt])
   @@index([tenantId])
@@ -2058,10 +2541,10 @@ model CampaignExecution {
   createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant   Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  campaign Campaign            @relation(fields: [campaignId], references: [id], onDelete: Restrict)
-  actor    User                @relation("CampaignExecutionActor", fields: [actorUserId], references: [id], onDelete: Restrict)
-  line     CommunicationLine   @relation(fields: [communicationLineId], references: [id], onDelete: Restrict)
+  tenant     Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  campaign   Campaign            @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  actor      User                @relation("CampaignExecutionActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  line       CommunicationLine   @relation(fields: [communicationLineId], references: [id], onDelete: Restrict)
   recipients CampaignRecipient[]
 
   @@unique([tenantId, campaignId], map: "uq_campaign_executions_tenant_campaign")
@@ -2185,6 +2668,15 @@ model Tenant {
   managedTemplates     ManagedTemplate[]
   templateStatusEvents TemplateStatusEvent[]
   wabaOwnerships       WabaOwnership[]
+  aiAgents             AiAgent[]
+  aiTopics             AiTopic[]
+  aiPrompts            AiPrompt[]
+  aiTools              AiTool[]
+  workflowDefinitions  WorkflowDefinition[]
+  workflowExecutions   WorkflowExecution[]
+  workflowVersions     WorkflowVersion[]
+  workflowWaits        WorkflowWait[]        @relation("WorkflowWaitTenant")
+  workflowEvents       WorkflowEventInbox[]  @relation("WorkflowEventTenant")
 
   @@index([status])
   @@index([createdAt])
@@ -2218,6 +2710,8 @@ enum TenantCapabilityKey {
   messaging_outbound
   messaging_media
   messaging_realtime
+  ai_execution
+  workflows_execution
 
   @@map("tenant_capability_key")
 }
@@ -2256,17 +2750,17 @@ enum TenantMembershipStatus {
 /// Identity is global; access to a workspace requires this explicit relationship.
 /// Membership status is not a role and never grants platform permissions.
 model TenantMembership {
-  id          String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId    String                 @map("tenant_id") @db.Uuid
-  userId      String                 @map("user_id") @db.Uuid
-  status      TenantMembershipStatus @default(pending)
-  joinedAt    DateTime?              @map("joined_at") @db.Timestamptz(6)
-  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  user        User                   @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  tenantRoles TenantMembershipRole[]
-  conversationBulkJobs ConversationBulkJob[] @relation("MembershipConversationBulkJobs")
+  id                   String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId             String                 @map("tenant_id") @db.Uuid
+  userId               String                 @map("user_id") @db.Uuid
+  status               TenantMembershipStatus @default(pending)
+  joinedAt             DateTime?              @map("joined_at") @db.Timestamptz(6)
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  tenant               Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user                 User                   @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  tenantRoles          TenantMembershipRole[]
+  conversationBulkJobs ConversationBulkJob[]  @relation("MembershipConversationBulkJobs")
 
   @@unique([tenantId, userId], map: "uq_tenant_memberships_tenant_user")
   @@unique([tenantId, id], map: "uq_tenant_memberships_tenant_id")

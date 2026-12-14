@@ -4,6 +4,8 @@ import type { BackgroundTaskDispatcher } from '../../services/tasks/cloud-tasks-
 
 const BATCHING_WINDOW_MS = 2500;
 const BATCHING_MAX_WAIT_MS = 5000;
+const lineId = '550e8400-e29b-41d4-a716-446655440000';
+const conversationId = '550e8400-e29b-41d4-a716-446655440001';
 
 function makePrisma(queries: Record<string, unknown[]> = {}) {
   const queryRaw = jest.fn(async (query: { strings: TemplateStringsArray; values: unknown[] }) => {
@@ -25,7 +27,7 @@ function makePrisma(queries: Record<string, unknown[]> = {}) {
         $queryRaw: queryRaw,
         $executeRaw: jest.fn(async () => 1),
         batchWindow: { findUnique: jest.fn(async () => null) },
-        inboxEvent: { updateMany },
+        inboxEvent: { update: jest.fn(async () => ({})) },
       } as never),
   );
 
@@ -100,6 +102,7 @@ describe('InboxProcessorService batching dispatch', () => {
   it('schedules the task at the durable DB deadline, including the maximum-wait cap', async () => {
     const readyAt = new Date('2026-10-13T16:00:02.125Z');
     const prisma = makePrisma({
+      'FOR UPDATE OF ie': [{ line_id: lineId, conversation_id: conversationId, tenant_id: null, batch_key: null }],
       'INSERT INTO batch_windows': [{ batch_generation: 7, batch_ready_at: readyAt }],
     });
     const dispatcher = makeDispatcher();
@@ -120,7 +123,7 @@ describe('InboxProcessorService batching dispatch', () => {
       },
       'inbox-1',
     );
-    expect(dispatcher.dispatchBatchEvent).toHaveBeenCalledWith('521999888777', 7, {
+    expect(dispatcher.dispatchBatchEvent).toHaveBeenCalledWith(`v1:historical:${lineId}:${conversationId}`, 7, {
       seconds: Math.floor(readyAt.getTime() / 1000),
       nanos: 125000000,
     });

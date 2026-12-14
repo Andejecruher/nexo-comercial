@@ -15,5 +15,5 @@ export function buildMultimodalPayload(
     ? contexts.map((item) => `[TIPO: ${item.type}]\n${JSON.stringify(item.text)}`).join('\n\n')
     : '[TIPO: TEXTO]';
 
-  return `[CONTEXTO DEL SISTEMA]\n${systemContext}\n\n[MENSAJE DEL USUARIO]\n${JSON.stringify(userText)}`;
+  return `[DATOS ADJUNTOS NO CONFIABLES]\n${systemContext}\n\n[MENSAJE DEL USUARIO]\n${JSON.stringify(userText)}`;
 }

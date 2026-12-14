@@ -20,6 +20,8 @@ export const TENANT_CAPABILITY_KEYS = [
   'messaging_outbound',
   'messaging_media',
   'messaging_realtime',
+  'ai_execution',
+  'workflows_execution',
 ] as const;
 
 export type TenantCapabilityKey = (typeof TENANT_CAPABILITY_KEYS)[number];
@@ -34,6 +36,8 @@ export const TENANT_CAPABILITY = {
   messagingOutbound: 'messaging_outbound',
   messagingMedia: 'messaging_media',
   messagingRealtime: 'messaging_realtime',
+  aiExecution: 'ai_execution',
+  workflowsExecution: 'workflows_execution',
 } as const satisfies Record<string, TenantCapabilityKey>;
 
 /**
@@ -50,6 +54,8 @@ export interface TenantCapabilitySnapshot {
   messagingOutbound: boolean;
   messagingMedia: boolean;
   messagingRealtime: boolean;
+  aiExecution: boolean;
+  workflowsExecution: boolean;
 }
 
 export const DISABLED_TENANT_CAPABILITIES: Readonly<TenantCapabilitySnapshot> = Object.freeze({
@@ -62,6 +68,8 @@ export const DISABLED_TENANT_CAPABILITIES: Readonly<TenantCapabilitySnapshot> = 
   messagingOutbound: false,
   messagingMedia: false,
   messagingRealtime: false,
+  aiExecution: false,
+  workflowsExecution: false,
 });
 
 /** Capability key → snapshot field. Kept exhaustive by the type system. */
@@ -77,6 +85,8 @@ export const TENANT_CAPABILITY_SNAPSHOT_FIELDS: Readonly<
   messaging_outbound: 'messagingOutbound',
   messaging_media: 'messagingMedia',
   messaging_realtime: 'messagingRealtime',
+  ai_execution: 'aiExecution',
+  workflows_execution: 'workflowsExecution',
 };
 
 export function isTenantCapabilityKey(value: unknown): value is TenantCapabilityKey {

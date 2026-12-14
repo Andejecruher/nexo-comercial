@@ -114,6 +114,7 @@ describe('AI admin assignments → runtime — real PostgreSQL', () => {
       },
     });
     const lineAgent = await new AgentRegistry(db).resolveLineAgent({
+      owner: { kind: 'platform-historical' },
       channel: 'whatsapp',
       externalIdentifier,
     });

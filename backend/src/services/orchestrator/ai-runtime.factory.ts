@@ -157,8 +157,6 @@ export class AiRuntimeFactory {
       this.deps.prisma,
     );
 
-    aiService.toolRunner.setFsmRouter(fsmRouter);
-
     return {
       citizenRepo,
       conversationRepo,

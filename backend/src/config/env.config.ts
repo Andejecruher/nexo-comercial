@@ -202,6 +202,36 @@ export const envSchema = z.object({
    */
   TENANT_OUTBOUND_MESSAGING_ENABLED: envBoolean(false),
 
+  /**
+   * Operational availability of private tenant AI execution.
+   *
+   * It is the outer kill switch for the `ai_execution` tenant capability. It
+   * defaults to false: a private run requires this gate, the tenant capability,
+   * the tenant status, an active membership, the execution permission and the
+   * operation-specific permission. Configuration administration never enables
+   * execution.
+   */
+  TENANT_PRIVATE_AI_EXECUTION_ENABLED: envBoolean(false),
+
+  /**
+   * Operational availability of durable tenant workflow execution.
+   *
+   * Outer kill switch for the `workflows_execution` capability. It defaults to
+   * false: starting an execution requires this gate, the tenant capability, an
+   * active tenant and membership, the start permission and ownership of the
+   * published version. Configuration never enables execution, and inspection or
+   * cancellation of already admitted work does not depend on this gate.
+   */
+  TENANT_WORKFLOW_EXECUTION_ENABLED: envBoolean(false),
+
+  /**
+   * Declares that a durable workflow step worker is running somewhere. When it
+   * is false the API refuses admission with 503 EXECUTION_CONSUMER_UNAVAILABLE
+   * instead of accepting work nothing would execute. It is not a transport:
+   * PostgreSQL remains the authority of the job.
+   */
+  WORKFLOW_EXECUTION_WORKER_ENABLED: envBoolean(false),
+
   // ── Inbound message batching ────────────────────────────────────────────────
   /**
    * Ventana de debounce durable para mensajes inbound del mismo teléfono.

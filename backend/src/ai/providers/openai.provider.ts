@@ -218,10 +218,8 @@ export class OpenAIProvider extends BaseProvider {
           };
         };
       }
-    } catch (err) {
-      console.log('[OpenAIProvider] Failed to import openai SDK:', err);
-      const detail = err instanceof Error ? err.message : String(err);
-      return this.unavailable(`openai SDK import failed: ${detail}`);
+    } catch {
+      return this.unavailable('openai SDK import failed');
     }
 
     if (!OpenAIConstructor) {
@@ -232,38 +230,9 @@ export class OpenAIProvider extends BaseProvider {
 
     const payload = this.buildBasePayload(input);
 
-    let completion: unknown;
-    try {
-      completion = input.abortSignal
-        ? await client.chat.completions.create(payload, { signal: input.abortSignal })
-        : await client.chat.completions.create(payload);
-    } catch (err: unknown) {
-      console.error(
-        '[OpenAIProvider] Error during API call:',
-        err instanceof Error ? err.message : String(err),
-      );
-      const error = (typeof err === 'object' && err !== null ? err : {}) as {
-        headers?: unknown;
-        response?: { data?: unknown };
-        status?: number;
-        request?: { url?: string };
-      };
-
-      if (error.headers) {
-        console.debug('[OpenAIProvider] err.headers:', error.headers);
-      }
-      if (error.response?.data) {
-        console.debug('[OpenAIProvider] err.response.data:', JSON.stringify(error.response.data));
-      }
-
-      if (error.status === 403) {
-        const maskedKey = apiKey.length > 8 ? apiKey.slice(0, 8) + '...' : '(short-key)';
-        console.debug('[OpenAIProvider] 🔒 403 – Permission denied');
-        console.debug('[OpenAIProvider] Request URL:', error.request?.url ?? baseURL);
-        console.debug('[OpenAIProvider] NVIDIA key prefix:', maskedKey);
-      }
-      throw err;
-    }
+    const completion = input.abortSignal
+      ? await client.chat.completions.create(payload, { signal: input.abortSignal })
+      : await client.chat.completions.create(payload);
 
     if (input.stream) {
       if (!this.isAsyncIterable(completion)) {
