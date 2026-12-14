@@ -59,6 +59,7 @@ function summary(tenantId: string) {
       campaigns: false,
       templates: false,
       messagingRealtime: false,
+      aiExecution: false,
     },
     branding: { primaryColor: '#111111', secondaryColor: '#222222' },
   };
@@ -86,6 +87,7 @@ function context(tenantId: string) {
       campaigns: false,
       templates: false,
       messagingRealtime: false,
+      aiExecution: false,
     },
     branding: { primaryColor: '#111111', secondaryColor: '#222222' },
     kind: 'tenant',

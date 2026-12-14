@@ -49,6 +49,7 @@ function context(tenantId: string): TenantWorkspaceContext {
       campaigns: false,
       templates: false,
       messagingRealtime: false,
+        aiExecution: false,
     },
     branding: { primaryColor: '#101010', secondaryColor: '#202020' },
     kind: 'tenant',
@@ -136,6 +137,7 @@ describe('TenantWorkspaceProvider', () => {
         campaigns: false,
         templates: false,
         messagingRealtime: false,
+        aiExecution: false,
       },
       branding: { primaryColor: '#000000', secondaryColor: '#ffffff' },
     });

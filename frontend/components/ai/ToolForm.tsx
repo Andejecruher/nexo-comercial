@@ -67,10 +67,13 @@ function toFormState(tool: AiTool): FormState {
     description: tool.description,
     kind: tool.kind,
     internalKey: tool.internalKey ?? '',
-    externalUrl: tool.externalUrl ?? '',
+    // The stored destination is write-only. An empty field preserves it.
+    externalUrl: '',
     externalMethod: tool.externalMethod ?? '',
-    externalHeadersRaw: tool.externalHeaders ? JSON.stringify(tool.externalHeaders, null, 2) : '',
-    externalAuthEnvKey: tool.externalAuthEnvKey ?? '',
+    // Stored header and credential values are never returned. An operator must
+    // re-enter them to change them; leaving them empty preserves the server value.
+    externalHeadersRaw: '',
+    externalAuthEnvKey: '',
     timeoutMs: String(tool.timeoutMs),
     allowlistDomainsRaw: tool.allowlistDomains.join(', '),
     inputSchemaRaw: tool.inputSchema ? JSON.stringify(tool.inputSchema, null, 2) : '',
@@ -115,7 +118,7 @@ export function ToolForm({ open, tool, onClose, onSubmit }: ToolFormProps) {
       next.internalKey = 'La clave interna es requerida para herramientas internas';
     }
     if (form.kind === 'external') {
-      if (!form.externalUrl.trim()) next.externalUrl = 'La URL es requerida';
+      if (!form.externalUrl.trim() && tool?.kind !== 'external') next.externalUrl = 'La URL es requerida';
       if (!form.externalMethod) next.externalMethod = 'El método HTTP es requerido';
     }
     const timeoutN = parseInt(form.timeoutMs);
@@ -157,7 +160,7 @@ export function ToolForm({ open, tool, onClose, onSubmit }: ToolFormProps) {
       description: form.description.trim(),
       kind: form.kind,
       internalKey: form.kind === 'internal' ? form.internalKey.trim() : undefined,
-      externalUrl: form.kind === 'external' ? form.externalUrl.trim() : undefined,
+      externalUrl: form.kind === 'external' ? form.externalUrl.trim() || undefined : undefined,
       externalMethod:
         form.kind === 'external' && form.externalMethod
           ? (form.externalMethod as AIToolHttpMethod)

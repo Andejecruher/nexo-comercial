@@ -77,6 +77,7 @@ describe('tenant notification client', () => {
       campaigns: false,
       templates: false,
       messagingRealtime: false,
+      aiExecution: false,
     };
     expect(
       shouldLoadTenantNotifications({ permissions: ['tenant.tickets.read'], capabilities }),

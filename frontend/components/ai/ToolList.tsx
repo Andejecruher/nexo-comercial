@@ -49,8 +49,8 @@ function ToolRow({
           {tool.internalKey && (
             <code className="text-xs text-muted-foreground font-mono">{tool.internalKey}</code>
           )}
-          {tool.externalUrl && (
-            <p className="text-xs text-muted-foreground truncate">{tool.externalUrl}</p>
+          {tool.externalHost && (
+            <p className="text-xs text-muted-foreground truncate">{tool.externalHost}</p>
           )}
         </div>
       </div>

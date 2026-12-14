@@ -18,6 +18,7 @@ export interface TenantCapabilities {
   messagingOutbound: boolean;
   messagingMedia: boolean;
   messagingRealtime: boolean;
+  aiExecution: boolean;
 }
 
 export interface TenantBranding {
@@ -74,6 +75,7 @@ export const DISABLED_CAPABILITIES: Readonly<TenantCapabilities> = Object.freeze
   messagingOutbound: false,
   messagingMedia: false,
   messagingRealtime: false,
+  aiExecution: false,
 });
 
 export const DEFAULT_BRANDING: Readonly<TenantBranding> = Object.freeze({

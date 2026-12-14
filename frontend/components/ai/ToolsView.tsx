@@ -191,7 +191,7 @@ export function ToolsView() {
                           {tool.internalKey}
                         </code>
                       )}
-                      {tool.kind === 'external' && tool.externalUrl && (
+                      {tool.kind === 'external' && tool.externalHost && (
                         <div className="flex items-center gap-1">
                           {tool.externalMethod && (
                             <Badge variant="outline" className="text-[10px] py-0">
@@ -199,7 +199,7 @@ export function ToolsView() {
                             </Badge>
                           )}
                           <span className="text-xs text-muted-foreground truncate max-w-36">
-                            {tool.externalUrl}
+                            {tool.externalHost}
                           </span>
                         </div>
                       )}

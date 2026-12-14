@@ -39,10 +39,13 @@ export interface AiTool {
   description: string;
   kind: AIToolKind;
   internalKey?: string;
-  externalUrl?: string;
+  /** Redacted origin returned by the API. Credentials and query strings are never included. */
+  externalHost?: string;
   externalMethod?: AIToolHttpMethod;
-  externalHeaders?: Record<string, string>;
-  externalAuthEnvKey?: string;
+  /** Header names only. Values never leave the server. */
+  externalHeaders?: { configured: boolean; names: string[] };
+  /** Whether a credential reference is configured. The reference itself is metadata. */
+  externalAuth?: { configured: boolean };
   timeoutMs: number;
   allowlistDomains: string[];
   inputSchema?: Record<string, unknown>;
