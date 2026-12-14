@@ -122,3 +122,13 @@ quota dimensions, revocation semantics and recovery policy, with the existing
 contracts above mapped to each requirement and explicit open decisions. No tool
 enabled on private resources until that matrix has tests equivalent to
 `tenant-bulk-actions.postgres.test.ts`.
+
+## Phase 2.8C handoff
+
+A workflow producer must reconstruct its own persistent trigger, policy, tenant and resource grant before requesting AI execution. It must not reuse `historical_compat`, configuration actor permissions, or the worker's infrastructure scope. The runtime can reuse exact binding, argument validation and invocation fencing once an authorized producer and appropriate domain adapters exist. No workflow or automation implementation was started.
+
+Phase 2.8C.1 supplies the reusable pieces: the default-off `human_initiated` admission, live
+delegation, transaction-bound tenant adapters and recovery/fencing. A 2.8D producer still must not
+reuse `human_initiated` for automation, must not treat a trigger or configuration permission as
+execution authority, and must define its own persisted policy and resume contract. See
+[delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).

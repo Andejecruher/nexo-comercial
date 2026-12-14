@@ -233,3 +233,108 @@ The complete AI threat model (T-AI-01…T-AI-30), the authorization matrix and t
 two-tenant verification matrix are in `AI_SECURITY_MATRIX.md`. Confirmed defects
 are AID-01…AID-16 in `AI_DOMAIN_AUDIT.md` §31. No Critical defect is confirmed,
 and no tenant AI execution is authorized.
+
+---
+
+## Phase 2.8B AI configuration containment
+
+| Threat family | 2.8B treatment |
+| --- | --- |
+| Cross-tenant AI configuration access | Owner scopes + PostgreSQL triggers + tenant/historical HTTP split |
+| Confused deputy through global AI admin | Legacy admin restricted to historical lines/configuration |
+| Credential leakage in AI DTOs | Line/tool DTO redaction |
+| Server secret exfiltration by external tool | Closed credential catalogue; arbitrary env reference impossible |
+| SSRF through redirect | Redirects disabled; allowlist mandatory; full DNS control remains 2.8F |
+| Cross-owner execution evidence | `ai_runs`/`ai_tool_calls` owner-consistency triggers |
+| Tool authorization bypass | Still open: AID-01 belongs to 2.8C |
+| Prompt injection | Not mitigated; only the media label was corrected |
+
+The threat model is not closed by configuration ownership.
+
+## Phase 2.8C threats and controls
+
+Model instructions and tool output can propose an effect but cannot mint an execution scope, select an unauthorized binding, or change the bound contact. Database fencing and transaction rollback protect the admitted local adapter. Residuals include private-principal policy, no resumable model continuation, raw historical evidence retained from previous phases, provider retention, DNS/credential controls, and 2.8G evidence retention. See [AI execution acceptance](AI_EXECUTION_SECURITY_ACCEPTANCE.md).
+
+## Phase 2.8C.1 threats and controls
+
+The human-initiated path adds live delegation (a revoked permission or disabled capability stops
+the next step), tenant-aware physical binding (message, conversation, line, agent, topic and prompt
+must share the tenant), immutable actor and invocation identity, and abandoned-run
+recovery/quarantine. The model cannot supply `tenantId`, `actorId`, permissions or scope, and AI
+configuration permission is not execution authority. Residual risks are an absent authenticated
+producer, no external-effect exactly-once guarantee, no operator quarantine review UI, and
+irreversible effects already committed under the run lock. See
+[delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+## Phase 2.8D.2 threats
+
+| Threat | Control |
+| --- | --- |
+| Cross-tenant execution by UUID | Scope merges `tenant_id` last; composite FKs; foreign = 404 |
+| Version swap after admission | Version id + digest pinned and immutable; trigger verifies published ownership |
+| Idempotency replay escalates authority | Replay returns the same execution after live scope; different request hash = 409 |
+| Worker forges a step type | Step rows are created from the pinned graph; type is immutable; runner cross-checks |
+| Duplicate execution by two workers | `FOR UPDATE SKIP LOCKED` + partial unique running attempt |
+| Late writer overwrites a checkpoint | Token + lease + status rechecked under `FOR UPDATE` |
+| Success without checkpoint | Deferred constraint triggers both directions |
+| Prototype pollution / code injection in step config | Closed grammar, safe paths, no `eval`/`Function`, bounded documents |
+| Revoked actor keeps executing | Authority rebuilt from persisted rows before each step and at checkpoint |
+| Unbounded work / noisy tenant | Open-execution and running-step limits, deadline, attempt budget, fairness cursor |
+| SSRF / external call | No network, filesystem or provider call exists in the runtime |
+
+Residual risks: the original combined-load invalidation failure was not
+reproduced; unrelated unit suites fail in this container; no independent review
+sign-off yet; `uncertain` outcomes are not modeled for effectful tools.
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4 threats
+
+| Threat | Mitigation | Residual |
+| --- | --- | --- |
+| Forged event payload | Validated against the wait schema; closed catalogue; no external ingress enabled | An actor with database access is outside the model |
+| Cross-tenant event | Tenant + bound conversation check at insert, match and consumption | None known |
+| Event replay | One event per wait; external-id hash; immutable consumed rows | None known |
+| Wait as trigger escalation | Wait never starts an execution; principal revalidated | Autonomous policy still unimplemented by design |
+| Resource exhaustion by waits | Execution and step limits bound waits; no lease while waiting | Per-tenant wait count is not separately measured |
+| Late event after expiry/cancel | Authoritative clock/state check; no reactivation | None known |

@@ -341,3 +341,86 @@ Phase 2.7 infrastructure acceptance is recorded in
 `INFRASTRUCTURE_LOAD_TEST_REPORT.md`; rollout blockers in
 `COMMERCIAL_ROLLOUT_BLOCKERS.md`. No tenant is enabled, no commercial
 authorization is granted, and Phase 2.8 has not started.
+
+---
+
+## Phase 2.8B update
+
+No independent reviewer was available. The 2.8B work was verified by automated tests and
+self-review only:
+
+- Two-tenant PostgreSQL/HTTP matrices, upgrade test, full backend and frontend regression.
+- No penetration test, external review or production validation was performed.
+
+The D-REVIEW blocker for commercial rollout remains open.
+
+## Phase 2.8C review package
+
+Review migration 90 and `AiExecutionAuthorization` together. Verify that configuration drift and revoked state stop both a proposal and a late reply, and that concurrent writes are serialized around receipts. The [Phase 2.8C acceptance record](AI_EXECUTION_SECURITY_ACCEPTANCE.md) is implementation evidence, not an independent review verdict. The commercial review blocker remains open.
+
+## Phase 2.8C.1 review package
+
+Review migration 91, `AiExecutionAuthorization`, `TenantDomainAdapter` and `AiRunRecovery` together.
+Verify: only `historical_compat` and `human_initiated` can be persisted; the human branch requires
+an active tenant, membership, `tenant.ai.execution`, `ai_execution` and the default-off global gate;
+delegation is re-read per step and never persisted; adapters stay in the invocation transaction and
+cannot open a nested transaction or external call; recovery never resets identity/budgets and
+quarantines ambiguous evidence; the invocation trigger stays mandatory on insert and immutable on
+update. This is implementation evidence, not an independent review. Commercial execution remains
+**BLOCKED BY INSUFFICIENT EVIDENCE** until an authenticated producer, outbound/consent, quota and
+external review exist. See
+[delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+Phase 2.8D.2 adds implementation evidence for a durable workflow runtime, not an independent
+review. The review scope grows: claim/lease fencing, deferred checkpoint triggers, idempotency
+replay, revocation races, fairness cursor sharing and backpressure limits. Commercial execution
+remains **BLOCKED BY INSUFFICIENT EVIDENCE** until an external review covers these controls and
+the remaining open blockers. See [2.8D.2 acceptance](WORKFLOW_PHASE_2.8D.2_ACCEPTANCE.md).
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4
+
+The wait/event/resume surface has not received an independent external review. The
+self-assessment and adversarial PostgreSQL evidence are in
+`WORKFLOW_PHASE_2.8D.4_ACCEPTANCE.md`; the review remains a residual risk.

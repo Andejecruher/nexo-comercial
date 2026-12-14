@@ -307,3 +307,72 @@ invocation in deployment; no Scheduler job for them exists in the repository
   unchanged. Historical workers remain outside the private coordination and are
   documented as such.
 - Full record: `INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`.
+
+## Phase 2.8C inbox and AI workers
+
+Worker batch requests carry `batchKey` and `generation`; keys are derived from a persisted `(tenant, line, conversation)` binding. Legacy phone-only tasks are acknowledged without processing. Polling and reconciliation admit eligible unclassified inbox rows using event IDs. Migration 90 is additive, but old workers still understand phone grouping; do not mix old and new batch consumers during any future rollout. See [invocation lifecycle](AI_TOOL_INVOCATION_LIFECYCLE.md) for retry and fencing semantics.
+
+Phase 2.8C.1 adds no worker activation. `AiRunRecovery.recoverAbandoned` is the only new sweep: it
+claims expired `running` runs with `FOR UPDATE SKIP LOCKED`, revalidates the lease, preserves
+completed receipts, fails abandoned receipts and quarantines ambiguous evidence. It makes no model,
+provider, HTTP or message call and never resets budgets or deadlines. See
+[delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+## Workflow step worker (2.8D.2)
+
+`WorkflowExecutionRunner` polls PostgreSQL for ready steps. It expires overdue deadlines and
+abandoned leases, claims one step with `FOR UPDATE SKIP LOCKED`, revalidates live authority,
+executes a deterministic step outside the claim transaction, and confirms a fenced checkpoint.
+It emits structured events (`workflow.step.completed`, `workflow.step.failed`,
+`workflow.step.fenced`, `workflow.execution.revoked`) with execution, step, attempt, tenant and
+correlation ids only - never full private inputs or secrets. It makes no model, provider, HTTP or
+message call. `WORKFLOW_EXECUTION_WORKER_ENABLED` defaults to false.
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4 worker responsibilities
+
+The workflow worker loop now also runs `expireWaits`, `recoverWaits` and
+`matchPendingEvents` before claiming. A suspended wait holds no lease, so the worker is
+free for other work. Event matching is bounded per iteration. No new worker process or
+queue was introduced; expiration remains poll-driven.

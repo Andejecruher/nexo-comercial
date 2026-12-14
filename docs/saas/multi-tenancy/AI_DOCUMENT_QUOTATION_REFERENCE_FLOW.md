@@ -230,3 +230,12 @@ Scenarios: A's document never reaches B; B's credential never used by A; injecte
 10. The two-tenant matrix passes on disposable PostgreSQL with fake providers.
 
 None of these is claimed today.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4 checkpoint
+
+The durable-wait half of this flow is now representable: a workflow can suspend on a
+tenant-owned conversation event and resume only from a validated event under the
+original principal's revalidated authority. Inbound private agents, real WhatsApp
+messages, PDFs and multicoters remain blocked; the flow is exercised with synthetic
+events and a fake/local fixture operation only.

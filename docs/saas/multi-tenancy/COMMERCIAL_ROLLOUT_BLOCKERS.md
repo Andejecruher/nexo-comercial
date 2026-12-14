@@ -32,6 +32,11 @@ A row blocks rollout unless its **Bloquea rollout** column says `No`.
 | RB-AI-CONTEXT | 2.8A | No AI principal/execution identity; tools trust model-supplied resource IDs; no per-call authorization | Historical scopes; tenant inbound blocked | Architecture + Security | AI execution context and per-call authorization contract | 2.8C | Manipulated tool call denied with no cross-owner effect; attempt fencing proven | Sí |
 | RB-AI-QUOTA | 2.8A | No AI token/cost accounting, rate limit, semaphore or fairness; provider budget is global | Per-run iteration/tool caps only | SRE + Product | Budget dimensions and capacity policy | 2.8F | Two tenants do not share budget; aggregate concurrency bounded | Sí |
 | RB-AI-SECRETS | 2.8A | Global AI provider credentials; plaintext verify/webhook secrets and tool auth headers; credential material in admin DTOs | Platform-only access; WhatsApp tokens encrypted | Security + Infrastructure | Secret store, DTO minimization and tenant provider credential model | 2.8B / 2.8F | No secret in prompt, log or DTO; rotation invalidates authorization | Sí |
+| RB-AI-PRODUCER | 2.8D.0 | No authenticated HTTP producer calls the private execution boundary; legacy `AILogger` remains a second `AiRun` writer; no 90→91 upgrade proof | Gate/capability/permission off; no route | Architecture + Security | Producer contract, denial taxonomy, result redaction, legacy-writer containment | 2.8D.1 | Only the admission service creates admitted runs; 90→91 upgrade suite green; two-tenant HTTP matrix green | Sí |
+| RB-WF-ENGINE | 2.8D.0 | No workflow engine or durable step runtime exists; proposal is a bounded PostgreSQL engine | Design only; no workflow enabled | Architecture + SRE | Approve ADR-007, step scope, graph representation and persistence | 2.8D.1–2.8D.5 | Version immutability, claim/fence, recovery and limit tests green | Sí |
+| RB-WF-AUTONOMY | 2.8D.0 | Autonomous principals (`inbound_provider`, `automation`) have no persisted policy producer; representing them as users is forbidden | Principals denied by default | Product + Architecture + Security | Policy schema, approval evidence, non-escalation and revocation | 2.8D.4+ | Approved policy, two-tenant tests and revocation proof | Sí |
+| RB-WF-AI-STEP | 2.8D.0 | `ai_runs.source_message_id` is unique; a workflow cannot create two AI runs for one source message | MVP limited to one AI step per execution | Architecture | Abort/restate uniqueness scope for a future multi-AI-step branch | 2.8D.3 | Approved extension ADR and migration-91-compatible tests | Sí |
+| RB-WF-EVENTS | 2.8D.0 | Ticket effects made by AI omit the durable realtime/outbox event when no notifier is wired | AI execution disabled | Domain + Architecture | Decide which workflow effects require durable events | 2.8D.3 | Effect + event commit together; no pre-commit publication | Sí |
 
 ## Rollout rule
 
@@ -45,3 +50,92 @@ not lift these blockers, and no tenant is enabled by this phase.
 - No retention period is approved by this register.
 - No independent review is performed here.
 - No Scheduler job or service identity is deployed by this phase.
+
+---
+
+## Phase 2.8B update
+
+| Blocker | Status after 2.8B |
+| --- | --- |
+| RB-AI-TENANCY | Partially addressed: configuration ownership exists; execution tenancy is 2.8C |
+| RB-AI-CONTEXT | Open |
+| RB-BOT | Open (private bot operations remain blocked) |
+| RB-AI-QUOTA | Open |
+| RB-AI-SECRETS | Partially contained: DTOs/credential catalogue; provider keys and plaintext line metadata remain |
+| RB-IDENTITY | Open (external) |
+| RB-LEGACY | Partially contained (historical-only admin/runtime) |
+| D-REVIEW / D-CONSENT / D-OPTOUT / D-RET | Open |
+
+No blocker is closed by configuration ownership alone.
+
+## Phase 2.8C containment
+
+`RB-AI-CONTEXT` and `RB-AI-TENANCY` gain bounded historical execution evidence; private producers and domain policies remain blocked. `RB-BOT`, `RB-AI-QUOTA`, `RB-AI-SECRETS`, `RB-IDENTITY`, and `RB-LEGACY` remain commercial blockers. AIR-02 and AIR-12 regression evidence does not enable private AI, outbound messaging, external tools or bot actions.
+
+## Phase 2.8C.1 containment
+
+`RB-AI-CONTEXT` and `RB-AI-TENANCY` gain a tested human-initiated runtime boundary: live
+membership/permission/capability delegation, tenant-owned configuration binding, transactional
+domain adapters and abandoned-run recovery. `RB-BOT`, `RB-AI-QUOTA`, `RB-AI-SECRETS`,
+`RB-IDENTITY`, `RB-LEGACY`, `D-REVIEW`, `D-CONSENT`, `D-OPTOUT` and `D-RET` remain open. No tenant,
+capability, permission or bot was enabled; commercial execution remains blocked by insufficient
+evidence (see [delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md)).
+
+## Phase 2.8D.2 containment
+
+The deterministic workflow engine is implemented with tenant-owned executions, pinned published versions, durable admission, fenced claims, checkpoints and recovery. `RB-WF-ENGINE` has a tested core; `RB-WF-AI-STEP`, `RB-WF-EVENTS` and `RB-WF-AUTONOMY` remain blocked. `workflows_execution` and `TENANT_WORKFLOW_EXECUTION_ENABLED` are default-off, `WORKFLOW_EXECUTION_WORKER_ENABLED` is off, no execution permission is granted and no tenant is enabled. The AI producer still has no consumer. `RB-BOT`, `RB-AI-QUOTA`, `RB-AI-SECRETS`, `RB-IDENTITY`, `RB-LEGACY`, `D-REVIEW`, `D-CONSENT`, `D-OPTOUT` and `D-RET` remain open; commercial execution stays blocked by insufficient evidence (see [2.8D.2 acceptance](WORKFLOW_PHASE_2.8D.2_ACCEPTANCE.md)).
+
+## Phase 2.8D.1 containment
+
+`RB-AI-CONTEXT` and `RB-AI-TENANCY` gain an authenticated, contained producer and tenant-owned workflow configuration with immutable publications. The producer has no durable consumer, so no AI run can be admitted through HTTP. `RB-BOT`, `RB-AI-QUOTA`, `RB-AI-SECRETS`, `RB-IDENTITY`, `RB-LEGACY`, `D-REVIEW`, `D-CONSENT`, `D-OPTOUT` and `D-RET` remain open. No tenant, capability, permission, bot or workflow was enabled; commercial execution remains blocked by insufficient evidence (see [2.8D.1 acceptance](WORKFLOW_PHASE_2.8D.1_ACCEPTANCE.md)).
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4 status
+
+`RB-WF-EVENTS` is partially closed: durable waits, correlation, authorized resume,
+expiration and cancellation are implemented and tested, but no autonomous event
+producer is enabled and the event catalogue has one enabled type. `RB-WF-AUTONOMY`
+remains blocked. Workflow commerce, bots, messaging, private inbound agents,
+external tools, real multicoters and browser automation remain disabled. No
+tenant capability, workflow or grant was enabled.

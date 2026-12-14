@@ -32,6 +32,14 @@ to the backend 2.7 checkpoints.
 | D-ACCESS-TOKEN | Auth legacy | Authorization | Access token not checked against session per request | 15 m TTL, tenant membership re-read | 2.7E | 2.7E | Revoked session request | Sensitive-route check |
 | D-INBOX-CAP | Messaging 2.4 | Capability | Polling inbox bypasses capability parking | Prod disables internal polling | 2.7B | 2.7B | Parked event with polling enabled | Single policy in both paths |
 | D-EXPORT | Exports legacy | Ownership | `ExportJob` has no tenant owner | User/token download; validated path | 2.7B | 2.7B | Snapshot impersonation | Explicit platform classification or tenant owner |
+| D-WF-PRODUCER | 2.8D.0 | AI execution | No authenticated producer; legacy `AiRun` writer | Gate/capability/permission off | 2.8C.1 admission | 2.8D.1 | Two-tenant HTTP + 90→91 upgrade | Admission service is the only admitted writer |
+| D-WF-VERSION | 2.8D.0 | Workflows | No immutable version or pinning | Design only | ADR-007 | 2.8D.1–2.8D.2 | Edit during run; foreign version | Running execution unaffected |
+| D-WF-STEP | 2.8D.0 | Workflows | No durable step/attempt identity | Design only | 2.8D.1 | 2.8D.2 | Retry vs new execution; stale lease | Confirmed effect never repeats |
+| D-WF-AUTHZ | 2.8D.0 | Authorization | Workflow could bypass AI frontier | Design only | 2.8D.2 | 2.8D.3 | Step denied where principal denied elsewhere | One frontier; no second runner |
+| D-WF-AI-STEP | 2.8D.0 | AI execution | `source_message_id` uniqueness blocks multiple AI steps | One AI step in MVP | 2.8D.3 | 2.8D.3 | Two AI steps on one message | Approved extension or explicit limit |
+| D-WF-AUTONOMY | 2.8D.0 | Authorization | No autonomous policy producer | Principals blocked | 2.8D.2 | 2.8D.4+ | Forged trigger; policy escalation | Approved policy + revocation proof |
+| D-WF-EVENTS | 2.8D.0 | Domain events | AI ticket effects omit durable events | AI disabled | 2.8D.3 | 2.8D.3 | Ticket close via workflow | Effect + event atomic; no pre-commit publish |
+| D-WF-WAIT | 2.8D.0 | Recovery | No durable wait/resume | Design only | 2.8D.2 | 2.8D.4 | Duplicate/late/early event; hijack | One consumption; persisted authority rebuild |
 
 ## Classification outside Phase 2.7
 
@@ -136,3 +144,116 @@ guarantees. Full evidence: `AI_DOMAIN_AUDIT.md`, `AI_SECURITY_MATRIX.md` and
 The AI dependency register does not change any Phase 2.7 guarantee and does not
 enable a tenant. `RB-BOT`, `D-REVIEW`, `D-CONSENT`, `D-OPTOUT` and `D-RET` remain
 open.
+
+---
+
+## Phase 2.8B update
+
+- AI configuration now depends on `Tenant` (`tenant_id`, `ON DELETE RESTRICT`) for agents,
+  topics, prompts and tools.
+- `CommunicationLine` ↔ AI agent binding is owner-consistent at the database level.
+- The tenant AI administration depends on `TenantContext`, the two AI configuration
+  permissions and the existing audit service. It does not depend on an AI capability or on
+  the outbound messaging gate.
+- AI execution still depends on the future execution context (2.8C) and the tenant outbound
+  chain (2.8E); neither dependency is satisfied here.
+
+## Phase 2.8C boundary dependencies
+
+- Historical CRM profile changes reuse the scoped CRM repository inside the invocation transaction.
+- Ticket mutations, handover, tags, external HTTP and private outbound have no admitted AI adapter. They require authorization on a pinned resource and their existing domain constraints.
+- Tenant execution requires an authorized producer, current membership/permissions/capabilities or an explicit autonomous delegation policy. Infrastructure processing alone cannot supply any of them.
+
+## Phase 2.8C.1 boundary dependencies
+
+- `human_initiated` execution depends on the tenant execution gate, the catalogue-only
+  `tenant.ai.execution` permission and the `ai_execution` capability; all three are default-off and
+  none is granted.
+- Delegation depends on live membership, roles, permissions, tenant status and capability in the
+  executing transaction. No delegated authority is persisted.
+- CRM, ticket, department and handover adapters depend on the conversation/citizen/line binding and
+  on the same transaction; they open no nested transaction or external effect.
+- Recovery depends on PostgreSQL `FOR UPDATE SKIP LOCKED`, immutable invocation identity and the
+  lease/deadline columns. It never depends on a model response.
+- Workflows (2.8D) still need their own producer, trigger, persisted policy and resume contract;
+  a workflow trigger or AI configuration grant is not execution authority. See
+  [delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+## Phase 2.8D.1 update
+
+- The authenticated producer depends on the default-off execution gate, the catalogue-only
+  `tenant.ai.execution` permission, the `ai_execution` capability, live membership and a durable
+  consumer port. No consumer implementation exists, so admission is denied with `503`.
+- Workflow configuration depends on tenant ownership of the referenced agent, topic, prompt and
+  internal tool. A published version is a declaration: it creates no execution authority and the
+  runtime must revalidate every reference.
+- Publishing depends on the distinct `tenant.workflows.configuration.publish` permission; no role
+  or Owner receives it.
+- No new external infrastructure or third-party dependency was introduced.
+
+## Phase 2.8D.2 dependencies
+
+- Execution admission depends on an owned, active definition with a published
+  immutable version and on `tenant.workflows.execution.start`.
+- The `workflows_execution` capability ANDs the global
+  `TENANT_WORKFLOW_EXECUTION_ENABLED` gate; the API also requires a declared
+  durable consumer (`WORKFLOW_EXECUTION_WORKER_ENABLED`).
+- The runtime revalidates tenant status, membership, permission, capability,
+  definition and gate before each step and again under lock at checkpoint.
+- `ai_execution` depends on ADR-006 tool authorization integration and a durable
+  AI dispatcher (2.8D.3); `domain_tool` depends on 2.8D.3; `wait_for_event`
+  depends on 2.8D.4.
+- No Redis, Temporal, n8n, BullMQ or new dependency was installed.
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4 dependencies
+
+- Workflow waits depend on `workflow_executions` / `workflow_step_executions`
+  (2.8D.2), the tenant/membership/permission model (2.8D.2), and the conversation
+  binding through `messages`/`conversations`.
+- Event ingress depends on the closed catalogue; ticket realtime events are not
+  consumed as workflow triggers. A future inbound provider integration (2.8E)
+  must add a producer explicitly.
+- No dependency on Redis, Temporal, n8n, BullMQ or an external orchestration service
+  was introduced.

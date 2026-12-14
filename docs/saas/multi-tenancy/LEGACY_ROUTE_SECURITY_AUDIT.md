@@ -350,3 +350,20 @@ Phase 2.7 infrastructure acceptance is recorded in
 `INFRASTRUCTURE_LOAD_TEST_REPORT.md`; rollout blockers in
 `COMMERCIAL_ROLLOUT_BLOCKERS.md`. No tenant is enabled, no commercial
 authorization is granted, and Phase 2.8 has not started.
+
+---
+
+## Phase 2.8B update
+
+The 28 legacy `/api/v1/admin/ai` routes keep their `ai.view` + `ai.create` guard but are now
+bound to the historical partition:
+
+- Agent, topic, prompt and tool queries filter `owner_scope='platform_historical'`,
+  `tenant_id NULL`; a tenant UUID returns 404.
+- Line list/get/patch filter `communication_line_tenant_id NULL`; tenant lines are invisible.
+- Responses are redacted DTOs (no access token, app secret, verify token, webhook secret,
+  external header or credential values).
+- `GET /api/v1/ai-agents` is likewise historical-only.
+
+Private line AI binding is a separate tenant route (`PATCH /api/v1/tenant/ai/lines/:id`) with
+`tenant.ai.configuration.manage`. No legacy `ai.*` permission grants that authority.

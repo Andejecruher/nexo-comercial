@@ -148,3 +148,73 @@ the global campaign idempotency unique index with two partial unique indexes
 - `rate_limit_counters`: coordination, not a job; pruning pending (P-006).
 - `refresh_sessions`: session records, not jobs; used by the bounded session check.
 - `webhook_event_log`: audit/historical record, not executable.
+
+---
+
+## Phase 2.8B implementation note
+
+The AI rows above already declared the intended tenant classification. As of Phase 2.8B:
+
+- `AiAgent`, `AiTopic`, `AiPrompt` and `AiTool` implement `owner_scope` + `tenant_id`
+  (`platform_historical` for legacy rows, `tenant` for private configuration).
+- `AiTopicTool` and `AiAgentTopic` remain relational (`R`) and are now validated by
+  PostgreSQL owner triggers.
+- `AiRun`/`AiToolCall` keep derived ownership and gain owner-consistency triggers; their
+  execution identity remains Phase 2.8C.
+- `CommunicationLine` keeps its nullable historical partition and can only bind an agent of
+  the same owner.
+- `platform_catalog` is restricted to inert internal tool definitions and is not populated.
+
+## Phase 2.8C execution and batch rows
+
+`ai_runs` and `ai_tool_calls` retain legacy audit rows; migration 90 adds a separately classified historical execution and invocation path. `inbox_events.batch_key` binds admitted memberships to their persisted message, conversation and line, checked by PostgreSQL. Existing primary keys on `batch_windows` and `batch_window_claims` store the scoped key in the widened legacy `phone` column. Unclassified phone-only rows are never grouped by a current worker.
+
+Phase 2.8C.1 adds `ai_runs.actor_user_id` (FK to `users`, indexed) as the initiating human actor of
+a `human_initiated` run. It does not store delegated permissions or capability snapshots; those are
+resolved live. The run and invocation identity columns remain immutable. No workflow table was
+added.
+
+Phase 2.8D.2 adds `workflow_executions` (tenant-owned durable aggregate: pinned version id and
+digest, principal `human_initiated`, initiating user, bounded input, request hash, contextual
+idempotency key, correlation id, status, deadline, attempt budget, authorized result),
+`workflow_step_executions` (one logical graph node per execution: type, status, dependencies,
+bounded input/output and hashes, persisted branch decision, attempt/failure counters) and
+`workflow_step_attempts` (physical claim: attempt number, UUID token, worker id, lease timestamps,
+technical error). All three carry `tenant_id` with composite FKs. Attempt tokens and leases are
+operational evidence, not PII; raw inputs remain tenant-private and are never exposed by the HTTP
+DTOs.
+
+<!-- phase-2.8d.3 -->
+### New table in 2.8D.3
+
+| Table | Classification | Notes |
+| --- | --- | --- |
+| `workflow_step_effects` | Tenant operational data | Effect identity, request/result hashes and bounded tool results. No secrets, tokens or lease values are exposed through DTOs. Tenant-owned by composite FK. |
+
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4 tables
+
+| Table | Class | Owner | Retention |
+| --- | --- | --- | --- |
+| `workflow_event_catalog` | platform configuration | platform | durable; versioned by migration |
+| `workflow_event_inbox` | tenant operational evidence | tenant | durable; deletion forbidden until an approved retention policy |
+| `workflow_waits` | tenant operational evidence | tenant | durable; consumed waits and events are immutable |
+
+No row contains a credential, a secret correlation token or a cross-tenant
+reference. Payloads are bounded and validated.

@@ -83,6 +83,20 @@ These counts describe the repository, not any deployed database.
     AI threat model, defect register and two-tenant test matrix.
 25. [AI document quotation reference flow](AI_DOCUMENT_QUOTATION_REFERENCE_FLOW.md):
     document-to-quotation case, document security requirements and evidence.
+26. [AI execution delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md):
+    human-initiated private boundary, live delegation, transactional adapters, recovery and verdicts.
+27. [Authenticated execution producer design](AI_AUTHENTICATED_EXECUTION_PRODUCER_DESIGN.md):
+    producer inventory, HTTP frontier, manual semantics, idempotency and prerequisites (Phase 2.8D.0).
+28. [Workflow engine architecture](WORKFLOW_ENGINE_ARCHITECTURE.md): engine comparison, bounded
+    step types, scheduling, budgets, waiting and observability (Phase 2.8D.0).
+29. [Workflow ownership and versioning design](WORKFLOW_OWNERSHIP_AND_VERSIONING_DESIGN.md):
+    ownership matrix, immutable versions, conceptual Prisma model, graph and variables.
+30. [Workflow execution and recovery contract](WORKFLOW_EXECUTION_AND_RECOVERY_CONTRACT.md):
+    execution/step/attempt state machines, identity, receipts, shared authorization, waits and recovery.
+31. [Workflow authorization and trigger policy](WORKFLOW_AUTHORIZATION_AND_TRIGGER_POLICY.md):
+    seven authorities, autonomous policy model, closed trigger catalog and revocation.
+32. [Workflow security and test matrix](WORKFLOW_SECURITY_AND_TEST_MATRIX.md): threat model,
+    test matrix, incremental 2.8D plan and pending decisions.
 
 ## Architecture boundary
 
@@ -109,3 +123,37 @@ Phase 2.7 infrastructure acceptance is recorded in
 `INFRASTRUCTURE_LOAD_TEST_REPORT.md`; rollout blockers in
 `COMMERCIAL_ROLLOUT_BLOCKERS.md`. No tenant is enabled, no commercial
 authorization is granted, and Phase 2.8 has not started.
+
+---
+
+## Phase 2.8B
+
+AI configuration ownership and administration isolation is implemented at the configuration
+layer. See:
+
+- [AI_CONFIGURATION_DATA_OWNERSHIP.md](AI_CONFIGURATION_DATA_OWNERSHIP.md)
+- [AI_CONFIGURATION_SCOPES_AND_ADMINISTRATION.md](AI_CONFIGURATION_SCOPES_AND_ADMINISTRATION.md)
+- [AI_PLATFORM_CATALOG_AND_PRIVATE_CONFIGURATION.md](AI_PLATFORM_CATALOG_AND_PRIVATE_CONFIGURATION.md)
+- [AI_CONFIGURATION_SECURITY_ACCEPTANCE.md](AI_CONFIGURATION_SECURITY_ACCEPTANCE.md)
+- [ADR-005](ADR-005-ai-configuration-ownership.md)
+
+AI execution on private resources remains blocked commercially. Phases 2.8C and 2.8C.1 implement
+the execution boundary with a default-off private gate; no tenant, capability or permission is
+enabled. See [delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+## Phase 2.8D.0
+
+The authenticated execution producer and the future tenant-aware workflow engine are designed, not
+implemented. The recommended architecture is a bounded declarative engine persisted in PostgreSQL
+([ADR-007](ADR-007-bounded-postgresql-workflow-engine.md)), reusing existing claims, leases,
+fencing, semaphores, fairness and per-step authorization.
+
+- [Producer design](AI_AUTHENTICATED_EXECUTION_PRODUCER_DESIGN.md)
+- [Workflow engine architecture](WORKFLOW_ENGINE_ARCHITECTURE.md)
+- [Ownership and versioning](WORKFLOW_OWNERSHIP_AND_VERSIONING_DESIGN.md)
+- [Execution and recovery contract](WORKFLOW_EXECUTION_AND_RECOVERY_CONTRACT.md)
+- [Authorization and trigger policy](WORKFLOW_AUTHORIZATION_AND_TRIGGER_POLICY.md)
+- [Security and test matrix](WORKFLOW_SECURITY_AND_TEST_MATRIX.md)
+
+No route, table, migration, workflow, trigger or grant was created. The global gates remain
+`false`, `ai_execution` is unassigned and `tenant.ai.execution` is catalogue-only.

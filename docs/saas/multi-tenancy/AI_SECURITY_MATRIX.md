@@ -205,3 +205,91 @@ Test classes not yet executable in this environment are marked future and must n
 - Schema inspection: 73 models, 44 enums; AI tables without tenant columns.
 - Focused tests: `pnpm --dir backend test -- --testPathPattern "unit/(ai|fsm)|ai-tools"` → 27 suites, 320 tests passed, no network.
 - No real provider, WhatsApp, Meta, multicotizador, browser or customer document was used.
+
+---
+
+## Phase 2.8B update
+
+The configuration layer of the AI matrix is now enforced by PostgreSQL ownership triggers and
+tenant/historical scopes. The execution rows (principal, tool authorization, budget, send
+chain) remain open for 2.8C–2.8F.
+
+New evidence: `ai-configuration-ownership`, `admin-ai-containment` and
+`ai-configuration-upgrade` PostgreSQL suites; `ai-configuration-scope` and
+`external-tool-security` unit suites. See
+[AI_CONFIGURATION_SECURITY_ACCEPTANCE.md](AI_CONFIGURATION_SECURITY_ACCEPTANCE.md).
+
+## Phase 2.8C assessment
+
+The original threat and scenario descriptions above retain their identifiers. The current [Phase 2.8C evidence matrix](AI_EXECUTION_SECURITY_ACCEPTANCE.md) maps AID-01…16, AIR-01…16, T-AI-01…30 and AI-T01…36 to safeguards, tests and residuals. Historical configuration permission grants no runtime authority. Private runtime, cross-resource operations, and external effects remain blocked.
+
+## Phase 2.8C.1 assessment
+
+The `human_initiated` principal is admitted only behind the default-off execution gate, the
+catalogue-only `tenant.ai.execution` permission and the `ai_execution` capability. The matrix adds
+live delegation (AID-06/AID-07), tenant-bound transactional adapters (AID-01), mid-run revocation
+(AIR-08) and abandoned-run recovery/quarantine. No tenant, capability or permission is enabled.
+Autonomous principals, private messaging, quotas, credentials and external effects remain blocked.
+See [delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+## Phase 2.8D.1 assessment
+
+The execution matrix now covers the authenticated manual producer and the contained legacy
+writer. Admission is authority-delegated (`AiExecutionAuthorization.start`), the request carries
+only references, denials are a closed taxonomy with opaque foreign/unknown 404s, and every DTO is
+an explicit allowlist. `AILogger.startRun` is audit-only: a terminal `skipped` row with a NULL
+principal that can never be recovered, reclassified or given a tool. No durable consumer exists,
+so admission returns `503` and creates no row. Workflow configuration is tenant-owned with
+immutable publications and catalogue-only permissions; it grants no execution. See
+[producer acceptance](AI_AUTHENTICATED_EXECUTION_PRODUCER_ACCEPTANCE.md) and
+[2.8D.1 acceptance](WORKFLOW_PHASE_2.8D.1_ACCEPTANCE.md). No capability, permission, tenant or bot
+is enabled.
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4
+
+Wait events are untrusted transport: a payload never grants a tool, a principal or a
+resource. Resume revalidates the original principal and the tenant-owned conversation.
+Manual resume requires its own permission and never transfers authority. Uncertain
+effects are not reconciled by an event. No autonomous AI trigger was enabled.

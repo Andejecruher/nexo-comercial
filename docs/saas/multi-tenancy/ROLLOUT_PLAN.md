@@ -32,6 +32,7 @@ separate decisions. Never grant `SUPER_ADMIN` to an owner as a shortcut.
 | 2.4G independent review          | No dedicated security reviewer is available. The review performed locally is non-independent and is not claimed as approval. |
 
 | 2.4I capability enablement        | Implemented and technically verified: persisted `TenantCapability` (migration 71), closed catalog, global-gate precedence, audited `SUPER_ADMIN` administration, enforcement in TenantContext/HTTP/outbound worker/media worker/realtime, tenant-scoped attachment download, frontend workspace transition, fencing residual fixed. Unit 183 suites / 1841 tests; PostgreSQL isolated suites green (2 new). Pub/Sub distributed verification, dedicated media concurrency suite, exhaustive legacy route audit and independent review remain blocked/pending. No tenant enabled. |
+| 2.8D.0 workflow architecture      | Design only; no code, schema, migration or flag changed. Produced the authenticated producer design, bounded PostgreSQL engine architecture (ADR-007), ownership/versioning, execution/recovery contract, authorization/trigger policy and security/test matrix. Verified: only `historical_compat` has a production producer; `human_initiated` has none; `AILogger` remains a second `AiRun` writer; no 90→91 upgrade suite exists; `ai_runs.source_message_id` uniqueness limits the MVP to one AI step per execution. Gates, capability and permission remain off/ungranted. |
 
 ## Outbound messaging activation gates (2.4F)
 
@@ -413,3 +414,93 @@ Conditions before any AI enablement for a tenant:
 
 Details: `AI_DOMAIN_AUDIT.md`, `AI_SECURITY_MATRIX.md` and
 `AI_EXECUTION_AND_WORKFLOW_ISOLATION_PLAN.md`.
+
+---
+
+## Phase 2.8B update
+
+- 2.8B is implemented at the configuration ownership and containment level.
+- AI execution, quotas, workflows, documents, credentials per tenant and final verification
+  remain for 2.8C–2.8H.
+- No tenant was enabled and no AI capability was created.
+- Commercial rollout remains blocked by D-REVIEW, D-CONSENT/D-OPTOUT and D-RET.
+
+## Phase 2.8C checkpoint
+
+The historical runtime now has durable identity, tool authorization and scoped batch admission. Phase 2.8C is partial against the full private-principal and recovery matrix. Keep private AI and outbound messaging disabled. No rollout or Phase 2.8D work was started. See [acceptance](AI_EXECUTION_SECURITY_ACCEPTANCE.md).
+
+## Phase 2.8C.1 checkpoint
+
+The private execution boundary now admits `human_initiated` behind `TENANT_PRIVATE_AI_EXECUTION_ENABLED=false`,
+the catalogue-only `tenant.ai.execution` permission and the `ai_execution` capability. Delegation
+is resolved live per step; transaction-bound CRM/ticket/handover adapters and abandoned-run
+recovery are implemented. Nothing is enabled: no tenant, capability or grant. 2.8D may start only
+on the conditions in [delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md); commercial rollout remains blocked.
+
+## Phase 2.8D.1 checkpoint
+
+The authenticated manual producer, legacy-writer containment and tenant-owned workflow
+configuration/versioning are implemented. Configuration publishes immutable versions and grants
+no execution; there is no workflow runtime and no durable AI consumer, so the producer returns
+`503` and creates no run. `TENANT_PRIVATE_AI_EXECUTION_ENABLED` and
+`TENANT_OUTBOUND_MESSAGING_ENABLED` remain `false`, and no capability or permission is granted.
+Phase 2.8D.2 may start only with the consumer, `pending`/claim lifecycle and runtime
+revalidation; commercial rollout remains blocked. See
+[2.8D.1 acceptance](WORKFLOW_PHASE_2.8D.1_ACCEPTANCE.md).
+
+Phase 2.8D.2 delivered the deterministic workflow execution runtime (tenant-owned executions,
+pinned versions, durable admission, claims/leases/fencing, checkpoints, recovery, cancellation,
+revocation, fairness and backpressure). Gates, capability and permissions remain off and no tenant
+is enabled. The next checkpoint is 2.8D.3 (AI consumer and domain tools), which is not started.
+Commercial rollout remains blocked pending independent review. See
+[2.8D.2 acceptance](WORKFLOW_PHASE_2.8D.2_ACCEPTANCE.md).
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4
+
+Durable waits and authorized resume are implemented behind the existing default-off
+controls. No tenant, workflow, bot or trigger is enabled by this phase. Commercial
+WhatsApp campaign functionality is unchanged. Enabling waits commercially requires a
+later rollout decision and the still-open RB-WF-AUTONOMY policy work for autonomous
+triggers.

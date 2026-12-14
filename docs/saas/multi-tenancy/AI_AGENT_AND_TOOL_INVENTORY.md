@@ -298,3 +298,26 @@ git diff --check                                     # clean
 ```
 
 The counts match the reported Phase 2.7H baseline. No schema or migration was changed by this phase.
+
+---
+
+## 8. Phase 2.8B ownership update
+
+| Item | Before 2.8B | After 2.8B |
+| --- | --- | --- |
+| AI configuration owner | None (global) | `owner_scope` + `tenant_id` on agents, topics, prompts, tools |
+| Legacy rows | Global | `platform_historical`, `tenant_id NULL` |
+| Bindings | Purely relational | Owner-derived and trigger-validated |
+| `CommunicationLine` agent binding | Any agent | Same owner only (trigger) |
+| `AgentRegistry` | Global line lookup | Mandatory owner; owner-filtered lines and defaults |
+| Admin DTOs | Returned credentials/headers | Redacted; metadata only |
+| External credential | Arbitrary `process.env[key]` | Closed server-side catalogue (empty by default) |
+| `/admin/ai` lines | Every line | Historical lines only |
+| Tenant AI admin | None | `/tenant/ai` configuration routes, no execution |
+
+`AiRun` and `AiToolCall` still have no execution principal or attempt identity: that is
+Phase 2.8C, not an ownership column.
+
+Phase 2.8C.1 adds `AiRun.actorUserId` as the initiating human actor of a `human_initiated` run and
+keeps execution identity in the same table. It adds no ownership column to configuration rows and
+persists no delegated permission or capability snapshot.

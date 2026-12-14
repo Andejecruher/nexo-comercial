@@ -504,3 +504,67 @@ Open decisions for 2.8B/C:
 8. Document extraction provider and whether document text may enter the model context.
 9. Workflow engine scope: reuse durable jobs only vs a small declarative step model.
 10. Uncertain external effect recovery policy and its approver.
+
+---
+
+## 15. Phase 2.8B execution record
+
+2.8B is implemented at the configuration layer:
+
+- Ownership decision recorded in [ADR-005](ADR-005-ai-configuration-ownership.md).
+- Additive migration `00000000000089_ai_configuration_ownership`.
+- Scoped configuration repository and registries; tenant and historical admin surfaces.
+- DTO redaction and external tool containment.
+- Two-tenant PostgreSQL/HTTP matrix, upgrade test and full regression.
+
+It does **not** deliver the AI principal, durable execution identity, per-call tool
+authorization, workflows, automations, RAG, embeddings, browser automation, multicotizador,
+AI quotas or the messaging integration. 2.8C was partially delivered by the checkpoint below.
+
+## Phase 2.8C implementation checkpoint
+
+Reuse `AiRun`/`AiToolCall` and admit only persisted historical inbound turns. The runtime requires a scope and revalidates policy on each operation. Future principal producers, private permission/capability activation, workflow integration and external coordination remain blocked. See [ADR-006](ADR-006-ai-execution-principal-and-delegation.md) and the [acceptance record](AI_EXECUTION_SECURITY_ACCEPTANCE.md).
+
+## Phase 2.8C.1 checkpoint — private delegation and recovery
+
+Adds the `human_initiated` principal behind a default-off global gate, the catalogue-only
+`tenant.ai.execution` permission and the `ai_execution` capability. Delegation is live: actor
+membership, roles, permissions, tenant status and capability are re-read in the executing
+transaction. Transaction-bound tenant adapters cover CRM, tickets, departments and handover, and
+commit the local effect with its receipt atomically. `AiRunRecovery` contains abandoned runs,
+preserves completed effects and budgets, fences stale attempts and quarantines ambiguous evidence.
+
+Autonomous producers, private messaging, quotas, credentials, workflows and commercial enablement
+remain blocked. 2.8D may proceed only on the conditions recorded in the
+[delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+## Phase 2.8D.0 checkpoint — producer and workflow architecture (design only)
+
+No code, schema, migration or flag changed. The checkpoint produced:
+
+- [authenticated producer design](AI_AUTHENTICATED_EXECUTION_PRODUCER_DESIGN.md): producer
+  inventory, HTTP contract, manual semantics, idempotency and prerequisites;
+- [workflow engine architecture](WORKFLOW_ENGINE_ARCHITECTURE.md) and
+  [ADR-007](ADR-007-bounded-postgresql-workflow-engine.md): a bounded PostgreSQL engine, step
+  catalog, scheduling, budgets, waiting and observability;
+- [ownership and versioning](WORKFLOW_OWNERSHIP_AND_VERSIONING_DESIGN.md),
+  [execution and recovery contract](WORKFLOW_EXECUTION_AND_RECOVERY_CONTRACT.md),
+  [authorization and trigger policy](WORKFLOW_AUTHORIZATION_AND_TRIGGER_POLICY.md) and
+  [security and test matrix](WORKFLOW_SECURITY_AND_TEST_MATRIX.md).
+
+Verified constraints: only `historical_compat` has a production producer; `human_initiated` has
+none; `AILogger.startRun` is still a second `AiRun` writer; no 90 → 91 upgrade suite exists; and
+`ai_runs.source_message_id` uniqueness limits the MVP to one AI step per execution. No tenant,
+capability, permission, workflow or trigger is enabled.
+
+## Phase 2.8D.2 update
+
+The deterministic workflow runtime now exists (`WorkflowExecution`,
+`WorkflowStepExecution`, `WorkflowStepAttempt`) with durable admission, claims,
+leases, fencing, checkpoints and recovery. It does **not** consume `AiRun`
+work: the AI producer keeps `executionDispatcher` disabled and returns
+`EXECUTION_CONSUMER_UNAVAILABLE`. Its durable consumer needs ADR-006 tool
+authorization integration and moves to 2.8D.3. No message, conversation or
+citizen is invented, and `UNIQUE(source_message_id)` is unchanged. The two
+execution systems stay isolated: a workflow execution is never used to hide an
+AI run.

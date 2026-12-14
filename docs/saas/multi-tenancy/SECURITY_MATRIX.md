@@ -398,3 +398,90 @@ inbound is blocked before the AI engine. The complete AI matrix is
 
 No Critical AI defect is confirmed. The absence is not proof of security: no
 tenant AI execution exists to exercise the boundary.
+
+---
+
+## Phase 2.8B update (AI configuration)
+
+| Surface | Before | After |
+| --- | --- | --- |
+| AI configuration rows | No owner | Tenant or historical owner; catalogue only for inert internal tool definitions |
+| `/admin/ai` | Global, could edit every tenant line | Historical partition only; tenant lines 404 |
+| `/tenant/ai` | Did not exist | Tenant configuration under `TenantContext` + `tenant.ai.configuration.*` |
+| Line DTOs | Access token ciphertext, metadata secrets | Metadata only (`configured` flags) |
+| Tool DTOs | Header and credential values | Header names and `configured` flag |
+| External tool credential | Arbitrary env var | Closed catalogue; unknown reference fails closed |
+| External tool destination | Optional allowlist, redirects followed | Mandatory allowlist, HTTPS, no redirects, JSON, 1 MiB cap |
+
+AI execution remains blocked; no capability was added. Full status:
+[AI_CONFIGURATION_SECURITY_ACCEPTANCE.md](AI_CONFIGURATION_SECURITY_ACCEPTANCE.md).
+
+Phase 2.8C adds historical source/line/conversation binding, a narrow execution policy, strict tool validation and revalidation around transactional local effects. Configuration permissions do not authorize execution; private execution and bot actions remain blocked. Evidence and pending controls: [AI_EXECUTION_SECURITY_ACCEPTANCE.md](AI_EXECUTION_SECURITY_ACCEPTANCE.md).
+
+Phase 2.8C.1 adds a default-off `human_initiated` boundary with live delegation and transactional
+tenant adapters. `tenant.ai.execution` and `ai_execution` exist catalogue-only and are never
+granted; no tenant or bot is enabled. See
+[delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+Phase 2.8D.2 adds a tenant-owned durable workflow execution boundary. Three
+catalogue-only permissions (`tenant.workflows.execution.start|read|cancel`), the
+default-off `workflows_execution` capability and the default-off
+`TENANT_WORKFLOW_EXECUTION_ENABLED` gate protect it. Claims are fenced by lease
+and UUID attempt token; checkpoints are transactional; the worker gains no
+commercial authority. No tenant is enabled and no grant exists. Commercial
+authorization remains blocked. See
+[2.8D.2 acceptance](WORKFLOW_PHASE_2.8D.2_ACCEPTANCE.md).
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Phase 2.8D.4
+
+| Control | Result |
+| --- | --- |
+| Wait tenant ownership | Composite FKs + trigger binding to the execution conversation |
+| Event tenant ownership | Trigger validates the conversation owner; composite FK for wait consumption |
+| One event, one wait | Partial unique index on `consumed_by_wait_id` |
+| No reactivation | Guard triggers on waits and events; terminal rows immutable |
+| Resume authority | Original principal revalidated; resume permission catalogue-only |
+| Default off | No grant, no capability, no tenant enabled; global gate unchanged |
+| Autonomous triggers | Closed catalogue with `conversation.message_received` blocked |

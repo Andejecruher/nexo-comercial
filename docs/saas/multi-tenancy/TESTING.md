@@ -749,3 +749,101 @@ in-memory; no bucket is contacted. The worker cron endpoints are exercised in
   row is still inside the recheck depth.
 - Full records: `INFRASTRUCTURE_STABILITY_REPORT.md` and
   `INFRASTRUCTURE_LOAD_TEST_REPORT.md`.
+
+---
+
+## Phase 2.8B AI configuration tests
+
+```bash
+# unit
+pnpm --dir backend test -- --testPathPattern "ai-configuration-scope|external-tool-security|communication-line-cache"
+
+# PostgreSQL (disposable database created by the jest global setup)
+pnpm --dir backend test:postgres -- --testPathPattern \
+  "ai-configuration-ownership|admin-ai-containment|ai-configuration-upgrade"
+
+# full regression
+pnpm --dir backend test
+pnpm --dir backend test:postgres
+pnpm --dir frontend test
+```
+
+Latest counts (Phase 2.8C.1): backend unit/integration 2052 passed (3 skipped); PostgreSQL 764 passed
+(1 skipped); frontend 674 passed. No assertion was weakened and no unexecuted test is counted.
+The backend count is eight lower than 2.8B because eight direct-runner assertions that dispatched
+without an execution scope were replaced by the mandatory-boundary assertions and PostgreSQL
+execution regressions.
+
+Phase 2.8C adds `ai-execution-authorization.postgres.test.ts`, expands inbox/outbox and
+configuration fixtures, and exercises upgrade 89 → 90. See [Phase 2.8C acceptance](AI_EXECUTION_SECURITY_ACCEPTANCE.md)
+for executable evidence, current counts and commands. External providers and payloads are synthetic.
+
+Phase 2.8C.1 adds `ai-private-execution.postgres.test.ts` (12 tests): default-deny gates,
+tenant isolation, domain-permission intersection, live permission revocation, atomic rollback,
+recovery/quarantine and two-connection fencing. The upgrade suite derives its expected migration count from the migrations directory.
+The current full-run counts are recorded in the
+[delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md) and
+`odd/acceptance-report.md`. No real provider, Meta, HTTP or message call is made.
+
+Phase 2.8D.2 adds `workflow-execution`, `workflow-execution-upgrade` and
+`workflow-claim.multiprocess` PostgreSQL suites, plus `workflow-step.executors` and
+`workflow-dag.runtime` unit suites. They cover admission/ownership/idempotency, state machines,
+branches, joins, skipped propagation, every deterministic step type, limits, prototype pollution,
+claim exclusivity, lease loss, obsolete tokens, checkpoints, recovery, cancellation, revocation,
+deadline, budget, fairness, backpressure, foreign invisibility, blocked types, fresh/upgrade and
+no automatic grants. Counts and residual failures are recorded in
+`WORKFLOW_PHASE_2.8D.2_ACCEPTANCE.md`.
+
+<!-- phase-2.8d.3 -->
+## Phase 2.8D.3 update
+
+- AI admission is durable: an `AiRun` may exist as `pending` before a worker
+  claims it. No `running` row represents unclaimed work.
+- `ai_execution` and `domain_tool` steps are integrated behind an injected
+  effect runtime. Every operational gate remains off by default.
+- Workflow steps can be `waiting` (child/effect in progress, no concurrency
+  slot) or `uncertain` (terminal, never retried automatically).
+- Domain effects keep a durable receipt in `workflow_step_effects`. A confirmed
+  effect is adopted, never repeated; incompatible arguments are rejected.
+- The AI worker and dispatcher are not deployed, and no tenant, bot or
+  commercial capability was enabled.
+- Details: `WORKFLOW_PHASE_2.8D.3_ACCEPTANCE.md`, `AI_DURABLE_EXECUTION_DISPATCH_AND_WORKER.md`,
+  `WORKFLOW_AI_STEP_INTEGRATION.md`, `WORKFLOW_DOMAIN_TOOL_AUTHORIZATION.md`,
+  `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`, `WORKFLOW_DOMAIN_EVENTS_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.3.1 -->
+## Phase 2.8D.3.1 update
+
+- The AI worker now renews its lease with a fenced PostgreSQL update at one
+  third of the lease. The heartbeat never extends the deadline, never resets
+  budgets and never restores revoked authority; failure aborts local work.
+- Real independent Node processes verify exclusive AI claim, crash after claim,
+  prolonged calls, killed workers, late writers, cancellation, revocation and
+  deadline behavior.
+- Independent processes also verify domain-effect recovery: no duplicate
+  mutation after a crash between the confirmed receipt and the workflow
+  checkpoint, and a late writer is fenced.
+- Ticket domain events are written in the same transaction as the domain effect
+  and the receipt through the transactional notifier; the outbox relay
+  publishes after commit.
+- Fairness across work classes is still **not measured**. The invalidation
+  latency under full load was reproduced and classified as environment/load
+  contention, not a data-integrity defect; authoritative checks still deny
+  revoked operations.
+- All gates remain off. No tenant, bot, workflow or external tool was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
+  `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
+  `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.4 -->
+## Workflow waits (Phase 2.8D.4)
+
+- `workflow-waits.postgres.test.ts`: 31 tests - suspension, ownership, closed
+  catalogue, correlation window, replay, no fanout, expiry, cancellation,
+  revocation, gate, resume authorization, DTO opacity, multiprocess consumption
+  and a killed consumer.
+- `workflow-waits-upgrade.postgres.test.ts`: 4 tests - 95 -> 96 upgrade preserves
+  execution evidence, seeds only the closed catalogue, grants nothing.
+- Unit: wait config schema validation and the wait/runnable type boundary.
+- Run with the local disposable PostgreSQL runner:
+  `DATABASE_URL=postgresql://... npx jest --config=jest.postgres.config.js --runInBand <file>`.

@@ -857,3 +857,38 @@ The first execution checkpoint after 2.8B (2.8C) must implement the AI principal
 - Focused tests executed: 27 suites / 320 tests passed with mocked/fake providers (no network).
 - No real AI provider was called; no WhatsApp message was sent; no tenant was enabled; no shared database was migrated.
 - CodeGraph was used for structural exploration and synchronized after the documentation changes.
+
+---
+
+## 40. Phase 2.8B implementation record
+
+Phase 2.8B implemented AI configuration ownership and containment. It did not enable AI execution.
+
+- `AiAgent`, `AiTopic`, `AiPrompt` and `AiTool` now carry `owner_scope` + `tenant_id`.
+  Legacy rows are `platform_historical` (never a shared catalogue); tenant rows are
+  `tenant` with a mandatory tenant.
+- Relational children (`ai_agent_topics`, `ai_topic_tools`, `ai_runs`, `ai_tool_calls`) and
+  `communication_lines` are validated by PostgreSQL triggers.
+- The legacy `/admin/ai` surface is restricted to the historical partition and its DTOs no
+  longer return credential material. Tenant configuration moved to `/tenant/ai`.
+- External tools use a closed credential catalogue, a mandatory allowlist, HTTPS, no
+  redirects and a bounded JSON response.
+- `AgentRegistry` requires an explicit owner; a historical lookup cannot select a tenant
+  default line (AIR-01).
+
+Per-defect status: [AI_CONFIGURATION_SECURITY_ACCEPTANCE.md](AI_CONFIGURATION_SECURITY_ACCEPTANCE.md).
+Tool authorization (AID-01) remains open for Phase 2.8C.
+
+## Phase 2.8C evidence
+
+AID-01 is closed for the admitted historical CRM mutation; unsupported selectors and effects are denied. It remains partial overall because there is no authorized private execution producer and several historical mutations are contained. AIR-02 and AIR-12 have persisted-row PostgreSQL regression coverage. See [Phase 2.8C acceptance](AI_EXECUTION_SECURITY_ACCEPTANCE.md) for every audit identifier.
+
+## Phase 2.8C.1 evidence
+
+AID-01 additionally has a tenant-bound adapter matrix under a default-off gate. AID-06/AID-07 move
+from "deferred" to "implemented, not enabled": `tenant.ai.execution`, `ai_execution` and
+`ai_runs.actor_user_id` exist, but no grant, tenant or capability is enabled. AIR-08 gains a mid-run
+permission-revocation test. AID-01/AID-07 recovery and quarantine are covered by
+`ai-private-execution`. Commercial execution remains blocked by insufficient evidence: no
+authenticated producer, outbound path, quota or independent review. See
+[delegation and recovery acceptance](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
