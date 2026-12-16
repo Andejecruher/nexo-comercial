@@ -70,3 +70,8 @@ backend/storage/tenants/
 .atl/.skill-registry.cache.json
 .atl/.skill-registry.md
 .pnpm-store/
+
+# skills from npx skills
+.agents/
+# Phase 2.8F.5.2 document OCR runtime (build-time artifacts)
+backend/.document-runtime/

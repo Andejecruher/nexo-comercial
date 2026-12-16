@@ -3,7 +3,10 @@
 #
 # Requiere: package.json, pnpm-lock.yaml, pnpm-workspace.yaml, backend/package.json, frontend/package.json
 
-FROM node:20-alpine AS base
+# Runtime fijado: Node.js 24.24.0 LTS (Krypton), Alpine 3.25, digest del índice
+# multi-arquitectura. Actualizar es un cambio deliberado (`docker buildx
+# imagetools inspect node:24.24.0-alpine`) y luego correr la regresión.
+FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS base
 
 WORKDIR /workspace
 
@@ -12,7 +15,7 @@ RUN apk add --no-cache ffmpeg openssl wget
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 
-RUN corepack enable && corepack prepare pnpm@10 --activate
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
 
 # ── Dependencias workspace (backend + lockfile monorepo) ───────────────────
 FROM base AS deps
@@ -110,7 +113,7 @@ CMD []
 # Compatible con Cloud Run: escucha en $PORT (env.config PORT lo lee de process.env;
 # Cloud Run inyecta PORT=8080). El stage `worker` usa el mismo filesystem y
 # arranca dist/worker.js; el proceso escucha PORT cuando Cloud Run lo inyecta.
-FROM node:20-alpine AS runner
+FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS runner
 
 WORKDIR /app
 

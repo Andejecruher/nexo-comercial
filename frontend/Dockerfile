@@ -3,7 +3,9 @@
 #
 # Requiere: package.json, pnpm-lock.yaml, pnpm-workspace.yaml, frontend/package.json, backend/package.json
 
-FROM node:20-alpine AS base
+# Runtime fijado: Node.js 24.24.0 LTS (Krypton), Alpine 3.25, digest del índice
+# multi-arquitectura. Ver NODE_RUNTIME_MODERNIZATION_REPORT.md.
+FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS base
 
 WORKDIR /workspace
 
@@ -14,7 +16,7 @@ RUN apk add --no-cache wget
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 
-RUN corepack enable && corepack prepare pnpm@10 --activate
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
 
 # ── Dependencias workspace (frontend + lockfile monorepo) ──────────────────
 FROM base AS deps
@@ -74,7 +76,7 @@ RUN cp -R /workspace/frontend/.next /out/.next \
 # ── Runtime producción (Next start) ────────────────────────────────────────
 # Compatible con Cloud Run: respeta $PORT en runtime con `sh -c` (Cloud Run
 # inyecta PORT=8080; compose deja ENV PORT=3000). Mismo CMD para ambos entornos.
-FROM node:20-alpine AS prod
+FROM node:24.24.0-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS prod
 
 WORKDIR /app
 

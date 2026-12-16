@@ -2,6 +2,14 @@ packages:
   - frontend
   - backend
 
+# Phase 2.8F.5.3.1: pin the two transitive releases of the Secret Manager SDK
+# subtree that were published inside the pnpm 12 minimum-release-age window.
+# They satisfy the SDK's declared ranges (google-gax ^6.5.0) and are the mature
+# patch releases from 2026-12-08. No other dependency is overridden.
+overrides:
+  google-gax@6.18.1: 6.18.0
+  google-auth-library@11.4.1: 11.4.0
+
 allowBuilds:
   '@prisma/client': false
   '@prisma/engines': true

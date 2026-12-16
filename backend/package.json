@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Nexo Comercial — Express backend (WhatsApp bot + Prisma + FSM)",
   "private": true,
+  "engines": {
+    "node": ">=24.24.0"
+  },
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only --ignore-watch node_modules --ignore-watch dist --ignore-watch logs src/server.ts",
     "dev:api": "ts-node-dev --respawn --transpile-only --ignore-watch node_modules --ignore-watch dist --ignore-watch logs src/server.ts",
@@ -45,11 +48,13 @@
   },
   "dependencies": {
     "@google-cloud/pubsub": "^6.0.1",
+    "@google-cloud/secret-manager": "8.1.0",
     "@google-cloud/storage": "^8.4.0",
     "@google-cloud/tasks": "^6.3.0",
     "@googleapis/drive": "^22.0.0",
     "@grpc/grpc-js": "1.14.4",
     "@grpc/proto-loader": "0.8.1",
+    "@napi-rs/canvas": "1.2.1",
     "@prisma/client": "5.22.0",
     "@react-email/components": "^1.0.12",
     "@react-email/render": "^2.1.0",
@@ -68,6 +73,7 @@
     "mailtrap": "^4.7.0",
     "nodemailer": "^9.0.3",
     "openai": "^6.35.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "sharp": "^0.35.3",
