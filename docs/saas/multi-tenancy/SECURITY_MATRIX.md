@@ -485,3 +485,159 @@ authorization remains blocked. See
 | Resume authority | Original principal revalidated; resume permission catalogue-only |
 | Default off | No grant, no capability, no tenant enabled; global gate unchanged |
 | Autonomous triggers | Closed catalogue with `conversation.message_received` blocked |
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 corrective checkpoint
+
+- SEC-WF-01 closed: the tenant cursor is partitioned by work class (migration
+  97), so classes no longer interfere.
+- SEC-WF-02 wired behind default-off gates; not deployed.
+- Adversarial matrix: 29 DIRECT / 3 PARTIAL (#9, #11, #18).
+- No gate, grant, capability or tenant was enabled.
+- Evidence: `WORKFLOW_PHASE_2.8D.5.1_ACCEPTANCE.md`,
+  `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`.
+
+<!-- phase-2.8e.0 -->
+## Phase 2.8E.0 architecture checkpoint
+
+Read-only audit and design; no control is newly implemented and no gate is
+enabled. The conversational/document threat matrix (inbound forgery, wrong
+tenant, line impersonation, correlation, foreign ticket, handover bypass,
+foreign document, malicious file, SSRF, exposure, prompt injection, invented
+extraction, ambiguity, replay, duplicate quotation, uncertain effect,
+revocation, deadline, retention, unauthorized autonomy) is in
+`AI_CONVERSATIONAL_DOCUMENT_SECURITY_MATRIX.md`. Severity is an assessment, not
+proof of vulnerability. Rows #9, #11 and #18 remain PARTIAL with proposed direct
+tests; `RB-INV` latency under contention remains unresolved.
+
+<!-- phase-2.8e.1 -->
+## Phase 2.8E.1 update
+
+Inbound authenticated messages can now produce a durable
+`conversation.message_received` candidate, gated off by default, and a bound
+wait can resume from it only after authority and human-control revalidation.
+Resource binding re-proves InboxEvent → line → message → conversation → citizen.
+Migration 98 is data-only. No capability, grant, tenant, bot or autonomous
+trigger was enabled, and `TENANT_AWARE_INBOUND_BLOCKED` is preserved.
+Adversarial row #11 is DIRECT; #9 is DIRECT as of Phase 2.8E.2
+(`conversational-ticket-binding.postgres.test.ts`); #18 remains unchanged
+because no real provider is enabled.
+Evidence: `AI_PHASE_2.8E.1_ACCEPTANCE.md`,
+`AI_INBOUND_WORKFLOW_RESUME_ACCEPTANCE.md`,
+`AI_PHASE_2.8E.2_ACCEPTANCE.md`.
+
+Phase 2.8E.3 adds the private document rows in `AI_SECURITY_MATRIX.md` (DOC-01
+to DOC-11) and their evidence in `AI_PHASE_2.8E.3_ACCEPTANCE.md`: ownership,
+physical composite keys, MIME/hash/size validation, active-content containment,
+fencing and DTO privacy are implemented; parser isolation, productive OCR,
+retention and AI consumption remain open.
+
+Phase 2.8E.4 adds structured extraction controls EXT-01 to EXT-12 in
+`AI_SECURITY_MATRIX.md` and their evidence in `AI_PHASE_2.8E.4_ACCEPTANCE.md`:
+provider outputs cannot expand authority, evidence is physically bound to the
+job source page, schema versions are pinned, and confirmation never grants
+commercial authority. A real AI provider, real-document quality and retention
+remain open.
+
+## Phase 2.8E.5 quotation case
+
+Quotation access is tenant-scoped by composite foreign keys and service predicates.
+Readiness is deterministic and authority comes from the server context, never from a
+document, model output or body. The simulated adapter has no network or credential
+access. Uncertain outcomes are terminal and never enable a later effect.
+
+
+## Phase 2.8E.6 update
+
+No gate, grant, tenant or provider was enabled. Open items: D-REVIEW, D-RET, D-REC, RB-INV, RB-IDENTITY, RB-LIMITS, RB-CAPACITY. See `AI_PHASE_2.8E.6_FINAL_ACCEPTANCE.md`.
+
+
+## Phase 2.8F.0 update
+
+Documentation only. New boundary designs: credential resolution and owner
+scope, workload identity separation, budget reservation and usage ledger,
+closed provider catalogue, external effect intent and reconciliation, human
+approval linkage, parser/OCR sandbox, and data privacy/egress. The provider
+threat matrix has 28 rows. Confirmed gaps: no usage ledger; quotation fairness
+(E6-F04); process-cached line credentials without versioning; literal-only SSRF
+validation; no uncertain reconciliation. Verdicts: A/G/H APPROVED WITH
+EXPLICIT CONDITIONS; B/C/D/E APPROVED AS DESIGN; F BLOCKED BY INSUFFICIENT
+EVIDENCE; I BLOCKED BY INSUFFICIENT EVIDENCE. See
+`AI_PHASE_2.8F.0_ARCHITECTURE_ACCEPTANCE.md`.
+
+## Phase 2.8F.1 - credential boundary
+
+| Control | State | Evidence |
+| --- | --- | --- |
+| Explicit owner (`platform`/`tenant`/`line`) | implemented | physical CHECK + composite FK |
+| Exact-owner lookup, no fallback | implemented | resolver tests |
+| Operation catalogue derives provider/purpose | implemented | resolver tests |
+| Authorization separate from infrastructure | implemented port, deny-all default | unit |
+| Gates default-off | implemented | code |
+| Version lifecycle + terminal revocation | implemented | PostgreSQL trigger + tests |
+| Single active version | implemented | partial unique index |
+| Append-only lifecycle evidence | implemented | trigger |
+| Secret value never in metadata/DTO/audit | implemented | sentinel tests |
+| Productive secret backend | **unavailable** (GCP adapter fails closed) | code |
+| Per-workload IAM identities | **pending** (`RB-IDENTITY`) | none |
+| Independent review | **pending** (`D-REVIEW`) | none |
+
+## Phase 2.8F.2 update
+
+| Control | State | Evidence |
+| --- | --- | --- |
+| Budget authority in PostgreSQL | implemented | migration 103 + postgres tests |
+| Reservation identity and replay | implemented | postgres tests |
+| Append-only usage ledger | implemented | trigger + direct SQL rejection |
+| Projection verification | implemented (read-only) | tamper test |
+| Revocation during secret resolution | **fixed**: version and owner revalidated after the store await | blocking FakeSecretStore test |
+| Productive budget limits | **not approved** | no tenant policy, no grant |
+| Real provider usage accounting | **pending** | fake/synthetic only |
+| Prices or billing | **out of scope** | none |
+
+
+## Phase 2.8F.3 update
+
+| Control | State | Evidence |
+| --- | --- | --- |
+| External operation catalogue | implemented, all 11 production operations **blocked**; DML immutable | migration 104 + PostgreSQL tests |
+| `external_tools` capability / external permission | default-false / catalogue permission with zero grants | PostgreSQL tests |
+| Request/header/output authority guard | implemented | unit tests |
+| SSRF address policy and DNS pinning | implemented; all resolved addresses checked, transport uses pinned address | unit + local TLS tests |
+| Controlled HTTPS transport | implemented: no redirects, no compression, JSON-only, byte/time bounds, no ambient proxy | local TLS tests |
+| Effect binding, budget hold link and evidence | implemented, physical ownership/immutability/one-way lifecycle triggers | PostgreSQL tests |
+| Fencing and uncertain containment | implemented at gateway/repository; `uncertain` terminal and hold retained | unit + PostgreSQL tests |
+| Network egress deny-by-default | **pending** (infrastructure) | none |
+| Production wiring and real provider adapters | **not implemented** | no caller/route/adapter |
+| Reconciliation and human approval | **not implemented**; 2.8F.4 | none (`D-REC`) |
+| Crash recovery / process-kill proof | **not tested** | none |
+| Independent security review | **pending** (`D-REVIEW`) | none |
+
+## Phase 2.8F.5.4.1 update (2026-12-15)
+F.5.4.1 threats added: credential-kind confusion, cross-tenant effect binding,
+schema/model/request-hash manipulation, budget evasion by replay, usage
+under/over-reporting, duplicate settlement, prompt injection, authority-key
+injection, timeout/cancellation ambiguity. Controls: persisted-kind check,
+composite FKs, closed catalogue, canonical hashes, measured settlement,
+atomic batch, no automatic retry. Evidence is local; no real-model or
+real-provider claim. See [F.5.4.1 acceptance](AI_PHASE_2.8F.5.4.1_ACCEPTANCE.md).
+
+## Phase 2.8F.5.4.2 update (2026-12-15)
+Asset added: verified field evidence (page id, UTF-16 offsets, quote hash, page
+hash) and the provider allowed-field projection digest. Threats added: evidence
+from a foreign page or tenant; invented offsets; real quote with wrong value;
+provider-declared ambiguity used to force a state; withheld sensitive field
+returned; provider model substitution. Controls: tenant-scoped page map,
+persisted hash re-verification, offset checking in code units, deterministic
+value-support policy, review states instead of winners, closed projection,
+model identity check. Residual: substring support is not entailment.

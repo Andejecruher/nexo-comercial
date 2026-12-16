@@ -218,3 +218,67 @@ DTOs.
 
 No row contains a credential, a secret correlation token or a cross-tenant
 reference. Payloads are bounded and validated.
+
+## Phase 2.8E.3 tables (migration 99)
+
+| Prisma / PostgreSQL | Responsibility / family | Scope | Keys and risk |
+| --- | --- | --- | --- |
+| DocumentProcessingJob / document_processing_jobs | Durable document processing identity / AI documents | T / yes | U (tenant,id), U (tenant,idempotency), partial U active (tenant,attachment,profile); composite FK to attachments(tenant,id); actor FK; guard trigger |
+| DocumentProcessingResult / document_processing_results | Versioned aggregate / AI documents | T / yes | U job, U (tenant,id), U (tenant,job); composite FKs to job and attachment; no text |
+| DocumentProcessingPage / document_processing_pages | Per-page text and provenance / AI documents | R / yes | U (result,page); composite FK (tenant,result); char/text bounds; cascade only with the result |
+
+`attachments` also gains a non-destructive unique key `(tenant_id,id)` as the
+physical ownership anchor. Historical NULL-tenant attachments remain
+unreachable by a tenant.
+
+## Phase 2.8E.4 tables (migration 100)
+
+| Prisma / PostgreSQL | Responsibility / family | Scope | Keys and risk |
+| --- | --- | --- | --- |
+| StructuredExtractionJob / structured_extraction_jobs | Durable extraction identity / AI documents | T / yes | U (tenant,id), U (tenant,idempotency), partial U active source; composite FKs to document result and attachment; admission trigger; guard trigger |
+| StructuredExtractionResult / structured_extraction_results | Immutable versioned aggregate / AI documents | T / yes | U job, U (tenant,id), U (tenant,job); composite FKs to job, source result and attachment; pin trigger; no page text |
+| StructuredExtractionField / structured_extraction_fields | Per-field state and human decision / AI documents | R / yes (may contain PII) | U (result,name), U (tenant,id); composite FK to result; content-immutability trigger |
+| StructuredExtractionFieldEvidence / structured_extraction_field_evidence | Verified page/offset citation / AI documents | R / yes | composite FKs to result, field and page; source-page trigger; insert-only |
+
+`document_processing_pages` gains a non-destructive unique key
+`(tenant_id,id)` as the physical evidence anchor.
+
+## Phase 2.8E.5 tables
+
+| Table | Classification | Notes |
+| --- | --- | --- |
+| `quotation_cases` | tenant operational, contains personal references | citizen/conversation references, no document text |
+| `quotation_case_documents` | tenant operational reference | attachment/result ids only |
+| `quotation_case_fields` | tenant operational, may contain personal data | driver fields are personal; no page text |
+| `quotation_requests` | tenant operational + technical | pinned snapshot, lease/fencing columns |
+| `quotation_results` | tenant operational, simulated commercial data | `simulated = true` enforced |
+| `quotation_case_workflows` | tenant operational link | no commercial authority |
+| `quotation_case_events` | append-only audit evidence | bounded payload, no secrets |
+
+
+## Phase 2.8E.6 update
+
+No table was added or reclassified. Tables from migrations 99-101 keep their 2.8E.3-2.8E.5 classification.
+
+## Phase 2.8F.1 tables
+
+| Table | Classification | Notes |
+| --- | --- | --- |
+| `provider_credentials` | tenant/platform ownership metadata | no secret value; composite FK to the line's tenant; owner-scope CHECK |
+| `provider_credential_versions` | secret reference metadata | external reference + pinned external version only; one active per credential; no value |
+| `credential_lifecycle_events` | append-only security audit | actor, correlation, bounded reason; no value/header/token |
+
+These tables must never be reclassified as secret storage. Secret values live in
+the SecretStore backend (fake in tests; GCP Secret Manager unavailable).
+
+## Phase 2.8F.2 tables
+
+| Table | Class | Notes |
+| --- | --- | --- |
+| `resource_budget_policies` | Tenant operational metadata | limits and versions; no secret |
+| `resource_budget_periods` | Tenant operational projection | counters rebuildable from the ledger |
+| `usage_reservations` | Tenant operational evidence | identity, quantities, bounded evidence |
+| `usage_ledger_events` | Tenant operational evidence, append-only | deltas and references; no prompt/document/secret |
+
+None stores a credential, document text, prompt, header or provider response
+body. Evidence is bounded and key-filtered by the service.

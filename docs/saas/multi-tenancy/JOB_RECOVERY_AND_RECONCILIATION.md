@@ -173,3 +173,21 @@ integral PostgreSQL runs, 2029 unit/integration tests and 40/40 multiprocess
 repetitions green. Open policy items are consolidated in
 `COMMERCIAL_ROLLOUT_BLOCKERS.md`; technical status in
 `INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+---
+
+## Phase 2.8F.4 status (2026-12-15)
+
+Phase 2.8F.4 adds the external-effect reconciliation record and the uncertain-reservation resolution path. It does not add automatic retry, resend or compensation: recovery of the effect itself is still a human, evidence-bound decision.
+
+See `AI_EXTERNAL_EFFECT_RECONCILIATION_AND_APPROVAL.md` and `AI_PHASE_2.8F.4_ACCEPTANCE.md`.

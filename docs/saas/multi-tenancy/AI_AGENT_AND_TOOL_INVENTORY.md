@@ -321,3 +321,11 @@ Phase 2.8C, not an ownership column.
 Phase 2.8C.1 adds `AiRun.actorUserId` as the initiating human actor of a `human_initiated` run and
 keeps execution identity in the same table. It adds no ownership column to configuration rows and
 persists no delegated permission or capability snapshot.
+
+---
+
+## Phase 2.8F.4 status (2026-12-15)
+
+Phase 2.8F.4 adds no agent tool. Reconciliation and approval are operator surfaces, not AI-callable tools: an AI principal can never approve or reconcile.
+
+See `AI_EXTERNAL_EFFECT_RECONCILIATION_AND_APPROVAL.md` and `AI_PHASE_2.8F.4_ACCEPTANCE.md`.

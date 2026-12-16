@@ -424,3 +424,41 @@ the remaining open blockers. See [2.8D.2 acceptance](WORKFLOW_PHASE_2.8D.2_ACCEP
 The wait/event/resume surface has not received an independent external review. The
 self-assessment and adversarial PostgreSQL evidence are in
 `WORKFLOW_PHASE_2.8D.4_ACCEPTANCE.md`; the review remains a residual risk.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8e.1 -->
+## Phase 2.8E.1 note
+
+This remains an internal self-assessment, not an independent professional
+review (`D-REVIEW`). 2.8E.1 adds direct inbound/line/resource-binding evidence
+and leaves #9 (foreign ticket via a workflow tool) PARTIAL for 2.8E.2, plus #18
+(real-model prompt injection) blocked by the absent real provider. No gate or
+grant was enabled. Evidence: `AI_PHASE_2.8E.1_ACCEPTANCE.md`,
+`AI_INBOUND_WORKFLOW_RESUME_ACCEPTANCE.md`.
+
+## 2.8E.2
+
+Handover, return of control, wait containment and adversarial #9 add direct
+evidence, but they do not replace an independent review. `D-REVIEW` remains
+open: this document records the implementer's evidence, not a third-party
+verdict. Approval is design-only. See `AI_PHASE_2.8E.2_ACCEPTANCE.md`.
+
+
+## Phase 2.8E.6
+
+Still no independent reviewer. The 2.8E.6 security review is a self-review and does not satisfy D-REVIEW.
+
+## Phase 2.8F.1 note
+
+No independent review was performed in this phase. The credential boundary has
+self-assessed evidence only (unit + PostgreSQL tests). `D-REVIEW` remains open
+and no verdict below is an independent audit.

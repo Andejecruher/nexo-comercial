@@ -128,3 +128,13 @@ multiprocess suites are now stable across 40/40 repetitions.
 connection-pool pressure from coordination transactions, a hot single global
 resource key, or a production workload materially larger than the tested local
 sample. None of these is demonstrated today.
+
+## Phase 2.8D.5.1 update (partitioned fairness cursor)
+
+The durable tenant cursor is now keyed by `(tenant_id, work_class)` instead of
+`(tenant_id)`. This keeps one coordination row per tenant **and class**, so the
+least-recently-served rotation of the outbox no longer reorders bulk, workflow
+or AI work. PostgreSQL remains the only coordination authority; no Redis or
+broker was introduced. The migration is additive for data (old rows become the
+`outbox` class), requires a coordinated consumer upgrade and does not change the
+semaphore, token bucket or any capacity. See `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`.

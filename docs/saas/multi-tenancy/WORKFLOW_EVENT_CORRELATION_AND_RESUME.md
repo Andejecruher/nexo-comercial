@@ -1,22 +1,25 @@
-# Workflow Event Correlation and Authorized Resume (Phase 2.8D.4D)
+# Workflow Event Correlation and Authorized Resume (Phase 2.8D.4D, extended by 2.8E.1)
 
 Status: implemented. One wait is resumed by one validated, tenant-owned event.
-No event starts a workflow.
+No event starts a workflow. Phase 2.8E.1 adds the authenticated inbound message
+producer as a candidate source; autonomous triggers remain blocked.
 
 ## 1. Event catalogue
 
-`workflow_event_catalog` (migration 96) is the physical closed list;
-`workflow-event.catalog.ts` is the code projection, and a test asserts parity.
+`workflow_event_catalog` (migration 96, data extended by 98) is the physical
+closed list; `workflow-event.catalog.ts` is the code projection, and a test
+asserts parity.
 
 | Event | Resource | Producer | Status | Manual resume |
 | --- | --- | --- | --- | --- |
 | `customer.information_provided` | conversation | `manual_resume` | enabled | yes |
-| `conversation.message_received` | conversation | `inbound_provider` | blocked | no |
+| `conversation.message_received` | conversation | `inbound_provider` | enabled (2.8E.1) | no |
 
-`blocked` means recognised but not enabled: a definition naming it is rejected
-at admission, and no event row of that type can be recorded. Existing ticket
-realtime events are **transport** events for the frontend; they are not
-automatically business triggers and are not in the enabled catalogue.
+`enabled` means admissible as a wait/event row, not a trigger and not a tenant
+enablement. Migration 98 changes only that data row: no column, capability,
+permission, grant or tenant is enabled. Existing ticket realtime events are
+**transport** events for the frontend; they are not automatically business
+triggers and are not in the enabled catalogue.
 
 ## 2. Durable event record
 
@@ -50,7 +53,21 @@ An event satisfies a wait only when **all** hold:
    valid at consumption.
 
 No phone, name, text or workflow name is a correlation identity. An event of
-another conversation of the same tenant does not match.
+another conversation of the same tenant does not match. The event occurrence
+time is the persisted authenticated receipt time (clamped to the PostgreSQL
+clock), not the provider-supplied timestamp: provider time is second-truncated
+and controlled by the sender, and a message received just after a wait was
+claimed must not look historical.
+
+## 3.1 Human-control containment (2.8E.1)
+
+Before consuming an event whose producer is `inbound_provider`, the live
+conversation is inspected: `attendance_mode`, `bot_enabled`, `status`,
+`conversation_meta.flow_state` and `handover_at`. If a human owns it, the bot is
+disabled, a handover timestamp exists, the conversation is closed or the flow is
+a human state, the wait and the event stay untouched (`contained`) and expire by
+their own clock. Resuming never changes the bot state and never reactivates a
+bot. The full handover contract is 2.8E.2.
 
 ## 4. Event before the wait
 
@@ -127,3 +144,13 @@ the expected schema. A compatible replay returns 200, an incompatible one 409.
 The wait DTO exposes only `id`, `stepId`, `status`, `eventType`, `expiresAt`,
 `consumedAt` and `createdAt`. Correlation keys, expected schemas, payloads,
 resource ids, resumed-by actor and internal errors never leave the server.
+
+## 10. Inbound producer (2.8E.1)
+
+`InboundWorkflowEventProducer` records at most one
+`conversation.message_received` event inside the transaction that persists the
+inbound message. Its gate `WORKFLOW_INBOUND_EVENT_PRODUCTION_ENABLED` defaults
+to false. Identity is `(tenant, producer, wamid)`; the payload is
+`{ messageId, text? }`; the resource is the persisted conversation. It never
+supplies a principal, a wait id or a workflow id. See
+`AI_AUTHENTICATED_INBOUND_EVENT_PRODUCER.md`.

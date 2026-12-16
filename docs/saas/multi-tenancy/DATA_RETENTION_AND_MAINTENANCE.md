@@ -146,3 +146,49 @@ integral PostgreSQL runs, 2029 unit/integration tests and 40/40 multiprocess
 repetitions green. Open policy items are consolidated in
 `COMMERCIAL_ROLLOUT_BLOCKERS.md`; technical status in
 `INFRASTRUCTURE_FINAL_ACCEPTANCE_PHASE_2.7H.md`.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+## Phase 2.8E.3 data classes (2026-12-14)
+
+New tenant-owned classes: document processing job metadata, result metadata and
+per-page extracted text (`document_processing_*`). Original files remain in
+`attachments` and private object storage. Recommended controls until `D-RET` is
+approved: tenant-scoped access only, no text in logs, metadata-only HTTP, and no
+deletion of evidence needed for idempotency/recovery. No retention period was
+defined; no backfill or deletion was executed. Extracted text is high
+sensitivity and must follow the eventual approved retention policy.
+
+## Phase 2.8E.4 extraction data (2026-12-14)
+
+Structured extraction jobs, results, fields and evidence follow the same open retention decision as document processing (`D-RET`). No automatic deletion window is approved. Results are immutable; fields preserve the extracted value separately from a human decision; evidence is insert-only. Deleting a result cascades to its fields and evidence, but the job FK is restrictive and terminal jobs are retained as evidence. Extracted values may contain personal data (for example a birth date or email) and must be treated as such. No legal retention period is claimed.
+
+## Phase 2.8E.5 quotations
+
+Proposed retention (not definitive legal policy): quotation cases, requests,
+results and events are tenant operational records kept while the case is active
+and for a bounded post-closure period; document references die with the case but
+never delete the source document. Input snapshots contain commercial/personal
+field values and follow the same tenant retention as their case. D-RET remains
+open: Phase 2.8E.5 defines no definitive legal retention.
+
+
+## Phase 2.8E.6
+
+D-RET remains open. No retention period was defined and no evidence was purged. Document text, pages, fields, evidence, decisions, snapshots, results and events remain durable.
+
+## Phase 2.8F.2
+
+`D-RET` remains open. `usage_reservations` cannot be deleted and
+`usage_ledger_events` is append-only, so no purge or archive path exists yet.
+Evidence payloads are bounded to 4096 characters and exclude prompts, secrets,
+headers and provider response bodies. No retention period is defined; legal
+retention is not claimed.

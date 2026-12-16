@@ -293,3 +293,154 @@ Wait events are untrusted transport: a payload never grants a tool, a principal 
 resource. Resume revalidates the original principal and the tenant-owned conversation.
 Manual resume requires its own permission and never transfers authority. Uncertain
 effects are not reconciled by an event. No autonomous AI trigger was enabled.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8e.0 -->
+## Phase 2.8E.0 update (2026-12-14)
+
+Read-only audit and design. No control was newly implemented and no gate was
+enabled. The conversational/document threat matrix, including prompt-injection
+tests with a hostile fake provider and the cross-tenant matrix, is in
+`AI_CONVERSATIONAL_DOCUMENT_SECURITY_MATRIX.md`. Adversarial rows #9, #11 and
+#18 remain PARTIAL; direct end-to-end tests are proposed, not executed. The
+invalidation latency under contention remains open (`RB-INV`), as do `D-REVIEW`,
+`D-RET` and `D-REC`.
+
+<!-- phase-2.8e.1 -->
+## Phase 2.8E.1 update (2026-12-14)
+
+The authenticated inbound producer and conversational resource binding are
+implemented behind `WORKFLOW_INBOUND_EVENT_PRODUCTION_ENABLED` (default false).
+Migration 98 flips one catalogue data row; it adds no capability, permission,
+grant or tenant enablement. An inbound event only satisfies an already admitted
+wait after original-principal authority and human-control containment are
+revalidated. It creates no execution, `AiRun`, agent or bot state. The inbound
+AI orchestrator still returns `TENANT_AWARE_INBOUND_BLOCKED` for tenant lines.
+Adversarial row #11 is now DIRECT; #9 remains PARTIAL (deferred to 2.8E.2) and
+#18 is unchanged. Evidence: `AI_PHASE_2.8E.1_ACCEPTANCE.md`,
+`AI_AUTHENTICATED_INBOUND_EVENT_PRODUCER.md`,
+`AI_CONVERSATIONAL_RESOURCE_BINDING.md`,
+`AI_INBOUND_WORKFLOW_RESUME_ACCEPTANCE.md`.
+
+## 2.8E.2 rows
+
+| ID | Risk | Control | Status |
+| --- | --- | --- | --- |
+| AI-HC-01 | Automation continues after handover | Live control guard at model/tool boundaries; `handoverAt` in admission | Mitigated, tested |
+| AI-HC-02 | `domain_tool` mutates a ticket after handover | Control read inside the effect transaction before the receipt | Mitigated, tested |
+| AI-HC-03 | Inbound/manual resume bypasses human control | Containment before consumption; 423 for manual resume | Mitigated, tested |
+| AI-HC-04 | Return of control replays old messages | Pending inbound events parked in the same transaction | Mitigated, tested |
+| AI-HC-05 | Assignment treated as authority | Assignment grants no permission; domain checks stay | Mitigated |
+| AI-HC-06 | Concurrent assignment leaves two owners | Conversation row lock before assignment writes | Mitigated, tested |
+| AI-HC-07 | Unknown/contradictory control treated as bot | Fail-closed `inconsistent` state | Mitigated, tested |
+| AI-HC-08 | Return revives an AI run/workflow | No run/wait/lease is touched by the transition | Mitigated, tested |
+| AI-HC-09 | Foreign ticket through tool output | Tenant + bound-conversation ticket check; direct #9 | Mitigated, tested |
+| AI-HC-10 | Self-approved commercial effect | Approval contract design only; no engine | Open (design) |
+
+Evidence: `AI_PHASE_2.8E.2_ACCEPTANCE.md`,
+`AI_TENANT_HANDOVER_AND_HUMAN_CONTROL.md`,
+`AI_CONVERSATIONAL_AUTHORITY_BOUNDARY.md`.
+
+## Phase 2.8E.3 findings (2026-12-14)
+
+| ID | Finding | State | Evidence |
+| --- | --- | --- | --- |
+| DOC-01 | Caller attachment UUID is never authorization | CLOSED for manual admission | ownership reader + PG tests |
+| DOC-02 | Cross-tenant job/result references | CLOSED physically | composite FKs + upgrade test |
+| DOC-03 | MIME/hash/size/namespace mismatch | CLOSED | validator/reader tests |
+| DOC-04 | Active PDF content execution | CONTAINED (rejected) | inspector tests |
+| DOC-05 | Encrypted/object-stream PDFs | CONTAINED (blocked) | inspector tests |
+| DOC-06 | Stale worker overwrite | CLOSED | fencing test |
+| DOC-07 | Duplicate visible result | CLOSED | unique job result + fenced settle |
+| DOC-08 | Parser process isolation | OPEN | operational, not provisioned |
+| DOC-09 | Productive OCR engine | OPEN | fake adapter only |
+| DOC-10 | Retention of documents/text | OPEN (`D-RET`) | no legal period approved |
+| DOC-11 | AI runtime consumes document text safely | OPEN for 2.8E.4 | contract documented only |
+
+## Phase 2.8E.4 structured extraction controls (2026-12-14)
+
+| ID | Risk | Status | Evidence |
+| --- | --- | --- | --- |
+| EXT-01 | Provider selects tenant/principal/schema/tool | CLOSED at the boundary | strict output shapes; no authority members in the port; hostile-provider tests |
+| EXT-02 | Invented field outside the schema | CLOSED | whole output rejected |
+| EXT-03 | Fabricated or cross-document evidence | CLOSED | quote re-located in persisted page; composite FK + trigger; tests |
+| EXT-04 | Model confidence treated as truth | CLOSED | state is server-owned; confidence is provenance with `calibrated:false` |
+| EXT-05 | Schema drift during a job | CLOSED | id/version/digest pinned at admission; DB result-pin trigger |
+| EXT-06 | Cross-tenant source or result | CLOSED physically | composite FKs; opaque 404; upgrade test |
+| EXT-07 | Stale worker overwrites a result | CLOSED | attempt token fencing |
+| EXT-08 | Confirmation grants quotation authority | CLOSED by design | confirmation only updates one field's decision columns; no workflow/tool call |
+| EXT-09 | Secret exfiltration through the provider | CONTAINED | provider input has no secrets or authority; extra output members rejected |
+| EXT-10 | Real AI provider behavior | OPEN (not integrated) | fake only; real-model behavior not evaluated |
+| EXT-11 | Extraction quality on real documents | OPEN | synthetic fixtures only |
+| EXT-12 | Retention of extracted values/evidence | OPEN (`D-RET`) | no approved legal period |
+
+## Phase 2.8E.5
+
+| Surface | Control |
+| --- | --- |
+| Quotation HTTP | JWT, active session, TenantContext, `tenant.messaging.read` + `tenant.ai.execution`, `ai_execution` capability, default-off gate, owned case |
+| Quotation workflow tools | live actor permission recheck, `workflows_execution` capability, conversation binding, conversational control, fenced effect receipt |
+| Adapter | fake only, no network, no credentials, simulated outputs |
+| Idempotency | pinned input snapshot, request hash, partial unique active request, fenced settlement |
+| Uncertain | terminal, no automatic resend, no downstream effect |
+
+
+## Phase 2.8E.6 update
+
+No new control was enabled. Final self-review: `AI_CONVERSATIONAL_DOCUMENT_FINAL_SECURITY_REVIEW.md`. Commercial authorization: BLOCKED BY INSUFFICIENT EVIDENCE.
+
+
+## Phase 2.8F.0 update (2026-12-14)
+
+Documentation only; no code, gate, grant or provider changed. The external
+provider threat matrix is `AI_EXTERNAL_PROVIDER_SECURITY_MATRIX.md`
+(28 threats, each marked confirmed / potential / designed-only). Effective gaps
+confirmed in source: no budget or usage ledger; quotation claiming outside the
+fair cursor (E6-F04); line credentials decrypted into a process cache without
+versioning or revocation records; literal-only SSRF validation; no
+reconciliation for `uncertain`. `external_tool` stays blocked (empty credential
+catalogue). Verdicts: G (privacy/security) APPROVED WITH EXPLICIT CONDITIONS;
+I (commercial authorization) BLOCKED BY INSUFFICIENT EVIDENCE. Details in
+`AI_PHASE_2.8F.0_ARCHITECTURE_ACCEPTANCE.md`.
+
+## Phase 2.8F.1 additions
+
+| ID | Guarantee | Evidence | Level |
+| --- | --- | --- | --- |
+| SEC-CRED-01 | Credential ownership is explicit and physically coherent | PostgreSQL constraints | DIRECT |
+| SEC-CRED-02 | Resolution is exact-owner with no silent fallback | unit + PostgreSQL | DIRECT |
+| SEC-CRED-03 | Authorization is separate and default-deny | unit | DIRECT |
+| SEC-CRED-04 | Revocation is authoritative for future resolutions | PostgreSQL + unit | DIRECT |
+| SEC-CRED-05 | Secret values never enter metadata, DTO or audit | unit + PostgreSQL sentinel | DIRECT |
+| SEC-CRED-06 | Productive secret backend fails closed | code | DIRECT |
+| SEC-CRED-07 | Per-workload IAM separation | none | PENDING (`RB-IDENTITY`) |
+| SEC-CRED-08 | Independent security review | none | PENDING (`D-REVIEW`) |
+
+
+## Phase 2.8F.3 additions
+
+| ID | Guarantee | Evidence | Level |
+| --- | --- | --- | --- |
+| SEC-EXT-01 | Closed operation catalogue, all production operations blocked, physical immutability trigger | unit + PostgreSQL fresh/upgrade | DIRECT |
+| SEC-EXT-02 | Default-off global gate and tenant capability; permission row ungranted | unit + PostgreSQL | DIRECT |
+| SEC-EXT-03 | Hostile payload authority fields rejected before credential/budget/DNS | unit + PostgreSQL | DIRECT |
+| SEC-EXT-04 | SSRF: HTTPS-only, blocked host/IP classes, all resolved addresses checked, DNS pinned without re-lookup | unit + local TLS | DIRECT |
+| SEC-EXT-05 | Redirect, compression, non-JSON, oversize and timeout refused | local TLS tests | DIRECT |
+| SEC-EXT-06 | Output authority fields stripped before closed schema validation | unit tests | DIRECT |
+| SEC-EXT-07 | Durable binding identity/snapshot immutable; lifecycle terminal; evidence append-only | PostgreSQL trigger tests | DIRECT |
+| SEC-EXT-08 | Budget hold exists before dispatch; exact hold linked and settled/released/uncertain | unit + PostgreSQL | DIRECT |
+| SEC-EXT-09 | Stale attempt token cannot complete or settle; replay does not duplicate call/hold/settlement | unit + PostgreSQL | DIRECT |
+| SEC-EXT-10 | Uncertain outcome terminal, contained, hold retained, never auto-retried | unit + PostgreSQL | DIRECT |
+| SEC-EXT-11 | No production caller/HTTP surface wired; no real provider contacted | code + tests | DIRECT |
+| SEC-EXT-12 | Network-level egress deny-by-default | none | PENDING (infrastructure) |
+| SEC-EXT-13 | Crash recovery / reconciliation of uncertain effects | none | PENDING (`D-REC`) |
+| SEC-EXT-14 | Independent security review | none | PENDING (`D-REVIEW`) |

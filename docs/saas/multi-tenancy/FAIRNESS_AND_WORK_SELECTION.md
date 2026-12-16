@@ -263,3 +263,51 @@ or periodic revalidation.
 - Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
   `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
   `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 update — cursor partitioned by work class
+
+SEC-WF-01 is corrected. `tenant_work_scheduler` is now keyed by
+`(tenant_id, work_class)` with the closed catalogue `outbox | bulk | workflow |
+ai` (migration 97). Each consumer (`selectFairTenantWork`, outbox deferral,
+`ConversationBulkRepository.claimTenantItems`, `WorkflowExecutionRepository.claimNext`,
+`AiExecutionDispatchRepository.claimNext`) reads and advances only its own class
+row.
+
+- The shared-cursor skew is gone: the mixed outbox/bulk run now matches the
+  independent run exactly (outbox 6/7/7, bulk 4/3/3) and all four predeclared
+  criteria hold.
+- A deferral is class-scoped. A tenant limited in messaging remains eligible for
+  bulk, workflow and AI.
+- Existing cursor rows become `outbox`. The cursor is not a work ledger, so no
+  accepted work is lost; other classes simply start with an empty cursor.
+- The advisory lock remains tenant-scoped: it serializes outbox selectors and is
+  not the source of the bias. Bulk/workflow/AI use row-level `SKIP LOCKED` and
+  attempt tokens.
+- No budget or capacity is multiplied: global/tenant/line/destination limits,
+  the token bucket and the semaphore are unchanged.
+- Suspended tenants are now excluded from outbox and bulk selection too; their
+  durable work is preserved for reactivation.
+- Mixed-version workers are incompatible: pre-97 `ON CONFLICT (tenant_id)`
+  fails closed after the key change. A coordinated consumer upgrade is required.
+
+Design and full evidence: `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`. A finite
+experiment still does not prove universal absence of starvation.
+
+## Phase 2.8F.2 update
+
+E6-F04 is fixed: quotation claims are ordered by the durable tenant cursor in
+the new `quotation` class, not by global `created_at`. Per-tenant in-flight work
+is bounded from the authoritative request rows. See
+`QUOTATION_FAIRNESS_AND_BACKPRESSURE.md` for the legacy-query reproduction and
+the 8 real-PostgreSQL tests.

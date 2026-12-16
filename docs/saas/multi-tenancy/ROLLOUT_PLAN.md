@@ -504,3 +504,98 @@ controls. No tenant, workflow, bot or trigger is enabled by this phase. Commerci
 WhatsApp campaign functionality is unchanged. Enabling waits commercially requires a
 later rollout decision and the still-open RB-WF-AUTONOMY policy work for autonomous
 triggers.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 corrective checkpoint
+
+- Technical fairness defect corrected (cursor partitioned by work class).
+- Consumer wiring exists behind default-off gates, but the rollout remains
+  blocked: no deployed consumer, no approved capacity, no independent review,
+  no commercial authorization.
+- No tenant, bot, workflow, provider or automation was enabled.
+- Evidence: `WORKFLOW_PHASE_2.8D.5.1_ACCEPTANCE.md`,
+  `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`.
+
+<!-- phase-2.8e.0 -->
+## Phase 2.8E.0 architecture checkpoint
+
+Design-only; the rollout remains blocked and no stage is enabled. Phase 2.8E is
+planned as 2.8E.1 inbound events/resource binding → 2.8E.2 handover/human
+control → 2.8E.3 private document pipeline → 2.8E.4 structured extraction →
+2.8E.5 quotation DAG with fake adapters → 2.8E.6 security acceptance
+(`AI_PHASE_2.8E_IMPLEMENTATION_PLAN.md`). 2.8E.1 was not started. Every
+checkpoint inherits the open blockers and requires its own scope and approvals;
+technical design does not authorize a rollout.
+
+<!-- phase-2.8e.1 -->
+## Phase 2.8E.1 checkpoint
+
+2.8E.1 is implemented technically with every gate off and is not a rollout. No
+tenant, line, workflow, bot or provider is enabled; no stage advances. The
+production gate `WORKFLOW_INBOUND_EVENT_PRODUCTION_ENABLED` stays false and no
+capability or permission was granted. The next checkpoint (2.8E.2) inherits the
+remaining handover/approval conditions. Commercial authorization remains
+blocked.
+
+## Phase 2.8E.2
+
+The human-control boundary is implemented and tested without enabling anything.
+Return of control is an explicit audited transition, not a workflow resume.
+Commercial authorization remains blocked; the next checkpoint (2.8E.3, private
+document pipeline) has not started. See `AI_PHASE_2.8E.2_ACCEPTANCE.md`.
+
+## Phase 2.8E.3 update (2026-12-14)
+
+The private document pipeline is implemented behind
+`TENANT_DOCUMENT_PROCESSING_ENABLED` and `DOCUMENT_PROCESSING_WORKER_ENABLED`,
+both default-off, with no new permission, capability or grant. It cannot be
+rolled out commercially while native/OCR engines, parser isolation and
+retention remain unresolved. See `AI_PHASE_2.8E.3_ACCEPTANCE.md`.
+
+
+## Phase 2.8E.6
+
+Phase 2.8E is technically accepted with explicit conditions. Commercial rollout remains blocked; no tenant is enabled.
+
+
+## Phase 2.8F.0 (2026-12-14)
+
+Phase 2.8F.0 is architecture only. Commercial rollout remains blocked. No
+provider is approved and no tenant is enabled.
+
+Proposed order (dependency-driven, not numerical): 2.8F.1 credentials and
+identities → 2.8F.2 budgets, usage ledger and fairness → 2.8F.3 tool and
+external-effect boundary → 2.8F.4 reconciliation and human approval → 2.8F.5
+parser, OCR and authorized adapters → 2.8F.6 security and acceptance.
+
+Rollout rule: one tenant, one operation, one provider, gates default-off,
+capability default-false, canary with a kill switch, and no Owner auto-grant.
+A real adapter cannot be enabled before the effect identity, budget and
+reconciliation paths are accepted. Commercial authorization stays BLOCKED BY
+INSUFFICIENT EVIDENCE until providers, independent review, retention,
+identities and capacity exist. See `AI_PHASE_2.8F_IMPLEMENTATION_PLAN.md`.
+
+## Phase 2.8F.1 note
+
+The credential boundary does not enable a rollout. All gates are default-off, no
+provider secret is productive, no tenant capability or permission is granted and
+no tenant is enabled. It is a prerequisite for later provider work, not an
+enabler by itself.
+
+## Phase 2.8F.2
+
+Budgets are default-off by absence: a tenant with no active policy is denied,
+not unlimited. Migration 103 creates no policy, no grant and no capability.
+The `quotation` work class only matters when the existing quotation consumer
+gates are enabled, and the in-flight bound default is a conservative value, not
+an approved production limit. No tenant, bot, workflow or provider is enabled.

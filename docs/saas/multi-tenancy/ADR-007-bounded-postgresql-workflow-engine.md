@@ -203,3 +203,19 @@ See `WORKFLOW_PHASE_2.8D.2_ACCEPTANCE.md`.
   `WORKFLOW_TRIGGER_BOUNDARY_AND_AUTONOMY.md`,
   `WORKFLOW_WAIT_EXPIRATION_AND_RECOVERY.md`,
   `WORKFLOW_PHASE_2.8D.4_ACCEPTANCE.md`.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 update
+
+- The fairness cursor is partitioned by work class
+  (`(tenant_id, work_class)`), so the workflow and AI claim paths no longer
+  interfere with outbox or bulk rotation (migration 97).
+- The private consumers now have an **entrypoint behind default-off gates**:
+  `WorkflowConsumerRuntime` starts the workflow runner and AI worker only when
+  their worker and capability gates are on, with one interval per consumer,
+  no overlapping cycles, fail-closed configuration and controlled shutdown.
+  `DurableAiExecutionDispatcher` is wired only when the AI worker is declared.
+- This is wiring, not deployment. No worker was started, no flag was turned on
+  and no tenant, bot, tool or provider was enabled in this checkpoint.
+- Detail: `WORKFLOW_PHASE_2.8D.5.1_ACCEPTANCE.md`,
+  `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`, `WORKFLOW_OPERATIONAL_READINESS.md`.

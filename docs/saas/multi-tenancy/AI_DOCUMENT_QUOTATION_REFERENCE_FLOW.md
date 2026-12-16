@@ -239,3 +239,36 @@ tenant-owned conversation event and resume only from a validated event under the
 original principal's revalidated authority. Inbound private agents, real WhatsApp
 messages, PDFs and multicoters remain blocked; the flow is exercised with synthetic
 events and a fake/local fixture operation only.
+
+<!-- phase-2.8e.0 -->
+## Phase 2.8E.0 checkpoint (2026-12-14)
+
+Design-only update; no code, provider, credential, document or multicotizador
+was used. The 14-step flow is re-audited in
+`AI_CONVERSATIONAL_INTEGRATION_AUDIT.md`; the document pipeline, extraction
+contract, quotation DAG and multicotizador adapter shape are designed in
+`AI_PRIVATE_DOCUMENT_PIPELINE_ARCHITECTURE.md`,
+`AI_STRUCTURED_DOCUMENT_EXTRACTION_CONTRACT.md`,
+`AI_DOCUMENT_QUOTATION_WORKFLOW_DESIGN.md` and
+`AI_CONVERSATIONAL_DOCUMENT_SECURITY_MATRIX.md`.
+
+Effective blockers are unchanged: no tenant inbound AI turn, no inbound workflow
+event producer, no document step, no multicotizador, no long wait. The proposed
+ADR-008 remains Proposed, not accepted.
+
+## Phase 2.8E.5 implemented reference flow
+
+```
+owned attachment -> owned processing result -> owned structured extraction
+  -> case document reference -> consolidated fields
+  -> deterministic readiness -> workflow (read / wait / resume / update)
+  -> durable quotation request -> fake adapter -> simulated result
+```
+
+Every arrow is tenant-scoped and evidenced in PostgreSQL. The adapter performs
+no network call and every amount is marked simulated.
+
+
+## Phase 2.8E.6 update
+
+End-to-end evidence and reference-case variants A-P are mapped in `AI_DOCUMENT_QUOTATION_END_TO_END_VERIFICATION.md`. The evidence is a composition of suites with synthetic data and fake providers, not real PDF or commercial processing.

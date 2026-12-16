@@ -376,3 +376,98 @@ The workflow worker loop now also runs `expireWaits`, `recoverWaits` and
 `matchPendingEvents` before claiming. A suspended wait holds no lease, so the worker is
 free for other work. Event matching is bounded per iteration. No new worker process or
 queue was introduced; expiration remains poll-driven.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 corrective checkpoint
+
+- SEC-WF-01 closed: `tenant_work_scheduler` is keyed by `(tenant_id, work_class)`
+  (migration 97); the historical skew regression now asserts the correction.
+- SEC-WF-02 wired behind default-off gates through `WorkflowConsumerRuntime`;
+  no worker process was deployed or enabled.
+- Adversarial matrix: 29 DIRECT / 3 PARTIAL (#9, #11, #18).
+- No gate, grant, capability or tenant was enabled.
+- Evidence: `WORKFLOW_PHASE_2.8D.5.1_ACCEPTANCE.md`,
+  `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`.
+
+<!-- phase-2.8e.1 -->
+## Phase 2.8E.1 inbound event producer
+
+- No new worker or consumer: the producer runs inside the existing inbound
+  ingestion transaction; matching/expiry/recovery stay in the existing
+  `WorkflowExecutionRunner` cycle.
+- `WORKFLOW_INBOUND_EVENT_PRODUCTION_ENABLED` is a new default-off gate,
+  independent from inbound reception, workflow execution and AI execution.
+- The event is written to `workflow_event_inbox` with the message, in one
+  PostgreSQL transaction; there is no in-memory post-commit delivery.
+- Human-control containment runs before consuming inbound provider events.
+- Migration 98 changes one catalogue data row only.
+- Evidence: `AI_PHASE_2.8E.1_ACCEPTANCE.md`,
+  `AI_AUTHENTICATED_INBOUND_EVENT_PRODUCER.md`.
+
+## Conversational control events (2.8E.2)
+
+- `conversation.control_returned` audit row: actor, previous/next control state,
+  previous/next flow state, parked event count, bounded reason.
+- One durable `conversation.handover` realtime outbox event per effective
+  return, written in the same transaction (none on an idempotent replay).
+- Pending `conversation.message_received` events are set to `rejected` with
+  `rejection_reason = human_control_returned`; they are evidence, not triggers.
+- A handover event is not a workflow trigger. Nothing is resumed by these
+  events.
+- Migration: none. Gates: none enabled.
+
+## Phase 2.8E.3 document consumer (2026-12-14)
+
+`DocumentProcessingWorker` is a private PostgreSQL consumer of
+`document_processing_jobs`. It is constructed only when
+`DOCUMENT_PROCESSING_WORKER_ENABLED` and `TENANT_DOCUMENT_PROCESSING_ENABLED` are
+true, and is polled by the existing `WorkflowConsumerRuntime` (one interval, no
+overlap, graceful stop). It claims with `FOR UPDATE SKIP LOCKED`, a per-tenant
+advisory transaction lock, a lease and an attempt token; it records fairness in
+the `document` work class of `tenant_work_scheduler`. It produces no workflow
+event and starts no workflow, AI run or message. With no authorized parser/OCR
+engine it settles jobs as blocked instead of pretending to extract.
+
+## Phase 2.8E.4 extraction consumer (2026-12-14)
+
+`StructuredExtractionWorker` is a private PostgreSQL consumer of
+`structured_extraction_jobs`. It is constructed only when
+`STRUCTURED_EXTRACTION_WORKER_ENABLED` and `TENANT_STRUCTURED_EXTRACTION_ENABLED`
+are true, and is polled by the existing `WorkflowConsumerRuntime` (one interval,
+no overlap, graceful stop). It reuses the `document` work class, claims with
+`SKIP LOCKED` plus a per-tenant advisory transaction lock, and uses a lease,
+attempt token, heartbeat, deadline and recovery. It produces no workflow event
+and starts no workflow, AI run, ticket update or message. Its configured
+production provider is the honest `unavailable` adapter; fake providers exist
+only in tests.
+
+## Phase 2.8E.5 quotation request consumer
+
+The quotation request consumer claims `quotation_requests` with `SKIP LOCKED`,
+a lease bounded by the request deadline and a UUID attempt token. It calls the
+fake adapter outside the transaction and settles under the fence. It produces no
+workflow event and starts no workflow. The simulated adapter emits no external
+event. `QUOTATION_REQUEST_WORKER_ENABLED` defaults to false.
+
+
+## Phase 2.8E.6 update
+
+The quotation request consumer is now constructed in `worker.ts` behind `QUOTATION_REQUEST_WORKER_ENABLED` + `TENANT_QUOTATION_CASES_ENABLED` + `QUOTATION_SIMULATED_ADAPTER_ENABLED` and registered as `quotation-worker` in `WorkflowConsumerRuntime`. All gates remain default-off.
+
+## Phase 2.8F.2 update
+
+No new queue or worker was created. The budget authority is an in-process
+service used by callers around an existing durable operation. The quotation
+consumer keeps its existing runtime; its claim now uses the `quotation` work
+class in `tenant_work_scheduler` and a per-tenant in-flight bound. All gates
+remain default-off.

@@ -193,3 +193,11 @@ Migration `00000000000091_ai_private_execution_delegation` adds `ai_runs.actor_u
 identity and the catalogue-only permission. No tenant, capability or grant was enabled.
 
 Full evidence and the four verdicts: [AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md](AI_EXECUTION_DELEGATION_AND_RECOVERY_ACCEPTANCE.md).
+
+---
+
+## Phase 2.8F.4 status (2026-12-15)
+
+Phase 2.8F.4 adds reconciliation and approval surfaces behind dedicated permissions, default-off, with tenant isolation enforced by composite FKs and triggers.
+
+See `AI_EXTERNAL_EFFECT_RECONCILIATION_AND_APPROVAL.md` and `AI_PHASE_2.8F.4_ACCEPTANCE.md`.

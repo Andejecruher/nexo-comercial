@@ -67,3 +67,16 @@ mutation, receipt committed with the effect, crash adoption, incompatible
 arguments and uncertain outcome. Foreign/unauthorized tool and permission cases
 are enforced by the same SQL predicates documented in
 `WORKFLOW_EFFECT_RECEIPTS_AND_UNCERTAIN.md`.
+
+## Human control (2.8E.2)
+
+Before a receipt is created, the effect transaction reads the bound
+conversation's live control facts. If the state is not `automated` (human
+attendance, handover marker, kill switch, closed, or inconsistent), the step
+fails with `WORKFLOW_HUMAN_CONTROL_ACTIVE`; no receipt and no domain effect are
+committed. The check is in the same transaction as the effect, not in the
+caller and not in memory. A handover performed by an earlier step is therefore
+effective for every later step.
+
+Evidence: `conversational-ticket-binding.postgres.test.ts`,
+`AI_HANDOVER_CONCURRENCY_AND_RECOVERY.md`.

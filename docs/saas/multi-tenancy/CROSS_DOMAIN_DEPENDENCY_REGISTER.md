@@ -257,3 +257,217 @@ open.
   must add a producer explicitly.
 - No dependency on Redis, Temporal, n8n, BullMQ or an external orchestration service
   was introduced.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 corrective checkpoint
+
+- The cursor partition adds **no** new infrastructure dependency: still
+  PostgreSQL only, no Redis, broker or orchestrator.
+- The private consumers are wired in-process behind default-off gates; no new
+  service identity or external dependency is created.
+- Dependent blockers (capacity, identity, retention, reconciliation,
+  independent review, deployed consumers) remain registered and open.
+- Evidence: `WORKFLOW_PHASE_2.8D.5.1_ACCEPTANCE.md`,
+  `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`.
+
+<!-- phase-2.8e.0 -->
+## Phase 2.8E.0 architecture checkpoint
+
+No dependency was added, removed or satisfied. The conversational/document
+design set introduces no new infrastructure: it reuses PostgreSQL, the existing
+inbox/outbox, the bounded workflow engine, private GCS media, the existing AI
+execution boundary and the tenant capability/RBAC catalogues. New dependencies
+that would require approval are a bounded native-document parser, an OCR
+provider decision and a multicotizador contract; none is installed or selected.
+See `AI_PHASE_2.8E_IMPLEMENTATION_PLAN.md` and
+`AI_PHASE_2.8E.0_ARCHITECTURE_ACCEPTANCE.md`.
+
+<!-- phase-2.8e.1 -->
+## Phase 2.8E.1 checkpoint
+
+No dependency was added, removed or satisfied. The producer reuses PostgreSQL,
+the migration-96 event inbox, the bounded workflow engine, the existing inbound
+webhook/ingestion path and the existing tenant capability service. A new
+default-off environment gate was added; it is configuration, not a new
+dependency. Parser, OCR, multicotizador and AI-provider decisions remain for
+later checkpoints. Evidence: `AI_PHASE_2.8E.1_ACCEPTANCE.md`.
+
+## 2.8E.2 dependency
+
+Conversational handover now depends on the existing Conversation /
+ConversationMeta / Ticket rows, the WorkflowWait event inbox and the realtime
+outbox. It introduces no new external dependency and no new service. The
+approval aggregate remains a future dependency (`AI_HUMAN_APPROVAL_CONTRACT_DESIGN.md`).
+
+## Phase 2.8E.3 dependencies (2026-12-14)
+
+The document pipeline depends on Attachment/Message/Conversation/Citizen/
+CommunicationLine ownership, private object storage, the existing tenant
+context/permission/capability services, `TenantWorkScheduler` and the existing
+worker lifecycle. It adds no external service and no AI/OCR provider. Future
+dependencies: an authorized PDF parser, an OCR engine and the 2.8E.4 structured
+extraction consumer.
+
+## Phase 2.8E.4 dependencies (2026-12-14)
+
+| Dependency | Direction | State |
+| --- | --- | --- |
+| Document processing result/pages | extraction depends on document | Available |
+| Parser/OCR authorization and sandbox | document extraction depends on security/infra | Blocked |
+| Semantic AI provider | extraction depends on an approved provider | Not integrated |
+| Schema/catalogue product requirements | extraction depends on product | Synthetic reference only |
+| `WorkflowWait` field-question binding | quotation workflow depends on extraction | Designed, not implemented |
+| Retention decision (`D-RET`) | extraction depends on legal/policy | Open |
+| Independent review (`D-REVIEW`) | all AI/document work | Open |
+
+## Phase 2.8E.5 quotations
+
+| From | To | Contract |
+| --- | --- | --- |
+| quotation case | documents | verified attachment/processing references |
+| quotation case | structured extraction | pinned schema + field evidence references |
+| quotation case | workflows | linked execution, domain operations, `WorkflowWait` |
+| workflow domain tool | quotations | read/update/request operations with live authority |
+| quotations | conversations | conversational control and citizen/conversation binding |
+
+No dependency points back into electoral features.
+
+
+## Phase 2.8E.6
+
+Pending external dependencies are inventoried in `AI_PHASE_2.8F_HANDOFF.md`; none was implemented.
+
+
+## Phase 2.8F.0 (2026-12-14)
+
+External dependencies identified by the 2.8F.0 audit, none contracted or enabled:
+
+| Dependency | Direction | State |
+| --- | --- | --- |
+| Secret manager (candidate GCP Secret Manager) | provider → Nexo | not provisioned |
+| Workload identities / IAM | infra → Nexo | not implemented (`RB-IDENTITY`) |
+| LLM provider for tenant documents | Nexo → provider | not approved |
+| OCR provider (remote) | Nexo → provider | not approved for tenant documents |
+| Native PDF parser / self-hosted OCR | local dependency | not installed or approved |
+| Multicotizador | Nexo → provider | no contract, endpoint or auth |
+| Browser automation target | Nexo → provider | architecture only |
+| External tool providers | Nexo → provider | blocked; empty credential catalogue |
+| Provider data-processing terms | legal | not approved (`D-RET`) |
+
+Internal dependencies: credential resolver → budget service → effect intent →
+provider catalogue → reconciliation. Their order is fixed by
+`AI_PHASE_2.8F_IMPLEMENTATION_PLAN.md`.
+
+## Phase 2.8F.1
+
+| Dependency | Direction | State |
+| --- | --- | --- |
+| Credential metadata → tenant/line ownership | PostgreSQL composite FK | implemented |
+| Credential resolver → authorization port | internal | fail-closed default |
+| Credential resolver → SecretStore port | internal | fake only; GCP unavailable |
+| Credential lifecycle → external secret backend | external | not atomic; documented |
+| Legacy line ciphertext → new resolver | internal | no fallback; migration not authorized |
+
+| Budget authority → PostgreSQL coordination | internal | implemented; reuses row locks |
+| Budget settlement → provider usage adapter | internal | pending; fake/synthetic only |
+| Quotation fairness → tenant work scheduler | internal | shares the durable cursor; no new bucket |
+| Usage ledger → retention/maintenance | internal | `D-RET` still open; no purge authorized |
+| Credential resolution → revocation revalidation | internal | fixed after the store await |
+
+## Phase 2.8F.5.0 dependencies (2026-12-15)
+
+| Dependency | Direction | State |
+| --- | --- | --- |
+| Parser runtime → kernel namespaces/cgroups | infra → Nexo | Tier 1 (`bwrap`/`unshare`/`prlimit`) verified in this dev host; Tier 2 container not provisioned |
+| `pdfjs-dist` → local CMaps/standard fonts | internal asset | not installed |
+| OCR engine → PDF rasterizer | local | not selected; Tesseract cannot read PDF |
+| OCR engine → traineddata (`spa`, `eng`) | data | not installed; checksums required |
+| Secret Manager adapter → workload identity and IAM | infra → Nexo | not provisioned (`RB-IDENTITY`) |
+| AI adapter → credential resolver / budget ledger / external gateway | internal | **not wired**; adapters read env keys |
+| Multicotizador adapter → provider contract | Nexo → provider | absent (no endpoint, auth or terms) |
+| Budget hold → document worker | internal | not wired (`document_pages` has no consumer) |
+| Budget hold → AI, extraction, OCR, quotation, outbox | internal | not wired (six bypass paths) |
+| Provider data policy → legal/DPA | legal | not approved (`D-RET`) |
+| Independent review → all AI/document work | assurance | not performed (`D-REVIEW`) |
+
+No dependency above is satisfied. The readiness gate records them; it does not
+close them. Evidence: `AI_PHASE_2.8F.5.0_READINESS_ACCEPTANCE.md`.
+
+## Phase 2.8F.5.1 update (2026-12-15)
+
+Document processing now depends on: `pdfjs-dist@6.5.438` (parser),
+Bubblewrap/systemd cgroup (local isolation, host-provided), and the resource
+budget service (`document_pages`). Cabinet/identity dependencies are unchanged.
+No new external provider dependency was introduced.
+
+## Update · Phase 2.8F.5.2 (2026-12-15)
+
+Additional local dependencies of the document runtime: `@napi-rs/canvas@1.2.1`
+(MIT, rasterization only) and the contained native Tesseract `5.5.0` OS package
+plus `tessdata_fast` pinned models. They are not external providers and add no
+credential or egress dependency. `document.ocr` joins `document.process` as a
+resource-budget operation on the existing `document_pages` unit. Cabinet and
+identity dependencies are unchanged.
+
+## Phase 2.8F.5.3 / 5.3.1
+
+`@google-cloud/secret-manager@8.1.0` is a direct backend dependency (Phase
+2.8F.5.3.1), with `google-gax@6.18.0` and `google-auth-library@11.4.0` pinned
+for its subtree only. The application runtime is Node.js 24.24.0 LTS; the
+document runtime stays independent. The adapter introduces no AI provider, no
+egress in tests and no new credential flow. IAM/project dependencies remain
+external and unprovisioned.
+
+## Phase 2.8F.5.4.0 — extraction provider dependencies (2026-12-15)
+
+Design-only dependencies; **none is closed or enabled by provider selection**.
+Recommended provider/model pending approval: OpenAI
+`gpt-5.4-mini-2026-03-17`; secondary Anthropic `claude-sonnet-5-5`.
+
+| ID | Dependency / owner | Acceptance test | Rollout condition |
+| --- | --- | --- | --- |
+| D-EXTRACT-EFFECT | Extraction → existing external gateway; Architecture/DBA | Owned structured-job kind/attempt binding, wrong-tenant/source rejection, atomic dispatch | Future additive catalogue/effect-kind migration approved; never fabricate another effect kind |
+| D-EXTRACT-CRED | Gateway → CredentialResolver/Secret Manager; Security/Infrastructure | Exact tenant/provider/purpose/version, concurrent revocation, no env/platform/legacy fallback | Dedicated tenant-only operation + workload identity; RB-IDENTITY open |
+| D-EXTRACT-METER | Gateway → resource ledger; Product/SRE | Atomic tokens+requests reserve; missing policy denial; actual usage/overage; invalid output still accounted | Approved finite provider policies; no duplicate worker reservation; RB-LIMITS open |
+| D-EXTRACT-CODEC | Provider → controlled HTTPS; Backend/Security | Fixed envelope/endpoint/headers; DNS pin/TLS/redirect/byte/time/cancel tests | Closed operation codec, no SDK network bypass; deployed egress still separate |
+| D-EXTRACT-RECEIPT | Remote response → durable job checkpoint; Architecture | Crash after response/before semantic completion, compatible replay, stale worker, no resend | Atomic usage/result receipt and local adoption; insufficient provider evidence keeps D-REC open |
+| D-EXTRACT-EVIDENCE | Provider → E.4 schema/evidence → QuotationCase; Document/Quotation domains | Unknown/fabricated/contradictory/type/Unicode evidence, human confirmation, owned case link | Existing closed schemas preserved; no model business authority or real quote request |
+| D-EXTRACT-PRIVACY | Minimization → Legal/Product/tenant authority | PII/A-B sentinel, projection/span/hash mapping, partial-source denial | Signed data-class/terms/region/subprocessor/retention/deletion approval; no real data; D-RET open |
+| D-EXTRACT-EVAL | Synthetic corpus → AI/Product | 60 proposed invented fixtures, locked split, predeclared field/evidence/usage/latency metrics | Separate real synthetic-only call/spend approval; no real-document quality claim |
+
+Runtime/package dependencies are unchanged: Node 24.24.0, independent document
+sandbox (768 MiB), Secret Manager 8.1.0 and scoped overrides. **Zero new npm
+dependencies recommended** for the first adapter; use existing transport.
+F.5.4.1 requires explicit owner decisions A–L plus future additive DB scope.
+No implementation, shared migration, backfill, grant, provider call or
+deployment here. Evidence: `AI_PHASE_2.8F.5.4.0_READINESS_ACCEPTANCE.md`.
+
+## Phase 2.8F.5.4.1 update (2026-12-15)
+New dependency edges: structured extraction → external-effect gateway →
+credential resolver and resource budgets; adapter → OpenAI Responses API
+(blocked, no real call). The OpenAI dependency is not approved for real data or
+commercial use. See [F.5.4.1 acceptance](AI_PHASE_2.8F.5.4.1_ACCEPTANCE.md).
+
+## Phase 2.8F.5.4.1.1 update (2026-12-15)
+New edge: structured extraction lease recovery → external-effect binding and
+attempt receipts → resource-budget state. Adoption additionally depends on the
+persisted StructuredExtractionResult and its evidence. No new provider edge was
+enabled. See [F.5.4.1.1 acceptance](AI_PHASE_2.8F.5.4.1.1_ACCEPTANCE.md).
+
+## Phase 2.8F.5.4.2 update (2026-12-15)
+New edges: structured extraction evidence → document-processing page text and
+page hash (read-only); structured extraction result → QuotationCase field
+consolidation → quotation readiness → FakeQuotationAdapter only. No new
+provider edge was enabled and no real quotation dependency was added. The
+extraction and quotation schemas remain only partially name-compatible; a
+versioned mapping is a pending product dependency, not an implicit one.

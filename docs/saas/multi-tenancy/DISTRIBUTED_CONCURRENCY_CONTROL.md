@@ -239,3 +239,22 @@ limiter and semaphore invariants: admission never exceeded the persisted
 capacity, no deadlock was observed, p95 stayed in the tens of milliseconds on
 this hardware. PostgreSQL remains the coordinator (ADR-003). These are local
 observations, not production capacity. See `INFRASTRUCTURE_LOAD_TEST_REPORT.md`.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 update
+
+`tenant_work_scheduler` is now keyed by `(tenant_id, work_class)`. The
+advisory try-lock in the outbox selector remains tenant-scoped; it serializes
+outbox selectors and is not a cross-class cursor lock. Bulk/workflow/AI claims
+keep using row-level `FOR UPDATE SKIP LOCKED` and attempt tokens. The semaphore
+and rate limiter are unchanged, so the partition does not multiply capacity.
+See `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`.
+
+## Phase 2.8F.2 update
+
+No concurrency resource was added for budgets or quotation fairness.
+Quotation's per-tenant in-flight bound is derived inside the claim transaction
+from `quotation_requests` rows, which are already the durable owner of that
+fact; a second lease table would duplicate it. The existing semaphore remains
+for dimensions without an owner row (outbound capacity) and would be the right
+tool for a future per-provider slot, which does not exist yet.

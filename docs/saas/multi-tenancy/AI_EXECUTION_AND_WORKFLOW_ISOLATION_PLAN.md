@@ -568,3 +568,34 @@ authorization integration and moves to 2.8D.3. No message, conversation or
 citizen is invented, and `UNIQUE(source_message_id)` is unchanged. The two
 execution systems stay isolated: a workflow execution is never used to hide an
 AI run.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8e.0 -->
+## Phase 2.8E.0 update (2026-12-14)
+
+Read-only audit and architecture checkpoint. No code, schema, migration,
+permission, capability or gate was changed; Phase 2.8E.1 was not started.
+
+- Effective inbound/AI/handover/document state: `AI_CONVERSATIONAL_INTEGRATION_AUDIT.md`.
+- Design set: `AI_INBOUND_WORKFLOW_RESUME_DESIGN.md`,
+  `AI_HANDOVER_AND_HUMAN_CONTROL_DESIGN.md`,
+  `AI_PRIVATE_DOCUMENT_PIPELINE_ARCHITECTURE.md`,
+  `AI_STRUCTURED_DOCUMENT_EXTRACTION_CONTRACT.md`,
+  `AI_DOCUMENT_QUOTATION_WORKFLOW_DESIGN.md`,
+  `AI_CONVERSATIONAL_DOCUMENT_SECURITY_MATRIX.md`,
+  `AI_PHASE_2.8E_IMPLEMENTATION_PLAN.md`,
+  `AI_PHASE_2.8E.0_ARCHITECTURE_ACCEPTANCE.md`, and the proposed ADR-008.
+- Effective constraints confirmed: the tenant inbound AI turn is blocked by the
+  orchestrator guard; no inbound workflow event producer exists; documents are
+  not processed in the AI turn (audio/image only); native document text is a
+  stub; workflow lifetime is 900 s default / 3600 s max.
+- Commercial authorization remains blocked. Open items are unchanged.

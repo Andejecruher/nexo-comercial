@@ -129,3 +129,19 @@ token, a live lease and a non-terminal status.
 - Detail: `WORKFLOW_PHASE_2.8D.3.1_STABILITY_AND_ACCEPTANCE.md`,
   `AI_WORKER_LEASE_HEARTBEAT_AND_FENCING.md`,
   `WORKFLOW_DISTRIBUTED_EFFECT_RECOVERY_VERIFICATION.md`.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 update
+
+- The AI dispatch cursor is now the `ai` row of the partitioned
+  `tenant_work_scheduler` `(tenant_id, work_class)`; it no longer interferes
+  with outbox, bulk or workflow rotation.
+- `DurableAiExecutionDispatcher` is wired into the tenant AI execution producer
+  only when `AI_EXECUTION_WORKER_ENABLED` is declared. It verifies the pending
+  owned run and optionally wakes an in-process consumer; it never creates or
+  compensates work.
+- `AiExecutionWorker` can be started by `WorkflowConsumerRuntime` behind
+  `AI_EXECUTION_WORKER_ENABLED` **and** `TENANT_PRIVATE_AI_EXECUTION_ENABLED`.
+  Defaults remain off; no worker was deployed and no provider was called.
+- Mixed-version workers are incompatible after migration 97 (coordinated
+  upgrade required).

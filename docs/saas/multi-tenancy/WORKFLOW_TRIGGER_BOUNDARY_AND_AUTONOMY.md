@@ -20,11 +20,15 @@ starting a new workflow, never creates an execution and never enables a bot.
 - `inbound_provider`, `automation` and `platform_maintenance` are recognised
   principal kinds in the architecture and remain unavailable as commercial
   workflow principals.
-- `conversation.message_received` is in the event catalogue as `blocked`. No
-  inbound private agent, provider webhook or bot is enabled.
+- `conversation.message_received` is admissible as a wait/event candidate since
+  2.8E.1, but its producer gate
+  (`WORKFLOW_INBOUND_EVENT_PRODUCTION_ENABLED`) is off by default and it has no
+  manual resume. It can only satisfy an already admitted wait; it is still not
+  a trigger.
 - There is no scheduled trigger, no domain-event subscription and no generic
   webhook.
-- No tenant capability, workflow, bot or line is enabled by migration 96.
+- No tenant capability, workflow, bot or line is enabled by migration 96 or 98.
+  Migration 98 changes only one catalogue data row.
 
 ## 3. Requirements for a future autonomous policy
 
@@ -66,7 +70,9 @@ tested.
 7. the required content is validated;
 8. the execution resumes.
 
-Only steps 3-4 and 7-8 exist in this checkpoint with synthetic events. Sending
-WhatsApp, receiving real inbound messages, private inbound agents, real PDFs and
-multiquoters remain blocked. A later message does not belong to the wait
-automatically: it must match the bound conversation and the wait schema.
+Only steps 3-4 and 7-8 exist in this checkpoint with synthetic events; 2.8E.1
+adds step 6 (tenant, conversation and line verified from persisted rows) for an
+already persisted inbound message. Sending WhatsApp, private inbound agents,
+real PDFs and multiquoters remain blocked. A later message does not belong to
+the wait automatically: it must match the bound conversation and the wait
+schema, and human control must have been released.

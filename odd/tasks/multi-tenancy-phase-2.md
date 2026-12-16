@@ -1046,3 +1046,301 @@ triggers, bots and sends remain blocked. Evidence:
   `WORKFLOW_EVENT_CORRELATION_AND_RESUME.md`,
   `WORKFLOW_TRIGGER_BOUNDARY_AND_AUTONOMY.md`,
   `WORKFLOW_WAIT_EXPIRATION_AND_RECOVERY.md`.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 update
+
+- SEC-WF-01 / ADV-04 corrected: `tenant_work_scheduler` is keyed by
+  `(tenant_id, work_class)` (`outbox | bulk | workflow | ai`) in migration 97.
+  Each claim path keeps its own rotation and deferral; a class cannot move a
+  tenant in another class's queue.
+- The historical skew regression was inverted: the mixed outbox/bulk run now
+  matches the independent run exactly (outbox 6/7/7, bulk 4/3/3) and all four
+  predeclared criteria hold. A finite run is not a universal proof.
+- SEC-WF-02: `WorkflowConsumerRuntime` wires the runner and AI worker behind
+  default-off gates, with fail-closed configuration, one interval per consumer,
+  no overlapping cycles and controlled shutdown. No worker was deployed.
+- Existing cursor rows become `outbox`; no accepted work is stored in the cursor.
+  Mixed-version workers are incompatible (old `ON CONFLICT (tenant_id)` fails
+  closed), so a coordinated consumer upgrade is required.
+- No capacity was multiplied: the semaphore, token bucket and per-tenant/line
+  limits are unchanged. Suspended tenants are excluded from outbox and bulk too.
+- Adversarial matrix: 29 DIRECT / 3 PARTIAL (#9, #11, #18).
+- No tenant, bot, workflow, provider, tool or automation was enabled.
+- Detail: `WORKFLOW_PHASE_2.8D.5.1_ACCEPTANCE.md`,
+  `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`.
+
+<!-- phase-2.8e.0 -->
+## Phase 2.8E.0 architecture checkpoint (2026-12-14)
+
+- Read-only audit and design. No functional code, schema, migration, permission,
+  capability or gate changed; no commit or deployment.
+- Verified: 82 models, 54 enums, 98 migrations (last 97), workflow lifetime
+  900 s default / 3600 s max, event catalogue with one enabled manual-resume
+  event and one blocked inbound-provider event.
+- Confirmed: tenant inbound AI turn is blocked by the orchestrator guard; no
+  inbound workflow event producer; documents are not processed by the AI turn;
+  native document text is a stub; OCR exists only on the internal test surface.
+- Delivered the 2.8E.0 design set and a Proposed ADR-008; verdicts A/C/D/E/F
+  approved as design with conditions, G blocked by insufficient evidence.
+
+## Phase 2.8E.1 (inbound events and resource binding)
+
+- Implemented the authenticated inbound event producer inside the message
+  transaction, behind `WORKFLOW_INBOUND_EVENT_PRODUCTION_ENABLED` (default off).
+- Migration 98 enables only the `conversation.message_received` catalogue data
+  row; no capability, permission, grant, tenant or bot.
+- Added human-control containment at wait consumption and preserved the
+  original `human_initiated` principal.
+- Direct two-tenant/two-line signed-webhook evidence completes adversarial #11;
+  #9 is deferred to 2.8E.2. No autonomous AI execution is enabled.
+- Evidence: `docs/saas/multi-tenancy/AI_PHASE_2.8E.1_ACCEPTANCE.md`.
+
+### Phase 2.8E.2 - handover, human control and conversational authority
+
+- Added a fail-closed control state machine over the existing attendance,
+  kill-switch, flow, handover and status fields; no new table or column.
+- Added the tenant-aware `POST /tenant/messaging/conversations/:id/release`
+  contract (manage permission + messaging capability) with audit and a durable
+  realtime event. Return of control never resumes a workflow or AI run.
+- Manual and inbound wait resume are contained under human control; pending
+  inbound events are parked at return and never replayed.
+- AI live guard and `domain_tool` effects re-read control in their own
+  transactions. Assignment writes are serialized on the conversation row.
+- Adversarial #9 is now DIRECT (foreign tenant ticket, same-tenant ticket
+  outside the binding, step-output substitution, post-admission handover,
+  incompatible repeat) with no mutation, receipt, event or checkpoint.
+- No migration, permission, capability, grant, gate, tenant, bot or provider was
+  enabled. Approval remains design-only. 2.8E.3 was not started.
+- Evidence: `docs/saas/multi-tenancy/AI_PHASE_2.8E.2_ACCEPTANCE.md`.
+
+## 2.8E.3 private document processing (2026-12-14)
+
+- Implemented migration 99 (`document_processing_jobs`,
+  `document_processing_results`, `document_processing_pages`), the `document`
+  work class, tenant HTTP surface, ownership reader, bounded PDF inspection,
+  native/OCR adapter ports, durable claim/lease/fencing/recovery/cancel/deadline
+  and per-page provenance.
+- Native PDF extraction and productive OCR are blocked: no parser or OCR engine
+  is authorized. Tests use an explicitly fake OCR adapter and a fixture native
+  extractor only to exercise orchestration.
+- No permission, capability, grant, tenant, bot, workflow, provider or message
+  was enabled. No real document or credential was used.
+- Evidence: fresh migration, real upgrade 98 -> 99, backend and PostgreSQL
+  suites in `docs/saas/multi-tenancy/AI_PHASE_2.8E.3_ACCEPTANCE.md`.
+
+## 2.8E.4 structured document extraction (2026-12-14)
+
+- Scope: turn an authorized, confirmed document processing result into
+  versioned structured data with deterministic validation and per-field
+  evidence; evaluate the pending PDF parser/OCR decision; complete the direct
+  evidence of adversarial scenario #18.
+- Implemented: migration 100 (job/result/field/evidence), schema registry and
+  digest pinning, strict untrusted-output parsing, evidence offsets verified
+  against persisted pages, deterministic validation, decoupled provider port
+  with deterministic/hostile fakes, durable claim/lease/fencing/recovery,
+  minimal tenant API and human confirmation. The `document` work class and the
+  existing scheduler are reused; no new scheduler, grant or capability.
+- Not implemented: real AI provider, real PDF parser, productive OCR, parser
+  sandbox, full quotation case, WorkflowWait integration. Phase 2.8E.5 was not
+  started.
+- Evidence: `docs/saas/multi-tenancy/AI_PHASE_2.8E.4_ACCEPTANCE.md`.
+
+## Phase 2.8E.5 - Durable quotation case and workflow integration
+
+- [x] Durable `QuotationCase` aggregate with optimistic versioning.
+- [x] Verified document references and consolidated fields.
+- [x] Deterministic readiness and structured missing information.
+- [x] Quotation workflow operations and existing `WorkflowWait` resume.
+- [x] Provider-neutral adapter port and deterministic fake adapter.
+- [x] Idempotent request identity, claim/lease/fencing, uncertain outcome.
+- [x] Migration `00000000000101_durable_quotation_cases`.
+- [x] Unit, PostgreSQL and workflow integration suites.
+- [ ] Phase 2.8E.6 (not started).
+
+
+## Phase 2.8E.6 (2026-12-14)
+
+Acceptance performed; no 2.8F started; commercial authorization blocked. See `docs/saas/multi-tenancy/AI_PHASE_2.8E.6_FINAL_ACCEPTANCE.md`.
+
+
+## Phase 2.8F.0 (2026-12-14)
+
+- [x] Phase 2.8F.0 (audit and architecture) documented.
+- [x] Phase 2.8F.1 (credentials and identities) — implemented boundary with a non-productive SecretStore. See `AI_PHASE_2.8F.1_ACCEPTANCE.md`.
+- [x] Phase 2.8F.2 (budgets, ledger, fairness) — implemented boundary, evidence in its acceptance file.
+- [x] Phase 2.8F.3 (tool and external-effect boundary) — implemented boundary, evidence in its acceptance file.
+- [ ] Phase 2.8F.4 (reconciliation and approval) — not started.
+- [ ] Phase 2.8F.5 (parser, OCR, adapters) — not started.
+- [ ] Phase 2.8F.6 (security and acceptance) — not started.
+
+No provider, parser or OCR engine is approved. Commercial authorization remains
+blocked. See `docs/saas/multi-tenancy/AI_PHASE_2.8F.0_ARCHITECTURE_ACCEPTANCE.md`.
+
+## Phase 2.8F.2 - resource budgets, usage ledger and quotation fairness
+
+- Budget authority in PostgreSQL: versioned policies, UTC periods, durable
+  reservations, idempotent settlement, uncertain holds, overage and an
+  append-only ledger with verifiable projections.
+- E6-F04 fixed by adding the `quotation` class to the existing tenant work
+  scheduler and bounding per-tenant in-flight requests.
+- Migration 103; no tenant policy, grant, capability or provider enabled.
+- Billing, prices, real providers, parser/OCR, universal reconciliation and
+  commercial autonomy remain out of scope.
+- Evidence and verdicts: `AI_PHASE_2.8F.2_ACCEPTANCE.md`.
+
+
+## Phase 2.8F.3 - external operation catalogue, effect binding and controlled transport
+
+- [x] Additive migration `00000000000104_external_effect_authorization_and_binding`:
+      closed `provider_operation_catalog` (11 operations, all blocked,
+      immutable), `external_tools` capability enum value, catalogue-only
+      `tenant.tools.external.execute` permission with no grant,
+      `external_effect_bindings`, `external_effect_budget_bindings`,
+      append-only `external_effect_evidence`, and ownership/identity/lifecycle/
+      hold/evidence triggers. Fresh and 103 → 104 upgrade verified on disposable
+      PostgreSQL.
+- [x] Closed operation catalogue and server-derived request/destination/
+      credential/budget policy; every production entry blocked; no HTTP route
+      or OpenAPI change.
+- [x] `ExternalEffectGateway` with default-off gate, authorization port,
+      pre-call revalidation, credential lease revalidation, durable binding
+      before send, output guard, replay/conflict semantics and fenced outcome.
+- [x] Control-time SSRF policy and resolve-and-pin destination; controlled
+      HTTPS transport refusing redirects, compression, non-JSON and
+      byte/timeout excess; local TLS tests only.
+- [x] Budget reserve-before-dispatch and exact hold binding; confirmed settles
+      the held quantity, definitive failure releases with `not_invoked`
+      evidence, uncertain retains the hold; no settlement on stale fence.
+- [x] Unit + PostgreSQL suites for boundary, triggers and upgrade; full
+      backend unit suite verified 2397 passed / 3 skipped; PostgreSQL suite
+      results recorded in `AI_PHASE_2.8F.3_ACCEPTANCE.md`.
+- [x] Documentation: six Phase 2.8F.3 documents, ADR-009, design/security docs
+      and this register updated.
+- [ ] Reconciliation and human approval (Phase 2.8F.4) — not started.
+- [ ] Real provider adapters, parser/OCR, network egress policy, production
+      wiring and independent review — not started/blocked.
+
+No provider, tool, capability, permission grant, tenant policy, IAM identity
+or secret was enabled. No commit or push was made.
+
+## Phase 2.8F.5.0 - readiness and dependency approval gate
+
+- [x] Re-validated F.4: 17 unit, 19 PostgreSQL, 104→105 upgrade, F.3/F.2
+      regression 38/38, full backend unit suite, frontend suite/typecheck/build.
+- [x] Inventoried the baseline: 111 models, 82 enums, 106 migration directories,
+      14 capabilities, 13 external-effect routes (the F.4 report said 11), gates
+      default-off, no grant for the four F.4 permissions.
+- [x] Evaluated exact candidates without installing: `pdfjs-dist@6.5.438`,
+      system Tesseract 5.5.0 / `tesseract.js@7.0.0`, `@napi-rs/canvas@1.2.1`,
+      `@google-cloud/secret-manager@8.1.0`, with licenses, engines,
+      dependencies, integrity hashes and OSV queries.
+- [x] Defined the isolated document runtime (tiers, controls, protocol, limits,
+      cleanup, recovery, one test per guarantee). `child_process` is not
+      claimed as isolation.
+- [x] Audited budget coverage across seven consumers: one wired, zero enforced,
+      six bypass paths; RB-LIMITS remains open.
+- [x] Recorded twelve approval decisions (A-L), all pending explicit approval,
+      and ten verdicts.
+- [ ] Install any dependency, implement F.5.1, or enable a provider — **not
+      started, by design**.
+
+No dependency was installed, no migration was created, no grant was added and
+no tenant, provider, parser or OCR was enabled. No commit or push was made.
+Evidence: `AI_PHASE_2.8F.5.0_READINESS_ACCEPTANCE.md`.
+
+## Phase 2.8F.5.1 (2026-12-15)
+
+- [x] Pin and install `pdfjs-dist@6.5.438` after integrity/OSV validation.
+- [x] Implement the sandboxed native PDF extractor and strict IPC.
+- [x] Enforce `document_pages` budget around the real parser.
+- [x] Real isolation, corpus and PostgreSQL budget tests.
+- [x] F.5.2: local OCR, rasterization and the separate OCR budget operation.
+- [ ] Object-stream decision and Tier 2 runtime.
+- [ ] RB-LIMITS, D-REC, RB-IDENTITY, RB-INV, RB-CAPACITY, D-REVIEW, D-RET.
+
+## Phase 2.8F.5.3 (2026-12-15)
+
+- [x] Validate `@google-cloud/secret-manager@8.1.0` metadata and integrity.
+- [x] Record the Node `>=22` incompatibility with `node:20-alpine`; install nothing.
+- [x] Implement `GcpSecretManagerSecretStore` behind the injected SDK boundary.
+- [x] Closed reference grammar, exact numeric version and server-built resource name.
+- [x] CRC32C, UTF-8, size and control-character payload validation.
+- [x] Bounded error classification, timeout and retries disabled.
+- [x] CredentialResolver operation binding and post-await revalidation preserved.
+- [x] 56 unit tests and 6 real-PostgreSQL tests with an injected client.
+- [x] Identity/IAM candidate runbook (not executed).
+- [ ] Owner authorization of SDK `6.3.0` or a Node 22+ runtime.
+- [ ] `RB-IDENTITY`, `RB-LIMITS`, `RB-INV`, `RB-CAPACITY`, `D-REVIEW`, `D-RET`, `D-REC`.
+
+## Phase 2.8F.5.3.1 (2026-12-15)
+
+- [x] Confirm Node 20 is EOL and the SDK requires Node `>=22`.
+- [x] Evaluate Node 22.24.0; reject it after the OCR sandbox WASM OOM.
+- [x] Pin Node 24.24.0 LTS by tag + digest in Dockerfiles, CI and `.nvmrc`.
+- [x] Install `@google-cloud/secret-manager@8.1.0` exactly.
+- [x] Pin `google-gax@6.18.0` / `google-auth-library@11.4.0` for that subtree.
+- [x] Verify the real SDK contract on a local gRPC transport (5 tests).
+- [x] Build backend/frontend images; start API, worker and frontend.
+- [x] Full regression under Node 24.24.0 (backend, PostgreSQL, frontend).
+- [ ] GCP identity/IAM and a real ADC flow (`RB-IDENTITY`).
+- [ ] F.5.4 provider selection, data policy, output schema and budget wiring.
+
+## Phase 2.8F.5.4.0 (2026-12-15) — design/readiness only
+
+Scope overrides prior functional-phase instructions for this checkpoint:
+**evaluation, directed local checks and documentation only**. No new
+dependency, functional code, schema or migration. Preserve `develop`, existing
+dirty work, runtime pins and `docker_nuke.sh`; no commit/push/deploy.
+
+- [x] Recover AGENTS/SDD-style odd records, Engram, CodeGraph and Git evidence.
+- [x] Confirm 111 models / 82 enums / 107 migrations (last 106), Node 24.24.0
+  and installed Secret Manager 8.1.0; retain independent 768 MiB runtime.
+- [x] Recheck effective providers and budget coverage (3/7 wired, two local
+  document guards demonstrated; AI/extraction/quotations/outbox uncovered).
+- [x] Fresh targeted tests: **15 suites, 295/295** with ambient `.env` reads
+  blocked; reuse full F.5.3.1 regression as **historical** evidence.
+- [x] Evaluate official model/schema/usage/pricing/terms documentation without
+  provider calls; recommend OpenAI `gpt-5.4-mini-2026-03-17`, Anthropic
+  `claude-sonnet-5-5` secondary, both pending approval.
+- [x] Define minimized text-only candidate contract, closed fields/evidence,
+  prompt-injection boundary, credential/three-unit budget/transport/uncertain
+  design and 60-fixture synthetic corpus plan (not executed).
+- [x] Record required future extraction effect-kind/catalogue/receipt/atomicity
+  changes; no migration implemented or historical migration modified.
+- [x] Create seven requested documents; update ten existing records.
+- [ ] Owner approval of decisions A–L and future additive database scope.
+- [ ] F.5.4.1 authorized adapter/credential/budget implementation — **NOT STARTED**.
+- [ ] Any real synthetic-only provider experiment — **NOT AUTHORIZED**.
+- [ ] Real-data transfer, IAM/credentials/policies/grants/tenant enablement —
+  **NOT AUTHORIZED / NOT PERFORMED**.
+- [ ] RB-IDENTITY, RB-LIMITS, RB-INV, RB-CAPACITY, D-REVIEW, D-RET, D-REC.
+
+Technical design does not authorize commercial operation. Evidence/decisions:
+`docs/saas/multi-tenancy/AI_PHASE_2.8F.5.4.0_READINESS_ACCEPTANCE.md`.
+
+## Phase 2.8F.5.4.1 update (2026-12-15)
+- [x] F.5.4.1: OpenAI Responses adapter codec/adapter, P-13 credential-kind enforcement, StructuredExtractionJob effect binding (migration 107), measured usage + atomic settlement, local TLS contract. Operations remain blocked/default-off. F.5.4.2 not started.
+
+## Phase 2.8F.5.4.1.1 update (2026-12-15)
+- [x] F.5.4.1.1: lease-recovery decision matrix, pinned durable-result adoption, containment without re-invocation, and multiprocess SIGKILL crash injection A-H on real PostgreSQL. Orphan hold and post-settlement recovery remain documented conditions. F.5.4.2 not started.
+
+## Phase 2.8F.5.4.2 update (2026-12-15)
+- [x] F.5.4.2: deterministic evidence/value support policy; provider ambiguity preserved as review state; allowed-field projection with sensitive fields withheld; envelope model-identity check; page extraction-method check; contradictory extraction state propagated into QuotationCase consolidation; invoice-value confirmation in readiness ruleset v2; reproducible synthetic quotation corpus. Migration 108 not required. F.5.4.3 not started.
+- [ ] Cross-schema field mapping (brand→make, particularUse→privateUse, person-type vocabulary, adaptations/specialEquipment type) remains a product decision.
+- [ ] Real-model evaluation, real credentials, data transfer and tenant enablement remain NOT AUTHORIZED / NOT PERFORMED.
+
+## Phase 2.8F.5.4.2.1 update (2026-12-16)
+- [x] F.5.4.2.1: closed versioned extraction→quotation mapping contract (brand→make, particularUse→privateUse, personType equivalence, explicit-declaration booleans, invoiceValue minor units) with state-capping and durable provenance; sentinel-verified minimization boundary (page text sent verbatim — real-data transfer stays blocked); evidence-integrity boundary tests; readiness fix for absent optional fields; 12-test real E2E (PDF.js/Tesseract → OpenAI adapter over local TLS → QuotationCase). Migration 108 not required. F.5.4.3 not started.
+- [ ] Full regression evidence on the pinned Node.js 24.24.0 runtime (image verified; host evidence on 24.22.3).
+- [ ] Real-model evaluation, privacy/retention approval, real credentials and tenant enablement remain NOT AUTHORIZED / NOT PERFORMED.
+
+## Phase 2.9A/B update — SaaS local MVP reorientation (2026-12-15)
+- [x] Roadmap reoriented: Phase 2.9 Frontend SaaS → Phase 3 Platform Administration → Phase 4 Plans/Subscriptions/Billing → Phase 5 Inventory → Phase 6 Commercial Catalog → Phase 7 Local Deployment & Functional Acceptance. Phase 2.8 AI work deferred with gates intact, not cancelled (`docs/saas/AI_PHASE_2.8_DEFERRED_WORK.md`).
+- [x] 2.9A inventory/architecture/navigation docs under `docs/saas/` (SAAS_LOCAL_MVP_ROADMAP, SAAS_FRONTEND_INVENTORY, SAAS_FRONTEND_ARCHITECTURE, SAAS_NAVIGATION_AND_BRANDING, SAAS_LOCAL_ACCEPTANCE_CHECKLIST).
+- [x] 2.9B platform admin at `/platform/*`: SUPER_ADMIN guard + layout (sidebar, breadcrumbs, mobile sheet), real tenants dashboard/list/detail with persisted branding, audited status change and capability toggles against existing `/tenants` API. Honest pending placeholders (no fake data) for users/plans/subscriptions/usage/providers/audit/settings.
+- [x] 2.9B workspace: dynamic tenant brand in sidebar header, tenant selector moved into desktop/mobile headers, breadcrumbs, disabled Commerce/Subscription nav entries with reasons, central-admin link only for SUPER_ADMIN.
+- [x] Safe branding lib (`lib/shared/tenant-branding.ts`) reused by existing provider: opaque hex only, http(s)/site-relative logo only, control-stripped names.
+- [x] Evidence: frontend typecheck 0 errors; 116 files / 693 tests passed (+19 new); production build OK incl. all `/platform/*` routes; local build smoke 200s and `/admin` 307. Backend untouched in this checkpoint (reported baseline 2638 unit / 1169 PostgreSQL not re-run). Local runtime was Node v24.22.3 vs approved 24.24.0 — align in Phase 7.
+- [ ] No contracts yet: global users, audit query, plans/subscriptions/billing, inventory, catalog (Phases 3-6). Workspace screens still on legacy platform APIs pending incremental `/tenant/*` migration.
+- [ ] Commercial rollout blockers remain OPEN; nothing in 2.9 enables AI/providers/messaging by default. No commit/push/deploy.

@@ -847,3 +847,447 @@ no automatic grants. Counts and residual failures are recorded in
 - Unit: wait config schema validation and the wait/runnable type boundary.
 - Run with the local disposable PostgreSQL runner:
   `DATABASE_URL=postgresql://... npx jest --config=jest.postgres.config.js --runInBand <file>`.
+
+<!-- phase-2.8d.5 -->
+## Phase 2.8D.5 consolidation (2026-12-13)
+
+This document remains authoritative for its scope. Phase 2.8D.5 did not change
+its prior conclusions; final evidence is recorded in
+`WORKFLOW_PHASE_2.8D.5_FINAL_ACCEPTANCE.md`, `WORKFLOW_FINAL_SECURITY_REVIEW.md`,
+`WORKFLOW_ADVERSARIAL_TEST_MATRIX.md`, `WORKFLOW_CROSS_WORKLOAD_FAIRNESS_REPORT.md`,
+`WORKFLOW_OPERATIONAL_READINESS.md` and `WORKFLOW_PHASE_2.8E_HANDOFF.md`.
+Open items stay as listed there; no gate was enabled and no grant was added.
+
+<!-- phase-2.8d.5.1 -->
+## Phase 2.8D.5.1 corrective checkpoint
+
+- New PostgreSQL evidence: `work-class-fairness.postgres.test.ts` (mixed
+  outbox/bulk equals the independent run; class-scoped deferral; suspended
+  tenant; restart; asymmetric backlog) and
+  `work-class-fairness-upgrade.postgres.test.ts` (real 96 → 97 upgrade).
+- New unit evidence: `workflow-consumer-runtime.test.ts` (default-off,
+  fail-closed configuration, one interval, no overlap, shutdown, retry) and
+  `ai-execution-dispatcher.test.ts`.
+- Adversarial additions: environment/global path access, prototype keys in
+  step configuration and closed recursive admission.
+- Adversarial matrix: 29 DIRECT / 3 PARTIAL (#9, #11, #18).
+- Evidence: `WORKFLOW_PHASE_2.8D.5.1_ACCEPTANCE.md`,
+  `CROSS_WORKLOAD_FAIRNESS_PARTITION.md`.
+
+## Phase 2.8E.1 results
+
+Executed on 2026-12-14 against a disposable PostgreSQL 16 database. Commands
+are run from `backend/` with `DATABASE_URL` pointing at the local disposable
+server; no shared database was migrated.
+
+```sh
+pnpm typecheck              # passed
+pnpm typecheck:test         # passed
+pnpm test                   # 2167 passed, 3 skipped (216 suites passed, 2 skipped)
+pnpm exec jest --runInBand --runTestsByPath \
+  src/__tests__/unit/inbound-workflow-event.producer.test.ts   # 9/9
+pnpm exec jest --config=jest.postgres.config.js --runInBand --runTestsByPath \
+  src/__tests__/postgres/inbound-workflow-resume.postgres.test.ts        # 15/15
+pnpm exec jest --config=jest.postgres.config.js --runInBand --runTestsByPath \
+  src/__tests__/postgres/workflow-waits.postgres.test.ts                 # 34/34
+pnpm exec jest --config=jest.postgres.config.js --runInBand --runTestsByPath \
+  src/__tests__/postgres/workflow-waits-upgrade.postgres.test.ts         # 4/4
+pnpm exec jest --config=jest.postgres.config.js --runInBand --runTestsByPath \
+  src/__tests__/postgres/inbound-event-catalog-upgrade.postgres.test.ts  # 2/2
+```
+
+The new PostgreSQL suite covers signed webhooks, wrong/other-line signatures,
+manipulated line metadata, foreign message id, forged payload tenant, incompatible
+line reconstruction, idempotency, insufficient schema, human-control containment,
+expiration, concurrent consumers, the production gate, the early-event commit
+race, revoked original authority and a real child-process crash before/after
+commit. Full-suite results are consolidated in
+`AI_PHASE_2.8E.1_ACCEPTANCE.md`. The full PostgreSQL run finished with **955
+passed, 1 skipped, 0 failed (80/80 suites)**; the 2.8D.5.1 invalidation-latency
+failure did not reproduce and remains unresolved.
+
+## Phase 2.8E.2 handover evidence
+
+Commands (same runners as above):
+
+- `npx jest --runInBand` → **2172 passed, 3 skipped** (baseline 2167 + the 5 new
+  control-state unit tests).
+- `npx jest --config=jest.postgres.config.js --runInBand` → see
+  `AI_PHASE_2.8E.2_ACCEPTANCE.md` for the recorded count.
+- Focused:
+  - `workflow-waits.postgres.test.ts` → 40/40 (34 inherited + 6 handover cases)
+  - `conversational-ticket-binding.postgres.test.ts` → 5/5 (adversarial #9)
+  - `tenant-messaging-http.postgres.test.ts` → 43/43 (28 inherited + 6 release
+    cases + HTTP auth matrix)
+  - `ai-execution-authorization.postgres.test.ts` → 12/12 (2 new resume-after-
+    control cases)
+  - `conversational-control.test.ts` → 5/5
+
+No assertion was weakened. The 2.8E.1 suite that creates conversations now
+creates their mandatory `ConversationMeta` row: without it the control state is
+unknown and every automated boundary correctly fails closed.
+
+## Phase 2.8E.3 commands and results (2026-12-14)
+
+| Command | Result |
+| --- | --- |
+| `npx prisma validate` | pass |
+| `npx prisma generate` | pass |
+| `npm run typecheck` | pass |
+| `npm run typecheck:test` | pass |
+| `npm run lint` | pass (3 pre-existing warnings, 0 errors) |
+| `npm run build` | pass |
+| `npm test` | 221 passed suites, 2201 passed, 3 skipped |
+| `npm run test:postgres` | 83 passed suites, 993 passed, 1 skipped |
+| `npm test` (frontend) | 111 files, 674 passed |
+| `npm run typecheck` (frontend) | pass |
+| `npm run build` (frontend) | pass |
+
+New suites: `document-processing.postgres.test.ts` (15),
+`document-processing-upgrade.postgres.test.ts` (3) and four document unit suites
+(29). No assertion was weakened and no previous result was reused.
+
+## Phase 2.8E.4 structured extraction (2026-12-14)
+
+New suites:
+
+- `backend/src/__tests__/unit/extraction/extraction-schema.test.ts`
+- `backend/src/__tests__/unit/extraction/extraction-validation.test.ts`
+- `backend/src/__tests__/postgres/structured-extraction.postgres.test.ts`
+- `backend/src/__tests__/postgres/structured-extraction-upgrade.postgres.test.ts`
+
+Commands:
+
+```
+cd backend
+npx prisma validate
+npx prisma generate
+npx tsc --noEmit
+npx tsc --noEmit -p tsconfig.test.json
+npm run lint
+npm run build
+npm test
+npm run test:postgres
+```
+
+The PostgreSQL suite uses a disposable database and applies every migration
+from zero. The upgrade suite stops at migration 99, seeds a real document
+result, then deploys 100 and asserts preservation and physical rejection.
+
+## Phase 2.8E.5 quotation suites
+
+- `src/__tests__/unit/quotations/` - readiness, consolidation, state machine and
+  fake adapter.
+- `src/__tests__/postgres/quotation-cases.postgres.test.ts` - ownership,
+  composite FKs, triggers, readiness, idempotency, concurrent claim, fencing,
+  uncertain, timeout, retry, cancellation and terminal-state protection.
+- `src/__tests__/postgres/quotation-workflow.postgres.test.ts` - case inside a
+  durable workflow with `domain_tool`, `WorkflowWait`, one authenticated resume
+  and a case/execution link without absorption.
+- `src/__tests__/postgres/structured-extraction-http.postgres.test.ts` - the
+  2.8E.4 pending HTTP end-to-end extraction through the real middleware chain
+  (JWT, active session, TenantContext, membership, permissions) and two tenants.
+- Additional 2.8E.4 pending evidence in
+  `structured-extraction.postgres.test.ts`: a real textual citation that does not
+  semantically match the candidate value never becomes confirmed, and two
+  concurrent confirmations serialize while the original extraction value is
+  preserved. `StructuredExtractionRepository.confirmField` uses a conditional
+  update (state + `decided_at IS NULL`) so the loser changes nothing.
+
+## Phase 2.8E.6 final acceptance run (2026-12-14)
+
+Environment: local disposable PostgreSQL 16 (Docker). The PostgreSQL runner
+creates and drops its own database; no shared database was migrated. Synthetic
+fixtures, fake storage and fake providers only.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Prisma validate | `npx prisma validate` | PASS |
+| Prisma generate | `npx prisma generate` | PASS |
+| Fresh migrations | `prisma migrate deploy` on an empty DB | PASS (102 applied) |
+| Upgrade 100 -> 101 | deploy at 100, then deploy 101 | PASS |
+| Typecheck | `npx tsc --noEmit` | PASS |
+| Test typecheck | `npx tsc --noEmit -p tsconfig.test.json` | PASS |
+| Lint | `npx eslint "src/**/*.{ts,tsx}"` | 0 errors, 3 pre-existing warnings |
+| Build | `npm run build` | PASS |
+| Unit suite | `jest --runInBand` | 2277 passed, 3 skipped, 0 failed (2280) |
+| PostgreSQL suite | `jest --config=jest.postgres.config.js --runInBand` | 1052 passed, 1 skipped, 0 failed (88 suites) |
+| Frontend suite | `npm test` in `frontend` | 674 passed (111 files) |
+| Frontend typecheck / build | `tsc --noEmit`, `npm run build` | PASS / PASS |
+
+The unit baseline grew from 2275 to 2277 because two tests were added for the
+quotation consumer binding; no assertion was weakened. See
+`AI_PHASE_2.8E.6_FINAL_ACCEPTANCE.md`.
+
+## Phase 2.8F.1 - credential boundary
+
+New suites:
+
+- `backend/src/__tests__/unit/credentials/credential-resolver.test.ts`
+  (exact owner, no fallback, gate, authorization, resource binding, legacy
+  backend denial, backend unavailable, cache non-revival, audit redaction,
+  lease disposal).
+- `backend/src/__tests__/unit/credentials/credential-ownership.test.ts`
+  (tagged owner, columns, malformed owner rejection, resource binding).
+- `backend/src/__tests__/unit/credentials/fake-secret-store.test.ts`
+  (available, missing, missing version, disabled, permission, timeout,
+  unavailable).
+- `backend/src/__tests__/unit/whatsapp/line-resolution-private-context.test.ts`
+  (private context requires a tenant; foreign/unknown line never falls back;
+  tenant default only; inactive line; foreign external identifier;
+  owner-scoped cache).
+- `backend/src/__tests__/postgres/provider-credentials.postgres.test.ts`
+  (composite ownership FK, CHECKs, NULL-safe identity uniqueness, single active
+  version, terminal revocation, append-only evidence, rotation, revocation,
+  concurrent activation on two connections, sentinel non-persistence).
+
+Commands:
+
+```
+cd backend
+npx prisma validate && npx prisma generate
+npx tsc --noEmit && npx tsc --noEmit -p tsconfig.test.json
+NODE_OPTIONS="--experimental-vm-modules" npx jest --config jest.config.js --runInBand
+NODE_OPTIONS="--experimental-vm-modules" npx jest --config=jest.postgres.config.js --runInBand
+```
+
+The `--experimental-vm-modules` flag is mandatory: without it dynamic imports in
+existing tests fail for environmental reasons.
+
+## Phase 2.8F.2 evidence
+
+All commands run from `backend/`. PostgreSQL runs are disposable databases on
+the local compose server; no shared database is migrated.
+
+| Run | Command | Result |
+| --- | --- | --- |
+| Backend suite | `npm test` | 2306 passed, 3 skipped, 0 failed (231 suites passed, 2 skipped) |
+| Budget authority | `npx jest --config=jest.postgres.config.js --runInBand src/__tests__/postgres/resource-budget.postgres.test.ts` | 24/24 |
+| Quotation fairness | same runner, `quotation-fairness.postgres.test.ts` | 8/8 |
+| Quotation + fairness regression | same runner: quotation-cases, quotation-workflow, fair-work-selection, work-class-fairness, fairness-upgrade | 36/36 |
+| Credentials unit | `npx jest --runInBand src/__tests__/unit/credentials/credential-resolver.test.ts` | 12/12 (includes the revocation barrier) |
+| Credentials PostgreSQL | same postgres runner, `provider-credentials.postgres.test.ts` | 9/9 |
+| Fresh | `prisma migrate deploy` on an empty disposable database | all 103 migrations applied |
+| Upgrade with data | deploy through 101, insert a tenant, deploy 102 and 103 | tenant preserved; new tables present |
+
+The budget tests use parallel real transactions for the concurrent reservation
+case, not persistence mocks. The fairness tests keep the legacy FIFO query
+verbatim as before-behavior evidence.
+
+### Full regression of the final tree
+
+| Run | Command | Result |
+| --- | --- | --- |
+| Full PostgreSQL suite | `npm run test:postgres` | 1092 passed, 1 failed, 1 skipped |
+| Failing suite alone | `authorization-invalidation.multiprocess.postgres.test.ts` | 2/2 passed, p95 1476 ms |
+| Frontend suite | `npm test` in `frontend/` | 111 files, 674 tests passed |
+| Frontend typecheck / build | `npm run typecheck`, `npm run build` | pass |
+| Backend build | `npm run build` | pass |
+| Backend lint | `npm run lint` | 0 errors, 3 pre-existing warnings |
+
+The single PostgreSQL failure was a latency assertion (p95 < 5000 ms) in the
+two-process authorization-invalidation sample, measured at 102585 ms while
+frontend tests, typecheck and lint were running concurrently on the same host.
+It passes alone. This is recorded as an environmental contention failure, not
+as proof that the whole suite is green: a complete re-run without contention has
+not been performed.
+
+## Phase 2.8F.5.0 evidence (2026-12-15)
+
+Fresh runs in this checkpoint. PostgreSQL runs use the disposable-database
+harness; no shared database is migrated. No dependency was installed and no real
+document, secret or provider was used.
+
+| Run | Command | Result |
+| --- | --- | --- |
+| Backend unit suite (full) | `npm test` | **234 suites passed, 2 skipped; 2414 passed, 3 skipped, 0 failed** |
+| F.4 reconciliation unit | `npx jest --runInBand src/__tests__/unit/external/external-approval-reconciliation.test.ts` | **17/17** |
+| F.4 reconciliation PostgreSQL | `npx jest --config=jest.postgres.config.js --runInBand src/__tests__/postgres/external-effect-reconciliation.postgres.test.ts` | **19/19** |
+| 104 → 105 upgrade | same runner, `external-effect-reconciliation-upgrade.postgres.test.ts` | **1/1** |
+| F.3 boundary + F.2 budget regression | same runner, `external-effect-boundary.postgres.test.ts resource-budget.postgres.test.ts` | **38/38** |
+| Backend typecheck | `npm run typecheck`, `npm run typecheck:test` | pass |
+| Frontend suite | `pnpm test` in `frontend/` | **111 files, 674 tests passed** |
+| Frontend typecheck | `pnpm typecheck` | pass |
+| Frontend build | `pnpm build` | pass |
+| Full PostgreSQL suite | `npm run test:postgres` | **95 suites passed; 1128 passed, 1 skipped** |
+
+Tests not present: dedicated negative tests for the migration-105 trigger
+scenarios "settlement not committed", "settlement of another effect", and
+"settlement of another attempt". They are enforced by inspected trigger
+predicates; the gap is recorded in the readiness acceptance.
+
+The parser/OCR/isolation tests (`ISO-01..ISO-17`) are designed but **not
+implemented**; no parser or OCR engine is installed.
+
+## Phase 2.8F.5.1 document sandbox tests (2026-12-15)
+
+- `document-sandbox.supervisor.test.ts`: 12 real-process isolation tests
+  (network, environment, filesystem, write, timeout, process group, memory, CPU,
+  output cap, cleanup, unavailable rejection).
+- `document-native-pdf-corpus.test.ts`: 17 tests over the synthetic corpus and
+  pipeline semantics.
+- `document-processing.postgres.test.ts`: budget reservation/settlement,
+  insufficient capacity, tenant isolation, replay, conservative interruption and
+  a real sandbox end-to-end run under a budget hold.
+- These require `bwrap` and unprivileged user namespaces; absence yields skips,
+  never mocks. Run with the standard `NODE_OPTIONS=--experimental-vm-modules`
+  test script.
+
+## Phase 2.8F.5.2 · local OCR
+
+- Build the runtime once with `node scripts/prepare-document-ocr-runtime.mjs`
+  (pinned debs, tessdata_fast by commit and SHA-256; gitignored output).
+- `backend/src/__tests__/unit/documents/document-ocr-sandbox.test.ts`: real
+  Tesseract and rasterization plus isolation (network, env/secret, filesystem,
+  read-only runtime, process-group kill, memory, fail-closed, cleanup).
+- `backend/src/__tests__/unit/documents/document-ocr-corpus.test.ts`: synthetic
+  CER/WER with predeclared thresholds and containment cases.
+- `backend/src/__tests__/unit/documents/document-hybrid-extraction.test.ts`:
+  native-first classification, merge, one OCR call per page, OCR budget
+  reserve/settle/interrupt/timeout, partial completeness.
+- `backend/src/__tests__/unit/documents/document-ocr.protocol.test.ts`:
+  adversarial closed-protocol decoding.
+- `backend/src/__tests__/postgres/document-processing.postgres.test.ts`:
+  `local OCR budget enforcement` (separate holds, no native authorization,
+  insufficient capacity, conservative interruption, replay, real end to end).
+- `backend/src/__tests__/postgres/document-ocr-budget-upgrade.postgres.test.ts`:
+  real 105 → 106 upgrade.
+- Without the prepared runtime, OCR tests skip explicitly; they never use a fake
+  to claim real OCR.
+
+## Phase 2.8F.5.3 - GCP Secret Manager
+
+- `backend/src/__tests__/unit/credentials/gcp-secret-manager.secret-store.test.ts`:
+  56 tests with an injected SDK client - reference grammar, owner/provider/
+  purpose mismatches, project allowlist, `latest`, exact version, CRC32C,
+  UTF-8, size, error mapping, timeout, gate, no environment fallback, audit
+  redaction, describe states and idempotent close. No GCP call.
+- `backend/src/__tests__/postgres/gcp-secret-manager-credential-resolution.postgres.test.ts`:
+  6 tests with real PostgreSQL - exact owner/version, cross-tenant and sibling
+  line denial, revocation during resolution, rotation, lease expiry, invalid
+  payload with no fallback.
+- Commands: `npm test` (backend), `npm run test:postgres` (disposable
+  PostgreSQL), `npx tsc --noEmit`, `npx tsc --noEmit -p tsconfig.test.json`,
+  `npm run lint`, `npm run build`.
+- No real GCP project or secret: the SDK client talks only to a local gRPC
+  server with synthetic auth, and the adapter's client is injected elsewhere.
+
+## Phase 2.8F.5.3.1 - Node 24 runtime and real SDK contract
+
+- Runtime under test: **Node.js 24.24.0** (official tarball verified against
+  `SHASUMS256.txt`), not the host binary. Node 22.24.0 was rejected after the
+  OCR sandbox child aborted with a WASM OOM under the 768 MiB cgroup.
+- `backend/src/__tests__/unit/credentials/gcp-secret-manager.sdk-contract.test.ts`:
+  5 tests with the **real** `@google-cloud/secret-manager@8.1.0` client against
+  an in-process `@grpc/grpc-js` server on `127.0.0.1` - exact resource name,
+  payload/CRC shape, one attempt with `retry:null` on `UNAVAILABLE`, deadline,
+  metadata read.
+- Full evidence: `NODE_RUNTIME_MODERNIZATION_REPORT.md`,
+  `AI_SECRET_MANAGER_SDK_COMPATIBILITY_VERIFICATION.md`,
+  `AI_PHASE_2.8F.5.3.1_ACCEPTANCE.md`.
+
+## Phase 2.8F.5.4.0 — documentation-only provider readiness
+
+Fresh run under **Node 24.24.0**: **15 suites, 295 passed, 0 skipped,
+0 failed**, exit 0 (Jest 3.713 s). Existing tests only; no functional/test
+code or dependency changed.
+
+| Selected tests | Fresh count |
+| --- | --- |
+| `unit/credentials/`: resolver, ownership, fake store, GCP store, real SDK/local gRPC | 81 (includes SDK 5/5) |
+| `unit/external/`: gateway, approval/reconciliation, controlled local HTTPS | 108 |
+| `unit/extraction/`: schema and hostile/field/evidence validation | 45 |
+| Document hybrid/pipeline/content/text/OCR protocol | 61 |
+
+Run isolation: `env -i`, synthetic HOME without ADC, test-provided synthetic
+configuration, and a temporary preload **outside the repository** rejecting
+`.env`/`.env.*` reads before access. `dotenv.config()` otherwise attempts to
+load workspace files even with an empty process environment. Do not reproduce
+these checks using real ambient secrets. Local TLS/gRPC servers and injected
+provider/store doubles only; no cloud account or inference endpoint.
+
+Node binary and exact selection/temporary result path:
+`AI_PHASE_2.8F.5.4.0_READINESS_ACCEPTANCE.md` §3. No new repository harness,
+test skip or dependency is introduced.
+
+F.5.3.1's backend 2568/3 skipped, PostgreSQL 1153/1 skipped (97 suites),
+frontend 674, Prisma/fresh/typechecks/lint/build/Docker/shutdown are
+**historical** here, deliberately not repeated for documentation-only changes.
+No shared database was connected to or migrated.
+
+Future tests are defined, **not executed**, in
+`AI_STRUCTURED_EXTRACTION_EVALUATION_CORPUS_PLAN.md` and
+`AI_PHASE_2.8F.5.4_IMPLEMENTATION_PLAN.md`: real-provider usage, strict wire
+schema, minimization, extraction effect kind, atomic economic/result
+checkpoint, cancellation, uncertain/lost response, overage, stale receipt,
+no automatic retry. No synthetic corpus metric result or real-provider
+availability is claimed.
+
+Separate read-only synthetic diagnostic (outside Jest totals):
+`/tmp/opencode/f540-credential-kind-probe.cjs` reproduces **P-13** using the
+actual resolver with injected persistence/store ports. Both `api_key` and
+mismatched `session_cookie` resolve for `llm.generate`; gate-off control denies
+with zero store accesses. No DB/network/real secret, no repository test added.
+This confirms a missing kind check, **not** successful kind isolation.
+
+All gates/defaults/grants are unchanged. `git diff --check` initially found
+pre-existing EOF blank lines in source and several document tails; unrelated
+source is not rewritten in this checkpoint. **F.5.4.1 not started; commerce
+blocked.**
+
+## Phase 2.8F.5.4.1 update (2026-12-15)
+F.5.4.1 fresh suites: credential unit 5/88, targeted unit 23/390, local OpenAI
+TLS contract 1/9, targeted PostgreSQL 11/120. Full historical baselines were
+not rerun. Commands and honest gaps are recorded in
+[F.5.4.1 acceptance](AI_PHASE_2.8F.5.4.1_ACCEPTANCE.md).
+
+## Phase 2.8F.5.4.1.1 update (2026-12-15)
+Fresh integral runs under Node.js 24.24.0 after the last correction:
+
+| Suite | Result | Exit |
+| --- | --- | --- |
+| Backend | 248 suites (246 passed, 2 pending); 2614 tests (2611 passed, 3 skipped, 0 failed) | 0 |
+| PostgreSQL | 99 suites; 1170 tests (1169 passed, 1 skipped, 0 failed) | 0 |
+| Frontend | 111 files; 674 passed | 0 |
+| Backend typecheck / test typecheck / lint / build | Clean / clean / 0 errors (3 pre-existing warnings) / success | 0 |
+| Frontend typecheck / build | Clean / success | 0 |
+| Multiprocess crash recovery | 10/10 (windows A-H, adoption, integrity) | 0 |
+
+Commands are recorded in
+[F.5.4.1.1 acceptance](AI_PHASE_2.8F.5.4.1.1_ACCEPTANCE.md). Historical counts
+are not reused as fresh evidence.
+
+## Phase 2.8F.5.4.2 update (2026-12-15)
+Fresh runs under Node 24.22.3 (the approved 24.24.0 binary was not present in
+this environment) with a disposable PostgreSQL 16 container:
+
+| Check | Result | Exit |
+| --- | --- | --- |
+| Backend unit suite | 249 suites (247 passed, 2 skipped); 2641 tests (2638 passed, 3 skipped, 0 failed) | 0 |
+| Extractions unit | 6 suites; 94 passed | 0 |
+| Quotations unit | 4 suites; 31 passed | 0 |
+| Structured-extraction PostgreSQL | 5 suites; 56 passed | 0 |
+| Quotation PostgreSQL | 3 suites; 27 passed | 0 |
+| PostgreSQL full suite | 99 suites; 1170 tests (1169 passed, 1 skipped) | 0 |
+| Backend typecheck | Clean | 0 |
+
+The synthetic corpus runner is
+`src/__tests__/unit/extraction/quotation-synthetic-corpus.test.ts` (14 tests).
+Historical counts are not reused as fresh evidence.
+
+## Phase 2.8F.5.4.2.1 fresh evidence (2026-12-16)
+
+Run after the last functional change on the host Node.js 24.22.3 (pinned
+24.24.0 image verified; see the F.5.4.2.1 acceptance for the container
+condition), PostgreSQL suites run alone:
+
+| Check | Result | Exit |
+| --- | --- | --- |
+| Backend unit suite | 249 suites passed, 2 skipped (251); 2684 passed, 3 skipped | 0 |
+| Extraction+quotation unit subset | 12 suites; 171 passed | 0 |
+| PostgreSQL full suite | 100 suites; 1181 passed, 1 skipped (incl. 12-test document→quotation E2E) | 0 |
+| Frontend suite / typecheck / build | 111 files, 674 passed / clean / success | 0 |
+| Backend lint / typechecks / build / Prisma | 0 errors (3 pre-existing warnings) / clean / success / valid | 0 |
+
+Historical counts are superseded by these fresh figures; see
+[F.5.4.2.1 acceptance](AI_PHASE_2.8F.5.4.2.1_ACCEPTANCE.md).
