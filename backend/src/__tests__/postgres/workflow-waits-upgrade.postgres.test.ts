@@ -152,7 +152,7 @@ describe('Workflow waits migration upgrade 95 → 96', () => {
     const catalog = await prisma.$queryRaw<{ event_type: string; status: string }[]>`
       SELECT event_type, status FROM workflow_event_catalog ORDER BY event_type`;
     expect(catalog).toEqual([
-      { event_type: 'conversation.message_received', status: 'blocked' },
+      { event_type: 'conversation.message_received', status: 'enabled' },
       { event_type: 'customer.information_provided', status: 'enabled' },
     ]);
   });

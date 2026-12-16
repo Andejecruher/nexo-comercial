@@ -254,7 +254,10 @@ describe('concurrent workflow versioning', () => {
   });
 
   it('never modifies a published version after the race', async () => {
-    const published = await dbA.workflowVersion.findMany({ where: { definitionId, status: 'published' } });
+    const published = await dbA.workflowVersion.findMany({
+      where: { definitionId, status: 'published' },
+      orderBy: { id: 'asc' },
+    });
     expect(published.length).toBeGreaterThan(0);
     for (const row of published) {
       await expect(
@@ -264,6 +267,7 @@ describe('concurrent workflow versioning', () => {
     const snapshot = published.map((row) => ({ id: row.id, digest: row.digest, version: row.version }));
     const after = await dbA.workflowVersion.findMany({
       where: { id: { in: snapshot.map((row) => row.id) } },
+      orderBy: { id: 'asc' },
     });
     expect(after.map((row) => ({ id: row.id, digest: row.digest, version: row.version }))).toEqual(
       snapshot,

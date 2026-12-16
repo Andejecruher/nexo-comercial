@@ -4,6 +4,7 @@ import type { Application } from 'express';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { createTenantMessagingRouter } from '../../routes/tenant-messaging.routes';
+import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
 import { TenantCapabilityService } from '../../services/tenants/tenant-capability.service';
 import { ensureTenantOwnerAccess } from '../../repositories/tenant-membership.repository';
 import type { PrismaService } from '../../services/prisma.service';
@@ -187,6 +188,7 @@ beforeAll(async () => {
         prisma: db as PrismaService,
         capabilities,
         mediaStorage,
+        realtimeNotifier: new RealtimeNotifier(undefined, true),
       }),
     );
   });
@@ -673,4 +675,133 @@ describe('2.4D HTTP matrix — outbound stays disabled (28)', () => {
   });
 
 
+});
+
+/**
+ * Phase 2.8E.2 - the tenant-aware return-of-control contract.
+ *
+ * Same real middleware chain; the response is an allowlisted projection and
+ * the transition is audited and durable.
+ */
+describe('2.8E.2 HTTP matrix — return of control', () => {
+  let releaseId: string;
+
+  beforeAll(async () => {
+    releaseId = await makeConversation('convRelease', tenants.A!);
+    await db.conversation.update({
+      where: { id: releaseId },
+      data: { attendanceMode: 'human', botEnabled: false, assignedUserId: actors.managerA!.id },
+    });
+    await db.conversationMeta.update({
+      where: { conversationId: releaseId },
+      data: { flowState: 'HUMAN_FLOW', handoverAt: new Date() },
+    });
+    await db.assignment.create({
+      data: { tenantId: tenants.A!, conversationId: releaseId, userId: actors.managerA!.id },
+    });
+  });
+
+  it('requires authentication and the manage permission', async () => {
+    const anonymous = await post(`${BASE}/${releaseId}/release`, undefined, tenants.A);
+    expect(anonymous.status).toBe(401);
+    const reader = await post(`${BASE}/${releaseId}/release`, actors.readerA, tenants.A, {});
+    expect(reader.status).toBe(403);
+  });
+
+  it('returns an opaque 404 for a conversation of another tenant', async () => {
+    const res = await post(`${BASE}/${releaseId}/release`, actors.managerB, tenants.B, {});
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('CONVERSATION_NOT_FOUND');
+    const row = await db.conversation.findUniqueOrThrow({ where: { id: releaseId } });
+    expect(row.attendanceMode).toBe('human');
+  });
+
+  it('never exposes the FSM lock token in the control projection', async () => {
+    await db.conversationMeta.update({
+      where: { conversationId: releaseId },
+      data: { fsmLockToken: 'SYNTHETIC_FSM_TOKEN_SENTINEL_28E2', fsmLockedAt: new Date() },
+    });
+    const detail = await get(`${BASE}/${releaseId}`, actors.readerA, tenants.A);
+    expect(detail.status).toBe(200);
+    expect(JSON.stringify(detail.body)).not.toContain('SYNTHETIC_FSM_TOKEN_SENTINEL_28E2');
+    const list = await get(BASE, actors.readerA, tenants.A);
+    expect(JSON.stringify(list.body)).not.toContain('SYNTHETIC_FSM_TOKEN_SENTINEL_28E2');
+  });
+
+  it('rejects a reason outside the bounded schema', async () => {
+    const res = await post(`${BASE}/${releaseId}/release`, actors.managerA, tenants.A, {
+      reason: 'x'.repeat(201),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('returns control with an allowlisted response, audit and durable event', async () => {
+    const res = await post(`${BASE}/${releaseId}/release`, actors.managerA, tenants.A, {
+      reason: 'operator finished',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      conversationId: releaseId,
+      changed: true,
+      control: { previous: 'human_control', current: 'automated' },
+    });
+    const serialized = JSON.stringify(res.body);
+    expect(serialized).not.toMatch(/token|lease|prompt|secret/i);
+
+    const row = await db.conversation.findUniqueOrThrow({ where: { id: releaseId } });
+    expect(row.attendanceMode).toBe('bot');
+    expect(row.botEnabled).toBe(true);
+    expect(row.assignedUserId).toBeNull();
+    const meta = await db.conversationMeta.findUniqueOrThrow({
+      where: { conversationId: releaseId },
+    });
+    expect(meta.flowState).toBe('BOT_FLOW');
+    expect(meta.handoverAt).toBeNull();
+    expect(
+      await db.assignment.count({ where: { conversationId: releaseId, isActive: true } }),
+    ).toBe(0);
+    expect(
+      await db.auditLog.count({
+        where: { action: 'conversation.control_returned', targetId: releaseId },
+      }),
+    ).toBe(1);
+    expect(
+      await db.realtimeOutboxEvent.count({
+        where: { conversationId: releaseId, eventType: 'conversation.handover' },
+      }),
+    ).toBe(1);
+  });
+
+  it('is idempotent: a second return writes nothing', async () => {
+    const res = await post(`${BASE}/${releaseId}/release`, actors.managerA, tenants.A, {});
+    expect(res.status).toBe(200);
+    expect(res.body.data.changed).toBe(false);
+    expect(
+      await db.auditLog.count({
+        where: { action: 'conversation.control_returned', targetId: releaseId },
+      }),
+    ).toBe(1);
+    expect(
+      await db.realtimeOutboxEvent.count({
+        where: { conversationId: releaseId, eventType: 'conversation.handover' },
+      }),
+    ).toBe(1);
+  });
+
+  it('fails closed when the persisted state is inconsistent', async () => {
+    await db.conversation.update({
+      where: { id: releaseId },
+      data: { attendanceMode: 'bot', botEnabled: true },
+    });
+    await db.conversationMeta.update({
+      where: { conversationId: releaseId },
+      data: { flowState: 'HUMAN_FLOW', handoverAt: null },
+    });
+    const res = await post(`${BASE}/${releaseId}/release`, actors.managerA, tenants.A, {});
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('CONVERSATION_CONTROL_INCONSISTENT');
+    const row = await db.conversation.findUniqueOrThrow({ where: { id: releaseId } });
+    expect(row.attendanceMode).toBe('bot');
+    expect(row.botEnabled).toBe(true);
+  });
 });

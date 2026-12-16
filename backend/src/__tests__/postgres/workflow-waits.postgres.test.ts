@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import { PrismaClient, TenantStatus } from '@prisma/client';
 import type { Application } from 'express';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -9,6 +10,9 @@ import path from 'node:path';
 import request from 'supertest';
 import { env } from '../../config/env.config';
 import { createTenantWorkflowsRouter } from '../../routes/tenant-workflows.routes';
+import { ConversationRepository } from '../../repositories/conversation.repository';
+import { verifiedTenantMessagingScope } from '../../repositories/messaging-scope';
+import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
 import {
   TENANT_WORKFLOWS_EXECUTION_CANCEL_PERMISSION_SLUG,
   TENANT_WORKFLOWS_EXECUTION_READ_PERMISSION_SLUG,
@@ -58,6 +62,13 @@ const INPUT_SCHEMA = {
 const WAIT_SCHEMA = {
   type: 'object',
   properties: { text: { type: 'string', maxLength: 1000 } },
+  required: ['text'],
+  additionalProperties: false,
+};
+/** The inbound producer payload also carries the persisted message id. */
+const MESSAGE_EVENT_SCHEMA = {
+  type: 'object',
+  properties: { messageId: { type: 'string', maxLength: 64 }, text: { type: 'string', maxLength: 1000 } },
   required: ['text'],
   additionalProperties: false,
 };
@@ -181,6 +192,11 @@ async function newContext(tenantId: string): Promise<ResourceContext> {
   });
   const conversation = await db.conversation.create({
     data: { tenantId, citizenId: citizen.id },
+  });
+  // A complete conversation always has its control row. Without it the control
+  // state is unknown and every automated boundary fails closed.
+  await db.conversationMeta.create({
+    data: { conversationId: conversation.id, tenantId },
   });
   const message = await db.message.create({
     data: {
@@ -1005,7 +1021,7 @@ describe('expiration, cancellation and revocation', () => {
 });
 
 describe('closed catalogue and physical ownership', () => {
-  it('recognises but never enables a blocked event as a wait', async () => {
+  it('admits the inbound event as a wait candidate but never as a manual trigger', async () => {
     const context = await newContext(tenants.A!);
     const workflow = await createWorkflow(
       tenants.A!,
@@ -1016,15 +1032,36 @@ describe('closed catalogue and physical ownership', () => {
       input: { sourceMessageId: context.messageId },
       idempotencyKey: `key-${randomUUID()}`,
     });
-    expect(response.status).toBe(422);
-    expect(response.body.error?.code ?? response.body.code).toBe('WORKFLOW_WAIT_EVENT_NOT_ADMISSIBLE');
+    // Phase 2.8E.1: the event is admissible for waits admitted by the original
+    // principal. It is not a trigger: the execution starts only from the
+    // authenticated manual start above.
+    expect(response.status).toBe(202);
+    const executionId = response.body.data.id as string;
+
+    const executionsBefore = await db.workflowExecution.count({ where: { tenantId: tenants.A! } });
     const recorded = await repo.recordEvent({
       tenantId: tenants.A!,
       eventType: 'conversation.message_received',
       resourceId: context.conversationId,
       payload: { messageId: 'm-1' },
     });
-    expect(recorded.kind).toBe('not_admissible');
+    expect(recorded.kind).toBe('recorded');
+    expect(await db.workflowExecution.count({ where: { tenantId: tenants.A! } })).toBe(
+      executionsBefore,
+    );
+
+    await suspendExecution(executionId);
+    const wait = await waitOf(executionId);
+    const manual = await call(
+      'post',
+      `${BASE}/executions/${executionId}/waits/${wait.id}/resume`,
+      actors.resumerA!,
+      tenants.A!,
+      { payload: { text: 'manual' }, idempotencyKey: `resume-${randomUUID()}` },
+    );
+    expect(manual.status).toBe(403);
+    expect(manual.body.error?.code ?? manual.body.code).toBe('WORKFLOW_WAIT_MANUAL_RESUME_DENIED');
+    await cleanup(executionId);
   });
 
   it('requires the source message binding for a wait workflow', async () => {
@@ -1381,5 +1418,276 @@ describe('uncertain outcomes are never reactivated by an event', () => {
     });
     expect(event.status).toBe('pending');
     await cleanup(executionId);
+  });
+});
+
+/**
+ * Phase 2.8E.2 - human control owns the conversation until an explicit,
+ * authorized return of control. These cases use the same real PostgreSQL,
+ * scopes and HTTP boundary as the rest of the suite.
+ */
+describe('human control handover (2.8E.2)', () => {
+  function controlRepo(tenantId: string, notifier?: RealtimeNotifier): ConversationRepository {
+    return new ConversationRepository(
+      db as PrismaService,
+      verifiedTenantMessagingScope(tenantId, 'handover-test', 'write'),
+      notifier,
+    );
+  }
+
+  async function setHumanControl(conversationId: string): Promise<void> {
+    await db.conversation.update({
+      where: { id: conversationId },
+      data: { attendanceMode: 'human', botEnabled: false },
+    });
+    await db.conversationMeta.update({
+      where: { conversationId },
+      data: { flowState: 'HUMAN_FLOW', handoverAt: new Date() },
+    });
+  }
+
+  async function recordInboundEvent(
+    context: ResourceContext,
+    tenantId: string,
+    text = 'received during human attention',
+  ) {
+    const payload = { messageId: context.messageId, text };
+    const [{ now }] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+    return db.workflowEventInbox.create({
+      data: {
+        tenantId,
+        eventType: 'conversation.message_received',
+        resourceKind: 'conversation',
+        resourceId: context.conversationId,
+        producer: 'inbound_provider',
+        occurredAt: now,
+        externalEventId: `wamid-${randomUUID()}`,
+        payload,
+        payloadHash: createHash('sha256').update(JSON.stringify(payload)).digest('hex'),
+      },
+    });
+  }
+
+  it('contains an inbound event while a human owns the conversation', async () => {
+    const context = await newContext(tenants.A!);
+    const workflow = await createWorkflow(
+      tenants.A!,
+      actors.starterA!.id,
+      waitGraph({ eventType: 'conversation.message_received', inputSchema: MESSAGE_EVENT_SCHEMA }),
+    );
+    const executionId = await startExecution(
+      actors.starterA!,
+      tenants.A!,
+      workflow.definitionId,
+      context,
+    );
+    await suspendExecution(executionId);
+    await setHumanControl(context.conversationId);
+    const event = await recordInboundEvent(context, tenants.A!);
+
+    expect(await repo.matchPendingEvents()).toBe(0);
+    expect((await waitOf(executionId)).status).toBe('waiting');
+    expect(
+      (await db.workflowEventInbox.findUniqueOrThrow({ where: { id: event.id } })).status,
+    ).toBe('pending');
+    await cleanup(executionId);
+  });
+
+  it('contains an authorized manual resume while a human owns the conversation', async () => {
+    const context = await newContext(tenants.A!);
+    const workflow = await createWorkflow(tenants.A!, actors.starterA!.id, waitGraph());
+    const executionId = await startExecution(
+      actors.starterA!,
+      tenants.A!,
+      workflow.definitionId,
+      context,
+    );
+    await suspendExecution(executionId);
+    await setHumanControl(context.conversationId);
+    const wait = await waitOf(executionId);
+
+    const response = await call(
+      'post',
+      `${BASE}/executions/${executionId}/waits/${wait.id}/resume`,
+      actors.resumerA!,
+      tenants.A!,
+      { payload: { text: 'manual info' }, idempotencyKey: `resume-${randomUUID()}` },
+    );
+    expect(response.status).toBe(423);
+    expect(response.body.code).toBe('WORKFLOW_HUMAN_CONTROL_ACTIVE');
+    expect((await waitOf(executionId)).status).toBe('waiting');
+    expect(
+      await db.workflowEventInbox.count({
+        where: { tenantId: tenants.A!, resourceId: context.conversationId },
+      }),
+    ).toBe(0);
+    await cleanup(executionId);
+  });
+
+  it('returns control explicitly, parks old events and never replays them', async () => {
+    const context = await newContext(tenants.A!);
+    const workflow = await createWorkflow(
+      tenants.A!,
+      actors.starterA!.id,
+      waitGraph({ eventType: 'conversation.message_received', inputSchema: MESSAGE_EVENT_SCHEMA }),
+    );
+    const executionId = await startExecution(
+      actors.starterA!,
+      tenants.A!,
+      workflow.definitionId,
+      context,
+    );
+    await suspendExecution(executionId);
+    await setHumanControl(context.conversationId);
+    const oldEvent = await recordInboundEvent(context, tenants.A!);
+
+    const notifier = new RealtimeNotifier(undefined, true);
+    const outcome = await controlRepo(tenants.A!, notifier).returnControlToAutomation({
+      conversationId: context.conversationId,
+      actorUserId: actors.resumerA!.id,
+      reason: 'operator returned the conversation',
+    });
+    expect(outcome).toMatchObject({ changed: true, currentState: 'automated' });
+
+    const conversation = await db.conversation.findUniqueOrThrow({
+      where: { id: context.conversationId },
+    });
+    expect(conversation.attendanceMode).toBe('bot');
+    expect(conversation.botEnabled).toBe(true);
+    expect(conversation.assignedUserId).toBeNull();
+    const meta = await db.conversationMeta.findUniqueOrThrow({
+      where: { conversationId: context.conversationId },
+    });
+    expect(meta.flowState).toBe('BOT_FLOW');
+    expect(meta.handoverAt).toBeNull();
+
+    const parked = await db.workflowEventInbox.findUniqueOrThrow({ where: { id: oldEvent.id } });
+    expect(parked.status).toBe('rejected');
+    expect(parked.rejectionReason).toBe('human_control_returned');
+    expect(await repo.matchPendingEvents()).toBe(0);
+    expect((await waitOf(executionId)).status).toBe('waiting');
+
+    await recordInboundEvent(context, tenants.A!, 'a new message after return');
+    expect(await repo.matchPendingEvents()).toBe(1);
+    expect((await waitOf(executionId)).status).toBe('consumed');
+    await runner.runUntilIdle(50);
+    expect(
+      (await db.workflowExecution.findUniqueOrThrow({ where: { id: executionId } })).status,
+    ).toBe('succeeded');
+    expect(await db.aiRun.count({ where: { conversationId: context.conversationId } })).toBe(0);
+    expect(
+      await db.auditLog.count({
+        where: { action: 'conversation.control_returned', targetId: context.conversationId },
+      }),
+    ).toBe(1);
+    expect(
+      await db.realtimeOutboxEvent.count({
+        where: { conversationId: context.conversationId, eventType: 'conversation.handover' },
+      }),
+    ).toBe(1);
+  });
+
+  it('serializes concurrent returns: one transition, one audit and one event', async () => {
+    const context = await newContext(tenants.A!);
+    await setHumanControl(context.conversationId);
+    const notifier = new RealtimeNotifier(undefined, true);
+    const repoOne = controlRepo(tenants.A!, notifier);
+    const repoTwo = controlRepo(tenants.A!, notifier);
+
+    const results = await Promise.all([
+      repoOne.returnControlToAutomation({
+        conversationId: context.conversationId,
+        actorUserId: actors.resumerA!.id,
+      }),
+      repoTwo.returnControlToAutomation({
+        conversationId: context.conversationId,
+        actorUserId: actors.resumerA!.id,
+      }),
+    ]);
+    expect(results.filter((entry) => entry.changed)).toHaveLength(1);
+    expect(
+      await db.auditLog.count({
+        where: { action: 'conversation.control_returned', targetId: context.conversationId },
+      }),
+    ).toBe(1);
+    expect(
+      await db.realtimeOutboxEvent.count({
+        where: { conversationId: context.conversationId, eventType: 'conversation.handover' },
+      }),
+    ).toBe(1);
+    const replay = await repoOne.returnControlToAutomation({
+      conversationId: context.conversationId,
+      actorUserId: actors.resumerA!.id,
+    });
+    expect(replay.changed).toBe(false);
+  });
+
+  it('fails closed for a foreign tenant, a closed conversation and an inconsistent state', async () => {
+    const context = await newContext(tenants.A!);
+    await setHumanControl(context.conversationId);
+
+    await expect(
+      controlRepo(tenants.B!).returnControlToAutomation({
+        conversationId: context.conversationId,
+        actorUserId: actors.resumerB!.id,
+      }),
+    ).rejects.toMatchObject({ code: 'CONVERSATION_NOT_FOUND' });
+
+    await db.conversation.update({
+      where: { id: context.conversationId },
+      data: { status: 'closed' },
+    });
+    await expect(
+      controlRepo(tenants.A!).returnControlToAutomation({
+        conversationId: context.conversationId,
+        actorUserId: actors.resumerA!.id,
+      }),
+    ).rejects.toMatchObject({ code: 'CONVERSATION_CLOSED' });
+
+    await db.conversation.update({
+      where: { id: context.conversationId },
+      data: { status: 'open', attendanceMode: 'bot', botEnabled: true },
+    });
+    await db.conversationMeta.update({
+      where: { conversationId: context.conversationId },
+      data: { flowState: 'HUMAN_FLOW', handoverAt: null },
+    });
+    const before = await db.conversation.findUniqueOrThrow({
+      where: { id: context.conversationId },
+    });
+    await expect(
+      controlRepo(tenants.A!).returnControlToAutomation({
+        conversationId: context.conversationId,
+        actorUserId: actors.resumerA!.id,
+      }),
+    ).rejects.toMatchObject({ code: 'CONVERSATION_CONTROL_INCONSISTENT' });
+    expect(
+      await db.conversation.findUniqueOrThrow({ where: { id: context.conversationId } }),
+    ).toMatchObject({ attendanceMode: before.attendanceMode, botEnabled: before.botEnabled });
+  });
+
+  it('serializes concurrent assignment: exactly one active assignment remains', async () => {
+    const context = await newContext(tenants.A!);
+    const userA = actors.resumerA!.id;
+    const userB = actors.starterA!.id;
+    const repoOne = controlRepo(tenants.A!);
+    const repoTwo = controlRepo(tenants.A!);
+
+    await Promise.all([
+      repoOne.applyAssignment({ conversationId: context.conversationId, userId: userA }),
+      repoTwo.applyAssignment({ conversationId: context.conversationId, userId: userB }),
+    ]);
+
+    const active = await db.assignment.findMany({
+      where: { conversationId: context.conversationId, isActive: true },
+      select: { userId: true },
+    });
+    expect(active).toHaveLength(1);
+    const conversation = await db.conversation.findUniqueOrThrow({
+      where: { id: context.conversationId },
+    });
+    expect(conversation.assignedUserId).toBe(active[0]!.userId);
+    expect(conversation.attendanceMode).toBe('human');
+    expect(conversation.botEnabled).toBe(false);
   });
 });

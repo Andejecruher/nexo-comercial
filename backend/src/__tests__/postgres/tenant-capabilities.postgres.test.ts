@@ -82,6 +82,9 @@ describe('default deny', () => {
       messagingRealtime: false,
       aiExecution: false,
       workflowsExecution: false,
+      externalTools: false,
+      providerReconciliation: false,
+      humanApproval: false,
     });
   });
 

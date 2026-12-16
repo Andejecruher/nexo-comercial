@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { selectFairTenantWork } from '../../services/concurrency/fair-work-selector';
 import { TenantWorkScheduler } from '../../services/concurrency/tenant-work-scheduler.service';
+import { WORK_CLASS } from '../../services/concurrency/work-class';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
 
 /**
@@ -179,7 +180,7 @@ describe('fair tenant selection', () => {
     const idle = randomUUID();
     await addEvents(busy, 5);
     // Idle tenant exists only in the scheduler, with no outbox rows.
-    await scheduler.markServed([idle]);
+    await scheduler.markServed([idle], WORK_CLASS.outbox);
 
     const selected = await select(4);
     expect(selected).toHaveLength(4);
@@ -220,13 +221,15 @@ describe('fair tenant selection', () => {
     const eligible = randomUUID();
     await addEvents(deferred, 5);
     await addEvents(eligible, 5);
-    await scheduler.deferTenant(deferred, 60, 'RATE_LIMIT_DEFERRED');
+    await scheduler.deferTenant(deferred, 60, 'RATE_LIMIT_DEFERRED', WORK_CLASS.outbox);
 
     const whileDeferred = await select(5);
     expect(whileDeferred.every((row) => row.tenantId === eligible)).toBe(true);
 
     await db.tenantWorkScheduler.update({
-      where: { tenantId: deferred },
+      where: {
+        tenantId_workClass: { tenantId: deferred, workClass: WORK_CLASS.outbox },
+      },
       data: { deferredUntil: new Date(Date.now() - 1_000) },
     });
     const afterBackoff = await select(5);

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { AIProviderInput } from '../../../ai/core/types';
-import { withEnv } from '../../helpers/with-env';
+import { env } from '../../../config/env.config';
+import { withEnvConfig } from '../../helpers/with-env';
 
 const anthropicCreateMock = jest.fn(async () => ({}));
 const AnthropicConstructorMock = jest.fn(() => ({
@@ -112,7 +113,7 @@ describe('AnthropicProvider', () => {
   beforeEach(() => {
     anthropicCreateMock.mockReset();
     AnthropicConstructorMock.mockClear();
-    restore = withEnv({ ANTHROPIC_API_KEY: 'test-anthropic-key' });
+    restore = withEnvConfig(env, { ANTHROPIC_API_KEY: 'test-anthropic-key' });
   });
 
   afterEach(() => {

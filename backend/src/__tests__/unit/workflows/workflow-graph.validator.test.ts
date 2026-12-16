@@ -382,6 +382,23 @@ describe('validateWorkflowGraph', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
+  it('rejects prototype keys in step configuration without polluting Object', () => {
+    const steps = validSteps();
+    steps[0].config = JSON.parse(
+      '{"schema":{"type":"object","properties":{},"additionalProperties":false},"__proto__":{"polluted":true},"constructor":{"x":1}}',
+    ) as Record<string, unknown>;
+    expectIssue(graph(steps), /unsupported keys/);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('keeps recursive workflow admission out of the closed catalogue', () => {
+    // One AI step per graph and no step type that starts another workflow:
+    // recursion can only produce a bounded AI child, never a nested execution.
+    expect(WORKFLOW_GRAPH_LIMITS.maxAiExecutionSteps).toBe(1);
+    expect(WORKFLOW_STEP_TYPES as readonly string[]).not.toContain('start_workflow');
+    expect(WORKFLOW_STEP_TYPES as readonly string[]).not.toContain('subworkflow');
+  });
+
   it('rejects invalid schemas', () => {
     const cases: unknown[] = [
       'not an object',

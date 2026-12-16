@@ -164,3 +164,53 @@ export enum InboxEventStatus {
   failed = 'failed',
   dead_lettered = 'dead_lettered',
 }
+
+export enum CredentialOwnerScope {
+  platform = 'platform',
+  tenant = 'tenant',
+  line = 'line',
+}
+
+export enum CredentialPurpose {
+  llm = 'llm',
+  ocr = 'ocr',
+  storage = 'storage',
+  messaging = 'messaging',
+  webhook_verification = 'webhook_verification',
+  external_tool = 'external_tool',
+  quotation = 'quotation',
+  browser = 'browser',
+}
+
+export enum SecretBackend {
+  fake = 'fake',
+  gcp_secret_manager = 'gcp_secret_manager',
+  legacy_encrypted = 'legacy_encrypted',
+}
+
+export enum CredentialVersionState {
+  registered = 'registered',
+  verified = 'verified',
+  active = 'active',
+  suspended = 'suspended',
+  revoked = 'revoked',
+  retired = 'retired',
+}
+
+export enum CredentialPrincipalKind {
+  user = 'user',
+  service = 'service',
+  ai = 'ai',
+  system = 'system',
+}
+
+export enum CredentialLifecycleEventType {
+  registered = 'registered',
+  verified = 'verified',
+  activated = 'activated',
+  rotated = 'rotated',
+  suspended = 'suspended',
+  resumed = 'resumed',
+  revoked = 'revoked',
+  retired = 'retired',
+}

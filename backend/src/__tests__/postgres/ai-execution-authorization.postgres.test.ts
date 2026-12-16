@@ -325,6 +325,33 @@ it('treats tool results as untrusted and blocks a fake model redirect to a diffe
   ]);
 });
 
+it.each(['attendance', 'handover'] as const)(
+  'refuses to resume a claimed execution after %s takes control',
+  async (change) => {
+    const f = await fixture();
+    const scope = await open(f);
+    if (change === 'attendance') {
+      await other.conversation.update({
+        where: { id: f.conversation.id },
+        data: { attendanceMode: 'human', botEnabled: false },
+      });
+    } else {
+      await other.conversationMeta.update({
+        where: { conversationId: f.conversation.id },
+        data: { handoverAt: new Date() },
+      });
+    }
+    await expect(boundary.resume(scope.executionId, scope.attemptToken)).resolves.toBeUndefined();
+    await expect(
+      boundary.invoke(scope, 1, proposal(f, { name: 'Must not mutate' })),
+    ).resolves.toMatchObject({ reason: 'execution_unavailable' });
+    expect(await db.citizen.findUnique({ where: { id: f.citizen.id } })).toMatchObject({
+      name: 'Before profile',
+    });
+    expect(await db.aiToolCall.count({ where: { runId: scope.executionId } })).toBe(0);
+  },
+);
+
 it.each(['agent', 'tool', 'handover', 'cancellation', 'lease'] as const)(
   'rejects a late fake model response after %s changes',
   async (revocation) => {

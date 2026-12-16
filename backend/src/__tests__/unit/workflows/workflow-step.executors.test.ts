@@ -124,6 +124,32 @@ describe('transform_data step', () => {
       '${process.env.SECRET}',
     );
   });
+
+  it('never resolves environment variables or global objects through a path', () => {
+    const document = { input: { amount: 1 }, steps: {} };
+    for (const path of [
+      'process.env.SECRET',
+      'globalThis.process',
+      'env.SECRET',
+      'require',
+      'Function',
+    ]) {
+      expect(evaluateExpression({ exists: { path } }, document)).toBe(false);
+    }
+    for (const path of ['constructor.constructor', '__proto__.x', 'prototype.x']) {
+      expect(() => evaluateExpression({ exists: { path } }, document)).toThrow();
+    }
+    const outcome = executeDeterministicStep(
+      step({
+        type: 'transform_data',
+        config: { operations: [{ op: 'copy', from: 'process.env.SECRET', target: 'quote.leak' }] },
+      }),
+      baseInput,
+    );
+    expect(outcome.kind).toBe('succeeded');
+    if (outcome.kind !== 'succeeded') return;
+    expect(JSON.stringify(outcome.output)).not.toContain('leak');
+  });
 });
 
 describe('condition step', () => {
