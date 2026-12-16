@@ -135,24 +135,38 @@ model User {
 
   auditLogs AuditLog[] @relation("AuditLogActor")
 
-  assignedConversations      Conversation[]              @relation("ConversationAssignedUser")
-  assignedCitizenTags        CitizenTag[]                @relation("CitizenTagAssignedBy")
-  uploadedAttachments        Attachment[]                @relation("AttachmentUploadedBy")
-  campaignAttachments        CampaignAttachment[]        @relation("CampaignAttachmentCreatedBy")
-  assignments                Assignment[]                @relation("AssignmentUser")
-  organizedEvents            Event[]                     @relation("EventOrganizer")
-  eventCheckins              EventCheckin[]              @relation("EventCheckinByUser")
-  assignedTickets            Ticket[]                    @relation("TicketAssignedUser")
-  startedAiRuns              AiRun[]                     @relation("AiRunActorUser")
-  createdWorkflowDefinitions WorkflowDefinition[]        @relation("WorkflowDefinitionCreator")
-  createdWorkflowVersions    WorkflowVersion[]           @relation("WorkflowVersionCreator")
-  workflowExecutionsInitiated WorkflowExecution[]       @relation("WorkflowExecutionInitiator")
-  publishedWorkflowVersions  WorkflowVersion[]           @relation("WorkflowVersionPublisher")
-  resumedWorkflowWaits       WorkflowWait[]              @relation("WorkflowWaitResumedBy")
-  sentMessages               Message[]                   @relation("MessageSendBy")
-  conversationReads          ConversationRead[]          @relation("ConversationReadUser")
-  notificationPreferences    UserNotificationPreference? @relation("UserNotificationPreferences")
-  receivedNotifications      Notification[]              @relation("NotificationRecipient")
+  assignedConversations       Conversation[]              @relation("ConversationAssignedUser")
+  assignedCitizenTags         CitizenTag[]                @relation("CitizenTagAssignedBy")
+  uploadedAttachments         Attachment[]                @relation("AttachmentUploadedBy")
+  campaignAttachments         CampaignAttachment[]        @relation("CampaignAttachmentCreatedBy")
+  assignments                 Assignment[]                @relation("AssignmentUser")
+  organizedEvents             Event[]                     @relation("EventOrganizer")
+  eventCheckins               EventCheckin[]              @relation("EventCheckinByUser")
+  assignedTickets             Ticket[]                    @relation("TicketAssignedUser")
+  startedAiRuns               AiRun[]                     @relation("AiRunActorUser")
+  createdWorkflowDefinitions  WorkflowDefinition[]        @relation("WorkflowDefinitionCreator")
+  createdWorkflowVersions     WorkflowVersion[]           @relation("WorkflowVersionCreator")
+  workflowExecutionsInitiated WorkflowExecution[]         @relation("WorkflowExecutionInitiator")
+  publishedWorkflowVersions   WorkflowVersion[]           @relation("WorkflowVersionPublisher")
+  resumedWorkflowWaits        WorkflowWait[]              @relation("WorkflowWaitResumedBy")
+  sentMessages                Message[]                   @relation("MessageSendBy")
+  conversationReads           ConversationRead[]          @relation("ConversationReadUser")
+  notificationPreferences     UserNotificationPreference? @relation("UserNotificationPreferences")
+  receivedNotifications       Notification[]              @relation("NotificationRecipient")
+  documentProcessingJobs      DocumentProcessingJob[]     @relation("DocumentProcessingActor")
+  structuredExtractionJobs    StructuredExtractionJob[]   @relation("StructuredExtractionActor")
+  structuredExtractionFields  StructuredExtractionField[] @relation("StructuredExtractionFieldDecision")
+  createdQuotationCases       QuotationCase[]             @relation("QuotationCaseCreator")
+  linkedQuotationDocuments    QuotationCaseDocument[]     @relation("QuotationCaseDocumentLinker")
+  quotationFieldDecisions     QuotationCaseField[]        @relation("QuotationCaseFieldDecision")
+  requestedQuotations         QuotationRequest[]          @relation("QuotationRequestActor")
+  quotationCaseEvents         QuotationCaseEvent[]        @relation("QuotationCaseEventActor")
+
+  requestedEffectReconciliations ExternalEffectReconciliation[] @relation("EffectReconciliationRequester")
+  decidedEffectReconciliations   ExternalEffectReconciliation[] @relation("EffectReconciliationDecider")
+  requestedEffectApprovals       ExternalOperationApproval[]    @relation("EffectApprovalRequester")
+  decidedEffectApprovals         ExternalOperationApproval[]    @relation("EffectApprovalDecider")
+  revokedEffectApprovals         ExternalOperationApproval[]    @relation("EffectApprovalRevoker")
 
   @@index([email])
   @@map("users")
@@ -371,6 +385,7 @@ model Citizen {
   eventRegistrations EventRegistration[]
   aiRuns             AiRun[]
   tickets            Ticket[]
+  quotationCases     QuotationCase[]
 
   @@unique([tenantId, id], map: "uq_citizens_tenant_id_id")
   @@unique([tenantId, phone], map: "uq_citizens_tenant_phone")
@@ -418,12 +433,13 @@ model Conversation {
 
   activeTicket Ticket? @relation("ConversationActiveTicket", fields: [activeTicketId], references: [id], onDelete: SetNull)
 
-  messages    Message[]
-  assignments Assignment[]
-  meta        ConversationMeta?
-  aiRuns      AiRun[]
-  tickets     Ticket[]
-  reads       ConversationRead[] @relation("ConversationReadConversation")
+  messages       Message[]
+  assignments    Assignment[]
+  meta           ConversationMeta?
+  aiRuns         AiRun[]
+  tickets        Ticket[]
+  reads          ConversationRead[] @relation("ConversationReadConversation")
+  quotationCases QuotationCase[]
 
   tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
@@ -530,9 +546,15 @@ model Attachment {
   uploader User?    @relation("AttachmentUploadedBy", fields: [uploadedBy], references: [id], onDelete: SetNull)
   tenant   Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
-  messagesViaAttachmentId Message[] @relation("MessageAttachmentByAttachmentId")
+  messagesViaAttachmentId     Message[]                    @relation("MessageAttachmentByAttachmentId")
+  documentProcessingJobs      DocumentProcessingJob[]
+  documentProcessingResults   DocumentProcessingResult[]   @relation("DocumentProcessingResultAttachment")
+  structuredExtractionJobs    StructuredExtractionJob[]    @relation("StructuredExtractionJobAttachment")
+  structuredExtractionResults StructuredExtractionResult[] @relation("StructuredExtractionResultAttachment")
+  quotationCaseDocuments      QuotationCaseDocument[]      @relation("QuotationCaseDocumentAttachment")
 
   @@unique([messageId, providerMediaId])
+  @@unique([tenantId, id], map: "uq_attachments_tenant_id_id")
   @@index([messageId])
   @@index([citizenId])
   @@index([tenantId])
@@ -1589,7 +1611,7 @@ model AiRun {
   actorUser         User?             @relation("AiRunActorUser", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   toolCalls     AiToolCall[]
-  sourceMessage Message?     @relation("AiRunSourceMessage", fields: [sourceMessageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceMessage Message?               @relation("AiRunSourceMessage", fields: [sourceMessageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   workflowStep  WorkflowStepExecution?
 
   @@index([status, createdAt])
@@ -1819,10 +1841,10 @@ model WorkflowDefinition {
   createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  createdByUser    User              @relation("WorkflowDefinitionCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  versions         WorkflowVersion[] @relation("WorkflowDefinitionVersions")
-  publishedVersion WorkflowVersion?  @relation("WorkflowDefinitionPublishedVersion", fields: [publishedVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant           Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  createdByUser    User                @relation("WorkflowDefinitionCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  versions         WorkflowVersion[]   @relation("WorkflowDefinitionVersions")
+  publishedVersion WorkflowVersion?    @relation("WorkflowDefinitionPublishedVersion", fields: [publishedVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   executions       WorkflowExecution[] @relation("WorkflowExecutionDefinition")
 
   @@unique([tenantId, slug], map: "uq_workflow_definitions_tenant_slug")
@@ -1936,37 +1958,38 @@ enum WorkflowEffectStatus {
 
 /// One admitted execution of one published version.
 model WorkflowExecution {
-  id                  String                  @id @default(uuid()) @db.Uuid
-  tenantId            String                  @map("tenant_id") @db.Uuid
-  definitionId        String                  @map("definition_id") @db.Uuid
-  workflowVersionId   String                  @map("workflow_version_id") @db.Uuid
-  versionDigest       String                  @map("version_digest") @db.Char(64)
-  principalKind       WorkflowPrincipalKind   @default(human_initiated) @map("principal_kind")
-  initiatedByUserId   String                  @map("initiated_by_user_id") @db.Uuid
-  triggerIdentity     String                  @default("manual") @map("trigger_identity") @db.VarChar(64)
-  input               Json                    @db.JsonB
-  requestHash         String                  @map("request_hash") @db.Char(64)
-  idempotencyKey      String                  @map("idempotency_key") @db.VarChar(128)
-  correlationId       String                  @map("correlation_id") @db.Uuid
-  status              WorkflowExecutionStatus @default(pending)
-  deadlineAt          DateTime?               @map("deadline_at") @db.Timestamptz(6)
-  maxStepAttempts     Int                     @default(5) @map("max_step_attempts")
-  stopReason          String?                 @map("stop_reason") @db.VarChar(100)
-  result              Json?                   @db.JsonB
-  resultHash          String?                 @map("result_hash") @db.Char(64)
-  startedAt           DateTime?               @map("started_at") @db.Timestamptz(6)
-  finishedAt          DateTime?               @map("finished_at") @db.Timestamptz(6)
-  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                String                  @id @default(uuid()) @db.Uuid
+  tenantId          String                  @map("tenant_id") @db.Uuid
+  definitionId      String                  @map("definition_id") @db.Uuid
+  workflowVersionId String                  @map("workflow_version_id") @db.Uuid
+  versionDigest     String                  @map("version_digest") @db.Char(64)
+  principalKind     WorkflowPrincipalKind   @default(human_initiated) @map("principal_kind")
+  initiatedByUserId String                  @map("initiated_by_user_id") @db.Uuid
+  triggerIdentity   String                  @default("manual") @map("trigger_identity") @db.VarChar(64)
+  input             Json                    @db.JsonB
+  requestHash       String                  @map("request_hash") @db.Char(64)
+  idempotencyKey    String                  @map("idempotency_key") @db.VarChar(128)
+  correlationId     String                  @map("correlation_id") @db.Uuid
+  status            WorkflowExecutionStatus @default(pending)
+  deadlineAt        DateTime?               @map("deadline_at") @db.Timestamptz(6)
+  maxStepAttempts   Int                     @default(5) @map("max_step_attempts")
+  stopReason        String?                 @map("stop_reason") @db.VarChar(100)
+  result            Json?                   @db.JsonB
+  resultHash        String?                 @map("result_hash") @db.Char(64)
+  startedAt         DateTime?               @map("started_at") @db.Timestamptz(6)
+  finishedAt        DateTime?               @map("finished_at") @db.Timestamptz(6)
+  createdAt         DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  initiatedBy User                 @relation("WorkflowExecutionInitiator", fields: [initiatedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  definition  WorkflowDefinition   @relation("WorkflowExecutionDefinition", fields: [tenantId, definitionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
-  version     WorkflowVersion      @relation("WorkflowExecutionVersion", fields: [tenantId, definitionId, workflowVersionId], references: [tenantId, definitionId, id], onDelete: Restrict, onUpdate: NoAction)
-  steps       WorkflowStepExecution[]
-  attempts    WorkflowStepAttempt[]
-  effects     WorkflowStepEffect[]
-  waits       WorkflowWait[]         @relation("WorkflowExecutionWaits")
+  tenant             Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  initiatedBy        User                    @relation("WorkflowExecutionInitiator", fields: [initiatedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  definition         WorkflowDefinition      @relation("WorkflowExecutionDefinition", fields: [tenantId, definitionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  version            WorkflowVersion         @relation("WorkflowExecutionVersion", fields: [tenantId, definitionId, workflowVersionId], references: [tenantId, definitionId, id], onDelete: Restrict, onUpdate: NoAction)
+  steps              WorkflowStepExecution[]
+  attempts           WorkflowStepAttempt[]
+  effects            WorkflowStepEffect[]
+  waits              WorkflowWait[]          @relation("WorkflowExecutionWaits")
+  quotationCaseLinks QuotationCaseWorkflow[] @relation("QuotationCaseWorkflows")
 
   @@unique([tenantId, id], map: "uq_workflow_executions_tenant_id_id")
   @@unique([tenantId, initiatedByUserId, definitionId, idempotencyKey], map: "uq_workflow_executions_idempotency")
@@ -1978,35 +2001,35 @@ model WorkflowExecution {
 /// One logical step instance inside an execution. There is exactly one row per
 /// graph step id: a retry is another attempt, not another step.
 model WorkflowStepExecution {
-  id            String             @id @default(uuid()) @db.Uuid
-  tenantId      String             @map("tenant_id") @db.Uuid
-  executionId   String             @map("execution_id") @db.Uuid
+  id           String             @id @default(uuid()) @db.Uuid
+  tenantId     String             @map("tenant_id") @db.Uuid
+  executionId  String             @map("execution_id") @db.Uuid
   /// Durable link to the one child AiRun of an `ai_execution` step. It is set
   /// once and never repointed; a retry reuses it instead of creating a run.
-  aiRunId       String?            @unique @map("ai_run_id") @db.Uuid
-  stepId        String             @map("step_id") @db.VarChar(64)
-  stepType      String             @map("step_type") @db.VarChar(32)
-  status        WorkflowStepStatus @default(pending)
-  dependsOn     Json               @default("[]") @map("depends_on") @db.JsonB
-  input         Json?              @db.JsonB
-  inputHash     String?            @map("input_hash") @db.Char(64)
-  output        Json?              @db.JsonB
-  outputHash    String?            @map("output_hash") @db.Char(64)
-  decision      Json?              @db.JsonB
-  blockReason   String?            @map("block_reason") @db.VarChar(200)
-  attemptCount  Int                @default(0) @map("attempt_count")
-  failureCount  Int                @default(0) @map("failure_count")
-  maxAttempts   Int                @default(5) @map("max_attempts")
-  startedAt     DateTime?          @map("started_at") @db.Timestamptz(6)
-  finishedAt    DateTime?          @map("finished_at") @db.Timestamptz(6)
-  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  aiRunId      String?            @unique @map("ai_run_id") @db.Uuid
+  stepId       String             @map("step_id") @db.VarChar(64)
+  stepType     String             @map("step_type") @db.VarChar(32)
+  status       WorkflowStepStatus @default(pending)
+  dependsOn    Json               @default("[]") @map("depends_on") @db.JsonB
+  input        Json?              @db.JsonB
+  inputHash    String?            @map("input_hash") @db.Char(64)
+  output       Json?              @db.JsonB
+  outputHash   String?            @map("output_hash") @db.Char(64)
+  decision     Json?              @db.JsonB
+  blockReason  String?            @map("block_reason") @db.VarChar(200)
+  attemptCount Int                @default(0) @map("attempt_count")
+  failureCount Int                @default(0) @map("failure_count")
+  maxAttempts  Int                @default(5) @map("max_attempts")
+  startedAt    DateTime?          @map("started_at") @db.Timestamptz(6)
+  finishedAt   DateTime?          @map("finished_at") @db.Timestamptz(6)
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  execution WorkflowExecution   @relation(fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  execution WorkflowExecution     @relation(fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
   attempts  WorkflowStepAttempt[]
   effects   WorkflowStepEffect[]
-  waits     WorkflowWait[]       @relation("WorkflowStepWaits")
-  aiRun     AiRun?               @relation(fields: [aiRunId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  waits     WorkflowWait[]        @relation("WorkflowStepWaits")
+  aiRun     AiRun?                @relation(fields: [aiRunId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id], map: "uq_workflow_step_executions_tenant_id_id")
   @@unique([executionId, stepId], map: "uq_workflow_step_executions_execution_step")
@@ -2106,14 +2129,14 @@ enum WorkflowEventStatus {
 /// Closed catalogue of admissible business events. A definition may only name
 /// an event that exists here; `blocked` entries are recognised, not enabled.
 model WorkflowEventCatalog {
-  eventType     String    @id @map("event_type") @db.VarChar(100)
-  resourceKind  String    @map("resource_kind") @db.VarChar(32)
-  producer      String    @db.VarChar(64)
+  eventType     String   @id @map("event_type") @db.VarChar(100)
+  resourceKind  String   @map("resource_kind") @db.VarChar(32)
+  producer      String   @db.VarChar(64)
   /// `enabled` | `blocked` (closed by CHECK).
-  status        String    @db.VarChar(16)
-  manualResume  Boolean   @default(false) @map("manual_resume")
-  payloadSchema Json      @map("payload_schema") @db.JsonB
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  status        String   @db.VarChar(16)
+  manualResume  Boolean  @default(false) @map("manual_resume")
+  payloadSchema Json     @map("payload_schema") @db.JsonB
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   waits  WorkflowWait[]
   events WorkflowEventInbox[]
@@ -2142,8 +2165,8 @@ model WorkflowEventInbox {
   rejectedAt       DateTime?           @map("rejected_at") @db.Timestamptz(6)
   rejectionReason  String?             @map("rejection_reason") @db.VarChar(100)
 
-  tenant       Tenant             @relation("WorkflowEventTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  catalog      WorkflowEventCatalog @relation(fields: [eventType], references: [eventType], onDelete: Restrict, onUpdate: Restrict)
+  tenant  Tenant               @relation("WorkflowEventTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  catalog WorkflowEventCatalog @relation(fields: [eventType], references: [eventType], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id], map: "uq_workflow_event_inbox_tenant_id_id")
   @@index([tenantId, eventType, resourceKind, resourceId, occurredAt, id], map: "idx_workflow_event_inbox_match")
@@ -2154,37 +2177,37 @@ model WorkflowEventInbox {
 /// One external wait of one logical step. At most one row per step may be
 /// `waiting` (partial unique index).
 model WorkflowWait {
-  id               String             @id @default(uuid()) @db.Uuid
-  tenantId         String             @map("tenant_id") @db.Uuid
-  executionId      String             @map("execution_id") @db.Uuid
-  stepExecutionId  String             @map("step_execution_id") @db.Uuid
-  stepId           String             @map("step_id") @db.VarChar(64)
-  eventType        String             @map("event_type") @db.VarChar(100)
-  resourceKind     String             @map("resource_kind") @db.VarChar(32)
-  resourceId       String             @map("resource_id") @db.Uuid
+  id              String             @id @default(uuid()) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  executionId     String             @map("execution_id") @db.Uuid
+  stepExecutionId String             @map("step_execution_id") @db.Uuid
+  stepId          String             @map("step_id") @db.VarChar(64)
+  eventType       String             @map("event_type") @db.VarChar(100)
+  resourceKind    String             @map("resource_kind") @db.VarChar(32)
+  resourceId      String             @map("resource_id") @db.Uuid
   /// Canonical correlation digest. It never derives from a phone number or a
   /// display name.
-  correlationKey   String             @map("correlation_key") @db.Char(64)
-  expectedSchema   Json               @map("expected_schema") @db.JsonB
+  correlationKey  String             @map("correlation_key") @db.Char(64)
+  expectedSchema  Json               @map("expected_schema") @db.JsonB
   /// Earliest event occurrence that may satisfy this wait: the first claim of
   /// the logical step. Older events are historical and never consumed.
-  notBeforeAt      DateTime           @map("not_before_at") @db.Timestamptz(6)
-  status           WorkflowWaitStatus @default(waiting)
-  consumedEventId  String?            @map("consumed_event_id") @db.Uuid
-  payload          Json?              @db.JsonB
-  payloadHash      String?            @map("payload_hash") @db.Char(64)
-  stopReason       String?            @map("stop_reason") @db.VarChar(100)
-  resumedByUserId  String?            @map("resumed_by_user_id") @db.Uuid
-  createdAt        DateTime           @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
-  expiresAt        DateTime           @map("expires_at") @db.Timestamptz(6)
-  consumedAt       DateTime?          @map("consumed_at") @db.Timestamptz(6)
-  updatedAt        DateTime           @default(dbgenerated("clock_timestamp()")) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  notBeforeAt     DateTime           @map("not_before_at") @db.Timestamptz(6)
+  status          WorkflowWaitStatus @default(waiting)
+  consumedEventId String?            @map("consumed_event_id") @db.Uuid
+  payload         Json?              @db.JsonB
+  payloadHash     String?            @map("payload_hash") @db.Char(64)
+  stopReason      String?            @map("stop_reason") @db.VarChar(100)
+  resumedByUserId String?            @map("resumed_by_user_id") @db.Uuid
+  createdAt       DateTime           @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  expiresAt       DateTime           @map("expires_at") @db.Timestamptz(6)
+  consumedAt      DateTime?          @map("consumed_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @default(dbgenerated("clock_timestamp()")) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant        Tenant               @relation("WorkflowWaitTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  execution     WorkflowExecution    @relation("WorkflowExecutionWaits", fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
-  step          WorkflowStepExecution @relation("WorkflowStepWaits", fields: [tenantId, stepExecutionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
-  catalog       WorkflowEventCatalog @relation(fields: [eventType], references: [eventType], onDelete: Restrict, onUpdate: Restrict)
-  resumedBy     User?                @relation("WorkflowWaitResumedBy", fields: [resumedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tenant    Tenant                @relation("WorkflowWaitTenant", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  execution WorkflowExecution     @relation("WorkflowExecutionWaits", fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  step      WorkflowStepExecution @relation("WorkflowStepWaits", fields: [tenantId, stepExecutionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  catalog   WorkflowEventCatalog  @relation(fields: [eventType], references: [eventType], onDelete: Restrict, onUpdate: Restrict)
+  resumedBy User?                 @relation("WorkflowWaitResumedBy", fields: [resumedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([tenantId, id], map: "uq_workflow_waits_tenant_id_id")
   @@unique([tenantId, correlationKey], map: "uq_workflow_waits_correlation")
@@ -2255,15 +2278,18 @@ model RateLimitBucket {
 /// `deferredUntil` is a bounded backoff set when a tenant is rate-limited or
 /// has no concurrency capacity; it never hides or deletes work.
 model TenantWorkScheduler {
-  tenantId        String    @id @map("tenant_id") @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  /// Closed work-class catalogue (see services/concurrency/work-class.ts).
+  workClass       String    @default("outbox") @map("work_class") @db.VarChar(32)
   lastServedAt    DateTime? @map("last_served_at") @db.Timestamptz(6)
   deferredUntil   DateTime? @map("deferred_until") @db.Timestamptz(6)
   lastDeferReason String?   @map("last_defer_reason") @db.VarChar(100)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@index([lastServedAt])
-  @@index([deferredUntil])
+  @@id([tenantId, workClass])
+  @@index([workClass, lastServedAt])
+  @@index([workClass, deferredUntil])
   @@map("tenant_work_scheduler")
 }
 
@@ -2634,49 +2660,58 @@ enum TenantStatus {
 }
 
 model Tenant {
-  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name                 String                @db.VarChar(150)
-  slug                 String                @unique(map: "uq_tenants_slug") @db.VarChar(100)
-  contactEmail         String                @map("contact_email") @db.VarChar(254)
-  contactPhone         String?               @map("contact_phone") @db.VarChar(30)
-  timezone             String                @db.VarChar(64)
-  currency             String                @db.VarChar(3)
+  id                          String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                        String                       @db.VarChar(150)
+  slug                        String                       @unique(map: "uq_tenants_slug") @db.VarChar(100)
+  contactEmail                String                       @map("contact_email") @db.VarChar(254)
+  contactPhone                String?                      @map("contact_phone") @db.VarChar(30)
+  timezone                    String                       @db.VarChar(64)
+  currency                    String                       @db.VarChar(3)
   /// Nullable only for historical tenants created before owner provisioning.
   /// Every tenant created through the application requires an owner.
-  ownerId              String?               @map("owner_id") @db.Uuid
-  status               TenantStatus          @default(pending)
-  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
-  branding             TenantBranding?
-  owner                User?                 @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  memberships          TenantMembership[]
-  tenantRoles          TenantRole[]
-  citizens             Citizen[]
-  tags                 Tag[]
-  departments          Department[]
-  communicationLines   CommunicationLine[]
-  conversations        Conversation[]
-  attachments          Attachment[]
-  capabilities         TenantCapability[]
-  conversationBulkJobs ConversationBulkJob[] @relation("TenantConversationBulkJobs")
-  tickets              Ticket[]
-  notifications        Notification[]
-  campaigns            Campaign[]
-  campaignExecutions   CampaignExecution[]
-  campaignExclusions   CampaignExclusion[]
-  campaignAttachments  CampaignAttachment[]
-  managedTemplates     ManagedTemplate[]
-  templateStatusEvents TemplateStatusEvent[]
-  wabaOwnerships       WabaOwnership[]
-  aiAgents             AiAgent[]
-  aiTopics             AiTopic[]
-  aiPrompts            AiPrompt[]
-  aiTools              AiTool[]
-  workflowDefinitions  WorkflowDefinition[]
-  workflowExecutions   WorkflowExecution[]
-  workflowVersions     WorkflowVersion[]
-  workflowWaits        WorkflowWait[]        @relation("WorkflowWaitTenant")
-  workflowEvents       WorkflowEventInbox[]  @relation("WorkflowEventTenant")
+  ownerId                     String?                      @map("owner_id") @db.Uuid
+  status                      TenantStatus                 @default(pending)
+  createdAt                   DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                   DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  branding                    TenantBranding?
+  owner                       User?                        @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  memberships                 TenantMembership[]
+  tenantRoles                 TenantRole[]
+  citizens                    Citizen[]
+  tags                        Tag[]
+  departments                 Department[]
+  communicationLines          CommunicationLine[]
+  conversations               Conversation[]
+  attachments                 Attachment[]
+  capabilities                TenantCapability[]
+  conversationBulkJobs        ConversationBulkJob[]        @relation("TenantConversationBulkJobs")
+  tickets                     Ticket[]
+  notifications               Notification[]
+  campaigns                   Campaign[]
+  campaignExecutions          CampaignExecution[]
+  campaignExclusions          CampaignExclusion[]
+  campaignAttachments         CampaignAttachment[]
+  managedTemplates            ManagedTemplate[]
+  templateStatusEvents        TemplateStatusEvent[]
+  wabaOwnerships              WabaOwnership[]
+  aiAgents                    AiAgent[]
+  aiTopics                    AiTopic[]
+  aiPrompts                   AiPrompt[]
+  aiTools                     AiTool[]
+  workflowDefinitions         WorkflowDefinition[]
+  workflowExecutions          WorkflowExecution[]
+  workflowVersions            WorkflowVersion[]
+  workflowWaits               WorkflowWait[]               @relation("WorkflowWaitTenant")
+  workflowEvents              WorkflowEventInbox[]         @relation("WorkflowEventTenant")
+  documentProcessingJobs      DocumentProcessingJob[]
+  structuredExtractionJobs    StructuredExtractionJob[]
+  structuredExtractionResults StructuredExtractionResult[]
+  quotationCases              QuotationCase[]
+  providerCredentials         ProviderCredential[]         @relation("TenantProviderCredentials")
+  externalEffectBindings      ExternalEffectBinding[]      @relation("TenantExternalEffectBindings")
+  externalEffectReconciliations ExternalEffectReconciliation[] @relation("TenantExternalEffectReconciliations")
+  externalOperationApprovals  ExternalOperationApproval[]  @relation("TenantExternalOperationApprovals")
+  resourceBudgetPolicies      ResourceBudgetPolicy[]
 
   @@index([status])
   @@index([createdAt])
@@ -2712,6 +2747,9 @@ enum TenantCapabilityKey {
   messaging_realtime
   ai_execution
   workflows_execution
+  external_tools
+  provider_reconciliation
+  human_approval
 
   @@map("tenant_capability_key")
 }
@@ -2814,4 +2852,1332 @@ model TenantRolePermission {
   @@id([tenantId, tenantRoleId, permissionId])
   @@index([permissionId], map: "idx_tenant_role_permissions_permission")
   @@map("tenant_role_permissions")
+}
+
+// ── Private document processing (Phase 2.8E.3) ──────────────────────────────
+
+enum DocumentProcessingStatus {
+  pending
+  running
+  succeeded
+  failed
+  blocked
+  cancelled
+  revoked
+
+  @@map("document_processing_status")
+}
+
+enum DocumentExtractionMethod {
+  native_pdf
+  ocr
+  hybrid
+  unsupported
+
+  @@map("document_extraction_method")
+}
+
+/// One durable, authorized processing of one stored tenant attachment.
+/// It owns no file bytes: the original stays in Attachment/private storage.
+model DocumentProcessingJob {
+  id                  String                   @id @default(uuid()) @db.Uuid
+  tenantId            String                   @map("tenant_id") @db.Uuid
+  attachmentId        String                   @map("attachment_id") @db.Uuid
+  actorUserId         String                   @map("actor_user_id") @db.Uuid
+  correlationId       String                   @map("correlation_id") @db.Uuid
+  sourceContentSha256 String                   @map("source_content_sha256") @db.Char(64)
+  processingProfile   String                   @map("processing_profile") @db.VarChar(64)
+  extractorVersion    String                   @map("extractor_version") @db.VarChar(64)
+  requestHash         String                   @map("request_hash") @db.Char(64)
+  idempotencyKey      String                   @map("idempotency_key") @db.VarChar(128)
+  status              DocumentProcessingStatus @default(pending)
+  deadlineAt          DateTime                 @map("deadline_at") @db.Timestamptz(6)
+  attemptToken        String?                  @unique @map("attempt_token") @db.Uuid
+  leaseOwner          String?                  @map("lease_owner") @db.VarChar(100)
+  leaseExpiresAt      DateTime?                @map("lease_expires_at") @db.Timestamptz(6)
+  attempts            Int                      @default(0)
+  maxAttempts         Int                      @default(3) @map("max_attempts")
+  nextAttemptAt       DateTime                 @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  stopReason          String?                  @map("stop_reason") @db.VarChar(100)
+  lastErrorCode       String?                  @map("last_error_code") @db.VarChar(80)
+  startedAt           DateTime?                @map("started_at") @db.Timestamptz(6)
+  finishedAt          DateTime?                @map("finished_at") @db.Timestamptz(6)
+  createdAt           DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant     Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  attachment Attachment                @relation(fields: [tenantId, attachmentId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  actor      User                      @relation("DocumentProcessingActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  result     DocumentProcessingResult?
+
+  @@unique([tenantId, id], map: "uq_document_processing_jobs_tenant_id_id")
+  @@unique([tenantId, idempotencyKey], map: "uq_document_processing_jobs_idempotency")
+  @@index([status, nextAttemptAt, createdAt], map: "idx_document_processing_jobs_dispatch")
+  @@index([tenantId, status, createdAt], map: "idx_document_processing_jobs_tenant_status")
+  @@index([tenantId, attachmentId, processingProfile], map: "idx_document_processing_jobs_attachment_profile")
+  @@map("document_processing_jobs")
+}
+
+/// Versioned aggregate of one successful (or partially successful) extraction.
+/// Page text and its provenance live in DocumentProcessingPage.
+model DocumentProcessingResult {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  tenantId             String                   @map("tenant_id") @db.Uuid
+  jobId                String                   @unique @map("job_id") @db.Uuid
+  attachmentId         String                   @map("attachment_id") @db.Uuid
+  sourceContentSha256  String                   @map("source_content_sha256") @db.Char(64)
+  extractorVersion     String                   @map("extractor_version") @db.VarChar(64)
+  extractionMethod     DocumentExtractionMethod @map("extraction_method")
+  documentClass        String                   @map("document_class") @db.VarChar(40)
+  pageCount            Int                      @map("page_count")
+  normalizedTextSha256 String                   @map("normalized_text_sha256") @db.Char(64)
+  normalizedTextBytes  Int                      @map("normalized_text_bytes")
+  warnings             Json                     @default("[]") @db.JsonB
+  quality              Json                     @default("{}") @db.JsonB
+  resultHash           String                   @map("result_hash") @db.Char(64)
+  createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job                         DocumentProcessingJob        @relation(fields: [tenantId, jobId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  attachment                  Attachment                   @relation("DocumentProcessingResultAttachment", fields: [tenantId, attachmentId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  pages                       DocumentProcessingPage[]
+  structuredExtractionJobs    StructuredExtractionJob[]    @relation("StructuredExtractionJobSource")
+  structuredExtractionResults StructuredExtractionResult[] @relation("StructuredExtractionResultSource")
+  quotationCaseDocuments      QuotationCaseDocument[]      @relation("QuotationCaseDocumentProcessing")
+
+  @@unique([tenantId, id], map: "uq_document_processing_results_tenant_id_id")
+  @@unique([tenantId, jobId], map: "uq_document_processing_results_tenant_job")
+  @@index([tenantId, attachmentId], map: "idx_document_processing_results_tenant_attachment")
+  @@map("document_processing_results")
+}
+
+/// Per-page normalized text with method, hash and controlled warnings.
+/// Every row belongs to exactly one tenant-owned result.
+model DocumentProcessingPage {
+  id               String                   @id @default(uuid()) @db.Uuid
+  tenantId         String                   @map("tenant_id") @db.Uuid
+  resultId         String                   @map("result_id") @db.Uuid
+  pageNumber       Int                      @map("page_number")
+  extractionMethod DocumentExtractionMethod @map("extraction_method")
+  text             String                   @db.Text
+  textSha256       String                   @map("text_sha256") @db.Char(64)
+  charCount        Int                      @map("char_count")
+  warnings         Json                     @default("[]") @db.JsonB
+  quality          Json                     @default("{}") @db.JsonB
+  createdAt        DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  result             DocumentProcessingResult            @relation(fields: [tenantId, resultId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  structuredEvidence StructuredExtractionFieldEvidence[]
+
+  @@unique([resultId, pageNumber], map: "uq_document_processing_pages_result_page")
+  @@unique([tenantId, id], map: "uq_document_processing_pages_tenant_id_id")
+  @@index([tenantId, resultId], map: "idx_document_processing_pages_tenant_result")
+  @@map("document_processing_pages")
+}
+
+// ── Structured document extraction (Phase 2.8E.4) ───────────────────────────
+
+enum StructuredExtractionResultStatus {
+  succeeded
+  partial
+  rejected
+  uncertain
+
+  @@map("structured_extraction_result_status")
+}
+
+enum StructuredFieldState {
+  missing
+  candidate
+  validated
+  confirmed
+  ambiguous
+  contradictory
+  rejected
+
+  @@map("structured_field_state")
+}
+
+/// One durable, authorized semantic extraction of one confirmed document
+/// processing result. It reuses the document status catalogue and the
+/// PostgreSQL claim/lease/fencing pattern; it is not a second scheduler.
+model StructuredExtractionJob {
+  id                  String                   @id @default(uuid()) @db.Uuid
+  tenantId            String                   @map("tenant_id") @db.Uuid
+  sourceResultId      String                   @map("source_result_id") @db.Uuid
+  attachmentId        String                   @map("attachment_id") @db.Uuid
+  actorUserId         String                   @map("actor_user_id") @db.Uuid
+  correlationId       String                   @map("correlation_id") @db.Uuid
+  sourceContentSha256 String                   @map("source_content_sha256") @db.Char(64)
+  schemaId            String                   @map("schema_id") @db.VarChar(64)
+  schemaVersion       Int                      @map("schema_version")
+  schemaDigest        String                   @map("schema_digest") @db.Char(64)
+  extractorId         String                   @map("extractor_id") @db.VarChar(64)
+  extractorVersion    String                   @map("extractor_version") @db.VarChar(64)
+  configurationHash   String                   @map("configuration_hash") @db.Char(64)
+  requestHash         String                   @map("request_hash") @db.Char(64)
+  idempotencyKey      String                   @map("idempotency_key") @db.VarChar(128)
+  status              DocumentProcessingStatus @default(pending)
+  deadlineAt          DateTime                 @map("deadline_at") @db.Timestamptz(6)
+  attemptToken        String?                  @unique @map("attempt_token") @db.Uuid
+  leaseOwner          String?                  @map("lease_owner") @db.VarChar(100)
+  leaseExpiresAt      DateTime?                @map("lease_expires_at") @db.Timestamptz(6)
+  attempts            Int                      @default(0)
+  maxAttempts         Int                      @default(3) @map("max_attempts")
+  nextAttemptAt       DateTime                 @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  stopReason          String?                  @map("stop_reason") @db.VarChar(100)
+  lastErrorCode       String?                  @map("last_error_code") @db.VarChar(80)
+  startedAt           DateTime?                @map("started_at") @db.Timestamptz(6)
+  finishedAt          DateTime?                @map("finished_at") @db.Timestamptz(6)
+  createdAt           DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant       Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  sourceResult DocumentProcessingResult    @relation("StructuredExtractionJobSource", fields: [tenantId, sourceResultId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  attachment   Attachment                  @relation("StructuredExtractionJobAttachment", fields: [tenantId, attachmentId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  actor        User                        @relation("StructuredExtractionActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  result       StructuredExtractionResult?
+  externalEffectBindings ExternalEffectBinding[] @relation("StructuredExtractionExternalEffect")
+  dispatchAttempts StructuredExtractionDispatchAttempt[]
+
+  @@unique([tenantId, id], map: "uq_structured_extraction_jobs_tenant_id_id")
+  @@unique([tenantId, idempotencyKey], map: "uq_structured_extraction_jobs_idempotency")
+  @@index([status, nextAttemptAt, createdAt], map: "idx_structured_extraction_jobs_dispatch")
+  @@index([tenantId, status, createdAt], map: "idx_structured_extraction_jobs_tenant_status")
+  @@index([tenantId, sourceResultId, schemaId, schemaVersion], map: "idx_structured_extraction_jobs_source_schema")
+  @@map("structured_extraction_jobs")
+}
+
+/// Immutable, versioned aggregate of one extraction attempt that produced
+/// candidate data. Schema id/version/digest are pinned at admission.
+model StructuredExtractionResult {
+  id                  String                           @id @default(uuid()) @db.Uuid
+  tenantId            String                           @map("tenant_id") @db.Uuid
+  jobId               String                           @unique @map("job_id") @db.Uuid
+  sourceResultId      String                           @map("source_result_id") @db.Uuid
+  attachmentId        String                           @map("attachment_id") @db.Uuid
+  sourceContentSha256 String                           @map("source_content_sha256") @db.Char(64)
+  schemaId            String                           @map("schema_id") @db.VarChar(64)
+  schemaVersion       Int                              @map("schema_version")
+  schemaDigest        String                           @map("schema_digest") @db.Char(64)
+  extractorId         String                           @map("extractor_id") @db.VarChar(64)
+  extractorVersion    String                           @map("extractor_version") @db.VarChar(64)
+  classification      String                           @map("classification") @db.VarChar(40)
+  status              StructuredExtractionResultStatus
+  fieldCount          Int                              @map("field_count")
+  reviewRequiredCount Int                              @map("review_required_count")
+  warnings            Json                             @default("[]") @db.JsonB
+  resultHash          String                           @map("result_hash") @db.Char(64)
+  createdAt           DateTime                         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant                 Tenant                              @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  job                    StructuredExtractionJob             @relation(fields: [tenantId, jobId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  sourceResult           DocumentProcessingResult            @relation("StructuredExtractionResultSource", fields: [tenantId, sourceResultId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  attachment             Attachment                          @relation("StructuredExtractionResultAttachment", fields: [tenantId, attachmentId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  fields                 StructuredExtractionField[]
+  evidence               StructuredExtractionFieldEvidence[]
+  quotationCaseDocuments QuotationCaseDocument[]             @relation("QuotationCaseDocumentExtraction")
+  quotationCaseFields    QuotationCaseField[]                @relation("QuotationCaseFieldSourceResult")
+
+  @@unique([tenantId, id], map: "uq_structured_extraction_results_tenant_id_id")
+  @@unique([tenantId, jobId], map: "uq_structured_extraction_results_tenant_job")
+  @@index([tenantId, sourceResultId], map: "idx_structured_extraction_results_tenant_source")
+  @@map("structured_extraction_results")
+}
+
+/// One schema-declared field. Provider data can only create a candidate; the
+/// server owns the state. Human confirmation updates only the decision columns.
+model StructuredExtractionField {
+  id                      String               @id @default(uuid()) @db.Uuid
+  tenantId                String               @map("tenant_id") @db.Uuid
+  resultId                String               @map("result_id") @db.Uuid
+  fieldName               String               @map("field_name") @db.VarChar(64)
+  fieldType               String               @map("field_type") @db.VarChar(20)
+  state                   StructuredFieldState
+  value                   Json?                @db.JsonB
+  normalizedValue         Json?                @map("normalized_value") @db.JsonB
+  provenance              Json                 @default("{}") @db.JsonB
+  sensitive               Boolean              @default(false)
+  reviewRequired          Boolean              @map("review_required")
+  reviewReason            String?              @map("review_reason") @db.VarChar(80)
+  warnings                Json                 @default("[]") @db.JsonB
+  decidedByUserId         String?              @map("decided_by_user_id") @db.Uuid
+  decidedAt               DateTime?            @map("decided_at") @db.Timestamptz(6)
+  decisionReason          String?              @map("decision_reason") @db.VarChar(200)
+  decisionValue           Json?                @map("decision_value") @db.JsonB
+  decisionNormalizedValue Json?                @map("decision_normalized_value") @db.JsonB
+  createdAt               DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  result              StructuredExtractionResult          @relation(fields: [tenantId, resultId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  decidedBy           User?                               @relation("StructuredExtractionFieldDecision", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  evidence            StructuredExtractionFieldEvidence[]
+  quotationCaseFields QuotationCaseField[]                @relation("QuotationCaseFieldSourceField")
+
+  @@unique([resultId, fieldName], map: "uq_structured_extraction_fields_result_name")
+  @@unique([tenantId, id], map: "uq_structured_extraction_fields_tenant_id_id")
+  @@index([tenantId, resultId], map: "idx_structured_extraction_fields_tenant_result")
+  @@map("structured_extraction_fields")
+}
+
+/// Verified quote offsets in one persisted page of the same tenant result.
+/// Composite FKs make a cross-tenant or cross-document citation impossible.
+model StructuredExtractionFieldEvidence {
+  id                   String   @id @default(uuid()) @db.Uuid
+  tenantId             String   @map("tenant_id") @db.Uuid
+  resultId             String   @map("result_id") @db.Uuid
+  fieldId              String   @map("field_id") @db.Uuid
+  pageId               String   @map("page_id") @db.Uuid
+  pageNumber           Int      @map("page_number")
+  sourceContentSha256  String   @map("source_content_sha256") @db.Char(64)
+  normalizedTextSha256 String   @map("normalized_text_sha256") @db.Char(64)
+  startOffset          Int      @map("start_offset")
+  endOffset            Int      @map("end_offset")
+  quoteSha256          String   @map("quote_sha256") @db.Char(64)
+  normalizationVersion String   @map("normalization_version") @db.VarChar(40)
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  result StructuredExtractionResult @relation(fields: [tenantId, resultId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  field  StructuredExtractionField  @relation(fields: [tenantId, fieldId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  page   DocumentProcessingPage     @relation(fields: [tenantId, pageId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([fieldId, pageId, startOffset], map: "uq_structured_extraction_evidence_location")
+  @@index([tenantId, resultId], map: "idx_structured_extraction_evidence_tenant_result")
+  @@index([tenantId, fieldId], map: "idx_structured_extraction_evidence_tenant_field")
+  @@map("structured_extraction_field_evidence")
+}
+
+/// Phase 2.8F.5.4.1 - durable receipt of one authorized structured-extraction
+/// dispatch attempt. It is not a second scheduler: it records the immutable
+/// request identity, the bounded provider receipt and the terminal outcome, so
+/// a crash can adopt a durable result instead of re-invoking the provider.
+/// Token columns are measured provider metadata; breakdown columns are never
+/// added to the totals.
+model StructuredExtractionDispatchAttempt {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  jobId              String   @map("job_id") @db.Uuid
+  bindingId          String   @map("binding_id") @db.Uuid
+  attemptOrdinal     Int      @map("attempt_ordinal")
+  attemptToken       String   @unique @map("attempt_token") @db.Uuid
+  adapterVersion     String   @map("adapter_version") @db.VarChar(64)
+  providerId         String   @map("provider_id") @db.VarChar(64)
+  model              String   @db.VarChar(64)
+  requestHash        String   @map("request_hash") @db.Char(64)
+  requestDigest      String   @map("request_digest") @db.Char(64)
+  schemaDigest       String   @map("schema_digest") @db.Char(64)
+  providerResponseId String?  @map("provider_response_id") @db.VarChar(128)
+  providerRequestId  String?  @map("provider_request_id") @db.VarChar(128)
+  reportedModel      String?  @map("reported_model") @db.VarChar(64)
+  providerStatus     String?  @map("provider_status") @db.VarChar(32)
+  inputTokens        BigInt?  @map("input_tokens")
+  outputTokens       BigInt?  @map("output_tokens")
+  cachedInputTokens  BigInt?  @map("cached_input_tokens")
+  reasoningTokens    BigInt?  @map("reasoning_tokens")
+  usageSource        String?  @map("usage_source") @db.VarChar(24)
+  responseDigest     String?  @map("response_digest") @db.Char(64)
+  outcome            String   @default("dispatched") @db.VarChar(24)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  finishedAt         DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  job     StructuredExtractionJob @relation(fields: [tenantId, jobId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  binding ExternalEffectBinding    @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, jobId, attemptOrdinal], map: "uq_structured_extraction_attempts_ordinal")
+  @@unique([tenantId, bindingId], map: "uq_structured_extraction_attempts_binding")
+  @@index([tenantId, jobId, createdAt], map: "idx_structured_extraction_attempts_job")
+  @@map("structured_extraction_dispatch_attempts")
+}
+
+// ── Durable quotation cases (Phase 2.8E.5) ──────────────────────────────────
+//
+// A quotation case is the durable commercial aggregate. A workflow execution
+// remains the technical engine: the case never advances steps and the engine
+// never owns commercial state. Documents are referenced, never copied.
+
+enum QuotationCaseStatus {
+  draft
+  collecting_information
+  review_required
+  ready_for_quotation
+  quoting
+  quoted
+  completed
+  cancelled
+  blocked
+
+  @@map("quotation_case_status")
+}
+
+enum QuotationPrincipalKind {
+  human_initiated
+  inbound_customer
+
+  @@map("quotation_principal_kind")
+}
+
+/// Provenance of one consolidated commercial field. It is not the document
+/// extraction state: a confirmed document field can still be an unconfirmed
+/// commercial value.
+enum QuotationFieldState {
+  extracted
+  validated
+  confirmed
+  operator_entered
+  customer_provided
+  ambiguous
+  contradictory
+  missing
+
+  @@map("quotation_field_state")
+}
+
+enum QuotationFieldSourceKind {
+  extraction
+  operator
+  customer
+  system
+
+  @@map("quotation_field_source_kind")
+}
+
+enum QuotationRequestStatus {
+  pending
+  running
+  quoted
+  rejected
+  uncertain
+  failed
+  timed_out
+  cancelled
+
+  @@map("quotation_request_status")
+}
+
+enum QuotationOutcomeStatus {
+  quoted
+  rejected
+  uncertain
+
+  @@map("quotation_outcome_status")
+}
+
+/// One commercial quotation case of one tenant. It owns state, missing
+/// information and readiness evidence; it owns no document bytes and no
+/// workflow steps. `version` is the optimistic concurrency token.
+model QuotationCase {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  tenantId           String                 @map("tenant_id") @db.Uuid
+  citizenId          String?                @map("citizen_id") @db.Uuid
+  conversationId     String?                @map("conversation_id") @db.Uuid
+  createdByUserId    String                 @map("created_by_user_id") @db.Uuid
+  principalKind      QuotationPrincipalKind @default(human_initiated) @map("principal_kind")
+  correlationId      String                 @map("correlation_id") @db.Uuid
+  quotationType      String                 @map("quotation_type") @db.VarChar(40)
+  schemaId           String                 @map("schema_id") @db.VarChar(64)
+  schemaVersion      Int                    @map("schema_version")
+  schemaDigest       String                 @map("schema_digest") @db.Char(64)
+  status             QuotationCaseStatus    @default(draft)
+  statusReason       String?                @map("status_reason") @db.VarChar(100)
+  requestHash        String                 @map("request_hash") @db.Char(64)
+  inputSnapshot      Json?                  @map("input_snapshot") @db.JsonB
+  snapshotHash       String?                @map("snapshot_hash") @db.Char(64)
+  missingInformation Json                   @default("[]") @map("missing_information") @db.JsonB
+  readiness          Json?                  @db.JsonB
+  readinessHash      String?                @map("readiness_hash") @db.Char(64)
+  version            Int                    @default(1)
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  cancelledAt        DateTime?              @map("cancelled_at") @db.Timestamptz(6)
+  completedAt        DateTime?              @map("completed_at") @db.Timestamptz(6)
+
+  tenant        Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  citizen       Citizen?                @relation(fields: [tenantId, citizenId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  conversation  Conversation?           @relation(fields: [tenantId, conversationId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  createdBy     User                    @relation("QuotationCaseCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  documents     QuotationCaseDocument[]
+  fields        QuotationCaseField[]
+  requests      QuotationRequest[]
+  results       QuotationResult[]
+  workflowLinks QuotationCaseWorkflow[]
+  events        QuotationCaseEvent[]
+
+  @@unique([tenantId, id], map: "uq_quotation_cases_tenant_id_id")
+  @@index([tenantId, status, createdAt], map: "idx_quotation_cases_tenant_status")
+  @@index([tenantId, conversationId], map: "idx_quotation_cases_tenant_conversation")
+  @@map("quotation_cases")
+}
+
+/// Verified reference from a case to an existing tenant document chain. The
+/// attachment is always tenant-owned; optional result references are checked
+/// against the same attachment by a database trigger.
+model QuotationCaseDocument {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  caseId             String   @map("case_id") @db.Uuid
+  attachmentId       String   @map("attachment_id") @db.Uuid
+  processingResultId String?  @map("processing_result_id") @db.Uuid
+  extractionResultId String?  @map("extraction_result_id") @db.Uuid
+  linkedByUserId     String   @map("linked_by_user_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  case             QuotationCase               @relation(fields: [tenantId, caseId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  attachment       Attachment                  @relation("QuotationCaseDocumentAttachment", fields: [tenantId, attachmentId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  processingResult DocumentProcessingResult?   @relation("QuotationCaseDocumentProcessing", fields: [tenantId, processingResultId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  extractionResult StructuredExtractionResult? @relation("QuotationCaseDocumentExtraction", fields: [tenantId, extractionResultId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  linkedBy         User                        @relation("QuotationCaseDocumentLinker", fields: [linkedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id], map: "uq_quotation_case_documents_tenant_id_id")
+  @@unique([tenantId, caseId, attachmentId], map: "uq_quotation_case_documents_case_attachment")
+  @@index([tenantId, caseId], map: "idx_quotation_case_documents_tenant_case")
+  @@index([tenantId, extractionResultId], map: "idx_quotation_case_documents_tenant_extraction")
+  @@map("quotation_case_documents")
+}
+
+/// Deterministic consolidated projection of one commercial field. Extraction
+/// evidence is never overwritten: the source pointer and the decision value
+/// are separate columns with their own provenance.
+model QuotationCaseField {
+  id                       String                   @id @default(uuid()) @db.Uuid
+  tenantId                 String                   @map("tenant_id") @db.Uuid
+  caseId                   String                   @map("case_id") @db.Uuid
+  fieldName                String                   @map("field_name") @db.VarChar(64)
+  fieldType                String                   @map("field_type") @db.VarChar(20)
+  state                    QuotationFieldState
+  sourceKind               QuotationFieldSourceKind @map("source_kind")
+  value                    Json?                    @db.JsonB
+  normalizedValue          Json?                    @map("normalized_value") @db.JsonB
+  sourceExtractionResultId String?                  @map("source_extraction_result_id") @db.Uuid
+  sourceExtractionFieldId  String?                  @map("source_extraction_field_id") @db.Uuid
+  provenance               Json                     @default("{}") @db.JsonB
+  reviewRequired           Boolean                  @default(false) @map("review_required")
+  reviewReason             String?                  @map("review_reason") @db.VarChar(80)
+  decidedByUserId          String?                  @map("decided_by_user_id") @db.Uuid
+  decidedAt                DateTime?                @map("decided_at") @db.Timestamptz(6)
+  decisionReason           String?                  @map("decision_reason") @db.VarChar(200)
+  version                  Int                      @default(1)
+  createdAt                DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  case                   QuotationCase               @relation(fields: [tenantId, caseId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  sourceExtractionResult StructuredExtractionResult? @relation("QuotationCaseFieldSourceResult", fields: [tenantId, sourceExtractionResultId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  sourceExtractionField  StructuredExtractionField?  @relation("QuotationCaseFieldSourceField", fields: [tenantId, sourceExtractionFieldId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  decidedBy              User?                       @relation("QuotationCaseFieldDecision", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, caseId, fieldName], map: "uq_quotation_case_fields_case_name")
+  @@unique([tenantId, id], map: "uq_quotation_case_fields_tenant_id_id")
+  @@index([tenantId, sourceExtractionResultId], map: "idx_quotation_case_fields_tenant_source")
+  @@map("quotation_case_fields")
+}
+
+/// One logical quotation request. A technical retry is another attempt on the
+/// same row, never another request. The input snapshot is pinned at admission.
+model QuotationRequest {
+  id                String                 @id @default(uuid()) @db.Uuid
+  tenantId          String                 @map("tenant_id") @db.Uuid
+  caseId            String                 @map("case_id") @db.Uuid
+  requestedByUserId String                 @map("requested_by_user_id") @db.Uuid
+  principalKind     QuotationPrincipalKind @default(human_initiated) @map("principal_kind")
+  correlationId     String                 @map("correlation_id") @db.Uuid
+  schemaId          String                 @map("schema_id") @db.VarChar(64)
+  schemaVersion     Int                    @map("schema_version")
+  schemaDigest      String                 @map("schema_digest") @db.Char(64)
+  inputSnapshot     Json                   @map("input_snapshot") @db.JsonB
+  inputHash         String                 @map("input_hash") @db.Char(64)
+  requestHash       String                 @map("request_hash") @db.Char(64)
+  idempotencyKey    String                 @map("idempotency_key") @db.VarChar(128)
+  adapterId         String                 @map("adapter_id") @db.VarChar(64)
+  adapterVersion    String                 @map("adapter_version") @db.VarChar(64)
+  status            QuotationRequestStatus @default(pending)
+  attemptToken      String?                @unique @map("attempt_token") @db.Uuid
+  leaseOwner        String?                @map("lease_owner") @db.VarChar(100)
+  leaseExpiresAt    DateTime?              @map("lease_expires_at") @db.Timestamptz(6)
+  attempts          Int                    @default(0)
+  maxAttempts       Int                    @default(3) @map("max_attempts")
+  deadlineAt        DateTime               @map("deadline_at") @db.Timestamptz(6)
+  stopReason        String?                @map("stop_reason") @db.VarChar(100)
+  errorCode         String?                @map("error_code") @db.VarChar(80)
+  result            Json?                  @db.JsonB
+  resultHash        String?                @map("result_hash") @db.Char(64)
+  startedAt         DateTime?              @map("started_at") @db.Timestamptz(6)
+  finishedAt        DateTime?              @map("finished_at") @db.Timestamptz(6)
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  case        QuotationCase    @relation(fields: [tenantId, caseId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  requestedBy User             @relation("QuotationRequestActor", fields: [requestedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  outcome     QuotationResult?
+
+  @@unique([tenantId, id], map: "uq_quotation_requests_tenant_id_id")
+  @@unique([tenantId, caseId, idempotencyKey], map: "uq_quotation_requests_idempotency")
+  @@index([tenantId, caseId, status], map: "idx_quotation_requests_tenant_case_status")
+  @@index([status, deadlineAt, createdAt], map: "idx_quotation_requests_dispatch")
+  @@map("quotation_requests")
+}
+
+/// Immutable outcome of one request. `simulated` is always true in this phase
+/// and the database CHECK forbids presenting it as a real insurer offer.
+model QuotationResult {
+  id             String                 @id @default(uuid()) @db.Uuid
+  tenantId       String                 @map("tenant_id") @db.Uuid
+  caseId         String                 @map("case_id") @db.Uuid
+  requestId      String                 @unique @map("request_id") @db.Uuid
+  adapterId      String                 @map("adapter_id") @db.VarChar(64)
+  adapterVersion String                 @map("adapter_version") @db.VarChar(64)
+  status         QuotationOutcomeStatus
+  simulated      Boolean                @default(true)
+  options        Json                   @default("[]") @db.JsonB
+  amounts        Json                   @default("{}") @db.JsonB
+  warnings       Json                   @default("[]") @db.JsonB
+  evidence       Json                   @default("{}") @db.JsonB
+  resultHash     String                 @map("result_hash") @db.Char(64)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  case    QuotationCase    @relation(fields: [tenantId, caseId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  request QuotationRequest @relation(fields: [tenantId, requestId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, id], map: "uq_quotation_results_tenant_id_id")
+  @@unique([tenantId, requestId], map: "uq_quotation_results_tenant_request")
+  @@index([tenantId, caseId], map: "idx_quotation_results_tenant_case")
+  @@map("quotation_results")
+}
+
+/// Durable link between a commercial case and one technical workflow
+/// execution. The execution stays owned by the workflow engine.
+model QuotationCaseWorkflow {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  caseId          String   @map("case_id") @db.Uuid
+  executionId     String   @map("execution_id") @db.Uuid
+  purpose         String   @db.VarChar(32)
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  case      QuotationCase     @relation(fields: [tenantId, caseId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  execution WorkflowExecution @relation("QuotationCaseWorkflows", fields: [tenantId, executionId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, executionId], map: "uq_quotation_case_workflows_execution")
+  @@index([tenantId, caseId], map: "idx_quotation_case_workflows_case")
+  @@map("quotation_case_workflows")
+}
+
+/// Append-only commercial evidence: who changed the case, from which state to
+/// which state and why. Terminal states are never reopened.
+model QuotationCaseEvent {
+  id          String               @id @default(uuid()) @db.Uuid
+  tenantId    String               @map("tenant_id") @db.Uuid
+  caseId      String               @map("case_id") @db.Uuid
+  eventType   String               @map("event_type") @db.VarChar(64)
+  fromStatus  QuotationCaseStatus? @map("from_status")
+  toStatus    QuotationCaseStatus  @map("to_status")
+  actorUserId String?              @map("actor_user_id") @db.Uuid
+  requestId   String?              @map("request_id") @db.Uuid
+  payload     Json                 @default("{}") @db.JsonB
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  case  QuotationCase @relation(fields: [tenantId, caseId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+  actor User?         @relation("QuotationCaseEventActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id], map: "uq_quotation_case_events_tenant_id_id")
+  @@index([tenantId, caseId, createdAt], map: "idx_quotation_case_events_case")
+  @@map("quotation_case_events")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 2.8F.1 - provider credential references, versioning and lifecycle.
+//
+// These rows hold METADATA ONLY: owner, provider, purpose, secret backend and an
+// external reference. A secret value is never persisted here. Physical
+// ownership, the closed catalogues, state transitions, single-active-version
+// and append-only evidence are enforced by migration 102, not only by the app.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Exactly one owner dimension is represented: platform (no tenant/line),
+/// tenant (tenant only) or line (tenant + line).
+enum CredentialOwnerScope {
+  platform
+  tenant
+  line
+
+  @@map("credential_owner_scope")
+}
+
+/// Closed purpose catalogue. A credential is valid only for the purpose it was
+/// registered for; it never becomes a generic key.
+enum CredentialPurpose {
+  llm
+  ocr
+  storage
+  messaging
+  webhook_verification
+  external_tool
+  quotation
+  browser
+
+  @@map("credential_purpose")
+}
+
+/// Secret backends. `fake` is deterministic and non-productive;
+/// `gcp_secret_manager` is the recommended productive backend but its adapter is
+/// unavailable in this phase; `legacy_encrypted` names the historical
+/// CommunicationLine ciphertext boundary and is never selected by the new
+/// resolver.
+enum SecretBackend {
+  fake
+  gcp_secret_manager
+  legacy_encrypted
+
+  @@map("secret_backend")
+}
+
+/// A version is immutable in identity. Revoked is terminal: it can only move to
+/// retired (evidence retention), never back to active.
+enum CredentialVersionState {
+  registered
+  verified
+  active
+  suspended
+  revoked
+  retired
+
+  @@map("credential_version_state")
+}
+
+enum CredentialPrincipalKind {
+  user
+  service
+  ai
+  system
+
+  @@map("credential_principal_kind")
+}
+
+enum CredentialLifecycleEventType {
+  registered
+  verified
+  activated
+  rotated
+  suspended
+  resumed
+  revoked
+  retired
+
+  @@map("credential_lifecycle_event_type")
+}
+
+/// The credential identity: owner + provider + purpose + kind. It carries no
+/// value and no version; versions are children.
+model ProviderCredential {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  ownerScope             CredentialOwnerScope    @map("owner_scope")
+  tenantId               String?                 @map("tenant_id") @db.Uuid
+  lineId                 String?                 @map("line_id") @db.Uuid
+  providerId             String                  @map("provider_id") @db.VarChar(64)
+  purpose                CredentialPurpose
+  credentialKind         String                  @map("credential_kind") @db.VarChar(32)
+  createdByPrincipalKind CredentialPrincipalKind @map("created_by_principal_kind")
+  createdBy              String                  @map("created_by") @db.VarChar(128)
+  revision               Int                     @default(1) @db.Integer
+  createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant?                     @relation("TenantProviderCredentials", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  versions        ProviderCredentialVersion[]
+  lifecycleEvents CredentialLifecycleEvent[]
+  externalEffectBindings ExternalEffectBinding[]
+
+  @@index([tenantId, lineId], map: "idx_provider_credentials_owner")
+  @@index([ownerScope, providerId, purpose], map: "idx_provider_credentials_scope")
+  @@map("provider_credentials")
+}
+
+/// One immutable version pointing to one external secret reference. No secret
+/// value, header, token or password is stored in this row.
+model ProviderCredentialVersion {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  credentialId           String                  @map("credential_id") @db.Uuid
+  version                Int                     @db.Integer
+  secretBackend          SecretBackend           @map("secret_backend")
+  externalReference      String                  @map("external_reference") @db.VarChar(512)
+  /// Exact SecretStore version. Never resolved as "latest" implicitly.
+  externalVersion        Int                     @default(1) @map("external_version") @db.Integer
+  state                  CredentialVersionState  @default(registered)
+  policyDigest           String?                 @map("policy_digest") @db.Char(64)
+  correlationId          String                  @map("correlation_id") @db.Uuid
+  createdByPrincipalKind CredentialPrincipalKind @map("created_by_principal_kind")
+  createdBy              String                  @map("created_by") @db.VarChar(128)
+  rotationFromVersionId  String?                 @map("rotation_from_version_id") @db.Uuid
+  createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  activatedAt            DateTime?               @map("activated_at") @db.Timestamptz(6)
+  suspendedAt            DateTime?               @map("suspended_at") @db.Timestamptz(6)
+  revokedAt              DateTime?               @map("revoked_at") @db.Timestamptz(6)
+  retiredAt              DateTime?               @map("retired_at") @db.Timestamptz(6)
+  stateReason            String?                 @map("state_reason") @db.VarChar(100)
+
+  credential      ProviderCredential          @relation(fields: [credentialId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  rotationFrom    ProviderCredentialVersion?  @relation("CredentialRotation", fields: [rotationFromVersionId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  rotatedInto     ProviderCredentialVersion[] @relation("CredentialRotation")
+  lifecycleEvents CredentialLifecycleEvent[]
+
+  @@unique([credentialId, version], map: "uq_provider_credential_versions_credential_version")
+  @@index([credentialId, state], map: "idx_provider_credential_versions_state")
+  @@map("provider_credential_versions")
+}
+
+/// Append-only lifecycle evidence. Never contains a secret value.
+model CredentialLifecycleEvent {
+  id                 String                       @id @default(uuid()) @db.Uuid
+  credentialId       String                       @map("credential_id") @db.Uuid
+  versionId          String?                      @map("version_id") @db.Uuid
+  eventType          CredentialLifecycleEventType @map("event_type")
+  fromState          CredentialVersionState?      @map("from_state")
+  toState            CredentialVersionState?      @map("to_state")
+  actorPrincipalKind CredentialPrincipalKind      @map("actor_principal_kind")
+  actor              String                       @db.VarChar(128)
+  correlationId      String                       @map("correlation_id") @db.Uuid
+  reason             String?                      @db.VarChar(100)
+  createdAt          DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  credential ProviderCredential         @relation(fields: [credentialId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  version    ProviderCredentialVersion? @relation(fields: [versionId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([credentialId, createdAt], map: "idx_credential_lifecycle_events_credential")
+  @@map("credential_lifecycle_events")
+}
+
+// ── Phase 2.8F.2 · Resource budgets, durable reservations and usage ledger ──
+//
+// PostgreSQL is the budget authority. A reservation is a durable hold, not an
+// in-memory counter; settlement is idempotent and the ledger is append-only.
+// Quantities are BigInt (PostgreSQL BIGINT): integers only, never floating
+// point. No price, currency or billing concept is stored here.
+
+/// Closed catalogue of metered dimensions. A unit is never read from a model
+/// output or a request payload: call sites name one of these values.
+enum ResourceBudgetUnit {
+  input_tokens
+  output_tokens
+  requests
+  quotation_requests
+  document_pages
+
+  @@map("resource_budget_unit")
+}
+
+enum ResourceBudgetPeriodKind {
+  daily
+  monthly
+
+  @@map("resource_budget_period_kind")
+}
+
+enum ResourceBudgetPolicyStatus {
+  active
+  disabled
+  superseded
+
+  @@map("resource_budget_policy_status")
+}
+
+enum UsageReservationStatus {
+  reserved
+  settled
+  released
+  uncertain
+
+  @@map("usage_reservation_status")
+}
+
+enum UsageLedgerEventKind {
+  reservation_created
+  usage_settled
+  reservation_released
+  usage_uncertain
+  overage_recorded
+
+  @@map("usage_ledger_event_kind")
+}
+
+/// Versioned allowance for one (tenant, provider, operation, unit) dimension.
+/// A NULL provider is a global policy with a FINITE limit: it is not an
+/// unlimited private budget. A policy never grants a domain permission and is
+/// never created for an existing tenant automatically.
+model ResourceBudgetPolicy {
+  id             String                     @id @default(uuid()) @db.Uuid
+  tenantId       String                     @map("tenant_id") @db.Uuid
+  providerId     String?                    @map("provider_id") @db.VarChar(64)
+  operation      String                     @db.VarChar(64)
+  unit           ResourceBudgetUnit
+  periodKind     ResourceBudgetPeriodKind   @map("period_kind")
+  limitAmount    BigInt                     @map("limit_amount")
+  version        Int                        @default(1)
+  effectiveFrom  DateTime                   @map("effective_from") @db.Timestamptz(6)
+  effectiveUntil DateTime?                  @map("effective_until") @db.Timestamptz(6)
+  status         ResourceBudgetPolicyStatus @default(disabled)
+  createdBy      String                     @map("created_by") @db.VarChar(128)
+  policyDigest   String                     @map("policy_digest") @db.Char(64)
+  createdAt      DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant  Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  periods ResourceBudgetPeriod[]
+
+  @@unique([tenantId, id], map: "uq_resource_budget_policies_tenant_id_id")
+  @@unique([tenantId, providerId, operation, unit, version], map: "uq_resource_budget_policies_identity")
+  @@index([tenantId, operation, unit, status], map: "idx_resource_budget_policies_lookup")
+  @@map("resource_budget_policies")
+}
+
+/// One effective budget window. This row is a projection: its counters can be
+/// rebuilt from the append-only ledger. The policy limit is the versioned
+/// initial state. Period identity does not include the policy version, so a
+/// limit change can never create a second allowance for the same window.
+model ResourceBudgetPeriod {
+  id              String             @id @default(uuid()) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  policyId        String             @map("policy_id") @db.Uuid
+  policyVersion   Int                @map("policy_version")
+  providerId      String             @map("provider_id") @db.VarChar(64)
+  operation       String             @db.VarChar(64)
+  unit            ResourceBudgetUnit
+  periodStart     DateTime           @map("period_start") @db.Timestamptz(6)
+  periodEnd       DateTime           @map("period_end") @db.Timestamptz(6)
+  limitAmount     BigInt             @map("limit_amount")
+  reservedAmount  BigInt             @default(0) @map("reserved_amount")
+  consumedAmount  BigInt             @default(0) @map("consumed_amount")
+  uncertainAmount BigInt             @default(0) @map("uncertain_amount")
+  overageAmount   BigInt             @default(0) @map("overage_amount")
+  /// Projection revision. Every write increments it by exactly one, so a
+  /// stale writer cannot silently overwrite a newer projection.
+  revision        BigInt             @default(0)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  policy       ResourceBudgetPolicy @relation(fields: [tenantId, policyId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  reservations UsageReservation[]
+
+  @@unique([tenantId, id], map: "uq_resource_budget_periods_tenant_id_id")
+  @@unique([tenantId, providerId, operation, unit, periodStart], map: "uq_resource_budget_periods_identity")
+  @@index([tenantId, periodStart], map: "idx_resource_budget_periods_tenant_start")
+  @@map("resource_budget_periods")
+}
+
+/// Durable capacity hold for one logical request attempt and one unit. The
+/// identity is stable across technical retries; a replay with a different
+/// request hash is rejected instead of creating a second hold.
+model UsageReservation {
+  id               String                 @id @default(uuid()) @db.Uuid
+  tenantId         String                 @map("tenant_id") @db.Uuid
+  periodId         String                 @map("period_id") @db.Uuid
+  providerId       String                 @map("provider_id") @db.VarChar(64)
+  operation        String                 @db.VarChar(64)
+  logicalRequestId String                 @map("logical_request_id") @db.VarChar(128)
+  attemptOrdinal   Int                    @map("attempt_ordinal")
+  unit             ResourceBudgetUnit
+  /// Policy version effective when the hold was created. Evidence only: it is
+  /// not part of the idempotency identity, so a limit change never doubles a hold.
+  policyVersion    Int                    @map("policy_version")
+  requestHash      String                 @map("request_hash") @db.Char(64)
+  reservedQuantity BigInt                 @map("reserved_quantity")
+  settledQuantity  BigInt?                @map("settled_quantity")
+  status           UsageReservationStatus @default(reserved)
+  correlationId    String?                @map("correlation_id") @db.VarChar(128)
+  deadlineAt       DateTime               @map("deadline_at") @db.Timestamptz(6)
+  evidence         Json                   @default("{}") @db.JsonB
+  createdBy        String                 @map("created_by") @db.VarChar(128)
+  createdAt        DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+  settledAt        DateTime?              @map("settled_at") @db.Timestamptz(6)
+
+  period ResourceBudgetPeriod @relation(fields: [tenantId, periodId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  events UsageLedgerEvent[]
+  externalEffectBindings ExternalEffectBudgetBinding[]
+  reconciliationSettlements ExternalEffectReconciliationSettlement[]
+
+  @@unique([tenantId, id], map: "uq_usage_reservations_tenant_id_id")
+  @@unique([tenantId, providerId, operation, logicalRequestId, attemptOrdinal, unit], map: "uq_usage_reservations_identity")
+  @@index([tenantId, status], map: "idx_usage_reservations_tenant_status")
+  @@index([periodId, status], map: "idx_usage_reservations_period_status")
+  @@map("usage_reservations")
+}
+
+/// Append-only evidence. `reservedDelta`, `consumedDelta`, `uncertainDelta`
+/// and `overageDelta` are the exact projection deltas, so a period can be
+/// rebuilt from these rows plus the versioned policy limit. No prompt,
+/// document, secret, header or provider response body is stored here.
+model UsageLedgerEvent {
+  id               String               @id @default(uuid()) @db.Uuid
+  tenantId         String               @map("tenant_id") @db.Uuid
+  reservationId    String               @map("reservation_id") @db.Uuid
+  eventKind        UsageLedgerEventKind @map("event_kind")
+  unit             ResourceBudgetUnit
+  quantity         BigInt               @default(0)
+  reservedDelta    BigInt               @map("reserved_delta")
+  consumedDelta    BigInt               @map("consumed_delta")
+  uncertainDelta   BigInt               @default(0) @map("uncertain_delta")
+  overageDelta     BigInt               @default(0) @map("overage_delta")
+  policyVersion    Int                  @map("policy_version")
+  logicalRequestId String               @map("logical_request_id") @db.VarChar(128)
+  attemptOrdinal   Int                  @map("attempt_ordinal")
+  requestHash      String               @map("request_hash") @db.Char(64)
+  actor            String               @db.VarChar(128)
+  reason           String?              @db.VarChar(100)
+  correlationId    String?              @map("correlation_id") @db.VarChar(128)
+  evidence         Json                 @default("{}") @db.JsonB
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reservation UsageReservation @relation(fields: [tenantId, reservationId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, reservationId, unit, eventKind], map: "uq_usage_ledger_events_identity")
+  @@index([tenantId, createdAt], map: "idx_usage_ledger_events_tenant_created")
+  @@map("usage_ledger_events")
+}
+
+// ── External effect authorization and binding (Phase 2.8F.3) ─────────────────
+//
+// Additive boundary over the effect aggregates that already exist. There is no
+// second queue, engine or outbox: a binding references an existing durable
+// effect row and records the provider, operation, credential version, attempt
+// fence and budget reservations that were authorized for it.
+//
+// The catalogue is a physical closed enumeration. It is seeded by migration
+// 104, every row is `blocked`, and a trigger rejects any INSERT, UPDATE or
+// DELETE. Enabling a provider therefore requires a code change and a new
+// migration, never a runtime write.
+
+/// Closed enumeration of aggregates that may host one external effect.
+enum ExternalEffectKind {
+  workflow_step_effect
+  ai_tool_call
+  quotation_request
+  outbox_event
+  structured_extraction_job
+
+  @@map("external_effect_kind")
+}
+
+/// One-way lifecycle. `uncertain` is terminal in this phase: it is contained,
+/// never retried, never released and never reconciled automatically.
+enum ExternalEffectStatus {
+  authorized
+  in_flight
+  confirmed
+  failed
+  uncertain
+  denied
+
+  @@map("external_effect_status")
+}
+
+enum ExternalEffectEvidenceKind {
+  authorized
+  dispatched
+  revalidated
+  response
+  denied
+  contained
+
+  @@map("external_effect_evidence_kind")
+}
+
+/// Closed provider/operation catalogue mirrored in PostgreSQL so a binding can
+/// only cite an enumerated pair.
+model ProviderOperationCatalog {
+  providerId            String   @map("provider_id") @db.VarChar(64)
+  operation             String   @db.VarChar(64)
+  purpose               String   @db.VarChar(32)
+  credentialOperation   String   @map("credential_operation") @db.VarChar(64)
+  budgetOperation       String   @map("budget_operation") @db.VarChar(32)
+  idempotencyMode       String   @map("idempotency_mode") @db.VarChar(24)
+  transportProfile      String   @map("transport_profile") @db.VarChar(32)
+  /// `enabled` | `blocked`. Migration 104 seeds `blocked` only.
+  availability          String   @db.VarChar(16)
+  requiresHumanApproval Boolean  @map("requires_human_approval")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  bindings  ExternalEffectBinding[]
+  approvals ExternalOperationApproval[]
+
+  @@id([providerId, operation])
+  @@map("provider_operation_catalog")
+}
+
+/// Durable effect intent and outcome for one authorized attempt.
+model ExternalEffectBinding {
+  id                    String               @id @default(uuid()) @db.Uuid
+  tenantId              String               @map("tenant_id") @db.Uuid
+  effectKind            ExternalEffectKind   @map("effect_kind")
+  effectId              String               @map("effect_id") @db.Uuid
+  providerId            String               @map("provider_id") @db.VarChar(64)
+  operation             String               @db.VarChar(64)
+  credentialReferenceId String               @map("credential_reference_id") @db.Uuid
+  credentialVersion     Int                  @map("credential_version")
+  /// Fence for this attempt. A stale token can never confirm or fail it.
+  attemptToken          String               @map("attempt_token") @db.Uuid
+  attemptOrdinal        Int                  @map("attempt_ordinal")
+  idempotencyMode       String               @map("idempotency_mode") @db.VarChar(24)
+  idempotencyKey        String               @map("idempotency_key") @db.VarChar(160)
+  requestHash           String               @map("request_hash") @db.Char(64)
+  /// Immutable snapshot of the resolved destination and policy. The model
+  /// never supplies any of it.
+  intentSnapshot        Json                 @map("intent_snapshot") @db.JsonB
+  principalKind         String               @map("principal_kind") @db.VarChar(32)
+  principalId           String               @map("principal_id") @db.VarChar(128)
+  correlationId         String               @map("correlation_id") @db.VarChar(128)
+  /// Canonical approved-operation identity, set only when a human approval is
+  /// consumed by this dispatch. The approval trigger compares both digests.
+  approvalRequestHash   String?              @map("approval_request_hash") @db.Char(64)
+  approvalInputDigest   String?              @map("approval_input_digest") @db.Char(64)
+  status                ExternalEffectStatus @default(authorized)
+  httpStatus            Int?                 @map("http_status")
+  responseBytes         Int?                 @map("response_bytes")
+  resultHash            String?              @map("result_hash") @db.Char(64)
+  errorCode             String?              @map("error_code") @db.VarChar(64)
+  createdAt             DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  finishedAt            DateTime?            @map("finished_at") @db.Timestamptz(6)
+
+  /// Set exactly when effectKind is structured_extraction_job. The composite
+  /// foreign key proves tenant ownership; a CHECK ties the two columns.
+  structuredExtractionJobId String?          @map("structured_extraction_job_id") @db.Uuid
+
+  tenant        Tenant                    @relation("TenantExternalEffectBindings", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  structuredExtractionJob StructuredExtractionJob? @relation("StructuredExtractionExternalEffect", fields: [tenantId, structuredExtractionJobId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  catalog       ProviderOperationCatalog  @relation(fields: [providerId, operation], references: [providerId, operation], onDelete: Restrict, onUpdate: NoAction)
+  credential    ProviderCredential       @relation(fields: [credentialReferenceId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  budgetLinks   ExternalEffectBudgetBinding[]
+  evidence      ExternalEffectEvidence[]
+  reconciliations ExternalEffectReconciliation[]
+  dispatchAttempts StructuredExtractionDispatchAttempt[]
+
+  @@unique([tenantId, id], map: "uq_external_effect_bindings_tenant_id_id")
+  @@unique([tenantId, effectKind, effectId, attemptOrdinal], map: "uq_external_effect_bindings_attempt")
+  @@unique([tenantId, providerId, operation, idempotencyKey], map: "uq_external_effect_bindings_idempotency")
+  @@index([tenantId, status, createdAt], map: "idx_external_effect_bindings_tenant_status")
+  @@index([tenantId, effectKind, effectId], map: "idx_external_effect_bindings_effect")
+  @@map("external_effect_bindings")
+}
+
+/// Exact join between one effect attempt and the durable budget holds that
+/// authorized it. A reservation may back at most one effect.
+model ExternalEffectBudgetBinding {
+  tenantId     String            @map("tenant_id") @db.Uuid
+  bindingId    String            @map("binding_id") @db.Uuid
+  reservationId String           @map("reservation_id") @db.Uuid
+  unit         ResourceBudgetUnit
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  binding     ExternalEffectBinding @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  reservation UsageReservation      @relation(fields: [tenantId, reservationId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([bindingId, reservationId])
+  @@unique([tenantId, reservationId], map: "uq_external_effect_budget_reservation")
+  @@map("external_effect_budget_bindings")
+}
+
+/// Append-only durable evidence. No secret, header or response body is stored.
+model ExternalEffectEvidence {
+  id           String                     @id @default(uuid()) @db.Uuid
+  tenantId     String                     @map("tenant_id") @db.Uuid
+  bindingId    String                     @map("binding_id") @db.Uuid
+  evidenceKey  String                     @map("evidence_key") @db.VarChar(64)
+  evidenceKind ExternalEffectEvidenceKind @map("evidence_kind")
+  actor        String                     @db.VarChar(128)
+  reason       String?                    @db.VarChar(128)
+  detail       Json                       @default("{}") @db.JsonB
+  createdAt    DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  binding ExternalEffectBinding @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, bindingId, evidenceKey], map: "uq_external_effect_evidence_key")
+  @@index([tenantId, createdAt], map: "idx_external_effect_evidence_tenant_created")
+  @@map("external_effect_evidence")
+}
+
+// ── External effect reconciliation and human approval (Phase 2.8F.4) ─────────
+//
+// Reconciliation is not a second engine: it is an authorized, evidence-bound
+// decision about ONE already-existing uncertain external effect binding. The
+// binding, its identity, its attempt fence and its original `uncertain`
+// status are never rewritten: uncertainty stays as history and the decision
+// is an additive, append-only-compatible record.
+//
+// Approval is not a general authorization: it is a decision on one concrete
+// external operation, bound to the exact tenant, effect identity, request hash
+// and policy versions, consumed once under the invocation fence.
+
+/// Lifecycle of one reconciliation case. `decided` and `cancelled` are
+/// terminal; a new contradictory fact requires a new reconciliation row, never
+/// an overwrite of the historical decision.
+enum ExternalEffectReconciliationStatus {
+  pending
+  decided
+  cancelled
+
+  @@map("external_effect_reconciliation_status")
+}
+
+/// Closed set of reconciliation outcomes. Only `confirmed_executed` and
+/// `confirmed_not_executed` are decisive; the other two deliberately keep the
+/// uncertain reservation uncertain.
+enum ExternalEffectReconciliationOutcome {
+  confirmed_executed
+  confirmed_not_executed
+  insufficient_evidence
+  contradictory_evidence
+
+  @@map("external_effect_reconciliation_outcome")
+}
+
+/// Closed provenance catalogue for reconciliation evidence. An operator
+/// attestation is evidence, not a provider confirmation.
+enum ExternalReconciliationEvidenceSource {
+  provider_status_response
+  provider_receipt
+  local_checkpoint
+  operator_attestation
+  unavailable
+
+  @@map("external_reconciliation_evidence_source")
+}
+
+/// Closed approval lifecycle. `expired`, `rejected`, `revoked` and `consumed`
+/// are terminal and never reopen.
+enum ExternalOperationApprovalStatus {
+  pending
+  approved
+  rejected
+  expired
+  revoked
+  consumed
+
+  @@map("external_operation_approval_status")
+}
+
+/// One authorized reconciliation case for one uncertain effect binding.
+model ExternalEffectReconciliation {
+  id                     String                             @id @default(uuid()) @db.Uuid
+  tenantId               String                             @map("tenant_id") @db.Uuid
+  bindingId              String                             @map("binding_id") @db.Uuid
+  /// Client idempotency identity of the reconciliation request.
+  reconciliationKey      String                             @map("reconciliation_key") @db.VarChar(128)
+  requestedByUserId      String                             @map("requested_by_user_id") @db.Uuid
+  /// Only `user` is admissible; an AI, service or infrastructure principal
+  /// cannot decide the commercial result of an effect.
+  requestedPrincipalKind String                             @map("requested_principal_kind") @db.VarChar(16)
+  requestReason          String                             @map("request_reason") @db.VarChar(200)
+  correlationId          String                             @map("correlation_id") @db.VarChar(128)
+  providerPolicyVersion  Int                                @map("provider_policy_version")
+  evidencePolicyVersion  Int                                @map("evidence_policy_version")
+  status                 ExternalEffectReconciliationStatus @default(pending)
+  decidedOutcome         ExternalEffectReconciliationOutcome? @map("decided_outcome")
+  decidedByUserId        String?                            @map("decided_by_user_id") @db.Uuid
+  decisionReason         String?                            @map("decision_reason") @db.VarChar(200)
+  createdAt              DateTime                           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  decidedAt              DateTime?                          @map("decided_at") @db.Timestamptz(6)
+
+  tenant      Tenant                         @relation("TenantExternalEffectReconciliations", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  binding     ExternalEffectBinding          @relation(fields: [tenantId, bindingId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  requestedBy User                           @relation("EffectReconciliationRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy   User?                          @relation("EffectReconciliationDecider", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  evidence    ExternalEffectReconciliationEvidence[]
+  settlements ExternalEffectReconciliationSettlement[]
+
+  @@unique([tenantId, id], map: "uq_external_effect_reconciliations_tenant_id_id")
+  @@unique([tenantId, bindingId, reconciliationKey], map: "uq_external_effect_reconciliations_key")
+  @@index([tenantId, status, createdAt], map: "idx_external_effect_reconciliations_tenant_status")
+  @@index([tenantId, bindingId], map: "idx_external_effect_reconciliations_binding")
+  @@map("external_effect_reconciliations")
+}
+
+/// Append-only evidence attached to one reconciliation case. It stores
+/// provenance and a digest, never a provider response body, header or secret.
+model ExternalEffectReconciliationEvidence {
+  id               String                              @id @default(uuid()) @db.Uuid
+  tenantId         String                              @map("tenant_id") @db.Uuid
+  reconciliationId String                              @map("reconciliation_id") @db.Uuid
+  evidenceKey      String                              @map("evidence_key") @db.VarChar(64)
+  source           ExternalReconciliationEvidenceSource
+  reference        String?                             @db.VarChar(160)
+  payloadDigest    String?                             @map("payload_digest") @db.Char(64)
+  observedAt       DateTime                            @map("observed_at") @db.Timestamptz(6)
+  actor            String                              @db.VarChar(128)
+  reason           String?                             @db.VarChar(200)
+  detail           Json                                @default("{}") @db.JsonB
+  createdAt        DateTime                            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reconciliation ExternalEffectReconciliation @relation(fields: [tenantId, reconciliationId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([tenantId, reconciliationId, evidenceKey], map: "uq_external_effect_reconciliation_evidence_key")
+  @@index([tenantId, reconciliationId, createdAt], map: "idx_external_effect_reconciliation_evidence_tenant")
+  @@map("external_effect_reconciliation_evidence")
+}
+
+/// Exact resolution of one previously uncertain budget reservation by one
+/// reconciliation decision. A reservation can be resolved physically once.
+model ExternalEffectReconciliationSettlement {
+  tenantId         String   @map("tenant_id") @db.Uuid
+  reconciliationId String   @map("reconciliation_id") @db.Uuid
+  reservationId    String   @map("reservation_id") @db.Uuid
+  /// `settled` | `released` (closed by CHECK); a retained reservation has no row.
+  outcome          String   @db.VarChar(16)
+  confirmedQuantity BigInt? @map("confirmed_quantity")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reconciliation ExternalEffectReconciliation @relation(fields: [tenantId, reconciliationId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+  reservation    UsageReservation             @relation(fields: [tenantId, reservationId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([reconciliationId, reservationId])
+  @@unique([tenantId, reservationId], map: "uq_external_effect_reconciliation_settlement_reservation")
+  @@index([tenantId, reconciliationId], map: "idx_external_effect_reconciliation_settlements_tenant")
+  @@map("external_effect_reconciliation_settlements")
+}
+
+/// One approval decision for one concrete external operation. It pins the
+/// tenant, requester, execution principal, effect identity, request hash,
+/// provider and approval policy versions and a bounded validity window.
+model ExternalOperationApproval {
+  id                      String                         @id @default(uuid()) @db.Uuid
+  tenantId                String                         @map("tenant_id") @db.Uuid
+  /// Client idempotency identity of the approval request.
+  requestKey              String                         @map("request_key") @db.VarChar(128)
+  requestedByUserId       String                         @map("requested_by_user_id") @db.Uuid
+  requestedPrincipalKind  String                         @map("requested_principal_kind") @db.VarChar(16)
+  executionPrincipalKind  String                         @map("execution_principal_kind") @db.VarChar(16)
+  executionPrincipalId    String                         @map("execution_principal_id") @db.VarChar(128)
+  providerId              String                         @map("provider_id") @db.VarChar(64)
+  operation               String                         @db.VarChar(64)
+  effectKind              ExternalEffectKind             @map("effect_kind")
+  effectId                String                         @map("effect_id") @db.Uuid
+  /// Digest of the exact canonical approved input. Any change invalidates it.
+  requestHash             String                         @map("request_hash") @db.Char(64)
+  inputDigest             String                         @map("input_digest") @db.Char(64)
+  providerPolicyVersion   Int                            @map("provider_policy_version")
+  approvalPolicyVersion   Int                            @map("approval_policy_version")
+  /// Pinned at request time from the operation approval policy.
+  separationRequired      Boolean                        @map("separation_required")
+  status                  ExternalOperationApprovalStatus @default(pending)
+  expiresAt               DateTime                       @map("expires_at") @db.Timestamptz(6)
+  decisionReason          String?                        @map("decision_reason") @db.VarChar(200)
+  decidedByUserId         String?                        @map("decided_by_user_id") @db.Uuid
+  decidedAt               DateTime?                      @map("decided_at") @db.Timestamptz(6)
+  revokedByUserId         String?                        @map("revoked_by_user_id") @db.Uuid
+  revokedAt               DateTime?                      @map("revoked_at") @db.Timestamptz(6)
+  revokeReason            String?                        @map("revoke_reason") @db.VarChar(200)
+  consumedAt              DateTime?                      @map("consumed_at") @db.Timestamptz(6)
+  consumedByBindingId     String?                        @map("consumed_by_binding_id") @db.Uuid
+  createdAt               DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant    Tenant @relation("TenantExternalOperationApprovals", fields: [tenantId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  catalog   ProviderOperationCatalog @relation(fields: [providerId, operation], references: [providerId, operation], onDelete: Restrict, onUpdate: NoAction)
+  requestedBy User @relation("EffectApprovalRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy   User? @relation("EffectApprovalDecider", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revokedBy   User? @relation("EffectApprovalRevoker", fields: [revokedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([tenantId, id], map: "uq_external_operation_approvals_tenant_id_id")
+  @@unique([tenantId, requestKey], map: "uq_external_operation_approvals_request_key")
+  @@index([tenantId, status, expiresAt], map: "idx_external_operation_approvals_tenant_status")
+  @@index([tenantId, effectKind, effectId], map: "idx_external_operation_approvals_effect")
+  @@map("external_operation_approvals")
 }
