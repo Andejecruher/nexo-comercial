@@ -64,7 +64,13 @@ export class CampaignWorkerService {
     });
     if (rows.length) {
       // Resolve credentials before claiming any recipient: config failures remain retryable.
-      const config = await this.resolver.resolve({ lineId: campaign.lineId, allowDefault: false });
+      const config = await this.resolver.resolve({
+        lineId: campaign.lineId,
+        tenantId: campaign.tenantId,
+        requireTenantOwnership: true,
+        allowDefault: false,
+        bypassCache: true,
+      });
       if (config.phoneNumberId !== campaign.phoneNumberId)
         throw new Error('La línea de la campaña cambió de número');
       await this.prisma.campaign.update({ where: { id }, data: { status: 'running' } });

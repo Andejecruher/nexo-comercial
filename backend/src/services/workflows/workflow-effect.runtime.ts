@@ -8,6 +8,8 @@ import { safeToolInputSchema, validatesToolInput } from '../../ai/security/tool-
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import type { PrismaService } from '../prisma.service';
 import { TENANT_OPERATION_PERMISSIONS } from '../authorization/domain-operation-permissions';
+import { readConversationalControl } from '../../repositories/conversational-control.reader';
+import { automatedControlAllowed } from '../../config/conversational-control';
 import type { ClaimedStep } from './workflow-execution.contract';
 import { isRecord, jsonBytes, readPath, sha256 } from './workflow-data';
 import { buildStepDocument, type EffectfulStepRuntime, type EffectStepInput, type EffectStepOutcome } from './workflow-step.executors';
@@ -41,6 +43,9 @@ export const DOMAIN_TOOL_ENABLEMENT: Readonly<
   closeConversation: 'event',
   assignDepartment: 'event',
   escalateToHuman: 'event',
+  readQuotationCase: 'read',
+  updateQuotationCaseField: 'mutation',
+  requestSimulatedQuotation: 'mutation',
   createCitizen: 'blocked',
   confirmCitizenRegistration: 'blocked',
 };
@@ -343,6 +348,20 @@ export class WorkflowEffectRuntime implements EffectfulStepRuntime {
           const required = TENANT_OPERATION_PERMISSIONS[operation];
           if (!required.every((permission) => authority.permissions.includes(permission))) {
             return failure('WORKFLOW_DOMAIN_PERMISSION_DENIED', 'actor lacks a required domain permission');
+          }
+
+          // Human control interrupts automated effects. The facts are read in
+          // this transaction, from the bound conversation, never from input.
+          const control = await readConversationalControl(
+            tx,
+            binding.conversationId,
+            execution.tenantId,
+          );
+          if (!control || !automatedControlAllowed(control.state)) {
+            return failure(
+              'WORKFLOW_HUMAN_CONTROL_ACTIVE',
+              `conversation control is ${control?.state ?? 'missing'}`,
+            );
           }
 
           const existing = await tx.workflowStepEffect.findUnique({

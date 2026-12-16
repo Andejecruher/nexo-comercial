@@ -185,6 +185,13 @@ export class WorkflowExecutionService {
         throw new AppError('Workflow wait payload is invalid', 422, 'WORKFLOW_WAIT_PAYLOAD_INVALID', {
           issues: outcome.issues,
         });
+      case 'contained':
+        throw new AppError(
+          'Human control owns this conversation; return control before resuming',
+          423,
+          'WORKFLOW_HUMAN_CONTROL_ACTIVE',
+          { reason: outcome.reason },
+        );
       case 'manual_not_allowed':
         throw new AppError(
           'This event cannot be delivered manually',

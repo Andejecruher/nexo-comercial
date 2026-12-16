@@ -1,5 +1,6 @@
 import type { PrismaService } from '../prisma.service';
 import { TenantWorkScheduler } from '../concurrency/tenant-work-scheduler.service';
+import { WORK_CLASS } from '../concurrency/work-class';
 
 /**
  * Phase 2.8D.3B - durable AI dispatch.
@@ -58,7 +59,8 @@ export class AiExecutionDispatchRepository {
             FROM ai_runs r
             JOIN conversations c ON c.id = r.conversation_id
             JOIN tenants t ON t.id = c.conversation_tenant_id AND t.status = 'active'
-            LEFT JOIN tenant_work_scheduler w ON w.tenant_id = t.id
+            LEFT JOIN tenant_work_scheduler w
+              ON w.tenant_id = t.id AND w.work_class = ${WORK_CLASS.ai}
             WHERE r.status = 'pending'
               AND r.principal_kind IS NOT NULL
               AND r.attempt_token IS NULL AND r.lease_until IS NULL
@@ -83,7 +85,7 @@ export class AiExecutionDispatchRepository {
 
         const claimed = rows[0];
         if (!claimed) return null;
-        await this.scheduler.markServed([claimed.tenant_id], tx);
+        await this.scheduler.markServed([claimed.tenant_id], WORK_CLASS.ai, tx);
         return {
           runId: claimed.id,
           tenantId: claimed.tenant_id,

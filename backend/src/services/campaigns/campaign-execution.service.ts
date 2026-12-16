@@ -182,6 +182,8 @@ export class CampaignExecutionService {
     }
     const config = await new WhatsAppLineConfigResolver(this.prisma).resolve({
       lineId: line.id,
+      tenantId,
+      requireTenantOwnership: true,
       allowDefault: false,
       bypassCache: true,
     });

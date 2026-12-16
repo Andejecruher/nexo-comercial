@@ -58,6 +58,7 @@ import {
   type ConcurrencyLease,
 } from '../concurrency/distributed-semaphore.service';
 import { TenantWorkScheduler } from '../concurrency/tenant-work-scheduler.service';
+import { WORK_CLASS } from '../concurrency/work-class';
 import { selectFairTenantWork } from '../concurrency/fair-work-selector';
 import { tenantCapacityRetryAfterSeconds } from '../concurrency/concurrency-policy';
 
@@ -1005,7 +1006,12 @@ export class OutboxProcessorService {
   ): Promise<void> {
     await this.deferTenantEvent(event, reason, retryAfterSeconds, attemptToken);
     if (event.tenantId) {
-      await this.tenantWorkScheduler.deferTenant(event.tenantId, retryAfterSeconds, reason);
+      await this.tenantWorkScheduler.deferTenant(
+        event.tenantId,
+        retryAfterSeconds,
+        reason,
+        WORK_CLASS.outbox,
+      );
     }
   }
 
@@ -1022,7 +1028,12 @@ export class OutboxProcessorService {
   ): Promise<void> {
     await this.deferTenantEvent(event, reason, retryAfterSeconds, attemptToken);
     if (event.tenantId) {
-      await this.tenantWorkScheduler.deferTenant(event.tenantId, retryAfterSeconds, reason);
+      await this.tenantWorkScheduler.deferTenant(
+        event.tenantId,
+        retryAfterSeconds,
+        reason,
+        WORK_CLASS.outbox,
+      );
     }
   }
 

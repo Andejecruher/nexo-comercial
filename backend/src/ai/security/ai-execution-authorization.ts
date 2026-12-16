@@ -29,6 +29,8 @@ import {
 } from '../adapters/tenant-domain.adapter';
 import { containAbandonedAttempt } from './ai-run-recovery';
 import { validatesToolInput } from './tool-input-schema';
+import { readConversationalControl } from '../../repositories/conversational-control.reader';
+import { automatedControlAllowed } from '../../config/conversational-control';
 import type { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
 
 export type AiExecutionPrincipal =
@@ -467,22 +469,33 @@ export class AiExecutionAuthorization {
   private async guard(tx: Prisma.TransactionClient, scope: AiExecutionScope) {
     const run = await this.lease(tx, scope);
     if (!run) return undefined;
+    const tenantId =
+      run.principalKind === 'human_initiated'
+        ? await this.conversationTenant(tx, run.conversationId)
+        : undefined;
+    if (run.principalKind === 'human_initiated' && !tenantId) {
+      await this.retire(tx, run.id, 'authority_changed');
+      return undefined;
+    }
+    // Human control is a live boundary, not a cached flag. It is checked on
+    // every model step and every tool call, so a handover during an in-flight
+    // provider call stops the next step even if no lease was lost.
+    const control = await readConversationalControl(tx, run.conversationId, tenantId ?? undefined);
+    if (!control || !automatedControlAllowed(control.state)) {
+      await this.retire(tx, run.id, 'human_control');
+      return undefined;
+    }
     if (run.principalKind !== 'human_initiated') return this.live(tx, scope);
     if (!run.actorUserId) {
       await this.retire(tx, run.id, 'authority_changed');
       return undefined;
     }
-    const tenantId = await this.conversationTenant(tx, run.conversationId);
-    if (!tenantId) {
-      await this.retire(tx, run.id, 'authority_changed');
-      return undefined;
-    }
-    const permissions = await this.permissionsFor(tx, run.actorUserId, tenantId);
+    const permissions = await this.permissionsFor(tx, run.actorUserId, tenantId!);
     if (permissions === undefined) {
       await this.retire(tx, run.id, 'authority_changed');
       return undefined;
     }
-    return { run, tenantId, permissions };
+    return { run, tenantId: tenantId!, permissions };
   }
 
   async cancel(scope: AiExecutionScope): Promise<void> {
@@ -854,6 +867,7 @@ export class AiExecutionAuthorization {
       WHERE c.id = ${input.conversationId}::uuid AND c.conversation_tenant_id IS NULL
         AND c.citizen_id = ${input.citizenId}::uuid AND m.id = ${input.sourceMessageId}::uuid
         AND c.bot_enabled AND c.attendance_mode = 'bot' AND c.status <> 'closed'
+        AND cm.handover_at IS NULL
         AND l.id = ${input.communicationLineId}::uuid AND cm.communication_line_id = l.id
         AND l.channel = 'whatsapp' AND l.is_active AND l.ai_enabled
         AND a.id = ${input.agentId}::uuid AND a.is_active AND a.owner_scope = 'platform_historical'
@@ -894,6 +908,7 @@ export class AiExecutionAuthorization {
         AND c.conversation_tenant_id = ${tenantId}::uuid
         AND c.citizen_id = ${input.citizenId}::uuid AND m.id = ${input.sourceMessageId}::uuid
         AND c.bot_enabled AND c.attendance_mode = 'bot' AND c.status <> 'closed'
+        AND cm.handover_at IS NULL
         AND l.id = ${input.communicationLineId}::uuid AND cm.communication_line_id = l.id
         AND l.channel = 'whatsapp' AND l.is_active AND l.ai_enabled
         AND a.id = ${input.agentId}::uuid AND a.is_active AND a.owner_scope = 'tenant'

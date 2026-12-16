@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 
+import { env } from '../../config/env.config';
 import { AIProviderInput, AIResponse, AIStreamChunk, AIToolCall } from '../core/types';
 import { BaseProvider } from './base.provider';
 
@@ -139,7 +140,7 @@ export class AnthropicProvider extends BaseProvider {
   }
 
   async generate(input: AIProviderInput): Promise<AIResponse> {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
+    const apiKey = env.ANTHROPIC_API_KEY;
     if (!apiKey) {
       return this.unavailable('ANTHROPIC_API_KEY is missing');
     }

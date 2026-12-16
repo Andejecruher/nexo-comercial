@@ -22,6 +22,9 @@ export const TENANT_CAPABILITY_KEYS = [
   'messaging_realtime',
   'ai_execution',
   'workflows_execution',
+  'external_tools',
+  'provider_reconciliation',
+  'human_approval',
 ] as const;
 
 export type TenantCapabilityKey = (typeof TENANT_CAPABILITY_KEYS)[number];
@@ -38,6 +41,9 @@ export const TENANT_CAPABILITY = {
   messagingRealtime: 'messaging_realtime',
   aiExecution: 'ai_execution',
   workflowsExecution: 'workflows_execution',
+  externalTools: 'external_tools',
+  providerReconciliation: 'provider_reconciliation',
+  humanApproval: 'human_approval',
 } as const satisfies Record<string, TenantCapabilityKey>;
 
 /**
@@ -56,6 +62,9 @@ export interface TenantCapabilitySnapshot {
   messagingRealtime: boolean;
   aiExecution: boolean;
   workflowsExecution: boolean;
+  externalTools: boolean;
+  providerReconciliation: boolean;
+  humanApproval: boolean;
 }
 
 export const DISABLED_TENANT_CAPABILITIES: Readonly<TenantCapabilitySnapshot> = Object.freeze({
@@ -70,6 +79,9 @@ export const DISABLED_TENANT_CAPABILITIES: Readonly<TenantCapabilitySnapshot> = 
   messagingRealtime: false,
   aiExecution: false,
   workflowsExecution: false,
+  externalTools: false,
+  providerReconciliation: false,
+  humanApproval: false,
 });
 
 /** Capability key → snapshot field. Kept exhaustive by the type system. */
@@ -87,6 +99,9 @@ export const TENANT_CAPABILITY_SNAPSHOT_FIELDS: Readonly<
   messaging_realtime: 'messagingRealtime',
   ai_execution: 'aiExecution',
   workflows_execution: 'workflowsExecution',
+  external_tools: 'externalTools',
+  provider_reconciliation: 'providerReconciliation',
+  human_approval: 'humanApproval',
 };
 
 export function isTenantCapabilityKey(value: unknown): value is TenantCapabilityKey {

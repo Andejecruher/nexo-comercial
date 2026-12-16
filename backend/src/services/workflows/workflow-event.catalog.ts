@@ -43,12 +43,15 @@ export const WORKFLOW_EVENT_CATALOG: readonly WorkflowEventCatalogEntry[] = Obje
     },
   },
   {
-    // Recognised because an inbound message is a real event source, but no
-    // inbound private agent or provider webhook is enabled in this phase.
+    // Authenticated inbound message. Phase 2.8E.1 makes it an admissible
+    // *candidate*: the producer is gated (WORKFLOW_INBOUND_EVENT_PRODUCTION_ENABLED,
+    // default off), never selects a tenant or a principal, and can only satisfy
+    // an already admitted wait after authority and human-control revalidation.
+    // It never starts a workflow and has no manual resume.
     eventType: 'conversation.message_received',
     resourceKind: 'conversation',
     producer: 'inbound_provider',
-    status: 'blocked',
+    status: 'enabled',
     manualResume: false,
     payloadSchema: {
       type: 'object',

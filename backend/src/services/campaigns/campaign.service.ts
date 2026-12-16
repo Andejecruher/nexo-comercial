@@ -97,14 +97,26 @@ export class CampaignService {
     if (this.scope.kind === 'platform-historical') {
       return this.templates.config(lineId);
     }
-    const config = await new WhatsAppLineConfigResolver(this.prisma).resolve({
-      lineId,
-      allowDefault: false,
-      bypassCache: true,
-    });
     const tenantId = this.tenantId;
     if (tenantId === null)
       throw new AppError('Campaign tenant scope is required', 403, 'CAMPAIGN_SCOPE_REQUIRED');
+    let config: WhatsAppLineRuntimeConfig;
+    try {
+      config = await new WhatsAppLineConfigResolver(this.prisma).resolve({
+        lineId,
+        tenantId,
+        requireTenantOwnership: true,
+        allowDefault: false,
+        bypassCache: true,
+      });
+    } catch (error) {
+      // An unresolvable line in a private context is reported as a missing
+      // resource: the same 404 for foreign, historical and unknown lines.
+      if (error instanceof Error && error.message === 'No communication line resolved') {
+        throw AppError.notFound('Línea inexistente');
+      }
+      throw error;
+    }
     // A foreign line is indistinguishable from a missing one: no existence leak.
     if (config.tenantId !== tenantId) throw AppError.notFound('Línea inexistente');
     if (!config.businessAccountId || !/^\d+$/.test(config.businessAccountId))

@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import type { PrismaService } from '../prisma.service';
 import { AppError } from '../../utils/app-error';
 import { TenantWorkScheduler } from '../concurrency/tenant-work-scheduler.service';
+import { WORK_CLASS } from '../concurrency/work-class';
 import { assertNoReservedKeys, jsonBytes, sha256 } from './workflow-data';
 import {
   isRunnableStepType,
@@ -27,12 +28,18 @@ import {
   findWorkflowEvent,
   isAdmissibleWorkflowEvent,
 } from './workflow-event.catalog';
+import {
+  recordWorkflowEventInTransaction,
+  type RecordEventInput,
+  type RecordEventResult,
+} from './workflow-event.record';
 import { WORKFLOW_RUNTIME_LIMITS, type WorkflowRuntimeLimits } from './workflow-data';
 import {
   assertWorkflowExecutionScope,
   requireWorkflowExecutionAccess,
   type TenantWorkflowExecutionScope,
 } from './workflow-execution.scope';
+import { readConversationalControl } from '../../repositories/conversational-control.reader';
 
 type Db = PrismaService | Prisma.TransactionClient;
 
@@ -92,21 +99,10 @@ export type SuspendWaitResult =
   | { kind: 'deadline' }
   | { kind: 'incompatible'; reason: string };
 
-export interface RecordEventInput {
-  tenantId: string;
-  eventType: string;
-  resourceId: string;
-  payload: Record<string, unknown>;
-  occurredAt?: Date;
-  externalEventId?: string;
-  correlationId?: string;
-}
-
-export type RecordEventResult =
-  | { kind: 'recorded' | 'replayed'; eventId: string }
-  | { kind: 'not_admissible'; reason: string }
-  | { kind: 'invalid'; reason: string }
-  | { kind: 'incompatible'; reason: string };
+export type {
+  RecordEventInput,
+  RecordEventResult,
+} from './workflow-event.record';
 
 export type ConsumeWaitResult =
   | { kind: 'consumed'; executionStatus: string; waitId: string }
@@ -115,7 +111,8 @@ export type ConsumeWaitResult =
   | { kind: 'expired' }
   | { kind: 'revoked'; reason: string }
   | { kind: 'fenced'; reason: string }
-  | { kind: 'rejected'; reason: string };
+  | { kind: 'rejected'; reason: string }
+  | { kind: 'contained'; reason: string };
 
 export type ResumeWaitResult =
   | { kind: 'resumed'; waitId: string; executionStatus: string; replay: boolean }
@@ -125,6 +122,7 @@ export type ResumeWaitResult =
   | { kind: 'revoked'; reason: string }
   | { kind: 'conflict'; reason: string }
   | { kind: 'invalid_payload'; issues: string[] }
+  | { kind: 'contained'; reason: string }
   | { kind: 'manual_not_allowed' };
 
 function conflict(code: string, message: string): AppError {
@@ -480,7 +478,8 @@ export class WorkflowExecutionRepository {
             FROM workflow_step_executions s
             JOIN workflow_executions e ON e.id = s.execution_id
             JOIN tenants tn ON tn.id = e.tenant_id AND tn.status = 'active'
-            LEFT JOIN tenant_work_scheduler t ON t.tenant_id = e.tenant_id
+            LEFT JOIN tenant_work_scheduler t
+              ON t.tenant_id = e.tenant_id AND t.work_class = ${WORK_CLASS.workflow}
             WHERE s.status = 'ready'
               AND e.status IN ('pending', 'running')
               AND (e.deadline_at IS NULL OR e.deadline_at > clock_timestamp())
@@ -529,7 +528,7 @@ export class WorkflowExecutionRepository {
              clock_timestamp())
           RETURNING id, attempt_token, lease_expires_at, attempt_number`;
 
-        await this.scheduler.markServed([claimed.tenant_id], tx);
+        await this.scheduler.markServed([claimed.tenant_id], WORK_CLASS.workflow, tx);
         return {
           executionId: claimed.execution_id,
           tenantId: claimed.tenant_id,
@@ -1232,54 +1231,8 @@ export class WorkflowExecutionRepository {
    * the catalog entry, never a caller-supplied string.
    */
   async recordEvent(input: RecordEventInput): Promise<RecordEventResult> {
-    const entry = findWorkflowEvent(input.eventType);
-    if (!entry || entry.status !== 'enabled') {
-      return { kind: 'not_admissible', reason: 'event_not_admissible' };
-    }
-    const issues = validateAgainstSchema(input.payload, entry.payloadSchema);
-    if (issues.length > 0) return { kind: 'invalid', reason: issues.slice(0, 5).join('; ') };
-    if (jsonBytes(input.payload) > WORKFLOW_WAIT_LIMITS.maxPayloadBytes) {
-      return { kind: 'invalid', reason: 'payload_too_large' };
-    }
-    const payloadHash = sha256(input.payload);
     return this.prisma.$transaction(
-      async (tx) => {
-        const owned = await tx.$queryRaw<{ id: string }[]>`
-          SELECT id FROM conversations
-          WHERE id = ${input.resourceId}::uuid AND conversation_tenant_id = ${input.tenantId}::uuid`;
-        if (owned.length === 0) return { kind: 'invalid', reason: 'resource_not_owned' } as const;
-
-        if (input.externalEventId) {
-          const existing = await tx.workflowEventInbox.findFirst({
-            where: {
-              tenantId: input.tenantId,
-              producer: entry.producer,
-              externalEventId: input.externalEventId,
-            },
-            select: { id: true, payloadHash: true },
-          });
-          if (existing) {
-            return existing.payloadHash === payloadHash
-              ? { kind: 'replayed', eventId: existing.id }
-              : { kind: 'incompatible', reason: 'external_event_id_reused_with_other_payload' };
-          }
-        }
-
-        const [inserted] = await tx.$queryRaw<{ id: string }[]>`
-          INSERT INTO workflow_event_inbox
-            (id, tenant_id, event_type, resource_kind, resource_id, producer,
-             occurred_at, recorded_at, external_event_id, correlation_id, payload,
-             payload_hash, status)
-          VALUES
-            (gen_random_uuid(), ${input.tenantId}::uuid, ${input.eventType},
-             ${entry.resourceKind}, ${input.resourceId}::uuid, ${entry.producer},
-             COALESCE(${input.occurredAt ?? null}::timestamptz, clock_timestamp()),
-             clock_timestamp(), ${input.externalEventId ?? null},
-             ${input.correlationId ?? null}::uuid, ${JSON.stringify(input.payload)}::jsonb,
-             ${payloadHash}, 'pending')
-          RETURNING id`;
-        return { kind: 'recorded', eventId: inserted!.id } as const;
-      },
+      (tx) => recordWorkflowEventInTransaction(tx, input),
       { timeout: 15_000 },
     );
   }
@@ -1391,6 +1344,14 @@ export class WorkflowExecutionRepository {
             WHERE id = ${wait.execution_id}::uuid AND status IN ('pending', 'running')`;
           return { kind: 'revoked', reason: 'global_gate_disabled' } as const;
         }
+
+        // Human control is part of authority for inbound events. A message may
+        // still be recorded while a human owns the conversation, but it never
+        // resumes workflow processing or re-enables the bot silently. The wait
+        // and the event stay untouched (contained) and expire by their own
+        // clock. Manual resume by an authorized human is a separate contract.
+        const containment = await this.handoverContainment(tx, wait);
+        if (containment) return { kind: 'contained', reason: containment } as const;
 
         const [event] = await tx.$queryRaw<EventRow[]>`
           SELECT id, payload, payload_hash
@@ -1507,6 +1468,12 @@ export class WorkflowExecutionRepository {
             WHERE id = ${wait.execution_id}::uuid AND status IN ('pending', 'running')`;
           return { kind: 'revoked', reason: 'global_gate_disabled' } as const;
         }
+
+        // Manual delivery is still subject to human control. A human who wants
+        // the workflow to continue must first return control explicitly; the
+        // resume itself never re-enables the bot.
+        const containment = await this.handoverContainment(tx, wait);
+        if (containment) return { kind: 'contained', reason: containment } as const;
 
         const payloadHash = sha256(input.payload);
         let event = await tx.workflowEventInbox.findFirst({
@@ -1963,6 +1930,38 @@ export class WorkflowExecutionRepository {
   }
 
   // ── Wait internals ──────────────────────────────────────────────────────
+
+  /**
+   * Human-control containment for wait consumption. It reads the live
+   * conversation and its meta row; nothing from the event payload is trusted.
+   * Returns a bounded reason when the wait must not be consumed.
+   *
+   * Applied to inbound provider events and to authorized manual resume: while
+   * a human owns the conversation, neither path may advance the workflow. The
+   * wait and any pending event stay untouched as evidence and expire by their
+   * own clock; returning control to the bot never resumes them.
+   */
+  private async handoverContainment(
+    tx: Prisma.TransactionClient,
+    wait: WaitRow,
+  ): Promise<string | undefined> {
+    const control = await readConversationalControl(tx, wait.resource_id, wait.tenant_id);
+    if (!control) return 'resource_missing';
+    switch (control.state) {
+      case 'automated':
+        return undefined;
+      case 'closed':
+        return 'conversation_closed';
+      case 'human_control':
+        return 'attendance_human';
+      case 'handover':
+        return 'handover_active';
+      case 'bot_disabled':
+        return 'bot_disabled';
+      case 'inconsistent':
+        return 'inconsistent_control_state';
+    }
+  }
 
   /** Conversation bound to an execution by its source message, re-read live. */
   private async executionConversation(

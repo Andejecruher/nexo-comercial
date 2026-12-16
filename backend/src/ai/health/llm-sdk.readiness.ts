@@ -1,3 +1,4 @@
+import { env } from '../../config/env.config';
 import { createStructuredLogger } from '../../utils/structured-logger';
 
 const log = createStructuredLogger('LlmSdkReadiness');
@@ -31,10 +32,10 @@ export async function logLlmSdkReadiness(): Promise<void> {
     anthropic: anthropicStatus,
   });
 
-  if (!process.env.NVIDIA_API_KEY) {
+  if (!env.NVIDIA_API_KEY) {
     log('warn', 'llm_sdk.nvidia_key_missing');
   }
-  if (!process.env.ANTHROPIC_API_KEY) {
+  if (!env.ANTHROPIC_API_KEY) {
     log('debug', 'llm_sdk.anthropic_key_missing');
   }
 }

@@ -58,6 +58,34 @@ import { createWorkerApp } from './worker-app';
 import { createAuthorizationInvalidationRuntime } from './services/authorization/authorization-invalidation.runtime';
 import { AuthorizationDirtyTracker } from './services/authorization/authorization-invalidation.handlers';
 import { PubSubAuthorizationInvalidationTransport } from './services/authorization/authorization-invalidation.pubsub';
+import { AiExecutionAuthorization } from './ai/security/ai-execution-authorization';
+import { ProviderFactory } from './ai/providers/provider.factory';
+import { AiExecutionWorker } from './services/ai/ai-execution-worker';
+import { WorkflowExecutionRepository } from './services/workflows/workflow-execution.repository';
+import { WorkflowExecutionRunner } from './services/workflows/workflow-execution.runner';
+import { WorkflowEffectRuntime } from './services/workflows/workflow-effect.runtime';
+import { WorkflowConsumerRuntime } from './services/workflows/workflow-consumer-runtime';
+import { DocumentProcessingWorker } from './services/documents/document-processing.worker';
+import { DocumentProcessingRepository } from './services/documents/document-processing.repository';
+import { AttachmentDocumentSourceReader } from './services/documents/document-source.reader';
+import {
+  UnavailableDocumentOcrAdapter,
+  UnavailableNativePdfExtractor,
+} from './services/documents/document-extraction.adapters';
+import { DocumentSandboxSupervisor } from './services/documents/sandbox/document-sandbox.supervisor';
+import { SandboxedNativePdfExtractor } from './services/documents/sandbox/sandboxed-native-pdf.extractor';
+import { SandboxedDocumentOcrAdapter } from './services/documents/sandbox/sandboxed-document-ocr.adapter';
+import { DocumentBudgetGuard } from './services/documents/document-budget.guard';
+import { ResourceBudgetService } from './services/budgets/resource-budget.service';
+import { BoundedGcsDocumentSourceStorage } from './services/documents/document-source.storage';
+import { StructuredExtractionWorker } from './services/extraction/structured-extraction.worker';
+import { StructuredExtractionRepository } from './services/extraction/structured-extraction.repository';
+import { DEFAULT_EXTRACTION_SCHEMA_REGISTRY } from './services/extraction/extraction-schema.registry';
+import { UnavailableStructuredExtractionProvider } from './services/extraction/extraction-provider.adapters';
+import { QuotationService } from './services/quotations/quotation.service';
+import { QuotationRepository } from './services/quotations/quotation.repository';
+import { FakeQuotationAdapter } from './services/quotations/quotation-adapter.fake';
+import { QUOTATION_LIMITS } from './services/quotations/quotation.contract';
 
 const prisma = new PrismaService();
 const log = createStructuredLogger('worker');
@@ -167,6 +195,161 @@ async function startWorker(): Promise<void> {
   const internalPollingEnabled = env.WORKERS_ENABLED && !env.DISABLE_INTERNAL_POLLING;
   const stopMessageMedia = internalPollingEnabled ? messageMediaService.start() : undefined;
   const stopDeliveryStatuses = internalPollingEnabled ? deliveryStatusService.start() : undefined;
+
+  // ── Private workflow/AI consumers (Phase 2.8D.5.1) ────────────────────────
+  // Wired behind the existing default-off gates. A declared flag without an
+  // actually constructed consumer is never treated as infrastructure.
+  const aiWorkerGate =
+    env.AI_EXECUTION_WORKER_ENABLED && env.TENANT_PRIVATE_AI_EXECUTION_ENABLED;
+  const workflowRunnerGate =
+    env.WORKFLOW_EXECUTION_WORKER_ENABLED && env.TENANT_WORKFLOW_EXECUTION_ENABLED;
+  if (env.AI_EXECUTION_WORKER_ENABLED && !env.TENANT_PRIVATE_AI_EXECUTION_ENABLED) {
+    log('warn', 'worker.ai_execution_worker_declared_without_gate');
+  }
+  if (env.WORKFLOW_EXECUTION_WORKER_ENABLED && !env.TENANT_WORKFLOW_EXECUTION_ENABLED) {
+    log('warn', 'worker.workflow_runner_declared_without_gate');
+  }
+  const aiWorker = aiWorkerGate
+    ? new AiExecutionWorker({
+        prisma,
+        authorization: new AiExecutionAuthorization(prisma, realtimeNotifier),
+        providerFactory: new ProviderFactory(),
+        workerId: `worker-${process.pid}`,
+      })
+    : undefined;
+  const workflowRunner = workflowRunnerGate
+    ? new WorkflowExecutionRunner(new WorkflowExecutionRepository(prisma, {}, true), {
+        workerId: `worker-${process.pid}`,
+        effectRuntime: new WorkflowEffectRuntime({
+          prisma,
+          authorization: new AiExecutionAuthorization(prisma, realtimeNotifier),
+          aiConsumerAvailable: () => aiWorker !== undefined && internalPollingEnabled,
+        }),
+      })
+    : undefined;
+  // Private document processing (Phase 2.8E.3). The durable orchestration is
+  // real; no PDF parser or OCR engine is authorized, so the adapters are the
+  // honest `unavailable` implementations. Enabling the worker cannot turn them
+  // into a fake extractor: jobs settle as blocked with an explicit reason.
+  const documentWorkerGate =
+    env.DOCUMENT_PROCESSING_WORKER_ENABLED && env.TENANT_DOCUMENT_PROCESSING_ENABLED;
+  if (env.DOCUMENT_PROCESSING_WORKER_ENABLED && !env.TENANT_DOCUMENT_PROCESSING_ENABLED) {
+    log('warn', 'worker.document_worker_declared_without_gate');
+  }
+  // Native PDF parsing is real only when the sandbox flag is on. Even then the
+  // worker refuses to parse without a durable budget hold, and an unavailable
+  // sandbox keeps the `unavailable` adapter instead of a plain child process.
+  // Local OCR has its own default-off gate: installing Tesseract never enables
+  // it, and the OCR hold is separate from the native one.
+  const documentSandboxEnabled =
+    env.DOCUMENT_NATIVE_PDF_SANDBOX_ENABLED && env.TENANT_DOCUMENT_PROCESSING_ENABLED;
+  const documentOcrEnabled =
+    env.DOCUMENT_LOCAL_OCR_ENABLED && env.TENANT_DOCUMENT_PROCESSING_ENABLED;
+  const documentSandbox =
+    documentSandboxEnabled || documentOcrEnabled ? new DocumentSandboxSupervisor() : undefined;
+  const documentBudgetGuard = documentSandbox
+    ? new DocumentBudgetGuard(new ResourceBudgetService(prisma))
+    : undefined;
+  const documentWorker = documentWorkerGate
+    ? new DocumentProcessingWorker({
+        prisma,
+        reader: new AttachmentDocumentSourceReader(
+          prisma,
+          new BoundedGcsDocumentSourceStorage(),
+        ),
+        nativeExtractor:
+          documentSandbox && documentSandboxEnabled
+            ? new SandboxedNativePdfExtractor(documentSandbox)
+            : new UnavailableNativePdfExtractor(),
+        ocrAdapter:
+          documentSandbox && documentOcrEnabled
+            ? new SandboxedDocumentOcrAdapter(documentSandbox)
+            : new UnavailableDocumentOcrAdapter(),
+        ...(documentBudgetGuard ? { budget: documentBudgetGuard } : {}),
+        capabilities: tenantCapabilities,
+        gate: () => env.TENANT_DOCUMENT_PROCESSING_ENABLED,
+        workerId: `worker-${process.pid}`,
+        repository: new DocumentProcessingRepository(prisma),
+      })
+    : undefined;
+
+  // Structured semantic extraction (Phase 2.8E.4). No real AI provider is
+  // integrated, so the configured provider is the honest `unavailable`
+  // adapter: enabling the worker settles jobs as blocked instead of pretending
+  // a model produced data. The fake providers exist only in tests.
+  const extractionWorkerGate =
+    env.STRUCTURED_EXTRACTION_WORKER_ENABLED && env.TENANT_STRUCTURED_EXTRACTION_ENABLED;
+  if (
+    env.STRUCTURED_EXTRACTION_WORKER_ENABLED &&
+    !env.TENANT_STRUCTURED_EXTRACTION_ENABLED
+  ) {
+    log('warn', 'worker.extraction_worker_declared_without_gate');
+  }
+  const extractionWorker = extractionWorkerGate
+    ? new StructuredExtractionWorker({
+        prisma,
+        provider: new UnavailableStructuredExtractionProvider(),
+        registry: DEFAULT_EXTRACTION_SCHEMA_REGISTRY,
+        capabilities: tenantCapabilities,
+        gate: () => env.TENANT_STRUCTURED_EXTRACTION_ENABLED,
+        workerId: `worker-${process.pid}`,
+        repository: new StructuredExtractionRepository(prisma),
+      })
+    : undefined;
+
+  // Durable quotation request consumer (Phase 2.8E.5). It only runs when the
+  // case surface, the simulated adapter and the worker declaration are all on;
+  // the adapter is the deterministic fake, never a real multicotizador. A
+  // declared flag with no constructed consumer is a configuration error, not
+  // infrastructure.
+  const quotationWorkerGate =
+    env.QUOTATION_REQUEST_WORKER_ENABLED &&
+    env.TENANT_QUOTATION_CASES_ENABLED &&
+    env.QUOTATION_SIMULATED_ADAPTER_ENABLED;
+  if (env.QUOTATION_REQUEST_WORKER_ENABLED && !env.TENANT_QUOTATION_CASES_ENABLED) {
+    log('warn', 'worker.quotation_worker_declared_without_gate');
+  }
+  const quotationRepository = quotationWorkerGate
+    ? new QuotationRepository(prisma, {
+        maxInFlightPerTenant: env.QUOTATION_MAX_IN_FLIGHT_PER_TENANT,
+      })
+    : undefined;
+  const quotationService = quotationRepository
+    ? new QuotationService({
+        repository: quotationRepository,
+        adapter: new FakeQuotationAdapter(),
+        gate: () => env.TENANT_QUOTATION_CASES_ENABLED,
+        simulatedAdapterGate: () => env.QUOTATION_SIMULATED_ADAPTER_ENABLED,
+        consumerAvailable: () => env.QUOTATION_REQUEST_WORKER_ENABLED,
+      })
+    : undefined;
+  const quotationWorker =
+    quotationService && quotationRepository
+      ? {
+          // Recovery and deadline expiry share the consumer cycle, as in the
+          // other durable workers: an expired lease is reclaimed and an
+          // overdue request becomes terminal instead of staying pending.
+          runOnce: async () => {
+            await quotationRepository.expireDeadlines();
+            await quotationRepository.recoverExpired({
+              maxAttempts: QUOTATION_LIMITS.requestMaxAttempts,
+            });
+            return quotationService.processNext(`worker-${process.pid}`);
+          },
+        }
+      : undefined;
+
+  const workflowConsumers = new WorkflowConsumerRuntime({
+    enabled: internalPollingEnabled,
+    pollIntervalMs: env.WORKFLOW_CONSUMER_POLL_INTERVAL_MS,
+    runner: { gate: workflowRunnerGate, consumer: workflowRunner },
+    aiWorker: { gate: aiWorkerGate, consumer: aiWorker },
+    documentWorker: { gate: documentWorkerGate, consumer: documentWorker },
+    extractionWorker: { gate: extractionWorkerGate, consumer: extractionWorker },
+    quotationWorker: { gate: quotationWorkerGate, consumer: quotationWorker },
+  });
+  workflowConsumers.start();
+
   const inboxProcessor = new InboxProcessorService(
     prisma,
     whatsappProvider,
@@ -384,6 +567,7 @@ async function startWorker(): Promise<void> {
     healthServer.close(() => {
       Promise.resolve()
         .then(() => bulkWorker.stop())
+        .then(() => workflowConsumers.stop())
         .then(() => realtimeTransport?.dispose())
         .then(() => prisma.disconnect())
         .then(() => {

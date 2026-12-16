@@ -32,6 +32,7 @@ import {
 } from '../../repositories/ticket-scope';
 import { TENANT_CAPABILITY } from '../tenants/tenant-capability.catalog';
 import type { TenantCapabilityService } from '../tenants/tenant-capability.service';
+import { InboundWorkflowEventProducer } from '../workflows/inbound-workflow-event.producer';
 
 /**
  * Derives the ingestion scope from the verified receiving line.
@@ -145,11 +146,16 @@ export class InboundIngestionService {
             }
             const messages = new MessageRepository(db, messagingScope);
             const existing = await messages.findByExternalId(input.message.id, tenantId);
-            if (existing)
-              return tx.inboxEvent.update({
+            if (existing) {
+              const ingested = await tx.inboxEvent.update({
                 where: { id: inbox.id },
                 data: { ingestedAt: new Date(), messageId: existing.id, correlationId },
               });
+              // A replay of an already persisted message is still allowed to
+              // settle its durable event candidate; the producer is idempotent.
+              await this.produceInboundEvent(tx, ingested.id, existing.id);
+              return ingested;
+            }
             const citizen = await new CitizenRepository(db).findOrCreate(
               input.phone,
               input.profileName,
@@ -199,6 +205,14 @@ export class InboundIngestionService {
             if (ticketId && ticketService) {
               await ticketService.attachMessageToTicket(ticketId, message.id);
             }
+            const ingested = await tx.inboxEvent.update({
+              where: { id: inbox.id },
+              data: { ingestedAt: new Date(), messageId: message.id, correlationId },
+            });
+            // Same transaction as the message: a crash before commit leaves
+            // neither; a crash after commit leaves both. There is no in-memory
+            // post-commit delivery step.
+            await this.produceInboundEvent(tx, ingested.id, message.id);
             {
               const snapshot = {
                 contactName: citizen.name ?? undefined,
@@ -233,10 +247,7 @@ export class InboundIngestionService {
                 ),
               );
             }
-            return tx.inboxEvent.update({
-              where: { id: inbox.id },
-              data: { ingestedAt: new Date(), messageId: message.id, correlationId },
-            });
+            return ingested;
           },
           PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
         );
@@ -245,6 +256,22 @@ export class InboundIngestionService {
           throw error;
       }
     }
+  }
+
+  /**
+   * Writes the inbound event candidate in the caller's transaction. The
+   * producer derives tenant, line, conversation, message and external identity
+   * from persisted rows; this method passes only their ids.
+   */
+  private async produceInboundEvent(
+    tx: Prisma.TransactionClient,
+    inboxEventId: string,
+    messageId: string,
+  ): Promise<void> {
+    await new InboundWorkflowEventProducer().produceFromPersistedMessage(tx, {
+      inboxEventId,
+      messageId,
+    });
   }
 
   private messageType(type: string): MessageType {

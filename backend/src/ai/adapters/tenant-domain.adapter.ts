@@ -30,6 +30,23 @@ import { citizenHasCompleteRegistrationProfile } from '../../utils/citizen-profi
 import { TicketStatus } from '../../services/tickets/ticket.types';
 import { normalizePhoneForStorage } from '../../utils/phone-normalizer';
 import type { RealtimeNotifier } from '../../services/realtime/realtime-notifier.service';
+import { QuotationRepository } from '../../services/quotations/quotation.repository';
+import {
+  QUOTATION_ADAPTER_ID,
+  QUOTATION_ADAPTER_VERSION,
+  QUOTATION_LIMITS,
+  findQuotationField,
+  isTerminalStatus,
+  type QuotationCaseStatus,
+} from '../../services/quotations/quotation.contract';
+import { hashJson, sha256Hex } from '../../services/quotations/quotation.canonical';
+import {
+  consolidateQuotationFields,
+  type CaseFieldOverride,
+  type ExtractionFieldSnapshot,
+} from '../../services/quotations/quotation-field.consolidation';
+import { evaluateQuotationReadiness } from '../../services/quotations/quotation-readiness';
+import { validateQuotationValue } from '../../services/quotations/quotation-values';
 
 export type TenantOperation =
   | 'createCitizen'
@@ -40,7 +57,10 @@ export type TenantOperation =
   | 'closeTicket'
   | 'closeConversation'
   | 'assignDepartment'
-  | 'escalateToHuman';
+  | 'escalateToHuman'
+  | 'readQuotationCase'
+  | 'updateQuotationCaseField'
+  | 'requestSimulatedQuotation';
 
 /** Fields each operation may receive. Nothing else is forwarded to the adapter. */
 export const TENANT_OPERATIONS: Readonly<Record<TenantOperation, readonly string[]>> = {
@@ -53,6 +73,9 @@ export const TENANT_OPERATIONS: Readonly<Record<TenantOperation, readonly string
   closeConversation: ['conversationId', 'reason', 'summary'],
   assignDepartment: ['conversationId', 'departmentSlug'],
   escalateToHuman: ['conversationId', 'reason'],
+  readQuotationCase: ['caseId'],
+  updateQuotationCaseField: ['caseId', 'fieldName', 'value', 'reason'],
+  requestSimulatedQuotation: ['caseId'],
 };
 
 export const TENANT_OPERATION_KEYS = Object.keys(TENANT_OPERATIONS) as TenantOperation[];
@@ -179,6 +202,12 @@ export class TenantDomainAdapter {
         return this.assignDepartment(input);
       case 'escalateToHuman':
         return this.escalateToHuman(input);
+      case 'readQuotationCase':
+        return this.readQuotationCase(input);
+      case 'updateQuotationCaseField':
+        return this.updateQuotationCaseField(input);
+      case 'requestSimulatedQuotation':
+        return this.requestSimulatedQuotation(input);
     }
   }
 
@@ -505,6 +534,289 @@ export class TenantDomainAdapter {
       flowState: 'ESCALATED',
       reason,
     };
+  }
+
+  // ── Quotation case ─────────────────────────────────────────────────────────
+
+  private quotationRepository(): QuotationRepository {
+    return new QuotationRepository(this.tx as unknown as PrismaService);
+  }
+
+  /** A case is reachable only through the execution's tenant and conversation. */
+  private async ownedQuotationCase(caseId: string) {
+    const quotation = await this.quotationRepository().findCase(this.binding.tenantId, caseId);
+    if (!quotation) return undefined;
+    if (
+      quotation.conversationId &&
+      quotation.conversationId !== this.binding.conversationId
+    ) {
+      return undefined;
+    }
+    if (
+      quotation.citizenId &&
+      quotation.citizenId.toLowerCase() !== this.binding.citizenId.toLowerCase()
+    ) {
+      return undefined;
+    }
+    return quotation;
+  }
+
+  private async readQuotationCase(
+    input: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const caseId = textField(input, 'caseId');
+    if (!caseId) return denied('invalid_parameters');
+    const quotation = await this.ownedQuotationCase(caseId);
+    if (!quotation) return denied('resource_outside_execution');
+    const readiness = (quotation.readiness ?? {}) as { ready?: unknown };
+    const missing = Array.isArray(quotation.missingInformation)
+      ? quotation.missingInformation.length
+      : 0;
+    return {
+      caseId: quotation.id,
+      status: quotation.status,
+      version: quotation.version,
+      schemaId: quotation.schemaId,
+      schemaVersion: quotation.schemaVersion,
+      readinessReady: readiness.ready === true,
+      missingCount: missing,
+    };
+  }
+
+  private async updateQuotationCaseField(
+    input: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const caseId = textField(input, 'caseId');
+    const fieldName = textField(input, 'fieldName');
+    const reason = textField(input, 'reason');
+    if (!caseId || !fieldName || !reason) return denied('invalid_parameters');
+    const definition = findQuotationField(fieldName);
+    if (!definition) return { error: 'QUOTATION_FIELD_NOT_FOUND' };
+    const checked = validateQuotationValue(definition, input.value);
+    if (!checked.ok) {
+      return { error: 'QUOTATION_FIELD_VALUE_REJECTED', reason: checked.code };
+    }
+    const quotation = await this.ownedQuotationCase(caseId);
+    if (!quotation) return denied('resource_outside_execution');
+    if (isTerminalStatus(quotation.status as QuotationCaseStatus)) {
+      return { error: 'QUOTATION_CASE_TERMINAL' };
+    }
+    const existing = quotation.fields.find((field) => field.fieldName === fieldName);
+    if (existing?.state === 'confirmed') {
+      return hashJson(existing.value) === hashJson(checked.normalized)
+        ? { caseId, field: fieldName, state: 'confirmed', updated: false }
+        : { error: 'QUOTATION_FIELD_ALREADY_CONFIRMED' };
+    }
+    const outcome = await this.quotationRepository().upsertField({
+      tenantId: this.binding.tenantId,
+      caseId,
+      fieldName,
+      fieldType: definition.type,
+      state: 'operator_entered',
+      sourceKind: 'operator',
+      value: checked.normalized,
+      normalizedValue: checked.normalized,
+      ...(existing?.sourceExtractionResultId
+        ? { sourceExtractionResultId: existing.sourceExtractionResultId }
+        : {}),
+      ...(existing?.sourceExtractionFieldId
+        ? { sourceExtractionFieldId: existing.sourceExtractionFieldId }
+        : {}),
+      provenance: {
+        source: 'workflow_domain_tool',
+        reason,
+        recordedAt: new Date().toISOString(),
+        ...(existing
+          ? {
+              previous: {
+                state: existing.state,
+                valueHash: hashJson(existing.value),
+                version: existing.version,
+              },
+            }
+          : {}),
+      },
+      reviewRequired: true,
+      reviewReason: 'FIELD_NOT_CONFIRMED',
+      decidedByUserId: this.binding.actorUserId,
+      decisionReason: reason,
+    });
+    if (outcome.kind !== 'upserted') return { error: `QUOTATION_FIELD_${outcome.kind.toUpperCase()}` };
+    await this.quotationRepository().appendEvent({
+      tenantId: this.binding.tenantId,
+      caseId,
+      eventType: 'field.updated_by_workflow',
+      toStatus: quotation.status as QuotationCaseStatus,
+      actorUserId: this.binding.actorUserId,
+      payload: {
+        field: fieldName,
+        state: 'operator_entered',
+        valueHash: hashJson(checked.normalized),
+        reason,
+      },
+    });
+    return { caseId, field: fieldName, state: 'operator_entered', updated: true, version: outcome.version };
+  }
+
+  /**
+   * Creates one durable quotation request for an already-ready case. It does
+   * not call the adapter: a worker does that outside any transaction. A
+   * document confirmation alone cannot reach this branch because readiness is
+   * re-evaluated from persisted facts.
+   */
+  private async requestSimulatedQuotation(
+    input: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const caseId = textField(input, 'caseId');
+    if (!caseId) return denied('invalid_parameters');
+    let quotation = await this.ownedQuotationCase(caseId);
+    if (!quotation) return denied('resource_outside_execution');
+    if (isTerminalStatus(quotation.status as QuotationCaseStatus)) {
+      return { error: 'QUOTATION_CASE_TERMINAL' };
+    }
+    const storedReadiness = (quotation.readiness ?? {}) as { ready?: unknown };
+    if (quotation.status !== 'ready_for_quotation' || storedReadiness.ready !== true) {
+      return { error: 'QUOTATION_NOT_READY', status: quotation.status };
+    }
+
+    const extractionFields: ExtractionFieldSnapshot[] = [];
+    for (const document of quotation.documents) {
+      if (!document.extractionResultId) continue;
+      const snapshot = await this.quotationRepository().readExtractionSnapshot(
+        this.binding.tenantId,
+        document.extractionResultId,
+      );
+      if (!snapshot) continue;
+      if (
+        snapshot.schemaId !== quotation.schemaId ||
+        snapshot.schemaVersion !== quotation.schemaVersion ||
+        snapshot.schemaDigest !== quotation.schemaDigest
+      ) {
+        continue;
+      }
+      for (const field of snapshot.fields) {
+        extractionFields.push({
+          extractionResultId: snapshot.extractionResultId,
+          fieldId: field.fieldId,
+          fieldName: field.fieldName,
+          state: field.state,
+          value: field.value,
+          normalizedValue: field.normalizedValue,
+          decisionValue: field.decisionValue,
+          decisionNormalizedValue: field.decisionNormalizedValue,
+          provenance: field.provenance,
+          evidenceCount: field.evidenceCount,
+        });
+      }
+    }
+    const overrides: CaseFieldOverride[] = quotation.fields
+      .filter((field) =>
+        ['confirmed', 'operator_entered', 'customer_provided'].includes(field.state),
+      )
+      .map((field) => ({
+        fieldName: field.fieldName,
+        state: field.state as CaseFieldOverride['state'],
+        sourceKind: field.sourceKind as CaseFieldOverride['sourceKind'],
+        value: field.value,
+        normalizedValue: field.normalizedValue,
+        provenance: (field.provenance ?? {}) as Record<string, unknown>,
+        version: field.version,
+      }));
+    const consolidated = consolidateQuotationFields({ extractionFields, overrides });
+    const decision = evaluateQuotationReadiness({
+      status: quotation.status as QuotationCaseStatus,
+      schemaId: quotation.schemaId,
+      schemaVersion: quotation.schemaVersion,
+      schemaDigest: quotation.schemaDigest,
+      fields: consolidated,
+      evaluationDate: new Date(),
+      canQuote: true,
+    });
+    if (!decision.ready) {
+      return {
+        error: 'QUOTATION_NOT_READY',
+        reasons: decision.reasons.map((reason) => reason.code),
+      };
+    }
+
+    const inputSnapshot = {
+      schemaId: quotation.schemaId,
+      schemaVersion: quotation.schemaVersion,
+      quotationType: quotation.quotationType,
+      fields: consolidated
+        .filter((field) => field.value !== null && field.value !== undefined)
+        .map((field) => ({
+          name: field.fieldName,
+          value: field.value,
+          state: field.state,
+          source: field.sourceKind,
+        })),
+    };
+    const inputHash = hashJson(inputSnapshot);
+    const requestHash = hashJson({
+      tenantId: this.binding.tenantId,
+      caseId,
+      schemaId: quotation.schemaId,
+      schemaVersion: quotation.schemaVersion,
+      schemaDigest: quotation.schemaDigest,
+      adapterId: QUOTATION_ADAPTER_ID,
+      adapterVersion: QUOTATION_ADAPTER_VERSION,
+      inputHash,
+    });
+    const idempotencyKey = sha256Hex(`${this.binding.tenantId}:${caseId}:${requestHash}`);
+
+    const transition = await this.quotationRepository().transitionCase({
+      tenantId: this.binding.tenantId,
+      caseId,
+      fromStatus: 'ready_for_quotation',
+      toStatus: 'quoting',
+      expectedVersion: quotation.version,
+      actorUserId: this.binding.actorUserId,
+      reason: 'quotation_requested_by_workflow',
+      readiness: decision,
+      readinessHash: decision.decisionHash,
+      missingInformation: decision.missingInformation,
+    });
+    if (transition.kind !== 'updated') {
+      quotation = (await this.ownedQuotationCase(caseId))!;
+      if (quotation.status !== 'quoting') {
+        return { error: 'QUOTATION_CASE_CONFLICT' };
+      }
+    } else {
+      quotation = transition.case;
+    }
+
+    const created = await this.quotationRepository().createRequest({
+      tenantId: this.binding.tenantId,
+      caseId,
+      requestedByUserId: this.binding.actorUserId,
+      principalKind: 'human_initiated',
+      correlationId: quotation.correlationId,
+      schemaId: quotation.schemaId,
+      schemaVersion: quotation.schemaVersion,
+      schemaDigest: quotation.schemaDigest,
+      inputSnapshot,
+      inputHash,
+      requestHash,
+      idempotencyKey,
+      adapterId: QUOTATION_ADAPTER_ID,
+      adapterVersion: QUOTATION_ADAPTER_VERSION,
+      deadlineAt: new Date(
+        Date.now() + QUOTATION_LIMITS.requestDeadlineSeconds * 1000,
+      ),
+    });
+    switch (created.kind) {
+      case 'created':
+        return { requestId: created.request.id, status: created.request.status, replay: false };
+      case 'replay':
+        return { requestId: created.request.id, status: created.request.status, replay: true };
+      case 'incompatible':
+        return { error: 'QUOTATION_REPLAY_INCOMPATIBLE' };
+      case 'case_not_found':
+        return denied('resource_outside_execution');
+      case 'case_not_quoting':
+        return { error: 'QUOTATION_CASE_NOT_QUOTING' };
+    }
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
