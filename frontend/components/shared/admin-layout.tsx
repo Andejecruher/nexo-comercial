@@ -1,6 +1,8 @@
 'use client';
 
 import { NotificationsBell } from '@/components/shared/notifications-bell';
+import { TenantWorkspaceSwitcher } from '@/components/shared/tenant-workspace-switcher';
+import { WorkspaceBreadcrumbs } from '@/components/shared/workspace-breadcrumbs';
 import { AdminSidebar } from '@/components/shared/sidebar';
 import {
   DropdownMenu,
@@ -322,6 +324,11 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
           </DropdownMenu>
         </div>
 
+        {/* Mobile tenant selector */}
+        <div className="border-b border-border bg-card px-4 py-2 shrink-0">
+          <TenantWorkspaceSwitcher compact />
+        </div>
+
         {/* Mobile Content */}
         <div className="relative h-0 min-h-0 flex-1 overflow-hidden">{children}</div>
       </div>
@@ -334,8 +341,9 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
       <AdminSidebar activePath={pathname} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top bar */}
-        <div className="flex items-center justify-between px-6 h-16 border-b border-border bg-card shrink-0">
+        <div className="flex items-center justify-between gap-4 px-6 min-h-20 py-2 border-b border-border bg-card shrink-0">
           <div className="flex-1 min-w-0">
+            <WorkspaceBreadcrumbs className="mb-0.5" />
             <h1 className="text-sm font-semibold text-foreground truncate" title={page.title}>
               {page.title}
             </h1>
@@ -345,6 +353,9 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <div className="w-52">
+              <TenantWorkspaceSwitcher compact />
+            </div>
             {/* Online status selector */}
             <div className="relative">
               <button

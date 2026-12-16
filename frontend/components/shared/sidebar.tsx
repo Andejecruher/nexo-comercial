@@ -1,20 +1,32 @@
 'use client';
 
 import { BrandLogo } from '@/components/shared/brand/brand-logo';
+import { TenantBrandMark } from '@/components/shared/brand/tenant-brand-mark';
+import { useTenantWorkspace } from '@/components/shared/tenant-workspace-provider';
 import { usePermissions } from '@/hooks/shared/usePermissions';
 import type { Permission } from '@/lib/shared/auth-guards';
 import type { UserRole } from '@/lib/shared/auth-storage';
+import {
+  navDisabledReason,
+  resolveNavAvailability,
+  type WorkspaceCapability,
+} from '@/lib/shared/workspace-navigation';
 import { cn } from '@/lib/shared/utils';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
   Bot,
+  Boxes,
   Building2,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
+  CreditCard,
+  FileSignature,
+  FileText,
   Flag,
   KeyRound,
+  LayoutGrid,
   MapPin,
   Megaphone,
   MessageSquare,
@@ -40,6 +52,9 @@ type NavChild = {
   children?: NavChild[];
   requiredPermissions?: Permission[];
   requiredRoles?: UserRole[];
+  requiredCapabilities?: WorkspaceCapability[];
+  /** Sin pantalla ni contrato todavía: se muestra deshabilitada, nunca enlazada. */
+  comingSoon?: boolean;
 };
 type NavItem = {
   icon: NavIcon;
@@ -109,6 +124,48 @@ const NAV_ITEMS: NavItem[] = [
         label: 'Jornadas y Eventos',
         href: '/admin/eventos',
         requiredPermissions: ['eventos.view'],
+      },
+    ],
+  },
+  {
+    icon: Boxes,
+    label: 'COMERCIO',
+    children: [
+      {
+        icon: Boxes,
+        label: 'Inventario',
+        href: '/admin/inventario',
+        comingSoon: true,
+      },
+      {
+        icon: LayoutGrid,
+        label: 'Catálogo comercial',
+        href: '/admin/catalogo',
+        comingSoon: true,
+      },
+      {
+        icon: FileText,
+        label: 'Documentos',
+        href: '/admin/documentos',
+        comingSoon: true,
+      },
+      {
+        icon: FileSignature,
+        label: 'Cotizaciones',
+        href: '/admin/cotizaciones',
+        comingSoon: true,
+      },
+    ],
+  },
+  {
+    icon: CreditCard,
+    label: 'SUSCRIPCIÓN',
+    children: [
+      {
+        icon: CreditCard,
+        label: 'Mi suscripción',
+        href: '/admin/suscripcion',
+        comingSoon: true,
       },
     ],
   },
@@ -192,6 +249,14 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
   const { can, roles } = usePermissions();
+  const workspace = useTenantWorkspace();
+  const selectedTenant = workspace.tenants.find((tenant) => tenant.id === workspace.tenantId);
+  const navGateContext = {
+    permissions: workspace.permissions,
+    roles,
+    capabilities: workspace.capabilities,
+    hasTenant: workspace.phase === 'ready',
+  };
 
   useEffect(
     () => () => {
@@ -249,6 +314,45 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
   const renderChild = (child: NavChild) => {
     const ChildIcon = child.icon;
     const isChildActive = isPathActive(child.href, activePath);
+
+    // Los permisos/roles ya filtraron la visibilidad (canShowChild). Acá solo
+    // se decide si el destino es navegable o queda deshabilitado con motivo.
+    const availability = resolveNavAvailability(
+      {
+        ...(child.requiredCapabilities ? { requiredCapabilities: child.requiredCapabilities } : {}),
+        ...(child.comingSoon ? { comingSoon: true } : {}),
+      },
+      navGateContext,
+    );
+    if (!child.children?.length && availability === 'disabled') {
+      const reason = navDisabledReason(
+        {
+          ...(child.requiredCapabilities
+            ? { requiredCapabilities: child.requiredCapabilities }
+            : {}),
+          ...(child.comingSoon ? { comingSoon: true } : {}),
+        },
+        navGateContext,
+      );
+      return (
+        <span
+          key={child.href}
+          aria-disabled="true"
+          title={reason ?? 'No disponible'}
+          className="flex cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2 text-sm text-sidebar-foreground/40"
+        >
+          <ChildIcon className="w-5 h-5 shrink-0" />
+          {!collapsed && (
+            <>
+              <span className="flex-1 whitespace-nowrap">{child.label}</span>
+              <span className="rounded-full bg-sidebar-accent px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-sidebar-foreground/60">
+                Pronto
+              </span>
+            </>
+          )}
+        </span>
+      );
+    }
 
     if (child.children?.length) {
       const isOpen = isSubgroupOpen(child);
@@ -361,25 +465,36 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
           disabled={!collapsed}
           aria-label={collapsed ? 'Expandir sidebar' : undefined}
         >
-          <BrandLogo size="md" variant="onDark" label="" />
-          <AnimatePresence>
-            {!collapsed && (
-              <motion.div
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -10 }}
-                transition={{ duration: 0.15 }}
-                className="min-w-0 overflow-hidden"
-              >
-                <div className="text-sidebar-foreground font-black text-sm tracking-tight whitespace-nowrap leading-none">
-                  Nexo Comercial
-                </div>
-                <div className="text-sidebar-foreground/40 text-[9px] font-semibold uppercase tracking-widest leading-none mt-0.5">
-                  Gestión social · Cintalapa
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {selectedTenant ? (
+            <TenantBrandMark
+              name={selectedTenant.name}
+              logoUrl={selectedTenant.branding.logoUrl ?? workspace.branding.logoUrl}
+              compact={collapsed}
+              className="flex min-w-0 items-center gap-2 text-sidebar-foreground"
+            />
+          ) : (
+            <>
+              <BrandLogo size="md" variant="onDark" label="" />
+              <AnimatePresence>
+                {!collapsed && (
+                  <motion.div
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    transition={{ duration: 0.15 }}
+                    className="min-w-0 overflow-hidden"
+                  >
+                    <div className="text-sidebar-foreground font-black text-sm tracking-tight whitespace-nowrap leading-none">
+                      Nexo Comercial
+                    </div>
+                    <div className="text-sidebar-foreground/40 text-[9px] font-semibold uppercase tracking-widest leading-none mt-0.5">
+                      Espacio de trabajo
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </>
+          )}
         </button>
 
         {/* Toggle button - Solo visible cuando expandido y no es mobile */}
@@ -501,6 +616,20 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
           );
         })}
       </nav>
+
+      {roles.includes('SUPER_ADMIN') && (
+        <div className="shrink-0 border-t border-sidebar-border p-2">
+          <Link
+            href="/platform"
+            onClick={onNavigate}
+            title="Administración central de la plataforma"
+            className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          >
+            <ShieldUserIcon className="h-5 w-5 shrink-0" />
+            {!collapsed && <span className="whitespace-nowrap">Administración central</span>}
+          </Link>
+        </div>
+      )}
     </motion.aside>
   );
 }

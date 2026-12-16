@@ -1,5 +1,4 @@
 import { TenantWorkspaceProvider } from '@/components/shared/tenant-workspace-provider';
-import { TenantWorkspaceSwitcher } from '@/components/shared/tenant-workspace-switcher';
 import { AdminLayout } from '@/components/shared/admin-layout';
 import { ProtectedRoute } from '@/components/shared/ProtectedRoute';
 import { RealtimeNotificationsLayer } from '@/components/shared/providers/realtime-notifications-layer';
@@ -30,9 +29,6 @@ export default function AdminLayoutWrapper({ children }: { children: React.React
     <ProtectedRoute>
       <TenantWorkspaceProvider>
         <RealtimeProvider>
-          <div className="mx-auto w-full max-w-7xl px-4 pt-3">
-            <TenantWorkspaceSwitcher />
-          </div>
           <AdminLayout>{children}</AdminLayout>
           <RealtimeNotificationsLayer />
         </RealtimeProvider>

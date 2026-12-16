@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
+import { safeColor } from '@/lib/shared/tenant-branding';
 
 /**
  * Tenant branding provider.
@@ -11,12 +12,6 @@ export const TENANT_COLORS = {
   primary: '#2563EB',
   secondary: '#0F172A',
 } as const;
-
-const HEX = /^#[\da-f]{6}$/i;
-
-function safeColor(value: string | undefined, fallback: string): string {
-  return value !== undefined && HEX.test(value) ? value : fallback;
-}
 
 /** Relative luminance (WCAG 2.x) used to pick an accessible foreground. */
 export function relativeLuminance(color: string): number {
