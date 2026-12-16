@@ -17,6 +17,7 @@
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { TenantWorkScheduler } from './tenant-work-scheduler.service';
+import { WORK_CLASS } from './work-class';
 
 export interface FairSelectionOptions {
   batchSize: number;
@@ -47,6 +48,7 @@ export async function selectFairTenantWork(
       WITH eligible AS (
         SELECT oe.id, oe.tenant_id, oe.created_at
         FROM outbox_events oe
+        JOIN tenants tn ON tn.id = oe.tenant_id AND tn.status = 'active'
         WHERE oe.tenant_id IS NOT NULL
           AND (
             oe.status = 'pending'
@@ -68,7 +70,8 @@ export async function selectFairTenantWork(
         SELECT DISTINCT e.tenant_id,
                COALESCE(s.last_served_at, '-infinity'::timestamptz) AS last_served_at
         FROM eligible e
-        LEFT JOIN tenant_work_scheduler s ON s.tenant_id = e.tenant_id
+        LEFT JOIN tenant_work_scheduler s
+          ON s.tenant_id = e.tenant_id AND s.work_class = ${WORK_CLASS.outbox}
         WHERE s.deferred_until IS NULL OR s.deferred_until <= clock_timestamp()
       ),
       available_tenants AS (
@@ -76,7 +79,10 @@ export async function selectFairTenantWork(
                (row_number() OVER (ORDER BY tc.last_served_at, tc.tenant_id))::int AS tenant_position
         FROM tenant_candidates tc
         -- Try-lock transaccional: un tenant en selección por otro worker se
-        -- omite en esta ronda; nunca se espera por él.
+        -- omite en esta ronda; nunca se espera por él. El lock sigue siendo
+        -- por tenant (no por clase): sólo serializa a los workers del outbox
+        -- sobre el mismo tenant y no participa del sesgo del cursor. Las
+        -- demás clases usan SKIP LOCKED sobre sus propias filas.
         WHERE pg_try_advisory_xact_lock(
           hashtextextended('tenant-schedule:' || tc.tenant_id::text, 0)
         )
@@ -104,7 +110,7 @@ export async function selectFairTenantWork(
     const orderedTenants = [...selected]
       .sort((a, b) => a.tenantPosition - b.tenantPosition)
       .map((row) => row.tenantId);
-    await scheduler.markServed(orderedTenants, tx);
+    await scheduler.markServed(orderedTenants, WORK_CLASS.outbox, tx);
     return selected;
   });
 }

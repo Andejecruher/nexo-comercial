@@ -14,6 +14,7 @@ import type { TenantOutboundMessagingService } from '../services/tenants/tenant-
 import {
   TenantOutboundMessagingGate,
 } from '../services/tenants/tenant-messaging-availability';
+import type { RealtimeNotifier } from '../services/realtime/realtime-notifier.service';
 import { AppError, ValidationError } from '../utils/app-error';
 
 const Uuid = z.string().uuid();
@@ -46,6 +47,10 @@ const TransferBodySchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 
+const ReleaseBodySchema = z
+  .object({ reason: z.string().trim().max(200).optional() })
+  .default({});
+
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   try {
     return schema.parse(input);
@@ -68,6 +73,22 @@ function conversationNotFound(): AppError {
 }
 
 /**
+ * Removes internal coordination fields from a conversation projection. The FSM
+ * lock token is a capability to release another process's lock: it is never
+ * exposed to an HTTP client, even one with read permission.
+ */
+function projectControlSafe<T>(conversation: T): T {
+  if (!conversation || typeof conversation !== 'object') return conversation;
+  const record = conversation as Record<string, unknown>;
+  const meta = record.meta;
+  if (!meta || typeof meta !== 'object') return conversation;
+  const safeMeta = { ...(meta as Record<string, unknown>) };
+  delete safeMeta.fsmLockToken;
+  delete safeMeta.fsmLockedAt;
+  return { ...record, meta: safeMeta } as T;
+}
+
+/**
  * Tenant-scoped messaging HTTP boundary (Phase 2.4D).
  *
  * Every repository is built per request from the already resolved
@@ -82,6 +103,7 @@ export class TenantMessagingController {
     private readonly outboundGate: TenantOutboundMessagingGate = new TenantOutboundMessagingGate(
       false,
     ),
+    private readonly realtimeNotifier?: RealtimeNotifier,
   ) {}
 
   private context(req: Request): Extract<TenantContext, { kind: 'tenant' }> {
@@ -96,6 +118,7 @@ export class TenantMessagingController {
     return new ConversationRepository(
       this.prisma,
       tenantMessagingScope(this.context(req), access),
+      this.realtimeNotifier,
     );
   }
 
@@ -107,7 +130,7 @@ export class TenantMessagingController {
     try {
       const query = parse(ListQuerySchema, req.query);
       const result = await this.conversations(req, 'read').listWithContext(query);
-      res.json(result);
+      res.json({ ...result, items: result.items.map(projectControlSafe) });
     } catch (error) {
       next(error);
     }
@@ -120,7 +143,7 @@ export class TenantMessagingController {
         conversationId,
       );
       if (!conversation) throw conversationNotFound();
-      res.json({ conversation });
+      res.json({ conversation: projectControlSafe(conversation) });
     } catch (error) {
       next(error);
     }
@@ -214,6 +237,36 @@ export class TenantMessagingController {
         actorUserId: context.userId,
       });
       res.json({ success: true });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * Explicit return of control to the bot. It only changes conversational
+   * control: no workflow is resumed, no AI run is created and no permission is
+   * granted. The response is an allowlisted projection of the control state.
+   */
+  release = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const conversationId = parse(Uuid, req.params.id);
+      const body = parse(ReleaseBodySchema, req.body ?? {});
+      const context = this.context(req);
+      const outcome = await this.conversations(req, 'write').returnControlToAutomation({
+        conversationId,
+        actorUserId: context.userId,
+        ...(body.reason !== undefined ? { reason: body.reason } : {}),
+      });
+      res.status(200).json({
+        data: {
+          conversationId,
+          changed: outcome.changed,
+          control: {
+            previous: outcome.previousState,
+            current: outcome.currentState,
+          },
+        },
+      });
     } catch (error) {
       next(error);
     }

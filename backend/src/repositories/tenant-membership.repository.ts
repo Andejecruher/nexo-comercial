@@ -85,6 +85,11 @@ export const TENANT_WORKFLOWS_EXECUTION_CANCEL_PERMISSION_SLUG =
  * original principal's authority to the actor who resumes, and it never
  * enables an autonomous trigger.
  */
+export const TENANT_EXTERNAL_EFFECT_READ_PERMISSION_SLUG = 'tenant.tools.external.read';
+export const TENANT_EXTERNAL_EFFECT_REQUEST_PERMISSION_SLUG = 'tenant.tools.external.request';
+export const TENANT_EXTERNAL_EFFECT_APPROVE_PERMISSION_SLUG = 'tenant.tools.external.approve';
+export const TENANT_EXTERNAL_EFFECT_RECONCILE_PERMISSION_SLUG = 'tenant.tools.external.reconcile';
+
 export const TENANT_WORKFLOWS_EXECUTION_RESUME_PERMISSION_SLUG =
   'tenant.workflows.execution.resume';
 export const TENANT_ASSIGNABLE_PERMISSION_SLUGS: readonly string[] = [

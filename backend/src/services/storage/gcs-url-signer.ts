@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { GoogleAuth } from 'google-auth-library';
+import { env } from '../../config/env.config';
 import { assertObjectPath } from './object-path';
 
 const MAX_V4_EXPIRATION_SECONDS = 7 * 24 * 60 * 60;
@@ -263,7 +264,7 @@ export class GcsV4UrlSigner implements GcsUrlSigner {
 }
 
 export function createGcsUrlSigner(): GcsUrlSigner {
-  const signerIdentity = process.env.GCS_SIGNER_SERVICE_ACCOUNT ?? '';
+  const signerIdentity = env.GCS_SIGNER_SERVICE_ACCOUNT ?? '';
   return new GcsV4UrlSigner(signerIdentity, new GcsIamCredentialsSigner(signerIdentity));
 }
 

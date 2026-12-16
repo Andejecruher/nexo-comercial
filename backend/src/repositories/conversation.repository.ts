@@ -9,11 +9,27 @@ import {
   Prisma,
   TicketStatus,
 } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../database/transaction-options';
 import { PrismaService } from '../services/prisma.service';
 import { ConversationFlowState } from '../types/whatsapp.types';
 import { AppError, ConflictError } from '../utils/app-error';
 import { assertConversationId } from '../utils/conversation-id';
+import {
+  automatedControlAllowed,
+  evaluateConversationalControl,
+  isHumanControlState,
+  returnControlTargetFlow,
+  type ConversationalControlState,
+} from '../config/conversational-control';
+import { readConversationalControl } from './conversational-control.reader';
+import type { RealtimeNotifier } from '../services/realtime/realtime-notifier.service';
+import {
+  ConversationRealtimeAction,
+  CriticalEventType,
+  SocketEventName,
+  type RealtimeDurableEvent,
+} from '../services/realtime/realtime-event.contracts';
 import {
   assertMessagingRepositoryScope,
   messagingScopeTenantId,
@@ -238,6 +254,7 @@ export class ConversationRepository {
   constructor(
     private readonly prisma: PrismaService,
     private readonly scope: MessagingRepositoryScope,
+    private readonly realtimeNotifier?: RealtimeNotifier,
   ) {
     assertMessagingRepositoryScope(scope);
     // Infrastructure scopes only resolve routing metadata; every record method
@@ -894,11 +911,14 @@ export class ConversationRepository {
     },
   ): Promise<void> {
     requireMessagingWrite(this.scope);
-    const owned = await tx.conversation.findFirst({
-      where: { id: params.conversationId, tenantId: this.tenantId },
-      select: { id: true },
-    });
-    if (!owned) throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+    // Serializes concurrent assignment/handover on the same conversation. Two
+    // operators taking it at once cannot both leave an active assignment.
+    const owned = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM conversations
+      WHERE id = ${params.conversationId}::uuid
+        AND conversation_tenant_id IS NOT DISTINCT FROM ${this.tenantId}::uuid
+      FOR UPDATE`;
+    if (owned.length === 0) throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
 
     await tx.assignment.updateMany({
       where: {
@@ -1143,6 +1163,208 @@ export class ConversationRepository {
         },
       },
     });
+  }
+
+  /**
+   * Explicit return of control to the bot (Phase 2.8E.2).
+   *
+   * One transaction: lock the conversation and its meta row, derive the control
+   * state from persisted facts, refuse unknown/closed states, clear human
+   * ownership and the handover marker, move the flow only through an existing
+   * FSM edge, park pending inbound events as evidence, audit, and (optionally)
+   * write the durable realtime event. It never resumes a workflow, revives a
+   * run, resets a deadline or grants a permission.
+   */
+  async returnControlToAutomation(params: {
+    conversationId: string;
+    actorUserId: string;
+    reason?: string;
+  }): Promise<{
+    changed: boolean;
+    previousState: ConversationalControlState;
+    currentState: ConversationalControlState;
+  }> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        requireMessagingWrite(this.scope);
+        const [locked] = await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM conversations
+          WHERE id = ${params.conversationId}::uuid
+            AND conversation_tenant_id IS NOT DISTINCT FROM ${this.tenantId}::uuid
+          FOR UPDATE`;
+        if (!locked) {
+          throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+        }
+        const [meta] = await tx.$queryRaw<
+          { version: number; flowState: string | null }[]
+        >`
+          SELECT version, flow_state::text AS "flowState"
+          FROM conversation_meta
+          WHERE conversation_id = ${params.conversationId}::uuid
+            AND tenant_id IS NOT DISTINCT FROM ${this.tenantId}::uuid
+          FOR UPDATE`;
+        const control = await readConversationalControl(
+          tx,
+          params.conversationId,
+          this.tenantId ?? undefined,
+        );
+        if (!control || !meta) {
+          throw new AppError(
+            'Conversation control state is inconsistent',
+            409,
+            'CONVERSATION_CONTROL_INCONSISTENT',
+          );
+        }
+        if (control.state === 'closed') {
+          throw new AppError('Conversation is closed', 409, 'CONVERSATION_CLOSED');
+        }
+        if (control.state === 'inconsistent') {
+          throw new AppError(
+            'Conversation control state is inconsistent',
+            409,
+            'CONVERSATION_CONTROL_INCONSISTENT',
+          );
+        }
+        if (automatedControlAllowed(control.state)) {
+          return {
+            changed: false,
+            previousState: control.state,
+            currentState: control.state,
+          };
+        }
+        if (!isHumanControlState(control.state)) {
+          throw new AppError(
+            'Conversation control state is inconsistent',
+            409,
+            'CONVERSATION_CONTROL_INCONSISTENT',
+          );
+        }
+        const target = returnControlTargetFlow(meta.flowState);
+        if (!target) {
+          throw new AppError(
+            'Conversation control state is inconsistent',
+            409,
+            'CONVERSATION_CONTROL_INCONSISTENT',
+          );
+        }
+
+        await tx.conversation.update({
+          where: { id: params.conversationId },
+          data: {
+            attendanceMode: AttendanceMode.bot,
+            botEnabled: true,
+            assignedUserId: null,
+            assignedDept: null,
+            transferredAt: null,
+            transferredBy: null,
+            transferReason: null,
+          },
+        });
+        await tx.assignment.updateMany({
+          where: {
+            conversationId: params.conversationId,
+            tenantId: this.tenantId,
+            isActive: true,
+          },
+          data: { isActive: false, releasedAt: new Date() },
+        });
+        if (meta.flowState !== target) {
+          await this.updateFlowStateInTransaction(
+            tx,
+            params.conversationId,
+            target,
+            meta.version,
+          );
+        }
+        await tx.conversationMeta.updateMany({
+          where: { conversationId: params.conversationId, tenantId: this.tenantId },
+          data: {
+            lockedByUserId: null,
+            lockedAt: null,
+            departmentSlug: null,
+            handoverAt: null,
+          },
+        });
+
+        // Events received while a human owned the conversation are kept as
+        // evidence but can never resume a wait after control returns. Returning
+        // control must not replay the past.
+        const parked = await tx.$executeRaw`
+          UPDATE workflow_event_inbox
+          SET status = 'rejected', rejected_at = clock_timestamp(),
+              rejection_reason = 'human_control_returned'
+          WHERE tenant_id = ${this.tenantId}::uuid
+            AND status = 'pending'
+            AND producer = 'inbound_provider'
+            AND resource_kind = 'conversation'
+            AND resource_id = ${params.conversationId}::uuid`;
+
+        const occurredAt = new Date().toISOString();
+        await tx.auditLog.create({
+          data: {
+            actorId: params.actorUserId,
+            action: 'conversation.control_returned',
+            targetType: 'Conversation',
+            targetId: params.conversationId,
+            metadata: {
+              previousState: control.state,
+              nextState: 'automated',
+              previousFlowState: meta.flowState,
+              nextFlowState: target,
+              parkedInboundEvents: Number(parked),
+              reason: params.reason?.slice(0, 200) ?? null,
+            },
+          },
+        });
+
+        if (this.realtimeNotifier) {
+          const event: RealtimeDurableEvent = {
+            eventId: randomUUID(),
+            correlationId: `control-return-${params.conversationId}-${Date.now()}`,
+            schemaVersion: 1,
+            eventType: CriticalEventType.ConversationHandover,
+            socketEventName: SocketEventName.ConversationHandover,
+            occurredAt,
+            source: 'conversation.repository',
+            conversationId: params.conversationId,
+            action: ConversationRealtimeAction.Handover,
+            conversationPatch: {
+              id: params.conversationId,
+              flowState: target,
+              assignedUserId: null,
+              assignedDept: null,
+              updatedAt: occurredAt,
+            },
+            inboxPatch: {
+              flowState: target,
+              assignedUserId: null,
+              assignedDept: null,
+            },
+            notificationPatch: {
+              type: 'conversation.control.returned',
+              conversationId: params.conversationId,
+            },
+          };
+          await this.realtimeNotifier.notifyCritical(
+            tx as unknown as Parameters<RealtimeNotifier['notifyCritical']>[0],
+            event,
+          );
+        }
+
+        return {
+          changed: true,
+          previousState: control.state,
+          currentState: evaluateConversationalControl({
+            ...control.facts,
+            attendanceMode: 'bot',
+            botEnabled: true,
+            flowState: target,
+            handoverAt: null,
+          }),
+        };
+      },
+      PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
+    );
   }
 
   /** Registra el origen del último handoff en ConversationMeta (trazabilidad). */

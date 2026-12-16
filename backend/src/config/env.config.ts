@@ -225,12 +225,158 @@ export const envSchema = z.object({
   TENANT_WORKFLOW_EXECUTION_ENABLED: envBoolean(false),
 
   /**
+   * Outer kill switch for external effects (Phase 2.8F.3).
+   *
+   * Defaults to false. Even when true, every catalogued provider operation is
+   * seeded `blocked` and requires a migration and code change to enable, and
+   * the tenant still needs the `external_tools` capability. This flag alone
+   * never authorizes a provider call.
+   */
+  EXTERNAL_EFFECTS_ENABLED: envBoolean(false),
+
+  /**
+   * Outer kill switch for external effect reconciliation (Phase 2.8F.4).
+   *
+   * Defaults to false. Reconciliation only resolves an already-contained
+   * `uncertain` effect through evidence; it never re-executes, re-sends or
+   * compensates anything and it is independent from the execution switch.
+   */
+  EXTERNAL_EFFECT_RECONCILIATION_ENABLED: envBoolean(false),
+
+  /**
+   * Outer kill switch for human approvals of external operations (Phase
+   * 2.8F.4). Defaults to false. An approval never widens authority: the
+   * gateway still revalidates capability, gate, membership, permission,
+   * credential, budget and fence.
+   */
+  EXTERNAL_OPERATION_APPROVALS_ENABLED: envBoolean(false),
+
+  /**
    * Declares that a durable workflow step worker is running somewhere. When it
    * is false the API refuses admission with 503 EXECUTION_CONSUMER_UNAVAILABLE
    * instead of accepting work nothing would execute. It is not a transport:
    * PostgreSQL remains the authority of the job.
    */
   WORKFLOW_EXECUTION_WORKER_ENABLED: envBoolean(false),
+
+  /**
+   * Declares that a durable private AI execution worker is running somewhere.
+   * Default false. It is a deployment declaration, not proof of infrastructure:
+   * admission still requires the outer AI gate and the tenant capability, and
+   * the worker process must actually start with this flag.
+   */
+  AI_EXECUTION_WORKER_ENABLED: envBoolean(false),
+
+  /**
+   * Operational gate for turning a persisted, authenticated inbound message
+   * into a durable `conversation.message_received` workflow event candidate.
+   *
+   * Default false and independent from inbound reception and from resume:
+   * receiving a message never implies producing an event, and producing one
+   * never authorizes resuming a wait (the original principal's authority,
+   * capability, gate and human-control state are revalidated at consumption).
+   * It never enables a tenant, a bot or autonomous AI execution.
+   */
+  WORKFLOW_INBOUND_EVENT_PRODUCTION_ENABLED: envBoolean(false),
+
+  /**
+   * Outer kill switch for private document processing.
+   *
+   * Default false. Admission also needs the tenant `messaging_media`
+   * capability, both `tenant.messaging.read` and `tenant.ai.execution`
+   * permissions, and a declared durable consumer. It never enables a tenant,
+   * a grant or an AI provider.
+   */
+  TENANT_DOCUMENT_PROCESSING_ENABLED: envBoolean(false),
+
+  /**
+   * Declares that a durable document processing worker is running somewhere.
+   * Default false: admission returns 503 EXECUTION_CONSUMER_UNAVAILABLE instead
+   * of accepting work nothing would execute.
+   */
+  DOCUMENT_PROCESSING_WORKER_ENABLED: envBoolean(false),
+
+  /**
+   * Phase 2.8F.5.1 native PDF sandbox. Default false: the honest
+   * `UnavailableNativePdfExtractor` stays wired. Even when true, the sandbox
+   * must prove its isolation at runtime and the document budget must be
+   * configured, or the job is blocked instead of parsed.
+   */
+  DOCUMENT_NATIVE_PDF_SANDBOX_ENABLED: envBoolean(false),
+
+  /**
+   * Phase 2.8F.5.2 local OCR. Default false: `UnavailableDocumentOcrAdapter`
+   * stays wired. Enabling it requires the isolated OCR runtime (pinned local
+   * Tesseract, language models and rasterizer), an OCR budget hold and a
+   * working sandbox; otherwise the adapter is unavailable or the job is
+   * blocked. Installing Tesseract never enables this gate.
+   */
+  DOCUMENT_LOCAL_OCR_ENABLED: envBoolean(false),
+
+  /**
+   * Phase 2.8F.5.3 GCP Secret Manager backend. Default false: the adapter
+   * stays unavailable even if the SDK is installed and ADC exists. Enabling it
+   * also requires a server-side project id, an allowed-project list and a
+   * least-privilege workload identity; it never enables a tenant, grant or
+   * provider and never falls back to environment credentials.
+   */
+  GCP_SECRET_MANAGER_ENABLED: envBoolean(false),
+  GCP_SECRET_MANAGER_PROJECT_ID: optionalString,
+  GCP_SECRET_MANAGER_ALLOWED_PROJECTS: optionalString,
+  GCP_SECRET_MANAGER_TIMEOUT_MS: z.coerce.number().int().min(100).max(10000).default(2000),
+  GCP_SECRET_MANAGER_MAX_PAYLOAD_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(1048576)
+    .default(65536),
+
+  /**
+   * Outer kill switch for structured semantic extraction.
+   *
+   * Default false and independent from the parser gate: extraction consumes an
+   * already-persisted document result. It reuses the same permissions and
+   * `messaging_media` capability; it never enables a tenant, a grant, an AI
+   * provider or a workflow.
+   */
+  TENANT_STRUCTURED_EXTRACTION_ENABLED: envBoolean(false),
+
+  /**
+   * Declares that a structured extraction worker is running somewhere.
+   * Default false: admission returns 503 EXECUTION_CONSUMER_UNAVAILABLE.
+   */
+  STRUCTURED_EXTRACTION_WORKER_ENABLED: envBoolean(false),
+
+  /**
+   * Outer kill switch for the durable quotation case surface.
+   *
+   * Default false. It also needs the tenant `ai_execution` capability, both
+   * `tenant.messaging.read` and `tenant.ai.execution` permissions and an owned
+   * case. It never enables a tenant, a grant, a workflow or a provider.
+   */
+  TENANT_QUOTATION_CASES_ENABLED: envBoolean(false),
+
+  /**
+   * Separate switch for invoking the deterministic fake multicotizador.
+   * Default false; no real adapter exists in this phase.
+   */
+  QUOTATION_SIMULATED_ADAPTER_ENABLED: envBoolean(false),
+
+  /** Declares that a durable quotation request consumer is running. */
+  QUOTATION_REQUEST_WORKER_ENABLED: envBoolean(false),
+
+  /**
+   * Per-tenant in-flight bound for quotation claims. Conservative default; it
+   * is an admission bound on the authoritative rows, not an approved
+   * production limit and not a second token bucket.
+   */
+  QUOTATION_MAX_IN_FLIGHT_PER_TENANT: z.coerce.number().int().min(1).max(100).default(2),
+
+  /**
+   * Poll interval for the private workflow/AI consumers when they are enabled.
+   * Bounded; the durable queue is the authority, this only controls latency.
+   */
+  WORKFLOW_CONSUMER_POLL_INTERVAL_MS: z.coerce.number().int().min(50).max(300_000).default(1000),
 
   // ── Inbound message batching ────────────────────────────────────────────────
   /**
@@ -452,6 +598,12 @@ export const envSchema = z.object({
     .min(3)
     .regex(/^[a-z0-9][a-z0-9._-]+[a-z0-9]$/)
     .optional(),
+  /**
+   * Service account used by the GCS V4 URL signer (`signBlob`). Centralized so
+   * no consumer reads it directly from `process.env`; it is an identity, never
+   * a private key.
+   */
+  GCS_SIGNER_SERVICE_ACCOUNT: optionalString,
 
   /** POST /api/v1/public/newsletter/subscribe (y rutas hermanas newsletter) por IP */
   PUBLIC_NEWSLETTER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),

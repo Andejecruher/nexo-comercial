@@ -112,6 +112,7 @@ import { WhatsAppLineConfigResolver } from '../services/whatsapp/whatsapp-line-c
 import { WhatsAppProvider } from '../services/whatsapp/whatsapp.provider';
 import { createAdminAiRouter } from './admin-ai.routes';
 import { createTenantAiRouter } from './tenant-ai.routes';
+import { DurableAiExecutionDispatcher } from '../services/ai/ai-execution-dispatcher.service';
 import { createTenantWorkflowsRouter } from './tenant-workflows.routes';
 import { createAiAgentsRouter } from './ai-agents.routes';
 import { createAnalyticsRouter } from './analytics.routes';
@@ -137,6 +138,23 @@ import { createTicketsRouter } from './tickets.routes';
 import { createUsersRouter, createUserProfileRouter } from './users.routes';
 import { createTemplatesRouter } from './templates.routes';
 import { createTenantMessagingRouter } from './tenant-messaging.routes';
+import { createTenantDocumentsRouter } from './tenant-documents.routes';
+import { DocumentProcessingService } from '../services/documents/document-processing.service';
+import { DocumentProcessingRepository } from '../services/documents/document-processing.repository';
+import { AttachmentDocumentSourceReader } from '../services/documents/document-source.reader';
+import { BoundedGcsDocumentSourceStorage } from '../services/documents/document-source.storage';
+import { StructuredExtractionService } from '../services/extraction/structured-extraction.service';
+import { StructuredExtractionRepository } from '../services/extraction/structured-extraction.repository';
+import { DEFAULT_EXTRACTION_SCHEMA_REGISTRY } from '../services/extraction/extraction-schema.registry';
+import { UnavailableStructuredExtractionProvider } from '../services/extraction/extraction-provider.adapters';
+import { createTenantQuotationsRouter } from './tenant-quotations.routes';
+import { createTenantExternalEffectsRouter } from './tenant-external-effects.routes';
+import { ExternalEffectReconciliationService } from '../services/external/external-effect-reconciliation.service';
+import { ExternalOperationApprovalService } from '../services/external/external-operation-approval.service';
+import { QuotationService } from '../services/quotations/quotation.service';
+import { QuotationRepository } from '../services/quotations/quotation.repository';
+import { FakeQuotationAdapter } from '../services/quotations/quotation-adapter.fake';
+import { readConversationalControl } from '../repositories/conversational-control.reader';
 import { createTenantBulkRouter } from './tenant-bulk.routes';
 import { createTenantCrmRouter } from './tenant-crm.routes';
 import { createTenantTicketsRouter } from './tenant-tickets.routes';
@@ -466,6 +484,7 @@ export function registerRoutes(
       contexts: tenantContextService,
       prisma: deps.prisma,
       capabilities: tenantCapabilities,
+      realtimeNotifier,
       outbound: {
         gate: tenantOutboundGate,
         service: tenantOutboundMessaging,
@@ -534,15 +553,82 @@ export function registerRoutes(
       prisma: deps.prisma,
       contexts: tenantContextService,
       capabilities: tenantCapabilities,
-      // No durable execution consumer is deployed yet (2.8D.3B). Admission
-      // stays blocked instead of leaving a pending row nothing would execute.
-      executionDispatcher: undefined,
+      // The dispatcher exists only when a durable AI consumer is declared.
+      // The flag is a deployment declaration, not proof: the worker process
+      // must actually start with AI_EXECUTION_WORKER_ENABLED. With the flag
+      // off admission stays blocked instead of leaving a pending row nothing
+      // would execute.
+      executionDispatcher: env.AI_EXECUTION_WORKER_ENABLED
+        ? new DurableAiExecutionDispatcher(deps.prisma)
+        : undefined,
       realtimeNotifier,
     }),
   );
   apiRouter.use(
     '/tenant/workflows',
     createTenantWorkflowsRouter({ prisma: deps.prisma, contexts: tenantContextService }),
+  );
+  apiRouter.use(
+    '/tenant/documents',
+    createTenantDocumentsRouter({
+      contexts: tenantContextService,
+      service: new DocumentProcessingService({
+        reader: new AttachmentDocumentSourceReader(
+          deps.prisma,
+          new BoundedGcsDocumentSourceStorage(),
+        ),
+        repository: new DocumentProcessingRepository(deps.prisma),
+        gate: () => env.TENANT_DOCUMENT_PROCESSING_ENABLED,
+        consumerAvailable: () => env.DOCUMENT_PROCESSING_WORKER_ENABLED,
+      }),
+      extractionService: new StructuredExtractionService({
+        repository: new StructuredExtractionRepository(deps.prisma),
+        registry: DEFAULT_EXTRACTION_SCHEMA_REGISTRY,
+        // No real AI provider is integrated; the honest default is pinned so a
+        // job can never be mistaken for a productive model capability.
+        provider: (() => {
+          const provider = new UnavailableStructuredExtractionProvider();
+          return { id: provider.id, version: provider.version };
+        })(),
+        gate: () => env.TENANT_STRUCTURED_EXTRACTION_ENABLED,
+        consumerAvailable: () => env.STRUCTURED_EXTRACTION_WORKER_ENABLED,
+      }),
+    }),
+  );
+  apiRouter.use(
+    '/tenant/quotations',
+    createTenantQuotationsRouter({
+      contexts: tenantContextService,
+      service: new QuotationService({
+        repository: new QuotationRepository(deps.prisma),
+        adapter: new FakeQuotationAdapter(),
+        gate: () => env.TENANT_QUOTATION_CASES_ENABLED,
+        simulatedAdapterGate: () => env.QUOTATION_SIMULATED_ADAPTER_ENABLED,
+        consumerAvailable: () => env.QUOTATION_REQUEST_WORKER_ENABLED,
+        controlReader: async (conversationId) => {
+          const control = await readConversationalControl(
+            deps.prisma as unknown as Parameters<typeof readConversationalControl>[0],
+            conversationId,
+            undefined,
+          );
+          return control?.state;
+        },
+      }),
+    }),
+  );
+  apiRouter.use(
+    '/tenant/external-effects',
+    createTenantExternalEffectsRouter({
+      contexts: tenantContextService,
+      reconciliation: new ExternalEffectReconciliationService({
+        prisma: deps.prisma,
+        gate: () => env.EXTERNAL_EFFECT_RECONCILIATION_ENABLED,
+      }),
+      approvals: new ExternalOperationApprovalService({
+        prisma: deps.prisma,
+        gate: () => env.EXTERNAL_OPERATION_APPROVALS_ENABLED,
+      }),
+    }),
   );
   apiRouter.use('/users', createUserProfileRouter(userService, auditService));
   apiRouter.use('/admin', createUsersRouter(userService, auditService, deps.prisma));

@@ -17,4 +17,7 @@ export const TENANT_OPERATION_PERMISSIONS: Readonly<
   closeConversation: ['tenant.tickets.manage', 'tenant.conversations.manage'],
   assignDepartment: ['tenant.tickets.manage', 'tenant.conversations.manage'],
   escalateToHuman: ['tenant.tickets.manage', 'tenant.conversations.manage'],
+  readQuotationCase: ['tenant.messaging.read'],
+  updateQuotationCaseField: ['tenant.ai.execution'],
+  requestSimulatedQuotation: ['tenant.ai.execution'],
 };

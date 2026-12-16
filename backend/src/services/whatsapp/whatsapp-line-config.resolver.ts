@@ -18,6 +18,13 @@ export interface WhatsAppLineContext {
   tenantId?: string | null;
   allowDefault?: boolean;
   /**
+   * Private context: requires an explicit tenant owner, disables the global
+   * default fallback and never resolves a line or credential from another
+   * tenant. Historical/platform callers leave it undefined to preserve the
+   * legacy behaviour.
+   */
+  requireTenantOwnership?: boolean;
+  /**
    * Security-sensitive operations (tenant-owned sends, media downloads, HMAC
    * verification) set this so a deactivated line or rotated credential is
    * never used from a still-valid cache entry.
@@ -77,6 +84,13 @@ export class WhatsAppLineConfigResolver {
   }
 
   private async resolveLine(input: WhatsAppLineContext, allowDefault: boolean): Promise<RawLine> {
+    const hasExplicitTenant =
+      Object.prototype.hasOwnProperty.call(input, 'tenantId') &&
+      typeof input.tenantId === 'string' &&
+      input.tenantId.length > 0;
+    if (input.requireTenantOwnership && !hasExplicitTenant) {
+      throw new Error('Private line context requires an explicit tenant owner');
+    }
     const bypassCache =
       input.bypassCache === true ||
       (input.lineId !== undefined && this.dirtyTracker?.shouldBypassLineCache(input.lineId) === true);
@@ -107,7 +121,13 @@ export class WhatsAppLineConfigResolver {
       }
     }
 
-    if (!allowDefault) {
+    // A private caller that named a line and did not resolve it must never be
+    // silently redirected to a default line: that would hide a foreign or
+    // inactive line behind a different credential.
+    if (
+      !allowDefault ||
+      (input.requireTenantOwnership && (input.lineId !== undefined || input.lineExternalIdentifier !== undefined))
+    ) {
       throw new Error('No communication line resolved');
     }
 
@@ -132,6 +152,12 @@ export class WhatsAppLineConfigResolver {
 
     const cachedDefaultLine = await getCommunicationLineCached(this.prisma, {
       lineId: defaultLine.id,
+      // The default line is still owned by a tenant (or the historical
+      // partition). Carrying the owner into the cache key prevents a default
+      // entry from being reused by an unconstrained or foreign lookup.
+      ...(Object.prototype.hasOwnProperty.call(input, 'tenantId')
+        ? { tenantId: input.tenantId }
+        : {}),
       ...cacheOptions,
     });
     if (!cachedDefaultLine) {

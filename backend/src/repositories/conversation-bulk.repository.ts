@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../services/prisma.service';
+import { WORK_CLASS } from '../services/concurrency/work-class';
 import {
   ConversationBulkRepositoryScope,
   assertBulkRepositoryScope,
@@ -223,8 +224,10 @@ export class ConversationBulkRepository {
             SELECT candidate."id"
             FROM "conversation_bulk_items" AS candidate
             JOIN "conversation_bulk_jobs" AS owner ON owner."id" = candidate."jobId"
+            JOIN "tenants" AS tenant ON tenant."id" = owner."tenant_id" AND tenant."status" = 'active'
             LEFT JOIN "tenant_work_scheduler" AS scheduler
               ON scheduler."tenant_id" = owner."tenant_id"
+             AND scheduler."work_class" = ${WORK_CLASS.bulk}
             WHERE owner."tenant_id" IS NOT NULL AND candidate."status" = 'pending'
             ORDER BY COALESCE(scheduler."last_served_at", '-infinity'::timestamptz),
                      owner."createdAt" ASC, candidate."id" ASC
@@ -235,10 +238,10 @@ export class ConversationBulkRepository {
       ),
       served AS (
         INSERT INTO "tenant_work_scheduler"
-          ("tenant_id", "last_served_at", "created_at", "updated_at")
-        SELECT tenants."tenantId", clock_timestamp(), clock_timestamp(), clock_timestamp()
+          ("tenant_id", "work_class", "last_served_at", "created_at", "updated_at")
+        SELECT tenants."tenantId", ${WORK_CLASS.bulk}, clock_timestamp(), clock_timestamp(), clock_timestamp()
         FROM (SELECT DISTINCT "tenantId" FROM claimed) AS tenants
-        ON CONFLICT ("tenant_id") DO UPDATE
+        ON CONFLICT ("tenant_id", "work_class") DO UPDATE
         SET "last_served_at" = EXCLUDED."last_served_at",
             "updated_at" = EXCLUDED."updated_at"
         RETURNING "tenant_id"

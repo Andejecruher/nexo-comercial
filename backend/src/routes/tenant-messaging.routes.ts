@@ -15,6 +15,7 @@ import type { TenantContextService } from '../services/tenants/tenant-context.se
 import type { TenantOutboundMessagingService } from '../services/tenants/tenant-outbound-messaging.service';
 import type { TenantOutboundMessagingGate } from '../services/tenants/tenant-messaging-availability';
 import type { TenantCapabilityService } from '../services/tenants/tenant-capability.service';
+import type { RealtimeNotifier } from '../services/realtime/realtime-notifier.service';
 import {
   TENANT_CAPABILITY,
   type TenantCapabilityKey,
@@ -34,6 +35,8 @@ export interface TenantMessagingRouterOptions {
     gate: TenantOutboundMessagingGate;
     service: TenantOutboundMessagingService;
   };
+  /** Durable realtime events for conversational-control transitions. */
+  realtimeNotifier?: RealtimeNotifier;
 }
 
 /**
@@ -54,6 +57,7 @@ export function createTenantMessagingRouter(options: TenantMessagingRouterOption
     options.prisma,
     options.outbound?.service,
     options.outbound?.gate,
+    options.realtimeNotifier,
   );
   const read = requireTenantPermission(TENANT_MESSAGING_READ_PERMISSION_SLUG);
   const manage = requireTenantPermission(TENANT_CONVERSATIONS_MANAGE_PERMISSION_SLUG);
@@ -129,6 +133,12 @@ export function createTenantMessagingRouter(options: TenantMessagingRouterOption
     manage,
     requireCapability(TENANT_CAPABILITY.messagingRead),
     handle(controller.transfer),
+  );
+  router.post(
+    '/conversations/:id/release',
+    manage,
+    requireCapability(TENANT_CAPABILITY.messagingRead),
+    handle(controller.release),
   );
 
   // Tenant-scoped private file delivery. The client never supplies a storage
