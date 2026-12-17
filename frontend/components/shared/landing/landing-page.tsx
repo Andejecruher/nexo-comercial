@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { BrandLogo } from '@/components/shared/brand/brand-logo';
+import { LandingPlansSection } from '@/components/shared/landing/landing-plans-section';
 
 type FeaturePreviewKind = 'pipeline' | 'campaign' | 'inventory' | 'analytics';
 
@@ -2047,6 +2048,7 @@ export function LandingPage() {
         <TrustBar />
         <FeaturesSection />
         <TenantDemo />
+        <LandingPlansSection />
         <HowItWorks />
         <UseCases />
         <FAQSection />

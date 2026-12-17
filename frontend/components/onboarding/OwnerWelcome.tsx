@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/shared/useAuth';
 import { fetchOwnerTenant, type OwnerTenantContext } from '@/lib/onboarding/tenant-api';
 import { hasPanelAccess } from '@/lib/shared/panel-access';
 import { CheckCircle2, Clock, Loader2, LogOut, Mail, ShieldCheck } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
@@ -230,11 +231,26 @@ export function OwnerWelcome() {
 
               <div className="mt-6 rounded-2xl border border-border bg-muted/40 p-5">
                 <p className="text-sm font-bold text-foreground">Qué sigue</p>
-                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                  Estamos preparando tu espacio de trabajo. Cuando la habilitación esté completa vas
-                  a poder ingresar al panel operativo con tu cuenta de propietario. Mientras tanto,
-                  podés cerrar sesión y volver cuando quieras: tu cuenta ya está activa.
-                </p>
+                {data.tenant.status === 'active' ? (
+                  <>
+                    <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                      Tu espacio está habilitado. Ingresá al panel operativo para gestionar tu
+                      operación comercial.
+                    </p>
+                    <Link
+                      href="/admin"
+                      className="mt-4 inline-flex items-center justify-center rounded-full bg-primary px-5 py-3 text-sm font-bold text-primary-foreground"
+                    >
+                      Ir a mi espacio de trabajo
+                    </Link>
+                  </>
+                ) : (
+                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                    Estamos preparando tu espacio de trabajo. Cuando la habilitación esté completa
+                    vas a poder ingresar al panel operativo con tu cuenta de propietario. Mientras
+                    tanto, podés cerrar sesión y volver cuando quieras: tu cuenta ya está activa.
+                  </p>
+                )}
               </div>
             </div>
           </section>

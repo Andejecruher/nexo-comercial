@@ -6,6 +6,10 @@ export const metadata: Metadata = {
   description: 'Crea el espacio de trabajo de tu empresa en Nexo Comercial.',
 };
 
-export default function RegistroPage() {
-  return <RegisterPage />;
+export default async function RegistroPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ planPriceId?: string }>;
+}) {
+  return <RegisterPage searchParams={searchParams} />;
 }

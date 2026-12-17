@@ -8,7 +8,12 @@ export const metadata: Metadata = {
   description: 'Crea el espacio de trabajo de tu empresa en Nexo Comercial.',
 };
 
-export default function RegisterPage() {
+export default async function RegisterPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ planPriceId?: string }>;
+}) {
+  const params = (await searchParams) ?? {};
   return (
     <AuthPageShell
       eyebrow="Get started"
@@ -44,7 +49,7 @@ export default function RegisterPage() {
         </p>
       }
     >
-      <RegisterForm />
+      <RegisterForm planPriceId={params.planPriceId} />
     </AuthPageShell>
   );
 }

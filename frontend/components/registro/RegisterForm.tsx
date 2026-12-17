@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { z } from 'zod';
@@ -12,6 +12,14 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { slugify } from '@/lib/registro/model';
 import { tenantService } from '@/lib/registro/service';
+import {
+  createCheckout,
+  formatMinorUnits,
+  listPublicPlans,
+  simulateFakePayment,
+  type Checkout,
+  type PublicPlan,
+} from '@/lib/shared/public-billing-api';
 
 const RegisterSchema = z.object({
   ownerFullName: z.string().trim().min(2, 'Ingresa tu nombre completo').max(255),
@@ -29,10 +37,25 @@ type RegisterFormValues = z.infer<typeof RegisterSchema>;
 const inputClassName =
   'h-12 rounded-xl border-white/10 bg-[#0E1417] text-white placeholder:text-white/25 focus-visible:border-emerald-500 focus-visible:ring-emerald-500/20';
 
-export function RegisterForm() {
+export function RegisterForm({ planPriceId }: { planPriceId?: string }) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | undefined>();
   const [slugHint, setSlugHint] = useState<string>('');
+  const [checkout, setCheckout] = useState<Checkout | undefined>(undefined);
+  const [paying, setPaying] = useState(false);
+  const [selectedPlan, setSelectedPlan] = useState<PublicPlan | undefined>(undefined);
+
+  useEffect(() => {
+    if (!planPriceId) return;
+    const controller = new AbortController();
+    listPublicPlans(controller.signal)
+      .then((plans) => {
+        const found = plans.find((plan) => plan.prices.some((price) => price.id === planPriceId));
+        if (!controller.signal.aborted && found) setSelectedPlan(found);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [planPriceId]);
 
   const {
     register,
@@ -53,7 +76,39 @@ export function RegisterForm() {
     },
   });
 
+  const idempotencyKeyRef = useRef<string | undefined>(undefined);
   const slug = watch('slug');
+
+  const runFakePayment = async (outcome: 'approved' | 'rejected' | 'pending') => {
+    if (!checkout || !idempotencyKeyRef.current) return;
+    setPaying(true);
+    setServerError(undefined);
+    try {
+      const result = await simulateFakePayment(checkout.id, idempotencyKeyRef.current, outcome);
+      setCheckout(result);
+      if (result.status === 'paid') {
+        toastSuccess();
+        router.push('/login?registered=1');
+      } else if (result.status === 'failed' || result.status === 'canceled') {
+        // Terminal checkout: a retry needs a fresh checkout/intent.
+        idempotencyKeyRef.current = undefined;
+        setServerError('El pago simulado fue rechazado. Revisa los datos e inténtalo de nuevo.');
+      }
+    } catch (error) {
+      setServerError(
+        error instanceof Error ? error.message : 'No se pudo procesar el pago simulado.',
+      );
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const toastSuccess = () => {
+    sessionStorage.setItem(
+      'nexo.registration.receipt',
+      JSON.stringify({ checkoutId: checkout?.id }),
+    );
+  };
   const subdomain = (slug || 'tu-empresa').replace(/^-+|-+$/g, '') || 'tu-empresa';
 
   async function onSubmit(values: RegisterFormValues) {
@@ -72,6 +127,25 @@ export function RegisterForm() {
     }
 
     try {
+      if (planPriceId) {
+        // Phase 4 checkout: the server prices the intent; the tenant is only
+        // provisioned after the (simulated) payment is approved server-side.
+        idempotencyKeyRef.current ??= crypto.randomUUID();
+        const created = await createCheckout(
+          {
+            planPriceId,
+            registration: {
+              name: values.name,
+              slug: values.slug,
+              ownerFullName: values.ownerFullName,
+              contactEmail: values.contactEmail,
+            },
+          },
+          idempotencyKeyRef.current,
+        );
+        setCheckout(created);
+        return;
+      }
       const result = await tenantService.register({
         name: values.name,
         slug: values.slug,
@@ -95,8 +169,97 @@ export function RegisterForm() {
     }
   }
 
+  const selectedPrice = selectedPlan?.prices.find((price) => price.id === planPriceId);
+
+  if (checkout) {
+    return (
+      <div className="space-y-5">
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-[#D7E2E0]">
+          <p className="font-semibold text-white">
+            {formatMinorUnits(checkout.amountMinor, checkout.currency)} ·{' '}
+            {checkout.billingPeriod === 'monthly' ? 'Mensual' : 'Anual'}
+          </p>
+          <p className="mt-1 text-xs text-white/60">
+            Entorno local: el pago es simulado, no se realiza ningún cobro real ni se solicitan
+            datos de tarjeta.
+          </p>
+        </div>
+        {serverError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+          >
+            {serverError}
+          </div>
+        )}
+        <div className="grid gap-2">
+          <Button
+            type="button"
+            className="h-12 w-full rounded-xl bg-emerald-500 text-sm font-bold text-[#062117] hover:bg-emerald-400"
+            disabled={paying}
+            onClick={() => void runFakePayment('approved')}
+          >
+            {paying ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+            Aprobar pago simulado y crear mi espacio
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 w-full rounded-xl"
+            disabled={paying}
+            onClick={() => void runFakePayment('pending')}
+          >
+            Dejar pago pendiente
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-11 w-full rounded-xl text-red-300 hover:text-red-200"
+            disabled={paying}
+            onClick={() => void runFakePayment('rejected')}
+          >
+            Rechazar pago simulado
+          </Button>
+        </div>
+        <button
+          type="button"
+          className="text-xs text-white/60 underline underline-offset-4"
+          onClick={() => {
+            setCheckout(undefined);
+            idempotencyKeyRef.current = undefined;
+            setServerError(undefined);
+          }}
+        >
+          Volver a corregir los datos de la empresa
+        </button>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
+      {planPriceId && (
+        <div
+          className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100"
+          role="status"
+        >
+          {selectedPlan && selectedPrice ? (
+            <>
+              <p className="font-semibold">
+                Plan {selectedPlan.name} ·{' '}
+                {formatMinorUnits(selectedPrice.amountMinor, selectedPrice.currency)} /{' '}
+                {selectedPrice.billingPeriod === 'monthly' ? 'mes' : 'año'}
+              </p>
+              <p className="mt-1 text-xs text-emerald-100/70">
+                Al continuar crearás un checkout con pago simulado local. Tu empresa se provisiona
+                solo si el pago simulado es aprobado.
+              </p>
+            </>
+          ) : (
+            <p>Validando el plan seleccionado… Si no carga, vuelve a la sección de planes.</p>
+          )}
+        </div>
+      )}
       <div className="space-y-2">
         <Label htmlFor="ownerFullName" className="text-sm font-medium text-[#D7E2E0]">
           Nombre completo
@@ -211,7 +374,15 @@ export function RegisterForm() {
           </>
         ) : (
           <>
-            Crear mi espacio de trabajo <span aria-hidden="true">→</span>
+            {planPriceId ? (
+              <>
+                Continuar al pago simulado <span aria-hidden="true">→</span>
+              </>
+            ) : (
+              <>
+                Crear mi espacio de trabajo <span aria-hidden="true">→</span>
+              </>
+            )}
           </>
         )}
       </Button>
