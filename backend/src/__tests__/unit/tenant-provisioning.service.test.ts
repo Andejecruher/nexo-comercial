@@ -36,6 +36,7 @@ function tenantRecord(overrides: Partial<TenantWithBranding> = {}): TenantWithBr
     currency: 'MXN',
     ownerId: OWNER_ID,
     status: 'pending',
+    legacyCommercialExempt: true,
     createdAt: new Date('2026-12-08T10:00:00Z'),
     updatedAt: new Date('2026-12-08T10:00:00Z'),
     branding: brandingRecord(),

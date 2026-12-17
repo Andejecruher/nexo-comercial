@@ -34,16 +34,18 @@ export function createUsersRouter(
   );
   const preferencesCtrl = new UserNotificationPreferencesController(preferencesService);
 
-  router.use(authMiddleware, requirePanelRole());
-
+  // Own-account preferences: available to every authenticated identity,
+  // including tenant Owners who have no platform panel role.
   /* eslint-disable @typescript-eslint/no-misused-promises */
-
-  router.get('/me/notification-preferences', preferencesCtrl.getMy);
+  router.get('/me/notification-preferences', authMiddleware, preferencesCtrl.getMy);
   router.put(
     '/me/notification-preferences',
+    authMiddleware,
     validate({ body: UserNotificationPreferencesSchema }),
     preferencesCtrl.updateMy,
   );
+
+  router.use(authMiddleware, requirePanelRole());
 
   router.get('/users', requirePermissions(prisma, 'users.view'), ctrl.list);
   router.get('/users/:id', requirePermissions(prisma, 'users.view'), ctrl.getById);

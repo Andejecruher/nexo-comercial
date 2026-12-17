@@ -4,6 +4,7 @@ import type {
   ProvisionedTenant,
   ProvisionTenantData,
   TenantRepository,
+  TenantTx,
 } from '../../repositories/tenant.repository';
 import type { UserRepository } from '../../repositories/user.repository';
 import { AppError } from '../../utils/app-error';
@@ -53,6 +54,7 @@ function isUniqueViolation(error: unknown, field: string): boolean {
 
 export interface ProvisionContext {
   actorId?: string;
+  afterCreate?: (tx: TenantTx, result: ProvisionedTenant) => Promise<void>;
 }
 
 export interface ProvisionedTenantResult {
@@ -84,7 +86,7 @@ export class TenantProvisioningService {
   async provision(
     input: unknown,
     logoFile?: TenantLogoUpload,
-    _context: ProvisionContext = {},
+    context: ProvisionContext = {},
   ): Promise<ProvisionedTenantResult> {
     const data = CreateTenantSchema.parse(input);
 
@@ -124,9 +126,25 @@ export class TenantProvisioningService {
       },
     };
 
+    const rawToken = generateInvitationToken();
+    const expiresAt = new Date(Date.now() + env.INVITATION_EXPIRATION_MINUTES * 60_000);
+    const invitationData = { tokenHash: hashInvitationToken(rawToken), expiresAt };
+    let invitationId: string | undefined;
     let created: ProvisionedTenant;
     try {
-      created = await this.tenants.createProvisionedTenant(provisionData);
+      const afterCreate = context.afterCreate;
+      if (afterCreate) {
+        created = await this.tenants.createProvisionedTenant(provisionData, async (tx, result) => {
+          await afterCreate(tx, result);
+          const invitation = await this.users.createInvitationForExistingUser({
+            userId: result.owner.id,
+            ...invitationData,
+          }, tx);
+          invitationId = invitation.id;
+        });
+      } else {
+        created = await this.tenants.createProvisionedTenant(provisionData);
+      }
     } catch (error) {
       await this.compensateLogo(tenantId, logoStorageKey);
       if (isUniqueViolation(error, 'email')) throw ownerEmailInUse();
@@ -134,16 +152,13 @@ export class TenantProvisioningService {
       throw mapPrismaError(error);
     }
 
-    const rawToken = generateInvitationToken();
-    const expiresAt = new Date(Date.now() + env.INVITATION_EXPIRATION_MINUTES * 60_000);
-    const invitation = await this.users.createInvitationForExistingUser({
+    invitationId ??= (await this.users.createInvitationForExistingUser({
       userId: created.owner.id,
-      tokenHash: hashInvitationToken(rawToken),
-      expiresAt,
-    });
+      ...invitationData,
+    })).id;
 
     const invitationStatus = await this.deliver({
-      invitationId: invitation.id,
+      invitationId,
       tenantName: created.tenant.name,
       recipientName: created.owner.fullName ?? 'propietario',
       email: created.owner.email,

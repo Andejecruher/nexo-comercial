@@ -25,6 +25,8 @@ export const TENANT_CAPABILITY_KEYS = [
   'external_tools',
   'provider_reconciliation',
   'human_approval',
+  'inventory',
+  'catalog',
 ] as const;
 
 export type TenantCapabilityKey = (typeof TENANT_CAPABILITY_KEYS)[number];
@@ -44,6 +46,8 @@ export const TENANT_CAPABILITY = {
   externalTools: 'external_tools',
   providerReconciliation: 'provider_reconciliation',
   humanApproval: 'human_approval',
+  inventory: 'inventory',
+  catalog: 'catalog',
 } as const satisfies Record<string, TenantCapabilityKey>;
 
 /**
@@ -65,6 +69,8 @@ export interface TenantCapabilitySnapshot {
   externalTools: boolean;
   providerReconciliation: boolean;
   humanApproval: boolean;
+  inventory: boolean;
+  catalog: boolean;
 }
 
 export const DISABLED_TENANT_CAPABILITIES: Readonly<TenantCapabilitySnapshot> = Object.freeze({
@@ -82,6 +88,8 @@ export const DISABLED_TENANT_CAPABILITIES: Readonly<TenantCapabilitySnapshot> = 
   externalTools: false,
   providerReconciliation: false,
   humanApproval: false,
+  inventory: false,
+  catalog: false,
 });
 
 /** Capability key → snapshot field. Kept exhaustive by the type system. */
@@ -102,6 +110,8 @@ export const TENANT_CAPABILITY_SNAPSHOT_FIELDS: Readonly<
   external_tools: 'externalTools',
   provider_reconciliation: 'providerReconciliation',
   human_approval: 'humanApproval',
+  inventory: 'inventory',
+  catalog: 'catalog',
 };
 
 export function isTenantCapabilityKey(value: unknown): value is TenantCapabilityKey {

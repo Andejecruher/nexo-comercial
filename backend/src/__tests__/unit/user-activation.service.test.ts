@@ -52,6 +52,7 @@ function setup(row: ReturnType<typeof invitation> | null = invitation()) {
       fullName: 'Administradora',
       email: 'admin@example.test',
     })),
+    findOwnedTenantName: jest.fn().mockImplementation(async () => null),
     acceptInvitation: jest.fn().mockImplementation(async (_id, _userId, hashedPassword) => {
       const pending = invitation();
       return {
@@ -97,9 +98,17 @@ describe('activación de invitaciones', () => {
     expect(JSON.stringify(result)).not.toContain('user-1');
   });
 
+  it('identifica a la empresa propietaria en una invitación de propietario', async () => {
+    const { service, users } = setup();
+    users.findOwnedTenantName.mockImplementationOnce(async () => 'Nexo Demo E2E');
+    await expect(service.validateInvitation('fresh-secret-token')).resolves.toMatchObject({
+      valid: true,
+      teamName: 'Nexo Demo E2E',
+    });
+  });
+
   it.each([
-    ['inexistente', null, 'invalid'],
-    ['expirado', invitation({ expiresAt: new Date(Date.now() - 1) }), 'expired'],
+    ['inexistente', null, 'invalid'],    ['expirado', invitation({ expiresAt: new Date(Date.now() - 1) }), 'expired'],
     ['utilizado', invitation({ status: 'accepted' }), 'used'],
     ['usuario activo', invitation({ user: { ...invitation().user, isActive: true } }), 'used'],
     ['revocado', invitation({ status: 'revoked' }), 'invalid'],

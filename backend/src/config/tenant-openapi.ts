@@ -90,6 +90,8 @@ export const tenantSchemas = {
       messagingOutbound: { type: 'boolean' },
       messagingMedia: { type: 'boolean' },
       messagingRealtime: { type: 'boolean' },
+      inventory: { type: 'boolean' },
+      catalog: { type: 'boolean' },
     },
     [
       'crm',
@@ -101,6 +103,8 @@ export const tenantSchemas = {
       'messagingOutbound',
       'messagingMedia',
       'messagingRealtime',
+      'inventory',
+      'catalog',
     ],
   ),
   TenantCapabilityRow: object(
@@ -358,7 +362,17 @@ export const tenantSchemas = {
       createdAt: dateTime,
       updatedAt: dateTime,
     },
-    ['id', 'folio', 'conversationId', 'citizenId', 'status', 'priority', 'source', 'createdAt', 'updatedAt'],
+    [
+      'id',
+      'folio',
+      'conversationId',
+      'citizenId',
+      'status',
+      'priority',
+      'source',
+      'createdAt',
+      'updatedAt',
+    ],
   ),
   TenantTicketPage: object(
     {
@@ -448,7 +462,10 @@ export const tenantSchemas = {
       definitionId: uuid,
       version: { type: 'integer', minimum: 1 },
       status: { type: 'string', enum: ['draft', 'published'] },
-      graph: { type: 'object', description: 'Closed declarative DAG. Never executed by configuration.' },
+      graph: {
+        type: 'object',
+        description: 'Closed declarative DAG. Never executed by configuration.',
+      },
       inputSchema: { type: 'object' },
       outputSchema: { type: 'object' },
       references: { type: 'object' },
@@ -522,7 +539,18 @@ export const tenantSchemas = {
       },
       status: {
         type: 'string',
-        enum: ['pending', 'ready', 'running', 'waiting', 'succeeded', 'skipped', 'failed', 'uncertain', 'blocked', 'cancelled'],
+        enum: [
+          'pending',
+          'ready',
+          'running',
+          'waiting',
+          'succeeded',
+          'skipped',
+          'failed',
+          'uncertain',
+          'blocked',
+          'cancelled',
+        ],
       },
       attemptCount: { type: 'integer', minimum: 0 },
       failureCount: { type: 'integer', minimum: 0 },
@@ -718,7 +746,10 @@ export const tenantSchemas = {
       },
       value: { nullable: true, description: 'Extracted scalar; never page text.' },
       normalizedValue: { nullable: true },
-      decisionValue: { nullable: true, description: 'Human decision, separate from the extracted value.' },
+      decisionValue: {
+        nullable: true,
+        description: 'Human decision, separate from the extracted value.',
+      },
       sensitive: { type: 'boolean' },
       reviewRequired: { type: 'boolean' },
       reviewReason: { type: 'string', nullable: true },
@@ -826,10 +857,9 @@ export const tenantSchemas = {
       updatedAt: dateTime,
       documents: {
         type: 'array',
-        items: object(
-          { attachmentId: uuid, processingResultId: uuid, extractionResultId: uuid },
-          ['attachmentId'],
-        ),
+        items: object({ attachmentId: uuid, processingResultId: uuid, extractionResultId: uuid }, [
+          'attachmentId',
+        ]),
       },
       fields: {
         type: 'array',
@@ -981,7 +1011,17 @@ export const tenantSchemas = {
         }),
       },
     },
-    ['id', 'bindingId', 'status', 'requestedByUserId', 'requestReason', 'correlationId', 'createdAt', 'evidenceCount', 'settlements'],
+    [
+      'id',
+      'bindingId',
+      'status',
+      'requestedByUserId',
+      'requestReason',
+      'correlationId',
+      'createdAt',
+      'evidenceCount',
+      'settlements',
+    ],
   ),
   ExternalEffectReconciliationEvidence: object(
     {
@@ -1040,7 +1080,20 @@ export const tenantSchemas = {
       consumedByBindingId: { ...uuid, nullable: true },
       createdAt: dateTime,
     },
-    ['id', 'requestKey', 'requestedByUserId', 'providerId', 'operation', 'effectKind', 'effectId', 'requestHash', 'inputDigest', 'status', 'expiresAt', 'createdAt'],
+    [
+      'id',
+      'requestKey',
+      'requestedByUserId',
+      'providerId',
+      'operation',
+      'effectKind',
+      'effectId',
+      'requestHash',
+      'inputDigest',
+      'status',
+      'expiresAt',
+      'createdAt',
+    ],
   ),
 };
 
@@ -1091,9 +1144,7 @@ const publicErrors = {
 const publicOperation = { tags: ['Tenants'], security: [] };
 const admin = { tags: ['Tenants'], security: [{ bearerAuth: [] }] };
 const id = [{ name: 'id', in: 'path', required: true, schema: uuid }];
-const tenantHeader = [
-  { name: 'X-Tenant-ID', in: 'header', required: true, schema: uuid },
-];
+const tenantHeader = [{ name: 'X-Tenant-ID', in: 'header', required: true, schema: uuid }];
 const body = (content: object) => ({ required: true, content });
 const tenant = jsonResponse('Tenant', ref('Tenant'));
 const branding = jsonResponse('Tenant branding', ref('TenantBranding'));
@@ -1500,10 +1551,9 @@ export const tenantPaths = {
         'and reason in the audit log. A tenant Owner can never call this.',
       requestBody: body(
         json(
-          object(
-            { enabled: { type: 'boolean' }, reason: { type: 'string', maxLength: 500 } },
-            ['enabled'],
-          ),
+          object({ enabled: { type: 'boolean' }, reason: { type: 'string', maxLength: 500 } }, [
+            'enabled',
+          ]),
         ),
       ),
       responses: {
@@ -1514,10 +1564,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/messaging/conversations/{id}/attachments/{attachmentId}/content': {
-    parameters: [
-      ...id,
-      { name: 'attachmentId', in: 'path', required: true, schema: uuid },
-    ],
+    parameters: [...id, { name: 'attachmentId', in: 'path', required: true, schema: uuid }],
     get: {
       tags: ['Tenant messaging'],
       security: [{ bearerAuth: [] }],
@@ -1551,11 +1598,22 @@ export const tenantPaths = {
       parameters: [
         ...tenantHeader,
         { name: 'cursor', in: 'query', required: false, schema: uuid },
-        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100 } },
+        {
+          name: 'limit',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 100 },
+        },
         { name: 'search', in: 'query', required: false, schema: { type: 'string' } },
       ],
       responses: {
-        200: jsonResponse('Tenant contacts', object({ citizens: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } }, ['citizens', 'meta'])),
+        200: jsonResponse(
+          'Tenant contacts',
+          object(
+            { citizens: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } },
+            ['citizens', 'meta'],
+          ),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, CRM permission or crm capability denied'),
@@ -1570,7 +1628,19 @@ export const tenantPaths = {
         'authorized context; a tenantId in the body is ignored. The same phone may ' +
         'exist in another tenant.',
       parameters: tenantHeader,
-      requestBody: body(json(object({ phone: { type: 'string' }, name: { type: 'string' }, lastName: { type: 'string' }, email: { type: 'string', format: 'email' } }, ['phone']))),
+      requestBody: body(
+        json(
+          object(
+            {
+              phone: { type: 'string' },
+              name: { type: 'string' },
+              lastName: { type: 'string' },
+              email: { type: 'string', format: 'email' },
+            },
+            ['phone'],
+          ),
+        ),
+      ),
       responses: {
         201: jsonResponse('Created contact', object({ citizen: { type: 'object' } }, ['citizen'])),
         400: badRequest,
@@ -1599,7 +1669,16 @@ export const tenantPaths = {
       security: [{ bearerAuth: [] }],
       summary: 'Update a contact of the authorized tenant',
       description: 'Requires tenant.crm.write; a foreign id is never updated.',
-      requestBody: body(json(object({ name: { type: 'string' }, lastName: { type: 'string' }, email: { type: 'string', format: 'email' }, phone: { type: 'string' } }))),
+      requestBody: body(
+        json(
+          object({
+            name: { type: 'string' },
+            lastName: { type: 'string' },
+            email: { type: 'string', format: 'email' },
+            phone: { type: 'string' },
+          }),
+        ),
+      ),
       responses: {
         200: jsonResponse('Updated contact', object({ citizen: { type: 'object' } }, ['citizen'])),
         400: badRequest,
@@ -1629,7 +1708,13 @@ export const tenantPaths = {
       summary: 'List tags of the authorized tenant',
       parameters: [...tenantHeader, { name: 'cursor', in: 'query', required: false, schema: uuid }],
       responses: {
-        200: jsonResponse('Tenant tags', object({ items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } }, ['items', 'meta'])),
+        200: jsonResponse(
+          'Tenant tags',
+          object(
+            { items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } },
+            ['items', 'meta'],
+          ),
+        ),
         401: error('Authentication required'),
         403: error('Tenant context, CRM permission or crm capability denied'),
       },
@@ -1640,7 +1725,18 @@ export const tenantPaths = {
       summary: 'Create a tag in the authorized tenant',
       description: 'Requires tenant.crm.write. Names are unique per tenant, not globally.',
       parameters: tenantHeader,
-      requestBody: body(json(object({ name: { type: 'string' }, description: { type: 'string' }, color: { type: 'string' } }, ['name']))),
+      requestBody: body(
+        json(
+          object(
+            {
+              name: { type: 'string' },
+              description: { type: 'string' },
+              color: { type: 'string' },
+            },
+            ['name'],
+          ),
+        ),
+      ),
       responses: {
         201: jsonResponse('Created tag', object({ tag: { type: 'object' } }, ['tag'])),
         400: badRequest,
@@ -1657,7 +1753,13 @@ export const tenantPaths = {
       summary: 'List departments of the authorized tenant',
       parameters: [...tenantHeader, { name: 'cursor', in: 'query', required: false, schema: uuid }],
       responses: {
-        200: jsonResponse('Tenant departments', object({ items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } }, ['items', 'meta'])),
+        200: jsonResponse(
+          'Tenant departments',
+          object(
+            { items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } },
+            ['items', 'meta'],
+          ),
+        ),
         401: error('Authentication required'),
         403: error('Tenant context, CRM permission or crm capability denied'),
       },
@@ -1668,9 +1770,14 @@ export const tenantPaths = {
       summary: 'Create a department with optional schedule and exceptions',
       description: 'Requires tenant.crm.write. Slug is unique per tenant.',
       parameters: tenantHeader,
-      requestBody: body(json(object({ slug: { type: 'string' }, name: { type: 'string' } }, ['slug', 'name']))),
+      requestBody: body(
+        json(object({ slug: { type: 'string' }, name: { type: 'string' } }, ['slug', 'name'])),
+      ),
       responses: {
-        201: jsonResponse('Created department', object({ department: { type: 'object' } }, ['department'])),
+        201: jsonResponse(
+          'Created department',
+          object({ department: { type: 'object' } }, ['department']),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, CRM permission or crm capability denied'),
@@ -1687,7 +1794,13 @@ export const tenantPaths = {
         'Neighborhood is a global catalog, not tenant-owned: tenants can read it but the tenant router exposes no mutation.',
       parameters: tenantHeader,
       responses: {
-        200: jsonResponse('Shared catalog page', object({ items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } }, ['items', 'meta'])),
+        200: jsonResponse(
+          'Shared catalog page',
+          object(
+            { items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } },
+            ['items', 'meta'],
+          ),
+        ),
         401: error('Authentication required'),
         403: error('Tenant context, CRM permission or crm capability denied'),
       },
@@ -1705,16 +1818,56 @@ export const tenantPaths = {
         'narrow the authorized partition. Totals are cached per tenant partition.',
       parameters: [
         ...tenantHeader,
-        { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 500, default: 1 } },
-        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 50, default: 25 } },
-        { name: 'sortBy', in: 'query', required: false, schema: { type: 'string', enum: ['updatedAt', 'createdAt', 'priority'] } },
-        { name: 'sort', in: 'query', required: false, schema: { type: 'string', enum: ['asc', 'desc'] } },
+        {
+          name: 'page',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 500, default: 1 },
+        },
+        {
+          name: 'limit',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 50, default: 25 },
+        },
+        {
+          name: 'sortBy',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', enum: ['updatedAt', 'createdAt', 'priority'] },
+        },
+        {
+          name: 'sort',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', enum: ['asc', 'desc'] },
+        },
         { name: 'citizenId', in: 'query', required: false, schema: uuid },
-        { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] } },
-        { name: 'priority', in: 'query', required: false, schema: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] } },
-        { name: 'departmentSlug', in: 'query', required: false, schema: { type: 'string', maxLength: 100 } },
+        {
+          name: 'status',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', enum: ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] },
+        },
+        {
+          name: 'priority',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] },
+        },
+        {
+          name: 'departmentSlug',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', maxLength: 100 },
+        },
         { name: 'assignedUserId', in: 'query', required: false, schema: uuid },
-        { name: 'search', in: 'query', required: false, schema: { type: 'string', maxLength: 255 } },
+        {
+          name: 'search',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', maxLength: 255 },
+        },
       ],
       responses: {
         200: jsonResponse('Tenant tickets', ref('TenantTicketPage')),
@@ -1760,10 +1913,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/tickets/{ticketId}': {
-    parameters: [
-      { name: 'ticketId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'ticketId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     get: {
       tags: ['Tenant tickets'],
       security: [{ bearerAuth: [] }],
@@ -1794,10 +1944,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/tickets/{ticketId}/messages': {
-    parameters: [
-      { name: 'ticketId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'ticketId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     get: {
       tags: ['Tenant tickets'],
       security: [{ bearerAuth: [] }],
@@ -1808,10 +1955,21 @@ export const tenantPaths = {
         'then filtered by the same tenant. A foreign ticket returns 404.',
       parameters: [
         { name: 'cursor', in: 'query', required: false, schema: uuid },
-        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        {
+          name: 'limit',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+        },
       ],
       responses: {
-        200: jsonResponse('Ticket messages', object({ items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } }, ['items', 'meta'])),
+        200: jsonResponse(
+          'Ticket messages',
+          object(
+            { items: { type: 'array', items: { type: 'object' } }, meta: { type: 'object' } },
+            ['items', 'meta'],
+          ),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, ticket permission or tickets capability denied'),
@@ -1820,10 +1978,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/tickets/{ticketId}/status': {
-    parameters: [
-      { name: 'ticketId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'ticketId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     patch: {
       tags: ['Tenant tickets'],
       security: [{ bearerAuth: [] }],
@@ -1854,10 +2009,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/tickets/{ticketId}/close': {
-    parameters: [
-      { name: 'ticketId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'ticketId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     post: {
       tags: ['Tenant tickets'],
       security: [{ bearerAuth: [] }],
@@ -1884,10 +2036,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/tickets/{ticketId}/assign': {
-    parameters: [
-      { name: 'ticketId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'ticketId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     post: {
       tags: ['Tenant tickets'],
       security: [{ bearerAuth: [] }],
@@ -1911,17 +2060,12 @@ export const tenantPaths = {
         401: error('Authentication required'),
         403: error('Tenant context, ticket permission or tickets capability denied'),
         404: error('Ticket or department not found in the authorized tenant'),
-        409: error(
-          'Assignee not eligible, department inactive/closed, or ticket closed',
-        ),
+        409: error('Assignee not eligible, department inactive/closed, or ticket closed'),
       },
     },
   },
   '/api/v1/tenant/tickets/{ticketId}/transfer': {
-    parameters: [
-      { name: 'ticketId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'ticketId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     post: {
       tags: ['Tenant tickets'],
       security: [{ bearerAuth: [] }],
@@ -1932,26 +2076,24 @@ export const tenantPaths = {
         'ticket and its conversation keep their owner and are updated in one transaction. If ' +
         'the current assignee is no longer eligible the transfer is rejected; reassign or ' +
         'unassign explicitly first.',
-      requestBody: body(json(object({ departmentSlug: { type: 'string', maxLength: 100 } }, [
-        'departmentSlug',
-      ]))),
+      requestBody: body(
+        json(object({ departmentSlug: { type: 'string', maxLength: 100 } }, ['departmentSlug'])),
+      ),
       responses: {
-        200: jsonResponse('Transferred ticket', object({ ticket: ref('TenantTicket') }, ['ticket'])),
+        200: jsonResponse(
+          'Transferred ticket',
+          object({ ticket: ref('TenantTicket') }, ['ticket']),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, ticket permission or tickets capability denied'),
         404: error('Ticket or department not found in the authorized tenant'),
-        409: error(
-          'Department inactive/closed, current assignee ineligible, or ticket closed',
-        ),
+        409: error('Department inactive/closed, current assignee ineligible, or ticket closed'),
       },
     },
   },
   '/api/v1/tenant/tickets/{ticketId}/reopen': {
-    parameters: [
-      { name: 'ticketId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'ticketId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     post: {
       tags: ['Tenant tickets'],
       security: [{ bearerAuth: [] }],
@@ -1977,8 +2119,18 @@ export const tenantPaths = {
         'excluded; a foreign id is an opaque 404.',
       parameters: [
         ...tenantHeader,
-        { name: 'cursor', in: 'query', required: false, schema: { type: 'string', maxLength: 1024 } },
-        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 50, default: 25 } },
+        {
+          name: 'cursor',
+          in: 'query',
+          required: false,
+          schema: { type: 'string', maxLength: 1024 },
+        },
+        {
+          name: 'limit',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 50, default: 25 },
+        },
       ],
       responses: {
         200: jsonResponse(
@@ -2077,10 +2229,26 @@ export const tenantPaths = {
         'filters cannot widen the partition and another tenant is never returned.',
       parameters: [
         ...tenantHeader,
-        { name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100000, default: 1 } },
+        {
+          name: 'page',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 100000, default: 1 },
+        },
       ],
       responses: {
-        200: jsonResponse('Tenant campaign page', object({ rows: { type: 'array', items: { type: 'object' } }, total: { type: 'integer' }, page: { type: 'integer' }, pageSize: { type: 'integer' } }, ['rows', 'total', 'page', 'pageSize'])),
+        200: jsonResponse(
+          'Tenant campaign page',
+          object(
+            {
+              rows: { type: 'array', items: { type: 'object' } },
+              total: { type: 'integer' },
+              page: { type: 'integer' },
+              pageSize: { type: 'integer' },
+            },
+            ['rows', 'total', 'page', 'pageSize'],
+          ),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, campaign permission or campaigns capability denied'),
@@ -2102,20 +2270,26 @@ export const tenantPaths = {
       ],
       requestBody: body(json(object({}, []))),
       responses: {
-        202: jsonResponse('Persisted campaign', object({ id: uuid, total: { type: 'integer' }, status: { type: 'string' } }, ['id', 'total', 'status'])),
+        202: jsonResponse(
+          'Persisted campaign',
+          object({ id: uuid, total: { type: 'integer' }, status: { type: 'string' } }, [
+            'id',
+            'total',
+            'status',
+          ]),
+        ),
         400: badRequest,
         401: error('Authentication required'),
-        403: error('Tenant context, campaign permission, campaigns/crm capability or CRM permission denied'),
+        403: error(
+          'Tenant context, campaign permission, campaigns/crm capability or CRM permission denied',
+        ),
         404: error('Line or template not found in the authorized tenant'),
         409: error('Idempotency key reused with a different request hash'),
       },
     },
   },
   '/api/v1/tenant/campaigns/{campaignId}/execute': {
-    parameters: [
-      { name: 'campaignId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'campaignId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     post: {
       tags: ['Tenant campaigns'],
       security: [{ bearerAuth: [] }],
@@ -2129,7 +2303,21 @@ export const tenantPaths = {
         'another tenant is an opaque 404.',
       parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: uuid }],
       responses: {
-        202: jsonResponse('Durable execution summary', object({ executionId: uuid, campaignId: uuid, status: { type: 'string' }, authorization: { type: 'string' }, preparedRecipients: { type: 'integer' }, blockedRecipients: { type: 'integer' }, totalRecipients: { type: 'integer' } }, ['executionId', 'campaignId', 'status'])),
+        202: jsonResponse(
+          'Durable execution summary',
+          object(
+            {
+              executionId: uuid,
+              campaignId: uuid,
+              status: { type: 'string' },
+              authorization: { type: 'string' },
+              preparedRecipients: { type: 'integer' },
+              blockedRecipients: { type: 'integer' },
+              totalRecipients: { type: 'integer' },
+            },
+            ['executionId', 'campaignId', 'status'],
+          ),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, execute/send permission, capability or global gate denied'),
@@ -2140,10 +2328,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/campaigns/{campaignId}': {
-    parameters: [
-      { name: 'campaignId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'campaignId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     get: {
       tags: ['Tenant campaigns'],
       security: [{ bearerAuth: [] }],
@@ -2152,7 +2337,17 @@ export const tenantPaths = {
         'Requires tenant.campaigns.read (or manage) and the campaigns capability. ' +
         'A campaign of another tenant or a historical campaign is an opaque 404.',
       responses: {
-        200: jsonResponse('Campaign detail with owned recipients', object({ id: uuid, counts: { type: 'object' }, recipients: { type: 'array', items: { type: 'object' } } }, ['id', 'counts', 'recipients'])),
+        200: jsonResponse(
+          'Campaign detail with owned recipients',
+          object(
+            {
+              id: uuid,
+              counts: { type: 'object' },
+              recipients: { type: 'array', items: { type: 'object' } },
+            },
+            ['id', 'counts', 'recipients'],
+          ),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, campaign permission or campaigns capability denied'),
@@ -2161,10 +2356,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/campaigns/{campaignId}/results': {
-    parameters: [
-      { name: 'campaignId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'campaignId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     get: {
       tags: ['Tenant campaigns'],
       security: [{ bearerAuth: [] }],
@@ -2189,7 +2381,16 @@ export const tenantPaths = {
               rates: { type: 'object' },
               denominators: { type: 'object' },
             },
-            ['campaignId', 'tenantId', 'audience', 'buckets', 'evidence', 'processing', 'rates', 'denominators'],
+            [
+              'campaignId',
+              'tenantId',
+              'audience',
+              'buckets',
+              'evidence',
+              'processing',
+              'rates',
+              'denominators',
+            ],
           ),
         ),
         400: badRequest,
@@ -2216,14 +2417,25 @@ export const tenantPaths = {
         content: {
           'multipart/form-data': {
             schema: object(
-              { lineId: uuid, templateId: { type: 'string', pattern: '^\\d+$' }, file: { type: 'string', format: 'binary' } },
+              {
+                lineId: uuid,
+                templateId: { type: 'string', pattern: '^\\d+$' },
+                file: { type: 'string', format: 'binary' },
+              },
               ['lineId', 'templateId', 'file'],
             ),
           },
         },
       }),
       responses: {
-        201: jsonResponse('Owned private attachment', object({ id: uuid, filename: { type: 'string' }, mediaType: { type: 'string' } }, ['id', 'filename', 'mediaType'])),
+        201: jsonResponse(
+          'Owned private attachment',
+          object({ id: uuid, filename: { type: 'string' }, mediaType: { type: 'string' } }, [
+            'id',
+            'filename',
+            'mediaType',
+          ]),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, campaign permission or campaigns capability denied'),
@@ -2248,7 +2460,14 @@ export const tenantPaths = {
         'signing. Foreign and historical rows return an opaque 404. An already issued ' +
         'URL remains valid until its 15-minute expiry; revocation stops new signatures only.',
       responses: {
-        200: jsonResponse('Signed URL', object({ id: uuid, url: { type: 'string' }, expiresAt: dateTime }, ['id', 'url', 'expiresAt'])),
+        200: jsonResponse(
+          'Signed URL',
+          object({ id: uuid, url: { type: 'string' }, expiresAt: dateTime }, [
+            'id',
+            'url',
+            'expiresAt',
+          ]),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, campaign permission or campaigns capability denied'),
@@ -2267,7 +2486,18 @@ export const tenantPaths = {
         'Only active lines of the authorized tenant with a WABA are returned.',
       parameters: tenantHeader,
       responses: {
-        200: jsonResponse('Authorized lines', { type: 'array', items: object({ id: uuid, name: { type: 'string' }, phone: { type: 'string', nullable: true }, wabaId: { type: 'string', nullable: true } }, ['id', 'name', 'phone', 'wabaId']) }),
+        200: jsonResponse('Authorized lines', {
+          type: 'array',
+          items: object(
+            {
+              id: uuid,
+              name: { type: 'string' },
+              phone: { type: 'string', nullable: true },
+              wabaId: { type: 'string', nullable: true },
+            },
+            ['id', 'name', 'phone', 'wabaId'],
+          ),
+        }),
         401: error('Authentication required'),
         403: error('Tenant context, template permission or templates capability denied'),
       },
@@ -2290,10 +2520,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/templates/{lineId}': {
-    parameters: [
-      { name: 'lineId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'lineId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     get: {
       tags: ['Tenant templates'],
       security: [{ bearerAuth: [] }],
@@ -2304,10 +2531,24 @@ export const tenantPaths = {
       parameters: [
         { name: 'after', in: 'query', required: false, schema: { type: 'string' } },
         { name: 'name', in: 'query', required: false, schema: { type: 'string', maxLength: 512 } },
-        { name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100 } },
+        {
+          name: 'limit',
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 100 },
+        },
       ],
       responses: {
-        200: jsonResponse('Template page', object({ data: { type: 'array', items: { type: 'object' } }, nextCursor: { type: 'string', nullable: true } }, ['data'])),
+        200: jsonResponse(
+          'Template page',
+          object(
+            {
+              data: { type: 'array', items: { type: 'object' } },
+              nextCursor: { type: 'string', nullable: true },
+            },
+            ['data'],
+          ),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, template permission or templates capability denied'),
@@ -2322,9 +2563,24 @@ export const tenantPaths = {
       description:
         'Requires tenant.templates.manage and the templates capability. This is template ' +
         'administration, not a message send. Ownership is recorded only for the authorized WABA.',
-      requestBody: body(json(object({ name: { type: 'string' }, language: { type: 'string' }, category: { type: 'string' }, body: { type: 'string' } }, ['name', 'language', 'category', 'body']))),
+      requestBody: body(
+        json(
+          object(
+            {
+              name: { type: 'string' },
+              language: { type: 'string' },
+              category: { type: 'string' },
+              body: { type: 'string' },
+            },
+            ['name', 'language', 'category', 'body'],
+          ),
+        ),
+      ),
       responses: {
-        201: jsonResponse('Created template', object({ id: { type: 'string' }, status: { type: 'string' } }, ['id', 'status'])),
+        201: jsonResponse(
+          'Created template',
+          object({ id: { type: 'string' }, status: { type: 'string' } }, ['id', 'status']),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, template permission or templates capability denied'),
@@ -2338,7 +2594,12 @@ export const tenantPaths = {
       summary: 'Delete a template by name on an authorized line',
       description: 'Requires tenant.templates.manage and the templates capability.',
       parameters: [
-        { name: 'name', in: 'query', required: true, schema: { type: 'string', pattern: '^[a-z0-9_]+$' } },
+        {
+          name: 'name',
+          in: 'query',
+          required: true,
+          schema: { type: 'string', pattern: '^[a-z0-9_]+$' },
+        },
       ],
       responses: {
         200: jsonResponse('Provider result', { type: 'object' }),
@@ -2351,10 +2612,7 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/templates/{lineId}/samples': {
-    parameters: [
-      { name: 'lineId', in: 'path', required: true, schema: uuid },
-      ...tenantHeader,
-    ],
+    parameters: [{ name: 'lineId', in: 'path', required: true, schema: uuid }, ...tenantHeader],
     post: {
       tags: ['Tenant templates'],
       security: [{ bearerAuth: [] }],
@@ -2371,7 +2629,10 @@ export const tenantPaths = {
         },
       }),
       responses: {
-        200: jsonResponse('Provider sample handle', object({ handle: { type: 'string' } }, ['handle'])),
+        200: jsonResponse(
+          'Provider sample handle',
+          object({ handle: { type: 'string' } }, ['handle']),
+        ),
         400: badRequest,
         401: error('Authentication required'),
         403: error('Tenant context, template permission or templates capability denied'),
@@ -2383,7 +2644,12 @@ export const tenantPaths = {
   '/api/v1/tenant/templates/{lineId}/{templateId}': {
     parameters: [
       { name: 'lineId', in: 'path', required: true, schema: uuid },
-      { name: 'templateId', in: 'path', required: true, schema: { type: 'string', pattern: '^\\d+$' } },
+      {
+        name: 'templateId',
+        in: 'path',
+        required: true,
+        schema: { type: 'string', pattern: '^\\d+$' },
+      },
       ...tenantHeader,
     ],
     post: {
@@ -2407,7 +2673,12 @@ export const tenantPaths = {
   '/api/v1/tenant/templates/{lineId}/{templateId}/analytics': {
     parameters: [
       { name: 'lineId', in: 'path', required: true, schema: uuid },
-      { name: 'templateId', in: 'path', required: true, schema: { type: 'string', pattern: '^\\d+$' } },
+      {
+        name: 'templateId',
+        in: 'path',
+        required: true,
+        schema: { type: 'string', pattern: '^\\d+$' },
+      },
       ...tenantHeader,
     ],
     get: {
@@ -2464,7 +2735,10 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/ai/executions/{executionId}': {
-    parameters: [...tenantHeader, { name: 'executionId', in: 'path', required: true, schema: uuid }],
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+    ],
     get: {
       tags: ['Tenant AI execution'],
       security: [{ bearerAuth: [] }],
@@ -2479,7 +2753,10 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/ai/executions/{executionId}/result': {
-    parameters: [...tenantHeader, { name: 'executionId', in: 'path', required: true, schema: uuid }],
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+    ],
     get: {
       tags: ['Tenant AI execution'],
       security: [{ bearerAuth: [] }],
@@ -2497,7 +2774,10 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/ai/executions/{executionId}/cancel': {
-    parameters: [...tenantHeader, { name: 'executionId', in: 'path', required: true, schema: uuid }],
+    parameters: [
+      ...tenantHeader,
+      { name: 'executionId', in: 'path', required: true, schema: uuid },
+    ],
     post: {
       tags: ['Tenant AI execution'],
       security: [{ bearerAuth: [] }],
@@ -2546,7 +2826,12 @@ export const tenantPaths = {
           object(
             {
               name: { type: 'string', minLength: 1, maxLength: 150 },
-              slug: { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z0-9][a-z0-9-]{1,63}$' },
+              slug: {
+                type: 'string',
+                minLength: 2,
+                maxLength: 64,
+                pattern: '^[a-z0-9][a-z0-9-]{1,63}$',
+              },
               description: { type: 'string', maxLength: 2000 },
             },
             ['name', 'slug'],
@@ -2642,7 +2927,10 @@ export const tenantPaths = {
           object(
             {
               graph: { type: 'object', description: 'Closed DAG: start + steps with typed config' },
-              inputSchema: { type: 'object', description: 'Must match the entry validate_input schema' },
+              inputSchema: {
+                type: 'object',
+                description: 'Must match the entry validate_input schema',
+              },
               outputSchema: { type: 'object' },
             },
             ['graph', 'inputSchema', 'outputSchema'],
@@ -2901,7 +3189,9 @@ export const tenantPaths = {
         200: jsonResponse('Compatible idempotent replay', { type: 'object' }),
         400: error('VALIDATION_ERROR'),
         401: error('Authentication required'),
-        403: error('TENANT_CAPABILITY_DISABLED, permission denied or WORKFLOW_WAIT_AUTHORITY_REVOKED'),
+        403: error(
+          'TENANT_CAPABILITY_DISABLED, permission denied or WORKFLOW_WAIT_AUTHORITY_REVOKED',
+        ),
         404: error('WORKFLOW_WAIT_NOT_FOUND: missing or foreign wait'),
         409: error('WORKFLOW_WAIT_NOT_ACTIVE, WORKFLOW_WAIT_EXPIRED or WORKFLOW_WAIT_CONFLICT'),
         422: error('WORKFLOW_WAIT_PAYLOAD_INVALID'),
@@ -2927,11 +3217,17 @@ export const tenantPaths = {
       responses: {
         202: jsonResponse('Durable processing admitted', {
           type: 'object',
-          properties: { job: ref('DocumentProcessingJob'), replay: { type: 'boolean', enum: [false] } },
+          properties: {
+            job: ref('DocumentProcessingJob'),
+            replay: { type: 'boolean', enum: [false] },
+          },
         }),
         200: jsonResponse('Compatible idempotent replay', {
           type: 'object',
-          properties: { job: ref('DocumentProcessingJob'), replay: { type: 'boolean', enum: [true] } },
+          properties: {
+            job: ref('DocumentProcessingJob'),
+            replay: { type: 'boolean', enum: [true] },
+          },
         }),
         400: error('VALIDATION_ERROR'),
         401: error('Authentication required'),
@@ -3050,7 +3346,10 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/documents/extractions/{extractionId}': {
-    parameters: [...tenantHeader, { name: 'extractionId', in: 'path', required: true, schema: uuid }],
+    parameters: [
+      ...tenantHeader,
+      { name: 'extractionId', in: 'path', required: true, schema: uuid },
+    ],
     get: {
       tags: ['Tenant documents'],
       security: [{ bearerAuth: [] }],
@@ -3068,7 +3367,10 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/documents/extractions/{extractionId}/result': {
-    parameters: [...tenantHeader, { name: 'extractionId', in: 'path', required: true, schema: uuid }],
+    parameters: [
+      ...tenantHeader,
+      { name: 'extractionId', in: 'path', required: true, schema: uuid },
+    ],
     get: {
       tags: ['Tenant documents'],
       security: [{ bearerAuth: [] }],
@@ -3086,7 +3388,10 @@ export const tenantPaths = {
     },
   },
   '/api/v1/tenant/documents/extractions/{extractionId}/cancel': {
-    parameters: [...tenantHeader, { name: 'extractionId', in: 'path', required: true, schema: uuid }],
+    parameters: [
+      ...tenantHeader,
+      { name: 'extractionId', in: 'path', required: true, schema: uuid },
+    ],
     post: {
       tags: ['Tenant documents'],
       security: [{ bearerAuth: [] }],
@@ -3283,7 +3588,9 @@ export const tenantPaths = {
         401: error('Authentication required'),
         403: error('TENANT_ACCESS_DENIED'),
         404: error('QUOTATION_CASE_NOT_FOUND or QUOTATION_FIELD_NOT_FOUND'),
-        409: error('QUOTATION_CASE_TERMINAL, QUOTATION_FIELD_CONFLICT or QUOTATION_FIELD_ALREADY_CONFIRMED'),
+        409: error(
+          'QUOTATION_CASE_TERMINAL, QUOTATION_FIELD_CONFLICT or QUOTATION_FIELD_ALREADY_CONFIRMED',
+        ),
         422: error('QUOTATION_FIELD_VALUE_REJECTED or QUOTATION_REASON_REQUIRED'),
         500: failed,
       },
@@ -3295,7 +3602,8 @@ export const tenantPaths = {
       tags: ['Tenant quotations'],
       security: [{ bearerAuth: [] }],
       summary: 'Read the structured missing-information projection',
-      description: 'Returns field, reason, expected type, constraints, confirmation need and evidence count. It sends no message.',
+      description:
+        'Returns field, reason, expected type, constraints, confirmation need and evidence count. It sends no message.',
       responses: {
         200: jsonResponse('Missing information', { type: 'object' }),
         400: error('VALIDATION_ERROR'),
@@ -3321,8 +3629,12 @@ export const tenantPaths = {
         401: error('Authentication required'),
         403: error('TENANT_ACCESS_DENIED'),
         404: error('QUOTATION_CASE_NOT_FOUND'),
-        409: error('QUOTATION_NOT_READY, QUOTATION_CASE_TERMINAL, WORKFLOW_HUMAN_CONTROL_ACTIVE or QUOTATION_REPLAY_INCOMPATIBLE'),
-        503: error('QUOTATION_ADAPTER_DISABLED, QUOTATION_CASES_DISABLED or EXECUTION_CONSUMER_UNAVAILABLE'),
+        409: error(
+          'QUOTATION_NOT_READY, QUOTATION_CASE_TERMINAL, WORKFLOW_HUMAN_CONTROL_ACTIVE or QUOTATION_REPLAY_INCOMPATIBLE',
+        ),
+        503: error(
+          'QUOTATION_ADAPTER_DISABLED, QUOTATION_CASES_DISABLED or EXECUTION_CONSUMER_UNAVAILABLE',
+        ),
         500: failed,
       },
     },
@@ -3349,7 +3661,8 @@ export const tenantPaths = {
       tags: ['Tenant quotations'],
       security: [{ bearerAuth: [] }],
       summary: 'Read the immutable simulated quotation result',
-      description: 'Every amount is simulated. An uncertain result is returned honestly and never as an insurer offer.',
+      description:
+        'Every amount is simulated. An uncertain result is returned honestly and never as an insurer offer.',
       responses: {
         200: jsonResponse('Quotation result', ref('QuotationResult')),
         400: error('VALIDATION_ERROR'),
@@ -3623,7 +3936,9 @@ export const tenantPaths = {
         401: error('Authentication required'),
         403: error('TENANT_ACCESS_DENIED or TENANT_CAPABILITY_DISABLED'),
         404: error('RECONCILIATION_NOT_FOUND'),
-        409: error('RECONCILIATION_ALREADY_DECIDED or RECONCILIATION_NOT_PENDING or RECONCILIATION_INTEGRITY_VIOLATION'),
+        409: error(
+          'RECONCILIATION_ALREADY_DECIDED or RECONCILIATION_NOT_PENDING or RECONCILIATION_INTEGRITY_VIOLATION',
+        ),
         422: error('RECONCILIATION_EVIDENCE_INSUFFICIENT'),
         503: error('EXTERNAL_EFFECT_RECONCILIATION_DISABLED'),
         500: failed,
@@ -3816,3 +4131,1000 @@ export const tenantPaths = {
   },
 };
 
+// ── Phase 5: tenant inventory ───────────────────────────────────────────────
+// Mounted at /api/v1/tenant/inventory. The tenant partition always comes
+// from the authorized TenantContext; a `tenantId` in any payload is rejected
+// by the strict backend schemas. Quantities are exact decimal strings
+// (scale 3); prices are integer minor units on each variant.
+
+const inventoryQuantity = {
+  type: 'string',
+  pattern: '^-?\\d+(\\.\\d{1,3})?$',
+  description: 'Exact decimal quantity (scale 3). Never a JSON number.',
+};
+const pageParams = [
+  { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+  {
+    name: 'limit',
+    in: 'query',
+    schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+  },
+];
+const inventoryOk = (description: string, schema: object) => jsonResponse(description, schema);
+const inventoryErrors = {
+  400: error('VALIDATION_ERROR'),
+  401: error('Authentication required'),
+  403: error(
+    'TENANT_ACCESS_DENIED, TENANT_CAPABILITY_DISABLED or missing tenant.inventory.* permission',
+  ),
+  404: error('INVENTORY_NOT_FOUND inside the authorized tenant'),
+  409: error('INVENTORY_* conflict (stock, idempotency, inactive point, already reversed)'),
+  500: failed,
+};
+
+export const inventorySchemas = {
+  ProductCategory: object(
+    {
+      id: uuid,
+      tenantId: uuid,
+      name: { type: 'string' },
+      slug: { type: 'string' },
+      description: { type: 'string' },
+      isActive: { type: 'boolean' },
+      createdAt: dateTime,
+      updatedAt: dateTime,
+    },
+    ['id', 'tenantId', 'name', 'slug', 'isActive', 'createdAt', 'updatedAt'],
+  ),
+  ProductVariant: object(
+    {
+      id: uuid,
+      tenantId: uuid,
+      productId: uuid,
+      sku: { type: 'string' },
+      barcode: { type: 'string' },
+      attributes: { type: 'object', additionalProperties: true },
+      isDefault: { type: 'boolean' },
+      isActive: { type: 'boolean' },
+      minStock: inventoryQuantity,
+      referencePriceMinor: { type: 'string', description: 'Integer minor units as string' },
+      createdAt: dateTime,
+      updatedAt: dateTime,
+    },
+    [
+      'id',
+      'tenantId',
+      'productId',
+      'sku',
+      'isDefault',
+      'isActive',
+      'minStock',
+      'createdAt',
+      'updatedAt',
+    ],
+  ),
+  Product: object(
+    {
+      id: uuid,
+      tenantId: uuid,
+      categoryId: uuid,
+      name: { type: 'string' },
+      description: { type: 'string' },
+      kind: { type: 'string', enum: ['physical', 'service'] },
+      unit: { type: 'string' },
+      currency: { type: 'string', example: 'MXN' },
+      isActive: { type: 'boolean' },
+      variants: { type: 'array', items: ref('ProductVariant') },
+      createdAt: dateTime,
+      updatedAt: dateTime,
+    },
+    [
+      'id',
+      'tenantId',
+      'name',
+      'kind',
+      'unit',
+      'currency',
+      'isActive',
+      'variants',
+      'createdAt',
+      'updatedAt',
+    ],
+  ),
+  WarehouseLocation: object(
+    {
+      id: uuid,
+      tenantId: uuid,
+      warehouseId: uuid,
+      name: { type: 'string' },
+      code: { type: 'string' },
+      isDefault: { type: 'boolean' },
+      isActive: { type: 'boolean' },
+      createdAt: dateTime,
+      updatedAt: dateTime,
+    },
+    [
+      'id',
+      'tenantId',
+      'warehouseId',
+      'name',
+      'code',
+      'isDefault',
+      'isActive',
+      'createdAt',
+      'updatedAt',
+    ],
+  ),
+  Warehouse: object(
+    {
+      id: uuid,
+      tenantId: uuid,
+      name: { type: 'string' },
+      code: { type: 'string' },
+      address: { type: 'string' },
+      isActive: { type: 'boolean' },
+      locations: { type: 'array', items: ref('WarehouseLocation') },
+      createdAt: dateTime,
+      updatedAt: dateTime,
+    },
+    ['id', 'tenantId', 'name', 'code', 'isActive', 'locations', 'createdAt', 'updatedAt'],
+  ),
+  InventoryBalance: object(
+    {
+      id: uuid,
+      tenantId: uuid,
+      variantId: uuid,
+      productId: uuid,
+      sku: { type: 'string' },
+      productName: { type: 'string' },
+      warehouseId: uuid,
+      warehouseName: { type: 'string' },
+      locationId: uuid,
+      locationName: { type: 'string' },
+      quantity: inventoryQuantity,
+      updatedAt: dateTime,
+    },
+    ['id', 'tenantId', 'variantId', 'sku', 'warehouseId', 'locationId', 'quantity', 'updatedAt'],
+  ),
+  InventoryMovementItem: object(
+    {
+      id: uuid,
+      variantId: uuid,
+      sku: { type: 'string' },
+      quantity: inventoryQuantity,
+      previousBalance: inventoryQuantity,
+      sourceWarehouseId: uuid,
+      sourceLocationId: uuid,
+      destinationWarehouseId: uuid,
+      destinationLocationId: uuid,
+    },
+    ['id', 'variantId', 'sku', 'quantity'],
+  ),
+  InventoryMovement: object(
+    {
+      id: uuid,
+      tenantId: uuid,
+      type: { type: 'string', enum: ['input', 'output', 'adjustment', 'transfer', 'reversal'] },
+      actorId: uuid,
+      reference: { type: 'string' },
+      reason: { type: 'string' },
+      reversesMovementId: uuid,
+      hasIdempotencyKey: { type: 'boolean' },
+      items: { type: 'array', items: ref('InventoryMovementItem') },
+      createdAt: dateTime,
+    },
+    ['id', 'tenantId', 'type', 'actorId', 'hasIdempotencyKey', 'items', 'createdAt'],
+  ),
+  InventoryDashboard: object(
+    {
+      products: { type: 'object', additionalProperties: true },
+      warehouses: { type: 'object', additionalProperties: true },
+      stockTotals: { type: 'array', items: { type: 'object', additionalProperties: true } },
+      outOfStock: { type: 'array', items: { type: 'object', additionalProperties: true } },
+      lowStock: { type: 'array', items: { type: 'object', additionalProperties: true } },
+      recentMovements: { type: 'array', items: ref('InventoryMovement') },
+    },
+    ['products', 'warehouses', 'stockTotals', 'outOfStock', 'lowStock', 'recentMovements'],
+  ),
+};
+
+const inventoryMovementBody = object(
+  {
+    type: { type: 'string', enum: ['input', 'output', 'adjustment', 'transfer'] },
+    reference: { type: 'string', maxLength: 120 },
+    reason: { type: 'string', maxLength: 500 },
+    idempotencyKey: { type: 'string', maxLength: 128 },
+    items: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 100,
+      items: object(
+        {
+          variantId: uuid,
+          quantity: inventoryQuantity,
+          delta: inventoryQuantity,
+          warehouseId: uuid,
+          locationId: uuid,
+          fromWarehouseId: uuid,
+          fromLocationId: uuid,
+          toWarehouseId: uuid,
+          toLocationId: uuid,
+        },
+        ['variantId'],
+      ),
+    },
+  },
+  ['type', 'items'],
+);
+
+const inv = (summary: string, schema: object, extraParams: object[] = []) => ({
+  parameters: [...tenantHeader, ...extraParams],
+  tags: ['Tenant inventory'],
+  security: [{ bearerAuth: [] }],
+  summary,
+  responses: { 200: inventoryOk(summary, schema), ...inventoryErrors },
+});
+const invId = [{ name: 'id', in: 'path', required: true, schema: uuid }];
+
+export const inventoryPaths = {
+  '/api/v1/tenant/inventory/dashboard': {
+    get: inv('Inventory dashboard with stock alerts', ref('InventoryDashboard')),
+  },
+  '/api/v1/tenant/inventory/categories': {
+    get: {
+      ...inv(
+        'List categories',
+        object({ items: { type: 'array', items: ref('ProductCategory') } }, ['items']),
+        pageParams,
+      ),
+    },
+    post: {
+      ...inv('Create category', ref('ProductCategory')),
+      requestBody: {
+        required: true,
+        content: json(
+          object(
+            {
+              name: { type: 'string' },
+              slug: { type: 'string' },
+              description: { type: 'string' },
+            },
+            ['name'],
+          ),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/categories/{id}': {
+    patch: {
+      ...inv('Update or deactivate category', ref('ProductCategory'), invId),
+      requestBody: {
+        required: true,
+        content: json(
+          object({
+            name: { type: 'string' },
+            description: { type: 'string', nullable: true },
+            isActive: { type: 'boolean' },
+          }),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/products': {
+    get: {
+      ...inv(
+        'List products',
+        object({ items: { type: 'array', items: ref('Product') } }, ['items']),
+        pageParams,
+      ),
+    },
+    post: {
+      ...inv('Create product with variants', ref('Product')),
+      requestBody: {
+        required: true,
+        content: json(
+          object(
+            {
+              name: { type: 'string' },
+              description: { type: 'string' },
+              categoryId: uuid,
+              kind: { type: 'string', enum: ['physical', 'service'] },
+              unit: { type: 'string' },
+              currency: { type: 'string', example: 'MXN' },
+              isActive: { type: 'boolean' },
+              sku: { type: 'string' },
+              variants: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            },
+            ['name', 'currency'],
+          ),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/products/{id}': {
+    get: inv('Get product detail', ref('Product'), invId),
+    patch: {
+      ...inv('Update product (never changes stock)', ref('Product'), invId),
+      requestBody: {
+        required: true,
+        content: json(
+          object({
+            name: { type: 'string' },
+            description: { type: 'string', nullable: true },
+            categoryId: { ...uuid, nullable: true },
+            kind: { type: 'string', enum: ['physical', 'service'] },
+            unit: { type: 'string' },
+            currency: { type: 'string' },
+            isActive: { type: 'boolean' },
+          }),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/products/{id}/variants': {
+    post: {
+      ...inv('Add variant (SKU unique per tenant)', ref('ProductVariant'), invId),
+      requestBody: {
+        required: true,
+        content: json(
+          object(
+            {
+              sku: { type: 'string' },
+              barcode: { type: 'string' },
+              attributes: { type: 'object', additionalProperties: true },
+              minStock: inventoryQuantity,
+              referencePriceMinor: { type: 'integer', minimum: 0 },
+              isDefault: { type: 'boolean' },
+            },
+            ['sku'],
+          ),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/variants/{id}': {
+    patch: {
+      ...inv('Update or deactivate variant', ref('ProductVariant'), invId),
+      requestBody: {
+        required: true,
+        content: json(
+          object({
+            sku: { type: 'string' },
+            barcode: { type: 'string', nullable: true },
+            attributes: { type: 'object', additionalProperties: true },
+            minStock: inventoryQuantity,
+            referencePriceMinor: { type: 'integer', minimum: 0, nullable: true },
+            isActive: { type: 'boolean' },
+          }),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/warehouses': {
+    get: {
+      ...inv(
+        'List warehouses with locations',
+        object({ items: { type: 'array', items: ref('Warehouse') } }, ['items']),
+        pageParams,
+      ),
+    },
+    post: {
+      ...inv('Create warehouse (default location created)', ref('Warehouse')),
+      requestBody: {
+        required: true,
+        content: json(
+          object(
+            {
+              name: { type: 'string' },
+              code: { type: 'string' },
+              address: { type: 'string' },
+            },
+            ['name', 'code'],
+          ),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/warehouses/{id}': {
+    patch: {
+      ...inv('Update or deactivate warehouse (blocked with stock)', ref('Warehouse'), invId),
+      requestBody: {
+        required: true,
+        content: json(
+          object({
+            name: { type: 'string' },
+            code: { type: 'string' },
+            address: { type: 'string', nullable: true },
+            isActive: { type: 'boolean' },
+          }),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/warehouses/{id}/locations': {
+    get: inv(
+      'List warehouse locations',
+      object({ items: { type: 'array', items: ref('WarehouseLocation') } }, ['items']),
+      invId,
+    ),
+    post: {
+      ...inv('Create warehouse location', ref('WarehouseLocation'), invId),
+      requestBody: {
+        required: true,
+        content: json(
+          object(
+            {
+              name: { type: 'string' },
+              code: { type: 'string' },
+            },
+            ['name', 'code'],
+          ),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/locations/{id}': {
+    patch: {
+      ...inv('Update or deactivate location', ref('WarehouseLocation'), invId),
+      requestBody: {
+        required: true,
+        content: json(
+          object({
+            name: { type: 'string' },
+            code: { type: 'string' },
+            isActive: { type: 'boolean' },
+          }),
+        ),
+      },
+    },
+  },
+  '/api/v1/tenant/inventory/balances': {
+    get: {
+      ...inv(
+        'List balances (read-only; stock changes only via movements)',
+        object({ items: { type: 'array', items: ref('InventoryBalance') } }, ['items']),
+        pageParams,
+      ),
+    },
+  },
+  '/api/v1/tenant/inventory/movements': {
+    get: {
+      ...inv(
+        'List movements',
+        object({ items: { type: 'array', items: ref('InventoryMovement') } }, ['items']),
+        pageParams,
+      ),
+    },
+    post: {
+      ...inv('Register movement (input/output/adjustment/transfer)', ref('InventoryMovement')),
+      requestBody: { required: true, content: json(inventoryMovementBody) },
+    },
+  },
+  '/api/v1/tenant/inventory/movements/input': {
+    post: {
+      ...inv('Register stock input', ref('InventoryMovement')),
+      requestBody: { required: true, content: json(inventoryMovementBody) },
+    },
+  },
+  '/api/v1/tenant/inventory/movements/output': {
+    post: {
+      ...inv('Register stock output', ref('InventoryMovement')),
+      requestBody: { required: true, content: json(inventoryMovementBody) },
+    },
+  },
+  '/api/v1/tenant/inventory/movements/adjustment': {
+    post: {
+      ...inv(
+        'Register signed adjustment (authoritative previous balance recorded)',
+        ref('InventoryMovement'),
+      ),
+      requestBody: { required: true, content: json(inventoryMovementBody) },
+    },
+  },
+  '/api/v1/tenant/inventory/movements/transfer': {
+    post: {
+      ...inv(
+        'Register atomic transfer between points of the same tenant',
+        ref('InventoryMovement'),
+      ),
+      requestBody: { required: true, content: json(inventoryMovementBody) },
+    },
+  },
+  '/api/v1/tenant/inventory/movements/{id}': {
+    get: inv('Get movement detail', ref('InventoryMovement'), invId),
+  },
+  '/api/v1/tenant/inventory/movements/{id}/reverse': {
+    post: {
+      ...inv(
+        'Reverse a confirmed movement with a compensating movement',
+        ref('InventoryMovement'),
+        invId,
+      ),
+      requestBody: {
+        required: true,
+        content: json(
+          object({
+            reason: { type: 'string', maxLength: 500 },
+            idempotencyKey: { type: 'string', maxLength: 128 },
+          }),
+        ),
+      },
+    },
+  },
+};
+
+// ── Phase 6: commercial catalog ──────────────────────────────────────────────
+// Mounted at /api/v1/tenant/catalog (private) and /api/v1/public/catalogs
+// (unauthenticated storefront). Prices are integer minor units sent as
+// decimal strings; public DTOs never include internal identifiers, stock,
+// costs, warehouses or owner data.
+
+const catalogPrice = {
+  type: 'string',
+  pattern: '^\\d{1,15}$',
+  description: 'Exact integer minor units (e.g. 129900 = 1299.00)',
+  example: '129900',
+};
+const catalogAvailability = {
+  type: 'string',
+  enum: ['available', 'out_of_stock', 'on_request', 'unavailable'],
+};
+const catalogItemStatus = {
+  type: 'string',
+  enum: ['draft', 'published', 'unpublished', 'archived'],
+};
+const catalogSettingsProperties = {
+  id: uuid,
+  name: { type: 'string', maxLength: 150 },
+  description: { type: 'string', maxLength: 1000 },
+  publicSlug: { type: 'string', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' },
+  isActive: { type: 'boolean' },
+  contactEmail: { type: 'string', format: 'email' },
+  contactPhone: { type: 'string' },
+  whatsappPhone: { type: 'string' },
+  showPrices: { type: 'boolean' },
+  outOfStockBehavior: { type: 'string', enum: ['show_unavailable', 'hide'] },
+  sortOrder: { type: 'integer' },
+  publicPath: { type: 'string' },
+  createdAt: dateTime,
+  updatedAt: dateTime,
+};
+const catalogItemParams = [{ name: 'id', in: 'path', required: true, schema: uuid }];
+const catalogOk = (description: string, schema: object) => jsonResponse(description, schema);
+const catalogErrors = {
+  400: error('CATALOG_VALIDATION_ERROR or CATALOG_NOT_CONFIGURED'),
+  401: error('Missing or invalid JWT'),
+  403: error(
+    'TENANT_ACCESS_DENIED, TENANT_CAPABILITY_DISABLED or missing tenant.catalog.* permission',
+  ),
+  404: error('CATALOG_ITEM_NOT_FOUND'),
+  409: error('CATALOG_ITEM_ALREADY_EXISTS, CATALOG_SLUG_TAKEN or invalid state transition'),
+};
+
+export const catalogSchemas = {
+  CatalogSettings: object(catalogSettingsProperties, [
+    'id',
+    'name',
+    'publicSlug',
+    'isActive',
+    'showPrices',
+    'outOfStockBehavior',
+  ]),
+  CatalogImage: object(
+    {
+      id: uuid,
+      url: { type: 'string' },
+      mimeType: { type: 'string' },
+      width: { type: 'integer' },
+      height: { type: 'integer' },
+      sortOrder: { type: 'integer' },
+      isPrimary: { type: 'boolean' },
+      isPublished: { type: 'boolean' },
+      createdAt: dateTime,
+    },
+    ['id', 'url', 'isPrimary', 'isPublished'],
+  ),
+  CatalogVariant: object(
+    {
+      id: uuid,
+      variantId: uuid,
+      sku: { type: 'string' },
+      attributes: { type: 'object' },
+      label: { type: 'string' },
+      priceMinor: catalogPrice,
+      currency: { type: 'string' },
+      isPublished: { type: 'boolean' },
+      sortOrder: { type: 'integer' },
+      availability: catalogAvailability,
+      totalQuantity: { type: 'string' },
+    },
+    ['id', 'variantId', 'sku', 'isPublished', 'availability'],
+  ),
+  CatalogItem: object(
+    {
+      id: uuid,
+      catalogId: uuid,
+      productId: uuid,
+      productName: { type: 'string' },
+      productKind: { type: 'string', enum: ['physical', 'service'] },
+      categoryId: uuid,
+      categoryName: { type: 'string' },
+      categorySlug: { type: 'string' },
+      slug: { type: 'string' },
+      title: { type: 'string' },
+      description: { type: 'string' },
+      status: catalogItemStatus,
+      priceVisibility: { type: 'string', enum: ['visible', 'hidden', 'on_request'] },
+      isFeatured: { type: 'boolean' },
+      sortOrder: { type: 'integer' },
+      publishedAt: dateTime,
+      archivedAt: dateTime,
+      createdAt: dateTime,
+      updatedAt: dateTime,
+      availability: catalogAvailability,
+      variants: { type: 'array', items: ref('CatalogVariant') },
+      images: { type: 'array', items: ref('CatalogImage') },
+      minPriceMinor: catalogPrice,
+      maxPriceMinor: catalogPrice,
+      currency: { type: 'string' },
+    },
+    ['id', 'productId', 'slug', 'title', 'status', 'availability', 'variants', 'images'],
+  ),
+  CatalogItemList: object(
+    { items: { type: 'array', items: ref('CatalogItem') }, meta: ref('PaginationMeta') },
+    ['items', 'meta'],
+  ),
+  CatalogSettingsEnvelope: object({ catalog: ref('CatalogSettings') }),
+  CreateCatalogItemBody: object(
+    {
+      productId: uuid,
+      title: { type: 'string', maxLength: 200 },
+      description: { type: 'string', maxLength: 2000 },
+      categoryId: uuid,
+      priceVisibility: { type: 'string', enum: ['visible', 'hidden', 'on_request'] },
+      isFeatured: { type: 'boolean' },
+      sortOrder: { type: 'integer' },
+      variantIds: { type: 'array', items: uuid },
+    },
+    ['productId', 'title'],
+  ),
+  UpdateCatalogItemBody: object({
+    title: { type: 'string', maxLength: 200 },
+    description: { type: 'string', maxLength: 2000 },
+    categoryId: uuid,
+    priceVisibility: { type: 'string', enum: ['visible', 'hidden', 'on_request'] },
+    isFeatured: { type: 'boolean' },
+    sortOrder: { type: 'integer' },
+  }),
+  SetCatalogVariantsBody: object(
+    {
+      variants: {
+        type: 'array',
+        items: object(
+          {
+            variantId: uuid,
+            priceMinor: catalogPrice,
+            isPublished: { type: 'boolean' },
+            sortOrder: { type: 'integer' },
+          },
+          ['variantId'],
+        ),
+      },
+    },
+    ['variants'],
+  ),
+  UpdateCatalogVariantBody: object({
+    priceMinor: catalogPrice,
+    isPublished: { type: 'boolean' },
+    sortOrder: { type: 'integer' },
+  }),
+  UpdateCatalogImageBody: object({
+    sortOrder: { type: 'integer' },
+    isPrimary: { type: 'boolean' },
+    isPublished: { type: 'boolean' },
+  }),
+  PublicCatalog: object(
+    {
+      slug: { type: 'string' },
+      name: { type: 'string' },
+      description: { type: 'string' },
+      branding: ref('TenantBranding'),
+      contact: object({
+        email: { type: 'string', format: 'email' },
+        phone: { type: 'string' },
+        whatsappPhone: { type: 'string' },
+      }),
+      showPrices: { type: 'boolean' },
+      outOfStockBehavior: { type: 'string', enum: ['show_unavailable', 'hide'] },
+      currency: { type: 'string' },
+      categories: {
+        type: 'array',
+        items: object({
+          name: { type: 'string' },
+          slug: { type: 'string' },
+          count: { type: 'integer' },
+        }),
+      },
+      updatedAt: dateTime,
+    },
+    ['slug', 'name', 'branding', 'contact', 'showPrices', 'currency', 'categories'],
+  ),
+  PublicCatalogItem: object(
+    {
+      slug: { type: 'string' },
+      title: { type: 'string' },
+      description: { type: 'string' },
+      kind: { type: 'string', enum: ['physical', 'service'] },
+      category: object({ name: { type: 'string' }, slug: { type: 'string' } }),
+      priceMinor: catalogPrice,
+      currency: { type: 'string' },
+      priceVisibility: { type: 'string', enum: ['visible', 'hidden', 'on_request'] },
+      availability: catalogAvailability,
+      isFeatured: { type: 'boolean' },
+      images: {
+        type: 'array',
+        items: object({
+          url: { type: 'string' },
+          alt: { type: 'string' },
+          isPrimary: { type: 'boolean' },
+        }),
+      },
+      variants: {
+        type: 'array',
+        items: object({
+          label: { type: 'string' },
+          attributes: { type: 'object' },
+          priceMinor: catalogPrice,
+          currency: { type: 'string' },
+          availability: catalogAvailability,
+        }),
+      },
+    },
+    ['slug', 'title', 'kind', 'availability', 'images', 'variants'],
+  ),
+};
+
+export const catalogPaths = {
+  '/api/v1/tenant/catalog/dashboard': {
+    get: {
+      tags: ['Tenant catalog'],
+      summary: 'Catalog summary and counts',
+      responses: { 200: catalogOk('Summary', object({})), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/settings': {
+    get: {
+      tags: ['Tenant catalog'],
+      summary: 'Read storefront settings',
+      responses: { 200: catalogOk('Settings', ref('CatalogSettingsEnvelope')), ...catalogErrors },
+    },
+    put: {
+      tags: ['Tenant catalog'],
+      summary: 'Create or update storefront settings',
+      requestBody: { required: true, content: json(ref('CatalogSettings')) },
+      responses: { 200: catalogOk('Settings', ref('CatalogSettings')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/settings/activate': {
+    post: {
+      tags: ['Tenant catalog'],
+      summary: 'Open the public storefront (tenant.catalog.publish)',
+      responses: { 200: catalogOk('Settings', ref('CatalogSettings')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/settings/deactivate': {
+    post: {
+      tags: ['Tenant catalog'],
+      summary: 'Close the public storefront (tenant.catalog.publish)',
+      responses: { 200: catalogOk('Settings', ref('CatalogSettings')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/products': {
+    get: {
+      tags: ['Tenant catalog'],
+      summary: 'Selectable inventory products and variants',
+      responses: {
+        200: catalogOk('Products', object({ items: { type: 'array', items: object({}) } })),
+        ...catalogErrors,
+      },
+    },
+  },
+  '/api/v1/tenant/catalog/categories': {
+    get: {
+      tags: ['Tenant catalog'],
+      summary: 'Inventory categories usable by the catalog',
+      responses: {
+        200: catalogOk('Categories', object({ items: { type: 'array', items: object({}) } })),
+        ...catalogErrors,
+      },
+    },
+  },
+  '/api/v1/tenant/catalog/items': {
+    get: {
+      tags: ['Tenant catalog'],
+      summary: 'List commercial publications',
+      parameters: [
+        { name: 'status', in: 'query', schema: catalogItemStatus },
+        { name: 'search', in: 'query', schema: { type: 'string' } },
+        { name: 'page', in: 'query', schema: { type: 'integer' } },
+        { name: 'limit', in: 'query', schema: { type: 'integer' } },
+      ],
+      responses: { 200: catalogOk('Publications', ref('CatalogItemList')), ...catalogErrors },
+    },
+    post: {
+      tags: ['Tenant catalog'],
+      summary: 'Create a draft publication from an inventory product',
+      requestBody: { required: true, content: json(ref('CreateCatalogItemBody')) },
+      responses: { 201: catalogOk('Created', ref('CatalogItem')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}': {
+    get: {
+      tags: ['Tenant catalog'],
+      summary: 'Get a publication',
+      parameters: catalogItemParams,
+      responses: { 200: catalogOk('Publication', ref('CatalogItem')), ...catalogErrors },
+    },
+    patch: {
+      tags: ['Tenant catalog'],
+      summary: 'Edit commercial data (never the inventory product)',
+      parameters: catalogItemParams,
+      requestBody: { required: true, content: json(ref('UpdateCatalogItemBody')) },
+      responses: { 200: catalogOk('Publication', ref('CatalogItem')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}/preview': {
+    get: {
+      tags: ['Tenant catalog'],
+      summary: 'Public-shaped preview without changing state',
+      parameters: catalogItemParams,
+      responses: { 200: catalogOk('Preview', ref('PublicCatalogItem')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}/variants': {
+    put: {
+      tags: ['Tenant catalog'],
+      summary: 'Replace selected variants and prices',
+      parameters: catalogItemParams,
+      requestBody: { required: true, content: json(ref('SetCatalogVariantsBody')) },
+      responses: { 200: catalogOk('Publication', ref('CatalogItem')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}/variants/{variantId}': {
+    patch: {
+      tags: ['Tenant catalog'],
+      summary: 'Update one published variant price/state',
+      parameters: [
+        ...catalogItemParams,
+        { name: 'variantId', in: 'path', required: true, schema: uuid },
+      ],
+      requestBody: { required: true, content: json(ref('UpdateCatalogVariantBody')) },
+      responses: { 200: catalogOk('Publication', ref('CatalogItem')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}/publish': {
+    post: {
+      tags: ['Tenant catalog'],
+      summary: 'Publish (tenant.catalog.publish)',
+      parameters: catalogItemParams,
+      responses: { 200: catalogOk('Publication', ref('CatalogItem')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}/unpublish': {
+    post: {
+      tags: ['Tenant catalog'],
+      summary: 'Unpublish (tenant.catalog.publish)',
+      parameters: catalogItemParams,
+      responses: { 200: catalogOk('Publication', ref('CatalogItem')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}/archive': {
+    post: {
+      tags: ['Tenant catalog'],
+      summary: 'Archive (tenant.catalog.publish)',
+      parameters: catalogItemParams,
+      responses: { 200: catalogOk('Publication', ref('CatalogItem')), ...catalogErrors },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}/images': {
+    post: {
+      tags: ['Tenant catalog'],
+      summary: 'Upload one validated WebP-converted image (multipart field "image")',
+      parameters: catalogItemParams,
+      requestBody: {
+        required: true,
+        content: {
+          'multipart/form-data': {
+            schema: object({ image: { type: 'string', format: 'binary' } }, ['image']),
+          },
+        },
+      },
+      responses: {
+        201: catalogOk('Image', ref('CatalogImage')),
+        ...catalogErrors,
+        413: error('CATALOG_IMAGE_TOO_LARGE'),
+        415: error('CATALOG_IMAGE_UNSUPPORTED_TYPE'),
+      },
+    },
+  },
+  '/api/v1/tenant/catalog/items/{id}/images/{imageId}': {
+    patch: {
+      tags: ['Tenant catalog'],
+      summary: 'Reorder / set primary / toggle published',
+      parameters: [
+        ...catalogItemParams,
+        { name: 'imageId', in: 'path', required: true, schema: uuid },
+      ],
+      requestBody: { required: true, content: json(ref('UpdateCatalogImageBody')) },
+      responses: { 200: catalogOk('Image', ref('CatalogImage')), ...catalogErrors },
+    },
+    delete: {
+      tags: ['Tenant catalog'],
+      summary: 'Delete an authorized image (DB + storage)',
+      parameters: [
+        ...catalogItemParams,
+        { name: 'imageId', in: 'path', required: true, schema: uuid },
+      ],
+      responses: { 204: { description: 'Deleted' }, ...catalogErrors },
+    },
+  },
+  '/api/v1/public/catalogs/{slug}': {
+    get: {
+      tags: ['Public catalog'],
+      summary: 'Public storefront (no authentication)',
+      parameters: [{ name: 'slug', in: 'path', required: true, schema: { type: 'string' } }],
+      responses: {
+        200: catalogOk('Storefront', ref('PublicCatalog')),
+        404: error('CATALOG_NOT_FOUND (also for suspended/unavailable tenants)'),
+      },
+    },
+  },
+  '/api/v1/public/catalogs/{slug}/items': {
+    get: {
+      tags: ['Public catalog'],
+      summary: 'Public publications with search/category filters',
+      parameters: [
+        { name: 'slug', in: 'path', required: true, schema: { type: 'string' } },
+        { name: 'search', in: 'query', schema: { type: 'string' } },
+        { name: 'category', in: 'query', schema: { type: 'string' } },
+        { name: 'page', in: 'query', schema: { type: 'integer' } },
+        { name: 'limit', in: 'query', schema: { type: 'integer' } },
+      ],
+      responses: {
+        200: catalogOk(
+          'Publications',
+          object({ items: { type: 'array', items: ref('PublicCatalogItem') } }),
+        ),
+        404: error('CATALOG_NOT_FOUND'),
+      },
+    },
+  },
+  '/api/v1/public/catalogs/{slug}/items/{productSlug}': {
+    get: {
+      tags: ['Public catalog'],
+      summary: 'Public publication detail',
+      parameters: [
+        { name: 'slug', in: 'path', required: true, schema: { type: 'string' } },
+        { name: 'productSlug', in: 'path', required: true, schema: { type: 'string' } },
+      ],
+      responses: {
+        200: catalogOk('Publication', ref('PublicCatalogItem')),
+        404: error('CATALOG_NOT_FOUND'),
+      },
+    },
+  },
+  '/api/v1/public/catalog-images/{imageId}.webp': {
+    get: {
+      tags: ['Public catalog'],
+      summary: 'Opaque public image binary; access is re-validated on every request',
+      parameters: [{ name: 'imageId', in: 'path', required: true, schema: uuid }],
+      responses: {
+        200: {
+          description: 'WebP image',
+          content: { 'image/webp': { schema: { type: 'string', format: 'binary' } } },
+        },
+        404: error('Image not available'),
+      },
+    },
+  },
+};

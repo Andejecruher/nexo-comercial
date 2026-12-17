@@ -94,7 +94,10 @@ export class TenantRepository {
    * Atomically creates the owner user, the tenant and its branding.
    * The caller explicitly selects account activation; invitation onboarding uses false.
    */
-  async createProvisionedTenant(data: ProvisionTenantData): Promise<ProvisionedTenant> {
+  async createProvisionedTenant(
+    data: ProvisionTenantData,
+    afterCreate?: (tx: TenantTx, result: ProvisionedTenant) => Promise<void>,
+  ): Promise<ProvisionedTenant> {
     return this.prisma.$transaction(async (tx) => {
       const { branding, owner: ownerData, ...tenant } = data;
       const owner = await tx.user.create({
@@ -122,7 +125,9 @@ export class TenantRepository {
       });
       if (created === null) throw new Error('TENANT_CREATE_INCOMPLETE');
 
-      return { tenant: created, owner };
+      const result = { tenant: created, owner };
+      await afterCreate?.(tx, result);
+      return result;
     });
   }
 

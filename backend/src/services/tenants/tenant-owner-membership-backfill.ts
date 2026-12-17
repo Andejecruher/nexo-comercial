@@ -69,7 +69,13 @@ export class TenantOwnerMembershipBackfill {
           where: { tenantId_userId: { tenantId, userId: expectedOwnerId } },
           select: { id: true },
         });
-        await ensureTenantOwnerAccess(tx, tenantId, expectedOwnerId);
+        // Historical owners are not expanded to the Phase 7.3 allowlist by this
+        // backfill. It only repairs the missing membership/role and its base
+        // workspace permission; applying the policy to an existing tenant is an
+        // explicit administrative decision.
+        await ensureTenantOwnerAccess(tx, tenantId, expectedOwnerId, [
+          TENANT_WORKSPACE_PERMISSION_SLUG,
+        ]);
         if (existing !== null) {
           return {
             mode: 'apply',

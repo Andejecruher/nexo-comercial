@@ -362,11 +362,13 @@ export class UserService {
     const inviter = invitation.createdById
       ? await this.users.findInvitationCreator(invitation.createdById)
       : null;
+    const teamName =
+      (await this.users.findOwnedTenantName(invitation.userId)) ?? env.MAIL_PLATFORM_NAME;
     return {
       valid: true,
       email: invitation.user.email,
       name: invitation.user.fullName,
-      teamName: env.MAIL_PLATFORM_NAME,
+      teamName,
       invitedBy: inviter?.fullName ?? inviter?.email ?? null,
       expiresAt: invitation.expiresAt,
     };

@@ -1,7 +1,8 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, TenantMembershipStatus } from '@prisma/client';
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { PrismaService } from '../services/prisma.service';
 import { enqueueAuthorizationInvalidation } from '../services/authorization/authorization-invalidation.service';
+import { ensureTenantOwnerAccess } from './tenant-membership.repository';
 import { AppError } from '../utils/app-error';
 
 export const userWithRolesSelect = {
@@ -179,8 +180,8 @@ export class UserRepository {
     tokenHash: string;
     expiresAt: Date;
     createdById?: string;
-  }) {
-    return this.prisma.$transaction(async (tx) => {
+  }, transaction?: Prisma.TransactionClient) {
+    const create = async (tx: Prisma.TransactionClient) => {
       await tx.userInvitation.updateMany({
         where: { userId: input.userId, status: { in: ['pending', 'sent', 'failed'] } },
         data: { status: 'revoked', revokedAt: new Date() },
@@ -194,7 +195,8 @@ export class UserRepository {
         },
         select: { id: true, status: true, expiresAt: true },
       });
-    });
+    };
+    return transaction ? create(transaction) : this.prisma.$transaction(create);
   }
 
   async updateInvitationDelivery(
@@ -236,6 +238,16 @@ export class UserRepository {
     });
   }
 
+  /** Company name for an owner invitation; null for non-owner invitations. */
+  async findOwnedTenantName(userId: string): Promise<string | null> {
+    const tenant = await this.prisma.tenant.findFirst({
+      where: { ownerId: userId },
+      orderBy: { createdAt: 'desc' },
+      select: { name: true },
+    });
+    return tenant?.name ?? null;
+  }
+
   async acceptInvitation(
     id: string,
     userId: string,
@@ -257,6 +269,33 @@ export class UserRepository {
         throw new AppError('La invitación ya no está disponible', 409, 'INVITATION_USED');
       }
       await tx.user.update({ where: { id: userId }, data: { hashedPassword, isActive: true } });
+      // An invited owner starts with a pending membership until the account is
+      // activated. Accepting the invitation is exactly that moment: without
+      // this, the owner could log in but the workspace context stayed denied.
+      const pendingMemberships = await tx.tenantMembership.findMany({
+        where: { userId, status: TenantMembershipStatus.pending },
+        select: { id: true, tenantId: true, tenant: { select: { ownerId: true } } },
+      });
+      if (pendingMemberships.length > 0) {
+        await tx.tenantMembership.updateMany({
+          where: { id: { in: pendingMemberships.map((membership) => membership.id) } },
+          data: { status: TenantMembershipStatus.active, joinedAt: acceptedAt },
+        });
+        for (const membership of pendingMemberships) {
+          // Activation is the last point where the approved Owner allowlist can
+          // be reconciled. It only adds the closed policy set and preserves any
+          // other role or administrative decision.
+          if (membership.tenant.ownerId === userId) {
+            await ensureTenantOwnerAccess(tx, membership.tenantId, userId);
+          }
+          await enqueueAuthorizationInvalidation(tx, {
+            subject: 'membership',
+            subjectId: membership.id,
+            tenantId: membership.tenantId,
+            reason: 'membership.changed',
+          });
+        }
+      }
       return tx.user.findUnique({ where: { id: userId }, select: userWithRolesSelect });
     });
     if (!result) throw new Error('No se pudo activar el usuario');

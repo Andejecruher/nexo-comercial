@@ -179,6 +179,9 @@ export function createTenantLogoPublicRouter(
       res
         .set('Cache-Control', 'no-store')
         .set('X-Content-Type-Options', 'nosniff')
+        // Branding images are embedded by the frontend origin and by the
+        // public storefront; `same-origin` would block both.
+        .set('Cross-Origin-Resource-Policy', 'cross-origin')
         .type(TENANT_LOGO_MIME_TYPE)
         .send(bytes);
     })().catch(next);

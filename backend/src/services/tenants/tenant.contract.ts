@@ -151,6 +151,8 @@ export type UpdateTenantData = z.output<typeof UpdateTenantSchema>;
 
 export const UpdateTenantStatusSchema = z.strictObject({
   status: TenantStatusSchema,
+  /** Optional administrative reason, recorded in the audit entry. */
+  reason: z.string().trim().min(1).max(500).optional(),
 });
 
 export const UpdateTenantBrandingSchema = z.strictObject({

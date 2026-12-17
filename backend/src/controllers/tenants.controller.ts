@@ -99,14 +99,15 @@ export class TenantsController {
 
   updateStatus: RequestHandler = handle(async (req, res) => {
     const { id } = TenantIdParamSchema.parse(req.params);
-    const { status } = UpdateTenantStatusSchema.parse(req.body);
+    const { status, reason } = UpdateTenantStatusSchema.parse(req.body);
+    const previous = await this.tenants.getById(id);
     const tenant = await this.tenants.updateStatus(id, status);
     await this.audit.log({
       actorId: req.user?.id,
       action: 'tenant.status.change',
       targetType: 'Tenant',
       targetId: id,
-      metadata: { to: status },
+      metadata: { from: previous.status, to: status, ...(reason ? { reason } : {}) },
     });
     res.json(tenant);
   });

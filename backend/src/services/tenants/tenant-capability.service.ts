@@ -1,4 +1,4 @@
-import { TenantCapabilityKey as PrismaTenantCapabilityKey, TenantStatus } from '@prisma/client';
+import { type Prisma, TenantCapabilityKey as PrismaTenantCapabilityKey, TenantStatus } from '@prisma/client';
 import { env } from '../../config/env.config';
 import type { PrismaService } from '../prisma.service';
 import { enqueueAuthorizationInvalidation } from '../authorization/authorization-invalidation.service';
@@ -51,6 +51,8 @@ export interface TenantCapabilityChangeResult {
 
 export interface TenantCapabilityRow {
   capability: TenantCapabilityKey;
+  /** No source exists until a row is persisted. */
+  source: 'plan' | 'administrative' | null;
   enabled: boolean;
   globallyAvailable: boolean;
   effectivelyEnabled: boolean;
@@ -76,14 +78,32 @@ const capabilityDisabled = (): AppError =>
  * module is operationally available. Absence of a row is disabled, a disabled
  * global gate is disabled, and an unknown capability is always disabled.
  */
+/**
+ * Phase 4 commercial gate injection. When wired (routes/index.ts), effective
+ * availability additionally requires a usable subscription whose plan includes
+ * the capability — for commercially incorporated tenants only. When absent
+ * (unit constructions), behavior is exactly the pre-Phase-4 chain.
+ */
+export interface CommercialCapabilityGateLike {
+  isBlocked(
+    tenantId: string,
+    capability: TenantCapabilityKey,
+    tx?: Pick<Prisma.TransactionClient, 'tenant' | 'subscription'>,
+  ): Promise<boolean>;
+  blockedCapabilities(tenantId: string): Promise<ReadonlySet<TenantCapabilityKey>>;
+}
+
 export class TenantCapabilityService {
   private readonly globalGates: TenantCapabilityGlobalGates;
+  private readonly commercial?: CommercialCapabilityGateLike;
 
   constructor(
     private readonly prisma: PrismaService,
     globalGates: TenantCapabilityGlobalGates = {},
+    commercial?: CommercialCapabilityGateLike,
   ) {
     this.globalGates = { ...DEFAULT_GLOBAL_GATES, ...globalGates };
+    this.commercial = commercial;
   }
 
   isKnown(capability: unknown): capability is TenantCapabilityKey {
@@ -109,7 +129,9 @@ export class TenantCapabilityService {
       },
       select: { enabled: true },
     });
-    return row?.enabled === true;
+    if (row?.enabled !== true) return false;
+    if (this.commercial && (await this.commercial.isBlocked(tenantId, capability))) return false;
+    return true;
   }
 
   /** Effective availability snapshot: global gate AND explicit tenant row. */
@@ -119,8 +141,12 @@ export class TenantCapabilityService {
       select: { capability: true },
     });
     const enabled = new Set<string>(rows.map((row) => row.capability));
+    const blocked = this.commercial
+      ? await this.commercial.blockedCapabilities(tenantId)
+      : new Set<TenantCapabilityKey>();
     const snapshot = disabledCapabilitySnapshot();
     for (const capability of TENANT_CAPABILITY_KEYS) {
+      if (blocked.has(capability)) continue;
       if (enabled.has(capability) && this.isGloballyAvailable(capability)) {
         snapshot[TENANT_CAPABILITY_SNAPSHOT_FIELDS[capability]] = true;
       }
@@ -133,6 +159,7 @@ export class TenantCapabilityService {
       where: { tenantId },
       select: {
         capability: true,
+        source: true,
         enabled: true,
         enabledAt: true,
         enabledBy: true,
@@ -140,15 +167,19 @@ export class TenantCapabilityService {
       },
     });
     const byKey = new Map(rows.map((row) => [row.capability as string, row]));
+    const blocked = this.commercial
+      ? await this.commercial.blockedCapabilities(tenantId)
+      : new Set<TenantCapabilityKey>();
     return TENANT_CAPABILITY_KEYS.map((capability) => {
       const row = byKey.get(capability);
       const globallyAvailable = this.isGloballyAvailable(capability);
       const enabled = row?.enabled === true;
       return {
         capability,
+        source: row?.source ?? null,
         enabled,
         globallyAvailable,
-        effectivelyEnabled: enabled && globallyAvailable,
+        effectivelyEnabled: enabled && globallyAvailable && !blocked.has(capability),
         enabledAt: row?.enabledAt ?? null,
         enabledBy: row?.enabledBy ?? null,
         reason: row?.reason ?? null,
@@ -170,20 +201,27 @@ export class TenantCapabilityService {
     if (!this.isKnown(input.capability)) throw unknownCapability();
     const capability = input.capability;
 
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: input.tenantId },
-      select: { id: true, status: true },
-    });
-    if (!tenant) throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
-    if (input.enabled && tenant.status !== TenantStatus.active) {
-      throw new AppError(
-        'Capabilities can only be enabled for an active tenant',
-        409,
-        'TENANT_NOT_ACTIVE',
-      );
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${input.tenantId}::uuid FOR UPDATE`;
+      const tenant = await tx.tenant.findUnique({
+        where: { id: input.tenantId },
+        select: { status: true },
+      });
+      if (!tenant) throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      if (input.enabled && tenant.status !== TenantStatus.active) {
+        throw new AppError(
+          'Capabilities can only be enabled for an active tenant',
+          409,
+          'TENANT_NOT_ACTIVE',
+        );
+      }
+      if (input.enabled && this.commercial && (await this.commercial.isBlocked(input.tenantId, capability, tx))) {
+        throw new AppError(
+          'Capability is not included in the tenant subscription plan',
+          409,
+          'SUBSCRIPTION_ENTITLEMENT_REQUIRED',
+        );
+      }
       const existing = await tx.tenantCapability.findUnique({
         where: {
           tenantId_capability: {
@@ -191,10 +229,14 @@ export class TenantCapabilityService {
             capability: capability as PrismaTenantCapabilityKey,
           },
         },
-        select: { enabled: true },
+        select: { enabled: true, source: true },
       });
       const previousEnabled = existing?.enabled === true;
-      if (previousEnabled === input.enabled) {
+      const isProvisionedModule = capability === 'inventory' || capability === 'catalog';
+      // A module suspension is an explicit decision even before the first grant
+      // or after a downgrade has already set the projected value to false.
+      if (previousEnabled === input.enabled &&
+          (!isProvisionedModule || existing?.source === 'administrative')) {
         return {
           tenantId: input.tenantId,
           capability,
@@ -214,12 +256,16 @@ export class TenantCapabilityService {
         create: {
           tenantId: input.tenantId,
           capability: capability as PrismaTenantCapabilityKey,
+          // An explicit human change always takes ownership of the row: the
+          // commercial reconciler must never override it afterwards.
+          source: 'administrative',
           enabled: input.enabled,
           enabledAt: input.enabled ? new Date() : null,
           enabledBy: input.actorUserId,
           reason: input.reason ?? null,
         },
         update: {
+          source: 'administrative',
           enabled: input.enabled,
           enabledAt: input.enabled ? new Date() : null,
           enabledBy: input.actorUserId,

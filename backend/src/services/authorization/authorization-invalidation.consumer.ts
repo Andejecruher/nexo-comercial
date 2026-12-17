@@ -143,7 +143,16 @@ export class AuthorizationInvalidationPoller {
     }
     if (options.immediate) await this.pollOnce();
     const intervalMs = this.options.intervalMs ?? 2_000;
-    this.timer = setInterval(() => void this.pollOnce(), intervalMs);
+    // A transient database outage (restart, failover) must not become an
+    // unhandled rejection that kills the API: log once per failed poll and
+    // retry on the next tick. The cursor is only advanced after success, so
+    // no invalidation is lost.
+    this.timer = setInterval(() => {
+      void this.pollOnce().catch((error: unknown) => {
+        const message = error instanceof Error ? error.message.split('\n')[0] : 'unknown error';
+        console.warn(`[AuthorizationInvalidation] poll failed; retrying: ${message}`);
+      });
+    }, intervalMs);
     this.timer.unref();
   }
 

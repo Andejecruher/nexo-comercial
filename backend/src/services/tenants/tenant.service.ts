@@ -97,10 +97,21 @@ export class TenantService {
     return toTenantDto(await this.tenants.update(id, data), this.logo);
   }
 
-  /** Administrative status change only; it grants no access to existing modules. */
+  /**
+   * Administrative status change only; it grants no access to existing modules.
+   * Transitions toward `pending` are never allowed: a tenant that left the
+   * onboarding state cannot silently re-enter it (reactivation is `active`).
+   */
   async updateStatus(id: string, status: unknown): Promise<TenantDto> {
     const parsed = TenantStatusSchema.parse(status);
-    await this.getById(id);
+    const current = await this.getById(id);
+    if (parsed !== current.status && parsed === 'pending') {
+      throw new AppError(
+        'A tenant cannot return to the pending state',
+        409,
+        'TENANT_STATUS_TRANSITION_INVALID',
+      );
+    }
     return toTenantDto(await this.tenants.updateStatus(id, parsed), this.logo);
   }
 }

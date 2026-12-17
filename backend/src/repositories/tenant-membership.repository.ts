@@ -85,6 +85,25 @@ export const TENANT_WORKFLOWS_EXECUTION_CANCEL_PERMISSION_SLUG =
  * original principal's authority to the actor who resumes, and it never
  * enables an autonomous trigger.
  */
+/** Read inventory master data, balances and movements of the authorized tenant. */
+export const TENANT_INVENTORY_READ_PERMISSION_SLUG = 'tenant.inventory.read';
+/** Create, edit and deactivate categories, products and variants. Never moves stock. */
+export const TENANT_INVENTORY_PRODUCTS_MANAGE_PERMISSION_SLUG =
+  'tenant.inventory.products.manage';
+/** Create, edit and deactivate warehouses and their locations. Never moves stock. */
+export const TENANT_INVENTORY_WAREHOUSES_MANAGE_PERMISSION_SLUG =
+  'tenant.inventory.warehouses.manage';
+/** Register inputs, outputs, adjustments, transfers and reversals. The only stock writer. */
+export const TENANT_INVENTORY_MOVEMENTS_MANAGE_PERMISSION_SLUG =
+  'tenant.inventory.movements.manage';
+
+/** Read the commercial catalog, publications and images of the authorized tenant. */
+export const TENANT_CATALOG_READ_PERMISSION_SLUG = 'tenant.catalog.read';
+/** Create/edit publications, prices, variants, images and storefront settings. */
+export const TENANT_CATALOG_MANAGE_PERMISSION_SLUG = 'tenant.catalog.manage';
+/** Publish, unpublish, archive publications and open the public storefront. */
+export const TENANT_CATALOG_PUBLISH_PERMISSION_SLUG = 'tenant.catalog.publish';
+
 export const TENANT_EXTERNAL_EFFECT_READ_PERMISSION_SLUG = 'tenant.tools.external.read';
 export const TENANT_EXTERNAL_EFFECT_REQUEST_PERMISSION_SLUG = 'tenant.tools.external.request';
 export const TENANT_EXTERNAL_EFFECT_APPROVE_PERMISSION_SLUG = 'tenant.tools.external.approve';
@@ -116,7 +135,56 @@ export const TENANT_ASSIGNABLE_PERMISSION_SLUGS: readonly string[] = [
   TENANT_WORKFLOWS_EXECUTION_READ_PERMISSION_SLUG,
   TENANT_WORKFLOWS_EXECUTION_CANCEL_PERMISSION_SLUG,
   TENANT_WORKFLOWS_EXECUTION_RESUME_PERMISSION_SLUG,
+  TENANT_INVENTORY_READ_PERMISSION_SLUG,
+  TENANT_INVENTORY_PRODUCTS_MANAGE_PERMISSION_SLUG,
+  TENANT_INVENTORY_WAREHOUSES_MANAGE_PERMISSION_SLUG,
+  TENANT_INVENTORY_MOVEMENTS_MANAGE_PERMISSION_SLUG,
+  TENANT_CATALOG_READ_PERMISSION_SLUG,
+  TENANT_CATALOG_MANAGE_PERMISSION_SLUG,
+  TENANT_CATALOG_PUBLISH_PERMISSION_SLUG,
 ];
+
+/**
+ * Initial Owner policy, explicitly approved for Phase 7.3.
+ *
+ * This is a closed allowlist of EXISTING tenant-scoped permissions. It is not
+ * derived from every permission whose slug starts with `tenant.`: adding a
+ * permission to the catalogue never widens the Owner role. Bump the version
+ * when the list changes.
+ *
+ * Excluded on purpose: outbound messaging, campaign execution, AI execution,
+ * workflow execution, external tools/providers, privileged reconciliations and
+ * every platform/global permission. Effective access is still subject to the
+ * tenant, membership, subscription, entitlement, capability, RBAC, global gate
+ * and budget checks of each module.
+ */
+export const TENANT_OWNER_PERMISSION_POLICY_VERSION = 'tenant-owner-v1';
+
+export const TENANT_OWNER_EXCLUDED_PERMISSION_SLUGS: readonly string[] = Object.freeze([
+  TENANT_MESSAGING_SEND_PERMISSION_SLUG,
+  TENANT_CAMPAIGNS_EXECUTE_PERMISSION_SLUG,
+]);
+
+export const TENANT_OWNER_PERMISSION_SLUGS: readonly string[] = Object.freeze([
+  TENANT_WORKSPACE_PERMISSION_SLUG,
+  TENANT_CRM_READ_PERMISSION_SLUG,
+  TENANT_CRM_WRITE_PERMISSION_SLUG,
+  TENANT_TICKETS_READ_PERMISSION_SLUG,
+  TENANT_TICKETS_MANAGE_PERMISSION_SLUG,
+  TENANT_MESSAGING_READ_PERMISSION_SLUG,
+  TENANT_CONVERSATIONS_MANAGE_PERMISSION_SLUG,
+  TENANT_CAMPAIGNS_READ_PERMISSION_SLUG,
+  TENANT_CAMPAIGNS_MANAGE_PERMISSION_SLUG,
+  TENANT_TEMPLATES_READ_PERMISSION_SLUG,
+  TENANT_TEMPLATES_MANAGE_PERMISSION_SLUG,
+  TENANT_INVENTORY_READ_PERMISSION_SLUG,
+  TENANT_INVENTORY_PRODUCTS_MANAGE_PERMISSION_SLUG,
+  TENANT_INVENTORY_WAREHOUSES_MANAGE_PERMISSION_SLUG,
+  TENANT_INVENTORY_MOVEMENTS_MANAGE_PERMISSION_SLUG,
+  TENANT_CATALOG_READ_PERMISSION_SLUG,
+  TENANT_CATALOG_MANAGE_PERMISSION_SLUG,
+  TENANT_CATALOG_PUBLISH_PERMISSION_SLUG,
+]);
 
 export interface TenantOwnerAccess {
   membershipId: string;
@@ -196,14 +264,69 @@ export async function tenantMemberHasPermission(
 }
 
 /**
- * Ensures the platform-created Owner membership and its sole safe workspace
- * permission inside a caller-owned transaction. Existing membership status is
- * never changed by provisioning or backfill.
+ * Grants the approved Owner allowlist to a tenant role.
+ *
+ * Only the explicit slugs of the policy are resolved, never a wildcard. It
+ * only adds rows: existing grants, custom roles and administrative decisions
+ * are preserved. Every slug must exist as an active system permission.
+ */
+async function grantTenantRolePermissions(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  tenantRoleId: string,
+  slugs: readonly string[],
+): Promise<void> {
+  const permissions = await tx.permission.findMany({
+    where: { slug: { in: [...slugs] } },
+    select: { id: true, slug: true, isActive: true, isSystem: true },
+  });
+  const bySlug = new Map(permissions.map((permission) => [permission.slug, permission]));
+
+  for (const slug of slugs) {
+    const permission = bySlug.get(slug);
+    if (!permission || !permission.isActive || !permission.isSystem) {
+      throw new Error(`TENANT_PERMISSION_NOT_CONFIGURED:${slug}`);
+    }
+    await tx.tenantRolePermission.upsert({
+      where: {
+        tenantId_tenantRoleId_permissionId: {
+          tenantId,
+          tenantRoleId,
+          permissionId: permission.id,
+        },
+      },
+      update: {},
+      create: { tenantId, tenantRoleId, permissionId: permission.id },
+    });
+  }
+}
+
+export async function grantTenantOwnerPermissions(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  tenantRoleId: string,
+): Promise<void> {
+  const slugs = TENANT_OWNER_PERMISSION_SLUGS;
+  if (new Set(slugs).size !== slugs.length) {
+    throw new Error('TENANT_OWNER_POLICY_DUPLICATED_PERMISSION');
+  }
+  for (const slug of TENANT_OWNER_EXCLUDED_PERMISSION_SLUGS) {
+    if (slugs.includes(slug)) throw new Error(`TENANT_OWNER_POLICY_FORBIDS_${slug}`);
+  }
+  await grantTenantRolePermissions(tx, tenantId, tenantRoleId, slugs);
+}
+
+/**
+ * Ensures the platform-created Owner membership and role inside a caller-owned
+ * transaction. Existing membership status is never changed by provisioning.
+ * New owners receive the approved allowlist; the historical backfill keeps its
+ * minimal workspace grant unless an operator applies the policy explicitly.
  */
 export async function ensureTenantOwnerAccess(
   tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
+  permissionSlugs: readonly string[] = TENANT_OWNER_PERMISSION_SLUGS,
 ): Promise<TenantOwnerAccess> {
   const existingMembership = await tx.tenantMembership.findUnique({
     where: { tenantId_userId: { tenantId, userId } },
@@ -233,25 +356,7 @@ export async function ensureTenantOwnerAccess(
     create: { tenantId, ...TENANT_OWNER_ROLE },
     select: { id: true },
   });
-  const permission = await tx.permission.findUnique({
-    where: { slug: TENANT_WORKSPACE_PERMISSION_SLUG },
-    select: { id: true, isActive: true, isSystem: true },
-  });
-  if (permission === null || !permission.isActive || !permission.isSystem) {
-    throw new Error('TENANT_WORKSPACE_PERMISSION_NOT_CONFIGURED');
-  }
-
-  await tx.tenantRolePermission.upsert({
-    where: {
-      tenantId_tenantRoleId_permissionId: {
-        tenantId,
-        tenantRoleId: role.id,
-        permissionId: permission.id,
-      },
-    },
-    update: {},
-    create: { tenantId, tenantRoleId: role.id, permissionId: permission.id },
-  });
+  await grantTenantRolePermissions(tx, tenantId, role.id, permissionSlugs);
   await tx.tenantMembershipRole.upsert({
     where: {
       tenantId_membershipId_tenantRoleId: {
