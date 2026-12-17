@@ -12,6 +12,7 @@ export interface PlatformTenantFilters {
   search?: string;
   status?: TenantStatus;
   limit?: number;
+  cursor?: string;
 }
 
 /**
@@ -19,7 +20,7 @@ export interface PlatformTenantFilters {
  * so changing filters quickly cannot show results from a previous query.
  */
 export function usePlatformTenants(filters: PlatformTenantFilters = {}) {
-  const { search, status, limit = 50 } = filters;
+  const { search, status, limit = 50, cursor } = filters;
   const [tenants, setTenants] = useState<PlatformTenantSummary[]>([]);
   const [meta, setMeta] = useState<TenantListMeta | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -35,6 +36,7 @@ export function usePlatformTenants(filters: PlatformTenantFilters = {}) {
     listTenants({
       ...(search ? { search } : {}),
       ...(status ? { status } : {}),
+      ...(cursor ? { cursor } : {}),
       limit,
       signal: controller.signal,
     })
@@ -51,7 +53,7 @@ export function usePlatformTenants(filters: PlatformTenantFilters = {}) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [search, status, limit, generation]);
+  }, [search, status, limit, cursor, generation]);
 
   return { tenants, meta, loading, error, reload };
 }

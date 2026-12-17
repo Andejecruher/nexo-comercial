@@ -22,10 +22,14 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 export default function PlatformTenantsPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<TenantStatus | 'all'>('all');
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors.at(-1);
   const { tenants, meta, loading, error, reload } = usePlatformTenants({
     ...(search.trim() ? { search: search.trim() } : {}),
     ...(status === 'all' ? {} : { status }),
+    ...(cursor ? { cursor } : {}),
   });
+  const resetPage = () => setCursors([]);
 
   return (
     <div className="space-y-6">
@@ -44,10 +48,19 @@ export default function PlatformTenantsPage() {
             placeholder="Buscar por nombre o slug"
             className="pl-9"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              resetPage();
+            }}
           />
         </div>
-        <Select value={status} onValueChange={(value) => setStatus(value as TenantStatus | 'all')}>
+        <Select
+          value={status}
+          onValueChange={(value) => {
+            setStatus(value as TenantStatus | 'all');
+            resetPage();
+          }}
+        >
           <SelectTrigger className="w-full sm:w-52" aria-label="Filtrar por estado">
             <SelectValue placeholder="Estado" />
           </SelectTrigger>
@@ -113,10 +126,27 @@ export default function PlatformTenantsPage() {
       </Card>
 
       {meta && (
-        <p className="text-xs text-muted-foreground">
-          {meta.count} empresa(s) en esta página
-          {meta.hasNextPage ? ' · hay más resultados, refiná la búsqueda' : ''}.
-        </p>
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span>
+            {meta.count} empresa(s) en esta página · página {cursors.length + 1}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={cursors.length === 0}
+            onClick={() => setCursors((prev) => prev.slice(0, -1))}
+          >
+            Anterior
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!meta.hasNextPage || !meta.nextCursor}
+            onClick={() => meta.nextCursor && setCursors((prev) => [...prev, meta.nextCursor!])}
+          >
+            Siguiente
+          </Button>
+        </div>
       )}
     </div>
   );

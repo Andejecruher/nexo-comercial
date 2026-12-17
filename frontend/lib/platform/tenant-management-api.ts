@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { apiClient, ApiError, type ApiResponse } from '@/lib/shared/api-client';
+import { unwrapEnvelope } from '@/lib/shared/api-envelope';
 
 /**
  * Platform tenant administration API client.
@@ -70,7 +71,7 @@ export const TENANT_STATUSES: readonly TenantStatus[] = [
 
 function unwrap<T>(response: ApiResponse<T>): T {
   if (!response.ok) throw new ApiError(response.status, response.message);
-  return response.data;
+  return unwrapEnvelope<T>(response.data);
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -140,9 +141,11 @@ export async function setTenantCapability(
 export async function updateTenantStatus(
   id: string,
   status: TenantStatus,
+  reason?: string,
 ): Promise<PlatformTenantDetail> {
   const response = await apiClient.patch<unknown>(`/tenants/${encodeURIComponent(id)}/status`, {
     status,
+    ...(reason ? { reason } : {}),
   });
   return parse(tenantDetailSchema, unwrap(response));
 }

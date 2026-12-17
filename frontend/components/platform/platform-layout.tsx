@@ -39,22 +39,23 @@ const NAV_GROUPS: { label: string; items: PlatformNavItem[] }[] = [
     label: 'Empresas',
     items: [
       { href: '/platform/tenants', label: 'Empresas', icon: Building2 },
-      { href: '/platform/usuarios', label: 'Usuarios', icon: Users, comingSoon: true },
+      { href: '/platform/usuarios', label: 'Usuarios', icon: Users },
     ],
   },
   {
     label: 'Comercial',
     items: [
-      { href: '/platform/planes', label: 'Planes', icon: CreditCard, comingSoon: true },
-      { href: '/platform/suscripciones', label: 'Suscripciones', icon: Receipt, comingSoon: true },
-      { href: '/platform/consumo', label: 'Consumo', icon: Gauge, comingSoon: true },
+      { href: '/platform/planes', label: 'Planes', icon: CreditCard },
+      { href: '/platform/suscripciones', label: 'Suscripciones', icon: Receipt },
+      { href: '/platform/cuotas', label: 'Cuotas', icon: Gauge },
+      { href: '/platform/consumo', label: 'Consumo', icon: Gauge },
     ],
   },
   {
     label: 'Operación',
     items: [
-      { href: '/platform/proveedores', label: 'Proveedores', icon: Plug, comingSoon: true },
-      { href: '/platform/auditoria', label: 'Auditoría', icon: ScrollText, comingSoon: true },
+      { href: '/platform/proveedores', label: 'Proveedores', icon: Plug },
+      { href: '/platform/auditoria', label: 'Auditoría', icon: ScrollText },
     ],
   },
   {

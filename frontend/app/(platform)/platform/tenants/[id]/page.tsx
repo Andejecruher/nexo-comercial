@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import { usePlatformTenant } from '@/hooks/platform/use-platform-tenant';
 import { TenantStatusBadge } from '@/components/platform/tenant-status-badge';
@@ -13,6 +13,13 @@ import {
   updateTenantStatus,
   type TenantStatus,
 } from '@/lib/platform/tenant-management-api';
+import { toast } from 'sonner';
+import { updateTenantBranding, updateTenantInfo } from '@/lib/platform/platform-admin-api';
+import {
+  BudgetPoliciesManager,
+  TenantMembershipsAndRoles,
+  TenantUsageTable,
+} from '@/components/platform/tenant-admin-sections';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -46,6 +53,23 @@ const CAPABILITY_LABELS: Record<string, string> = {
   human_approval: 'Aprobación humana',
 };
 
+const CAPABILITY_DESCRIPTIONS: Record<string, string> = {
+  crm: 'Contactos y CRM de la empresa. Requiere además permisos tenant.crm.*',
+  tickets: 'Casos/tickets. Requiere permisos tenant.tickets.*',
+  campaigns: 'Campañas comerciales (WhatsApp). Ejecutar requiere permiso específico.',
+  templates: 'Plantillas de mensajes.',
+  messaging_read: 'Lectura de mensajería.',
+  messaging_inbound: 'Mensajería entrante.',
+  messaging_outbound: 'Mensajería saliente — gate global TENANT_OUTBOUND_MESSAGING_ENABLED.',
+  messaging_media: 'Multimedia de mensajería.',
+  messaging_realtime: 'Tiempo real (websockets) de la empresa.',
+  ai_execution: 'Ejecución de IA — gate global; nunca habilita proveedores por sí sola.',
+  workflows_execution: 'Ejecución de workflows — gate global.',
+  external_tools: 'Herramientas externas — gate global default-off.',
+  provider_reconciliation: 'Reconciliación de proveedores — gate global default-off.',
+  human_approval: 'Aprobación humana de operaciones externas — gate global default-off.',
+};
+
 export default function PlatformTenantDetailPage() {
   const params = useParams<{ id: string }>();
   const tenantId = params.id;
@@ -54,15 +78,77 @@ export default function PlatformTenantDetailPage() {
 
   const [targetStatus, setTargetStatus] = useState<TenantStatus | undefined>(undefined);
   const [reason, setReason] = useState('');
+  const [statusReason, setStatusReason] = useState('');
   const [changingStatus, setChangingStatus] = useState(false);
   const [actionError, setActionError] = useState<string | undefined>(undefined);
+  const [infoForm, setInfoForm] = useState({
+    name: '',
+    contactEmail: '',
+    contactPhone: '',
+    timezone: '',
+    currency: '',
+  });
+  const [brandingForm, setBrandingForm] = useState({ primaryColor: '', secondaryColor: '' });
+  const [savingInfo, setSavingInfo] = useState(false);
+  const [savingBranding, setSavingBranding] = useState(false);
+
+  useEffect(() => {
+    if (!tenant) return;
+    setInfoForm({
+      name: tenant.name,
+      contactEmail: tenant.contactEmail,
+      contactPhone: tenant.contactPhone ?? '',
+      timezone: tenant.timezone,
+      currency: tenant.currency,
+    });
+    setBrandingForm({
+      primaryColor: tenant.branding.primaryColor,
+      secondaryColor: tenant.branding.secondaryColor,
+    });
+  }, [tenant]);
+
+  const saveInfo = async () => {
+    setSavingInfo(true);
+    try {
+      await updateTenantInfo(tenantId, {
+        name: infoForm.name.trim(),
+        contactEmail: infoForm.contactEmail.trim(),
+        contactPhone: infoForm.contactPhone.trim(),
+        timezone: infoForm.timezone.trim(),
+        currency: infoForm.currency.trim().toUpperCase(),
+      });
+      toast.success('Datos de la empresa actualizados.');
+      reload();
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : 'No se pudieron guardar los datos.');
+    } finally {
+      setSavingInfo(false);
+    }
+  };
+
+  const saveBranding = async () => {
+    setSavingBranding(true);
+    try {
+      await updateTenantBranding(tenantId, brandingForm);
+      toast.success('Branding actualizado.');
+      reload();
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : 'No se pudo guardar el branding.');
+    } finally {
+      setSavingBranding(false);
+    }
+  };
 
   const confirmStatusChange = async () => {
     if (!targetStatus) return;
     setChangingStatus(true);
     setActionError(undefined);
     try {
-      await updateTenantStatus(tenantId, targetStatus);
+      await updateTenantStatus(
+        tenantId,
+        targetStatus,
+        statusReason.trim() ? statusReason.trim() : undefined,
+      );
       setTargetStatus(undefined);
       reload();
     } catch (cause) {
@@ -134,6 +220,8 @@ export default function PlatformTenantDetailPage() {
                   <dd>{tenant.timezone}</dd>
                   <dt className="text-muted-foreground">Moneda</dt>
                   <dd>{tenant.currency}</dd>
+                  <dt className="text-muted-foreground">Propietario</dt>
+                  <dd className="break-all">{tenant.ownerId ?? 'Sin propietario registrado'}</dd>
                   <dt className="text-muted-foreground">Alta</dt>
                   <dd>{new Date(tenant.createdAt).toLocaleString()}</dd>
                   <dt className="text-muted-foreground">Última actualización</dt>
@@ -174,6 +262,95 @@ export default function PlatformTenantDetailPage() {
 
           <Card>
             <CardHeader>
+              <CardTitle>Editar datos generales</CardTitle>
+              <CardDescription>
+                Se guarda vía PATCH /tenants/:id y queda en auditoría.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm">
+                Nombre comercial
+                <Input
+                  value={infoForm.name}
+                  onChange={(e) => setInfoForm({ ...infoForm, name: e.target.value })}
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                Email de contacto
+                <Input
+                  type="email"
+                  value={infoForm.contactEmail}
+                  onChange={(e) => setInfoForm({ ...infoForm, contactEmail: e.target.value })}
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                Teléfono (vacío = sin teléfono)
+                <Input
+                  value={infoForm.contactPhone}
+                  onChange={(e) => setInfoForm({ ...infoForm, contactPhone: e.target.value })}
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                Zona horaria (IANA)
+                <Input
+                  value={infoForm.timezone}
+                  onChange={(e) => setInfoForm({ ...infoForm, timezone: e.target.value })}
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                Moneda (ISO 4217)
+                <Input
+                  value={infoForm.currency}
+                  onChange={(e) => setInfoForm({ ...infoForm, currency: e.target.value })}
+                />
+              </label>
+              <div className="flex items-end">
+                <Button
+                  onClick={() => void saveInfo()}
+                  disabled={savingInfo || !infoForm.name.trim() || !infoForm.contactEmail.trim()}
+                >
+                  {savingInfo ? 'Guardando…' : 'Guardar datos'}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Editar branding</CardTitle>
+              <CardDescription>
+                Colores hex de seis dígitos; se guarda vía PATCH /tenants/:id/branding.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-wrap items-end gap-3">
+              <label className="space-y-1 text-sm">
+                Color primario
+                <Input
+                  value={brandingForm.primaryColor}
+                  onChange={(e) =>
+                    setBrandingForm({ ...brandingForm, primaryColor: e.target.value })
+                  }
+                  className="w-40 font-mono"
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                Color secundario
+                <Input
+                  value={brandingForm.secondaryColor}
+                  onChange={(e) =>
+                    setBrandingForm({ ...brandingForm, secondaryColor: e.target.value })
+                  }
+                  className="w-40 font-mono"
+                />
+              </label>
+              <Button onClick={() => void saveBranding()} disabled={savingBranding}>
+                {savingBranding ? 'Guardando…' : 'Guardar branding'}
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
               <CardTitle>Estado de la empresa</CardTitle>
               <CardDescription>
                 Cambiar el estado es una acción de plataforma auditada. Solo una empresa activa
@@ -199,8 +376,17 @@ export default function PlatformTenantDetailPage() {
                   ))}
                 </SelectContent>
               </Select>
+              <Input
+                aria-label="Motivo del cambio de estado"
+                placeholder="Motivo (se registra en auditoría)"
+                className="w-72"
+                value={statusReason}
+                onChange={(e) => setStatusReason(e.target.value)}
+                maxLength={500}
+              />
               <p className="text-xs text-muted-foreground">
-                Seleccioná un estado distinto para confirmar el cambio.
+                Seleccioná un estado distinto para confirmar el cambio. Una empresa no puede volver
+                a «pending».
               </p>
             </CardContent>
           </Card>
@@ -242,7 +428,11 @@ export default function PlatformTenantDetailPage() {
                           {CAPABILITY_LABELS[row.capability] ?? row.capability}
                         </p>
                         <p className="text-xs text-muted-foreground">
+                          {CAPABILITY_DESCRIPTIONS[row.capability]}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
                           <code>{row.capability}</code>
+                          {row.enabledBy ? ` · habilitada por ${row.enabledBy.slice(0, 8)}…` : ''}
                           {row.enabledAt
                             ? ` · desde ${new Date(row.enabledAt).toLocaleString()}`
                             : ''}
@@ -280,6 +470,12 @@ export default function PlatformTenantDetailPage() {
               </ul>
             </CardContent>
           </Card>
+
+          <TenantMembershipsAndRoles tenantId={tenantId} />
+
+          <BudgetPoliciesManager tenantId={tenantId} />
+
+          <TenantUsageTable tenantId={tenantId} />
         </>
       )}
 
