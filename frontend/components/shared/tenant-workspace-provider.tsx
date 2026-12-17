@@ -74,9 +74,17 @@ export function TenantWorkspaceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshTenants();
+    void (async () => {
+      await refreshTenants();
+      const state = useTenantWorkspaceStore.getState();
+      // A single-workspace account lands directly in its workspace; with more
+      // than one the switcher stays the explicit choice.
+      if (state.tenants.length === 1 && state.tenantId === undefined) {
+        await selectTenant(state.tenants[0]!.id);
+      }
+    })();
     return () => abortRef.current?.abort();
-  }, [refreshTenants]);
+  }, [refreshTenants, selectTenant]);
 
   const reset = useCallback(() => {
     abortRef.current?.abort();

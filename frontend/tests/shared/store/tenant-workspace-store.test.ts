@@ -27,7 +27,9 @@ function context(
       campaigns: false,
       templates: false,
       messagingRealtime: false,
-            aiExecution: false,
+      aiExecution: false,
+      inventory: false,
+      catalog: false,
     },
     branding: { primaryColor: '#112233', secondaryColor: '#445566' },
     kind: 'tenant',
@@ -55,7 +57,9 @@ describe('tenant workspace store', () => {
       campaigns: false,
       templates: false,
       messagingRealtime: false,
-            aiExecution: false,
+      aiExecution: false,
+      inventory: false,
+      catalog: false,
     });
   });
 
@@ -144,6 +148,8 @@ describe('tenant workspace store', () => {
             templates: false,
             messagingRealtime: false,
             aiExecution: false,
+            inventory: false,
+            catalog: false,
           },
           branding: { primaryColor: '#000000', secondaryColor: '#ffffff' },
         },

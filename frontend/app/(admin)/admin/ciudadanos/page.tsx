@@ -1,9 +1,9 @@
-import { CitizensView } from '@/components/ciudadanos/citizens-view';
+import { TenantCrmView } from '@/components/workspace/tenant-crm-view';
 
 export default function AdminCiudadanosPage() {
   return (
     <div className="h-full">
-      <CitizensView />
+      <TenantCrmView />
     </div>
   );
 }

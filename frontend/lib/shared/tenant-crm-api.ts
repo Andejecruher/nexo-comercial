@@ -1,5 +1,6 @@
 import { apiClient } from './api-client';
 import type { TenantCapabilities, TenantWorkspaceContext } from './tenant-workspace-api';
+import { unwrapEnvelope } from '@/lib/shared/api-envelope';
 
 /**
  * Tenant CRM HTTP client (Phase 2.3.2).
@@ -96,7 +97,7 @@ function headers(tenantId: string): Record<string, string> {
 
 function unwrap<T>(response: Awaited<ReturnType<typeof apiClient.get<T>>>): T {
   if (!response.ok) throw new Error(response.message || `HTTP ${response.status}`);
-  return response.data;
+  return unwrapEnvelope<T>(response.data);
 }
 
 const BASE = '/tenant/crm';
@@ -177,6 +178,190 @@ export async function listCrmDepartments(
       signal,
     }),
   );
+}
+
+export interface TenantCrmContactInput {
+  phone?: string;
+  name?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  neighborhoodId?: string;
+  interests?: string[];
+  consentGiven?: boolean;
+}
+
+export async function getCrmContact(
+  tenantId: string,
+  contactId: string,
+  signal?: AbortSignal,
+): Promise<TenantCrmContact> {
+  const response = await apiClient.get<{ citizen: TenantCrmContact }>(
+    `${BASE}/contacts/${encodeURIComponent(contactId)}`,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response).citizen;
+}
+
+export async function updateCrmContact(
+  tenantId: string,
+  contactId: string,
+  input: TenantCrmContactInput,
+  signal?: AbortSignal,
+): Promise<TenantCrmContact> {
+  const response = await apiClient.patch<{ citizen: TenantCrmContact }>(
+    `${BASE}/contacts/${encodeURIComponent(contactId)}`,
+    input,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response).citizen;
+}
+
+/**
+ * Contact deletion is intentionally NOT exposed: the backend blocks it with
+ * 409 CRM_DELETE_BLOCKED_DEPENDENCY until dependent modules are isolated.
+ */
+export const CRM_DELETE_BLOCKED_REASON =
+  'La eliminación de contactos está bloqueada por el servidor hasta aislar los módulos dependientes.';
+
+export async function assignCrmTag(
+  tenantId: string,
+  contactId: string,
+  tagId: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const response = await apiClient.post<unknown>(
+    `${BASE}/contacts/${encodeURIComponent(contactId)}/tags/${encodeURIComponent(tagId)}`,
+    undefined,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response);
+}
+
+export async function removeCrmTag(
+  tenantId: string,
+  contactId: string,
+  tagId: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const response = await apiClient.delete<unknown>(
+    `${BASE}/contacts/${encodeURIComponent(contactId)}/tags/${encodeURIComponent(tagId)}`,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response);
+}
+
+export async function bulkCrmTags(
+  tenantId: string,
+  input: { citizenIds: string[]; tagIds: string[]; operation: 'assign' | 'remove' },
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const response = await apiClient.post<unknown>(`${BASE}/contacts/bulk-tags`, input, {
+    headers: headers(tenantId),
+    signal,
+  });
+  return unwrap(response);
+}
+
+export async function updateCrmTag(
+  tenantId: string,
+  tagId: string,
+  input: { name?: string; description?: string; color?: string },
+  signal?: AbortSignal,
+): Promise<TenantCrmTag> {
+  const response = await apiClient.patch<{ tag: TenantCrmTag }>(
+    `${BASE}/tags/${encodeURIComponent(tagId)}`,
+    input,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response).tag;
+}
+
+export async function deleteCrmTag(
+  tenantId: string,
+  tagId: string,
+  signal?: AbortSignal,
+): Promise<TenantCrmTag> {
+  const response = await apiClient.delete<{ tag: TenantCrmTag }>(
+    `${BASE}/tags/${encodeURIComponent(tagId)}`,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response).tag;
+}
+
+export interface TenantCrmDepartmentInput {
+  slug: string;
+  name: string;
+  description?: string;
+  isActive?: boolean;
+  keywords?: string[];
+  schedule?: unknown;
+  scheduleExceptions?: unknown;
+}
+
+export async function getCrmDepartment(
+  tenantId: string,
+  departmentId: string,
+  signal?: AbortSignal,
+): Promise<TenantCrmDepartment> {
+  const response = await apiClient.get<{ department: TenantCrmDepartment }>(
+    `${BASE}/departments/${encodeURIComponent(departmentId)}`,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response).department;
+}
+
+export async function createCrmDepartment(
+  tenantId: string,
+  input: TenantCrmDepartmentInput,
+  signal?: AbortSignal,
+): Promise<TenantCrmDepartment> {
+  const response = await apiClient.post<{ department: TenantCrmDepartment }>(
+    `${BASE}/departments`,
+    input,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response).department;
+}
+
+export async function updateCrmDepartment(
+  tenantId: string,
+  departmentId: string,
+  input: Partial<Omit<TenantCrmDepartmentInput, 'slug'>>,
+  signal?: AbortSignal,
+): Promise<TenantCrmDepartment> {
+  const response = await apiClient.patch<{ department: TenantCrmDepartment }>(
+    `${BASE}/departments/${encodeURIComponent(departmentId)}`,
+    input,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response).department;
+}
+
+export async function deactivateCrmDepartment(
+  tenantId: string,
+  departmentId: string,
+  signal?: AbortSignal,
+): Promise<TenantCrmDepartment> {
+  const response = await apiClient.post<{ department: TenantCrmDepartment }>(
+    `${BASE}/departments/${encodeURIComponent(departmentId)}/deactivate`,
+    undefined,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response).department;
+}
+
+export async function getCrmDepartmentAvailability(
+  tenantId: string,
+  slug: string,
+  at: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const params = new URLSearchParams({ slug, at });
+  const response = await apiClient.get<unknown>(
+    `${BASE}/departments/availability?${params.toString()}`,
+    { headers: headers(tenantId), signal },
+  );
+  return unwrap(response);
 }
 
 /** Shared geographic catalog: read-only from a tenant workspace. */

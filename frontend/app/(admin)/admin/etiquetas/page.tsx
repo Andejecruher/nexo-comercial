@@ -1,9 +1,8 @@
-import { TagsView } from '@/components/etiquetas/tags-view';
-
+import { TenantTagsView } from '@/components/workspace/tenant-crm-catalog-views';
 export default function AdminEtiquetasPage() {
   return (
     <div className="h-full">
-      <TagsView />
+      <TenantTagsView />
     </div>
   );
 }

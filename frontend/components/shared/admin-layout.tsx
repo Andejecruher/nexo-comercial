@@ -80,6 +80,18 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
       title: 'Casos — Nexo Comercial',
       subtitle: 'Gestión de whatsapp · Reportes ciudadanos y seguimiento operativo',
     },
+    '/admin/inventario': {
+      title: 'Inventario — Nexo Comercial',
+      subtitle: 'Productos, almacenes, existencias y movimientos',
+    },
+    '/admin/catalogo': {
+      title: 'Catálogo comercial — Nexo Comercial',
+      subtitle: 'Publicaciones, precios e imágenes de tu escaparate',
+    },
+    '/admin/suscripcion': {
+      title: 'Mi suscripción — Nexo Comercial',
+      subtitle: 'Plan, periodos, pagos y documentos internos',
+    },
     '/admin/ciudadanos': {
       title: 'Directorio Ciudadano — Nexo Comercial',
       subtitle: 'Gestión de whatsapp · Personas registradas para atención y participación',

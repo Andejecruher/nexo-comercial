@@ -1,9 +1,9 @@
-import { ConversationsInboxView } from '@/components/conversaciones/conversations-inbox-view';
+import { TenantConversationsView } from '@/components/workspace/tenant-conversations-view';
 
-export default function AdminConversacionesPage() {
+export default function AdminConversacionesListPage() {
   return (
-    <div className="h-full">
-      <ConversationsInboxView />
+    <div className="h-full min-h-0 min-w-0 overflow-hidden">
+      <TenantConversationsView />
     </div>
   );
 }

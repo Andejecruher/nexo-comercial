@@ -13,6 +13,10 @@ const files = (directory) =>
       : [path.join(directory, entry.name)],
   );
 const appFiles = files(path.join(root, 'app'));
+// SaaS tenant-workspace layer (Phase 2.9+): components/hooks grouped under
+// `workspace` serve the literal `admin` route section and are an accepted
+// organization alias, not a new route section.
+const WORKSPACE_ALIAS = 'workspace';
 const sections = new Set(
   appFiles.flatMap((file) =>
     path
@@ -21,6 +25,7 @@ const sections = new Set(
       .filter((part) => part && !part.startsWith('(') && !part.startsWith('[')),
   ),
 );
+sections.add(WORKSPACE_ALIAS);
 const sourceFiles = () =>
   layers.flatMap((layer) =>
     existsSync(path.join(root, layer)) ? files(path.join(root, layer)) : [],

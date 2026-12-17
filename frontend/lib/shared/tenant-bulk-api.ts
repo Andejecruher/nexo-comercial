@@ -1,5 +1,6 @@
 import { apiClient } from './api-client';
 import type { TenantWorkspaceContext } from './tenant-workspace-api';
+import { unwrapEnvelope } from '@/lib/shared/api-envelope';
 
 /**
  * Tenant bulk actions HTTP client (Phase 2.7F).
@@ -142,7 +143,7 @@ function headers(tenantId: string, idempotencyKey?: string): Record<string, stri
 
 function unwrap<T>(response: Awaited<ReturnType<typeof apiClient.get<T>>>): T {
   if (!response.ok) throw new Error(response.message || `HTTP ${response.status}`);
-  return response.data;
+  return unwrapEnvelope<T>(response.data);
 }
 
 function queryString(query: Record<string, string | number | undefined>): string {

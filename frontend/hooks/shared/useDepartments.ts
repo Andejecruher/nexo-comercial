@@ -12,8 +12,37 @@ import {
   departmentsApi,
   type UpdateDepartmentPayload,
 } from '@/lib/shared/catalog-api';
+import {
+  createCrmDepartment,
+  deactivateCrmDepartment,
+  listCrmDepartments,
+  updateCrmDepartment,
+  type TenantCrmDepartment,
+} from '@/lib/shared/tenant-crm-api';
+import { useTenantWorkspaceStore } from '@/store/shared/use-tenant-workspace-store';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+
+/** Maps the tenant CRM shape onto the legacy panel shape used by the views. */
+function toDepartment(department: TenantCrmDepartment): Department {
+  return {
+    id: department.id,
+    slug: department.slug,
+    name: department.name,
+    ...(department.description !== undefined ? { description: department.description } : {}),
+    isActive: department.isActive,
+    keywords: department.keywords,
+    schedule: [],
+    scheduleExceptions: [],
+    createdAt: department.createdAt,
+    updatedAt: department.updatedAt,
+  };
+}
+
+const failure = (error: unknown) => ({
+  ok: false as const,
+  message: error instanceof Error ? error.message : 'Error inesperado',
+});
 
 export interface UseDepartmentsOptions {
   autoFetch?: boolean;
@@ -22,6 +51,10 @@ export interface UseDepartmentsOptions {
 
 export function useDepartments(options: UseDepartmentsOptions = {}) {
   const { autoFetch = true, pageSize = 50 } = options;
+  const tenantId = useTenantWorkspaceStore((state) => state.tenantId);
+  const workspacePhase = useTenantWorkspaceStore((state) => state.phase);
+  const tenants = useTenantWorkspaceStore((state) => state.tenants);
+  const workspaceGeneration = useTenantWorkspaceStore((state) => state.generation);
 
   // ─── State ─────────────────────────────────────────────────────────────────
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -51,6 +84,45 @@ export function useDepartments(options: UseDepartmentsOptions = {}) {
       const isActiveParam =
         activeFilter === 'active' ? true : activeFilter === 'inactive' ? false : undefined;
 
+      if (
+        tenantId === undefined &&
+        (workspaceGeneration === 0 ||
+          tenants.length > 0 ||
+          workspacePhase === 'loading' ||
+          workspacePhase === 'transitioning')
+      ) {
+        // A tenant workspace is resolving (or exists): the global panel route
+        // is neither authorized nor the right source. Wait for selection.
+        setLoading(false);
+        return;
+      }
+
+      if (tenantId) {
+        try {
+          const page = await listCrmDepartments(tenantId, {
+            limit,
+            ...(targetCursor !== undefined ? { cursor: targetCursor } : {}),
+            ...(search.trim() ? { search: search.trim() } : {}),
+          });
+          const rows = page.items.map(toDepartment);
+          setDepartments(
+            isActiveParam === undefined
+              ? rows
+              : rows.filter((department) => department.isActive === isActiveParam),
+          );
+          setCursor(page.meta.nextCursor);
+          setHasNextPage(page.meta.hasNextPage);
+          setTotalCount(page.meta.count);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Error al cargar departamentos';
+          setError(message);
+          toast.error('Error al cargar departamentos', { description: message });
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
       const result = await departmentsApi.list({
         limit,
         cursor: targetCursor,
@@ -70,7 +142,7 @@ export function useDepartments(options: UseDepartmentsOptions = {}) {
 
       setLoading(false);
     },
-    [pageSize, search, activeFilter],
+    [pageSize, search, activeFilter, tenantId, tenants.length, workspacePhase, workspaceGeneration],
   );
 
   useEffect(() => {
@@ -131,7 +203,20 @@ export function useDepartments(options: UseDepartmentsOptions = {}) {
 
       setDepartments((prev) => [optimisticDepartment, ...prev]);
 
-      const result = await departmentsApi.create(payload);
+      const result = tenantId
+        ? await createCrmDepartment(tenantId, {
+            slug: payload.slug,
+            name: payload.name,
+            ...(payload.description !== undefined ? { description: payload.description } : {}),
+            isActive: payload.isActive ?? true,
+            ...(payload.keywords !== undefined ? { keywords: payload.keywords } : {}),
+          })
+            .then((department) => ({
+              ok: true as const,
+              data: { department: toDepartment(department) },
+            }))
+            .catch(failure)
+        : await departmentsApi.create(payload);
 
       if (result.ok) {
         // Replace optimistic with real, then refresh to get accurate pagination
@@ -149,7 +234,7 @@ export function useDepartments(options: UseDepartmentsOptions = {}) {
         return { success: false, error: result.message };
       }
     },
-    [firstPage],
+    [firstPage, tenantId],
   );
 
   const updateDepartment = useCallback(
@@ -168,7 +253,19 @@ export function useDepartments(options: UseDepartmentsOptions = {}) {
         ),
       );
 
-      const result = await departmentsApi.update(id, payload);
+      const result = tenantId
+        ? await updateCrmDepartment(tenantId, id, {
+            ...(payload.name !== undefined ? { name: payload.name } : {}),
+            ...(payload.description !== undefined ? { description: payload.description } : {}),
+            ...(payload.isActive !== undefined ? { isActive: payload.isActive } : {}),
+            ...(payload.keywords !== undefined ? { keywords: payload.keywords } : {}),
+          })
+            .then((department) => ({
+              ok: true as const,
+              data: { department: toDepartment(department) },
+            }))
+            .catch(failure)
+        : await departmentsApi.update(id, payload);
 
       if (result.ok) {
         // Replace with real data
@@ -184,7 +281,7 @@ export function useDepartments(options: UseDepartmentsOptions = {}) {
         return { success: false, error: result.message };
       }
     },
-    [departments],
+    [departments, tenantId],
   );
 
   const toggleDepartment = useCallback(
@@ -209,9 +306,17 @@ export function useDepartments(options: UseDepartmentsOptions = {}) {
       );
 
       // Si desactiva, usa DELETE. Si activa, usa PATCH
-      const result = newState
-        ? await departmentsApi.update(id, { isActive: true })
-        : await departmentsApi.delete(id);
+      const result = tenantId
+        ? newState
+          ? await updateCrmDepartment(tenantId, id, { isActive: true })
+              .then(() => ({ ok: true as const }))
+              .catch(failure)
+          : await deactivateCrmDepartment(tenantId, id)
+              .then(() => ({ ok: true as const }))
+              .catch(failure)
+        : newState
+          ? await departmentsApi.update(id, { isActive: true })
+          : await departmentsApi.delete(id);
 
       if (result.ok) {
         // Success - optimistic update ya está aplicado
@@ -233,7 +338,7 @@ export function useDepartments(options: UseDepartmentsOptions = {}) {
         return { success: false, error: result.message };
       }
     },
-    [departments, cursorHistory, fetchDepartments],
+    [departments, cursorHistory, fetchDepartments, tenantId],
   );
 
   return {

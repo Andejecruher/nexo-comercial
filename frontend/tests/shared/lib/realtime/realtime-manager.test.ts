@@ -125,7 +125,10 @@ describe('RealtimeManager', () => {
     useSubscriptionStore.setState({ activeRooms: new Set(), roomReferences: new Map() });
     vi.clearAllMocks();
     window.localStorage.clear();
-    window.localStorage.setItem('vc_user', JSON.stringify({ id: 'test-user' }));
+    window.localStorage.setItem(
+      'vc_user',
+      JSON.stringify({ id: 'test-user', roles: ['OPERADOR_CHAT'] }),
+    );
     mockApiGet.mockResolvedValue(buildCatchUpResponse([]));
   });
 

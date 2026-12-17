@@ -1,5 +1,6 @@
 import { apiClient, tryRefreshToken, SESSION_EXPIRED_EVENT } from '@/lib/shared/api-client';
 import { authStorage } from '@/lib/shared/auth-storage';
+import { hasPanelAccess } from '@/lib/shared/panel-access';
 import { useActiveConversationStore } from '@/store/shared/use-active-conversation-store';
 import { useConnectionStore } from '@/store/shared/use-connection-store';
 import {
@@ -8,6 +9,7 @@ import {
 } from '@/store/shared/use-notification-store';
 import { usePresenceStore } from '@/store/shared/use-presence-store';
 import { useSubscriptionStore } from '@/store/shared/use-subscription-store';
+import { useTenantWorkspaceStore } from '@/store/shared/use-tenant-workspace-store';
 import { io, type Socket } from 'socket.io-client';
 import { EventRouter } from '@/lib/shared/realtime/event-router';
 import { deriveUserEvents } from '@/lib/shared/realtime/realtime-user-events';
@@ -453,8 +455,15 @@ export class RealtimeManager {
    */
   private async catchUpNotifications(): Promise<void> {
     if (typeof window === 'undefined') return;
-    const userId = authStorage.getUser()?.id;
-    if (!userId) return;
+    // The catch-up replay endpoint is a platform-panel route. A tenant
+    // workspace has its own notification center (`/tenant/notifications`),
+    // so calling the global route would only produce a 403.
+    // Tenant Owners have no panel role: the replay route is not theirs even
+    // before the workspace selection finishes.
+    const currentUser = authStorage.getUser();
+    if (!currentUser || !hasPanelAccess(currentUser.roles)) return;
+    if (useTenantWorkspaceStore.getState().tenantId !== undefined) return;
+    const userId = currentUser.id;
     const storageKey = NOTIFICATIONS_LAST_SEEN_KEY + ':v2:' + userId;
     try {
       const saved = window.localStorage.getItem(storageKey) ?? undefined;

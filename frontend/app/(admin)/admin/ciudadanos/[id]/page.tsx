@@ -1,4 +1,4 @@
-import { CitizenProfilePageView } from '@/components/ciudadanos/citizen-profile-page-view';
+import { TenantCrmDetailView } from '@/components/workspace/tenant-crm-detail-view';
 
 interface CitizenProfilePageProps {
   params: Promise<{ id: string }>;
@@ -6,10 +6,9 @@ interface CitizenProfilePageProps {
 
 export default async function CitizenProfilePage({ params }: CitizenProfilePageProps) {
   const { id } = await params;
-
   return (
     <div className="h-full">
-      <CitizenProfilePageView citizenId={id} />
+      <TenantCrmDetailView contactId={id} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { apiClient } from './api-client';
+import { unwrapEnvelope } from '@/lib/shared/api-envelope';
 
 /**
  * Tenant workspace context (frontend).
@@ -19,6 +20,8 @@ export interface TenantCapabilities {
   messagingMedia: boolean;
   messagingRealtime: boolean;
   aiExecution: boolean;
+  inventory: boolean;
+  catalog: boolean;
 }
 
 export interface TenantBranding {
@@ -76,6 +79,8 @@ export const DISABLED_CAPABILITIES: Readonly<TenantCapabilities> = Object.freeze
   messagingMedia: false,
   messagingRealtime: false,
   aiExecution: false,
+  inventory: false,
+  catalog: false,
 });
 
 export const DEFAULT_BRANDING: Readonly<TenantBranding> = Object.freeze({
@@ -89,7 +94,7 @@ export function disabledCapabilities(): TenantCapabilities {
 
 function unwrap<T>(response: Awaited<ReturnType<typeof apiClient.get<T>>>): T {
   if (!response.ok) throw new Error(response.message || `HTTP ${response.status}`);
-  return response.data;
+  return unwrapEnvelope<T>(response.data);
 }
 
 /** Tenants the authenticated identity is a member of (authorized by the API). */

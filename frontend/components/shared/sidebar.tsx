@@ -53,6 +53,8 @@ type NavChild = {
   requiredPermissions?: Permission[];
   requiredRoles?: UserRole[];
   requiredCapabilities?: WorkspaceCapability[];
+  /** Permisos tenant-aware (`tenant.*`): visibles si el panel no los otorga pero el workspace sí. */
+  tenantPermissions?: string[];
   /** Sin pantalla ni contrato todavía: se muestra deshabilitada, nunca enlazada. */
   comingSoon?: boolean;
 };
@@ -64,6 +66,7 @@ type NavItem = {
   children?: NavChild[];
   requiredPermissions?: Permission[];
   requiredRoles?: UserRole[];
+  tenantPermissions?: string[];
 };
 
 const NAV_ITEMS: NavItem[] = [
@@ -82,24 +85,32 @@ const NAV_ITEMS: NavItem[] = [
         label: 'Bandeja de entrada',
         href: '/admin/conversaciones',
         requiredPermissions: ['conversaciones.view'],
+        tenantPermissions: ['tenant.messaging.read'],
+        requiredCapabilities: ['messagingRead'],
       },
       {
         icon: Tickets,
         label: 'Tickets',
         href: '/admin/tickets',
         requiredPermissions: ['tickets.view'],
+        tenantPermissions: ['tenant.tickets.read', 'tenant.tickets.manage'],
+        requiredCapabilities: ['tickets'],
       },
       {
         icon: Users,
         label: 'Ciudadanos',
         href: '/admin/ciudadanos',
         requiredPermissions: ['ciudadanos.view'],
+        tenantPermissions: ['tenant.crm.read'],
+        requiredCapabilities: ['crm'],
       },
       {
         icon: Megaphone,
         label: 'Crear Campana',
         href: '/admin/campanas',
         requiredPermissions: ['campanas_whatsapp.view'],
+        tenantPermissions: ['tenant.campaigns.read', 'tenant.campaigns.manage'],
+        requiredCapabilities: ['campaigns'],
       },
       {
         icon: MessagesSquare,
@@ -112,6 +123,8 @@ const NAV_ITEMS: NavItem[] = [
         label: 'Plantillas',
         href: '/admin/plantillas',
         requiredPermissions: ['plantillas.view'],
+        tenantPermissions: ['tenant.templates.read', 'tenant.templates.manage'],
+        requiredCapabilities: ['templates'],
       },
     ],
   },
@@ -135,13 +148,15 @@ const NAV_ITEMS: NavItem[] = [
         icon: Boxes,
         label: 'Inventario',
         href: '/admin/inventario',
-        comingSoon: true,
+        tenantPermissions: ['tenant.inventory.read', 'tenant.inventory.products.manage'],
+        requiredCapabilities: ['inventory'],
       },
       {
         icon: LayoutGrid,
         label: 'Catálogo comercial',
         href: '/admin/catalogo',
-        comingSoon: true,
+        tenantPermissions: ['tenant.catalog.read', 'tenant.catalog.manage'],
+        requiredCapabilities: ['catalog'],
       },
       {
         icon: FileText,
@@ -165,7 +180,6 @@ const NAV_ITEMS: NavItem[] = [
         icon: CreditCard,
         label: 'Mi suscripción',
         href: '/admin/suscripcion',
-        comingSoon: true,
       },
     ],
   },
@@ -178,6 +192,7 @@ const NAV_ITEMS: NavItem[] = [
         label: 'Configuración',
         href: '/admin/configuracion',
         requiredPermissions: ['configuracion.view'],
+        tenantPermissions: ['tenant.crm.read'],
         children: [
           {
             icon: Users,
@@ -190,18 +205,24 @@ const NAV_ITEMS: NavItem[] = [
             label: 'Departamentos',
             href: '/admin/departamentos',
             requiredPermissions: ['departamentos.view'],
+            tenantPermissions: ['tenant.crm.read'],
+            requiredCapabilities: ['crm'],
           },
           {
             icon: MapPin,
             label: 'Territorio',
             href: '/admin/barrios',
             requiredPermissions: ['barrios.view'],
+            tenantPermissions: ['tenant.crm.read'],
+            requiredCapabilities: ['crm'],
           },
           {
             icon: Tag,
             label: 'Etiquetas',
             href: '/admin/etiquetas',
             requiredPermissions: ['etiquetas.view'],
+            tenantPermissions: ['tenant.crm.read'],
+            requiredCapabilities: ['crm'],
           },
           {
             icon: Bot,
@@ -265,19 +286,34 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
     [],
   );
 
-  const canShowChild = (child: NavChild): boolean =>
-    (!child.requiredPermissions ||
-      child.requiredPermissions.some((permission) => can(permission))) &&
-    (!child.requiredRoles || child.requiredRoles.some((role) => roles.includes(role)));
+  const canShowChild = (child: NavChild): boolean => {
+    const panelVisible =
+      (!child.requiredPermissions ||
+        child.requiredPermissions.some((permission) => can(permission))) &&
+      (!child.requiredRoles || child.requiredRoles.some((role) => roles.includes(role)));
+    // Tenant-aware visibility is a UI affordance only; the backend still
+    // authorizes every request against the workspace context.
+    const tenantVisible =
+      !!child.tenantPermissions &&
+      child.tenantPermissions.some((permission) => workspace.permissions.includes(permission));
+    return panelVisible || tenantVisible;
+  };
 
   const filterChild = (child: NavChild): NavChild =>
     child.children
       ? { ...child, children: child.children.filter(canShowChild).map(filterChild) }
       : child;
 
-  const canShowItem = (item: NavItem) =>
-    (!item.requiredPermissions || item.requiredPermissions.some((permission) => can(permission))) &&
-    (!item.requiredRoles || item.requiredRoles.some((role) => roles.includes(role)));
+  const canShowItem = (item: NavItem) => {
+    const panelVisible =
+      (!item.requiredPermissions ||
+        item.requiredPermissions.some((permission) => can(permission))) &&
+      (!item.requiredRoles || item.requiredRoles.some((role) => roles.includes(role)));
+    const tenantVisible =
+      !!item.tenantPermissions &&
+      item.tenantPermissions.some((permission) => workspace.permissions.includes(permission));
+    return panelVisible || tenantVisible;
+  };
 
   const visibleNavItems = NAV_ITEMS.filter(canShowItem)
     .map((item) =>

@@ -1,5 +1,6 @@
 import { apiClient } from './api-client';
 import type { TenantCapabilities, TenantWorkspaceContext } from './tenant-workspace-api';
+import { unwrapEnvelope } from '@/lib/shared/api-envelope';
 
 /**
  * Tenant tickets HTTP client (Phase 2.5D).
@@ -158,7 +159,7 @@ function headers(tenantId: string): Record<string, string> {
 
 function unwrap<T>(response: Awaited<ReturnType<typeof apiClient.get<T>>>): T {
   if (!response.ok) throw new Error(response.message || `HTTP ${response.status}`);
-  return response.data;
+  return unwrapEnvelope<T>(response.data);
 }
 
 function queryString(query: Record<string, string | number | undefined>): string {

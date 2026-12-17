@@ -1,9 +1,8 @@
-import { NeighborhoodsView } from '@/components/barrios/neighborhoods-view';
-
+import { TenantNeighborhoodsView } from '@/components/workspace/tenant-crm-catalog-views';
 export default function AdminBarriosPage() {
   return (
     <div className="h-full">
-      <NeighborhoodsView />
+      <TenantNeighborhoodsView />
     </div>
   );
 }
