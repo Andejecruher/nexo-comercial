@@ -3,8 +3,7 @@ import { PrismaClient } from '@prisma/client';
 /**
  * RBAC Role Seed — Nexo Comercial
  *
- * Define los roles del sistema. Se persisten con `upsert` usando `slug`
- * como clave única.
+ * Define los roles del sistema; el slug es su clave estable.
  */
 export interface RoleDef {
   readonly name: string;
@@ -42,21 +41,8 @@ export const PANEL_ROLES: readonly RoleDef[] = [
 ];
 
 /**
- * Persiste los roles del sistema.
- * Usa `upsert` por `slug` dentro de una transacción para atomicidad.
+ * Instala los roles del sistema que falten.
  */
 export async function seedRoles(prisma: PrismaClient): Promise<void> {
-  await prisma.$transaction(
-    PANEL_ROLES.map((role) =>
-      prisma.role.upsert({
-        where: { slug: role.slug },
-        update: { name: role.name, description: role.description },
-        create: { name: role.name, slug: role.slug, description: role.description },
-      }),
-    ),
-  );
-
-  console.log(
-    `✅ ${PANEL_ROLES.length} roles seeded: ${PANEL_ROLES.map((r) => r.name).join(', ')}`,
-  );
+  await prisma.role.createMany({ data: [...PANEL_ROLES], skipDuplicates: true });
 }

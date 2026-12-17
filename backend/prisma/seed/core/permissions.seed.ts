@@ -147,6 +147,61 @@ export const TENANT_TEMPLATE_PERMISSIONS: readonly PermissionDef[] = [
   },
 ];
 
+export const TENANT_INVENTORY_PERMISSIONS: readonly PermissionDef[] = [
+  {
+    name: 'Read tenant inventory',
+    slug: 'tenant.inventory.read',
+    module: 'tenant',
+    description:
+      'Read products, warehouses, balances and movements inside the authorized tenant only.',
+  },
+  {
+    name: 'Manage tenant inventory products',
+    slug: 'tenant.inventory.products.manage',
+    module: 'tenant',
+    description:
+      'Create, edit and deactivate categories, products and variants inside the authorized tenant only.',
+  },
+  {
+    name: 'Manage tenant inventory warehouses',
+    slug: 'tenant.inventory.warehouses.manage',
+    module: 'tenant',
+    description:
+      'Create, edit and deactivate warehouses and locations inside the authorized tenant only.',
+  },
+  {
+    name: 'Register tenant inventory movements',
+    slug: 'tenant.inventory.movements.manage',
+    module: 'tenant',
+    description:
+      'Register inputs, outputs, adjustments, transfers and compensating reversals inside the authorized tenant only.',
+  },
+];
+
+export const TENANT_CATALOG_PERMISSIONS: readonly PermissionDef[] = [
+  {
+    name: 'Read tenant catalog',
+    slug: 'tenant.catalog.read',
+    module: 'tenant',
+    description:
+      'Read the commercial catalog, its publications and images inside the authorized tenant only.',
+  },
+  {
+    name: 'Manage tenant catalog',
+    slug: 'tenant.catalog.manage',
+    module: 'tenant',
+    description:
+      'Create and edit publications, prices, variants, images and storefront settings inside the authorized tenant only.',
+  },
+  {
+    name: 'Publish tenant catalog',
+    slug: 'tenant.catalog.publish',
+    module: 'tenant',
+    description:
+      'Publish, unpublish and archive commercial publications and open the public storefront inside the authorized tenant only.',
+  },
+];
+
 const ACTION_LABELS: Record<PermissionAction, string> = {
   view: 'Ver',
   create: 'Crear',
@@ -275,6 +330,8 @@ export const PERMISSIONS: readonly PermissionDef[] = [
   ...TENANT_MESSAGING_PERMISSIONS,
   ...TENANT_CAMPAIGN_PERMISSIONS,
   ...TENANT_TEMPLATE_PERMISSIONS,
+  ...TENANT_INVENTORY_PERMISSIONS,
+  ...TENANT_CATALOG_PERMISSIONS,
 ];
 
 /**
@@ -307,32 +364,11 @@ export function slugsForModuleActions(
 }
 
 /**
- * Persiste el catálogo de permisos del sistema.
- * Usa `upsert` por `slug` dentro de una transacción para atomicidad.
+ * Instala los permisos que falten sin reescribir el catálogo existente.
  */
 export async function seedPermissions(prisma: PrismaClient): Promise<void> {
-  await prisma.$transaction(
-    PERMISSIONS.map((permission) =>
-      prisma.permission.upsert({
-        where: { slug: permission.slug },
-        update: {
-          name: permission.name,
-          module: permission.module,
-          description: permission.description,
-          isActive: true,
-          isSystem: true,
-        },
-        create: {
-          name: permission.name,
-          slug: permission.slug,
-          module: permission.module,
-          description: permission.description,
-          isActive: true,
-          isSystem: true,
-        },
-      }),
-    ),
-  );
-
-  console.log(`✅ ${PERMISSIONS.length} permissions seeded`);
+  await prisma.permission.createMany({
+    data: PERMISSIONS.map((permission) => ({ ...permission, isActive: true, isSystem: true })),
+    skipDuplicates: true,
+  });
 }

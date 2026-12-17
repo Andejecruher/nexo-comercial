@@ -650,3 +650,25 @@ export async function seedDepartments(prisma: PrismaClient): Promise<void> {
     `✅ Departments seed completed: ${DEPARTMENTS.length} processed (${created} created, ${updated} updated, ${scheduleDays} days, ${scheduleIntervals} intervals, ${exceptionsCreated} exceptions created, ${exceptionsUpdated} exceptions updated).`,
   );
 }
+
+/** Bootstrap missing platform routing defaults; existing schedules are operator-owned. */
+export async function seedBaseDepartments(prisma: PrismaClient) {
+  validateDepartmentsSeed(DEPARTMENTS);
+  let created = 0;
+  let reused = 0;
+  for (const { slug, name, description, serviceHours, schedule, keywords, isActive } of DEPARTMENTS) {
+    await prisma.$transaction(async (tx) => {
+      if (await tx.department.findFirst({ where: { slug, tenantId: null }, select: { id: true } })) {
+        reused++;
+        return;
+      }
+      const department = await tx.department.create({ data: {
+        slug, name, description, serviceHours, keywords, isActive,
+        serviceSchedule: scheduleToLegacyJson(schedule),
+      } });
+      const inserted = await synchronizeDepartmentSchedule(tx, department.id, schedule);
+      created += 1 + inserted.days + inserted.intervals;
+    }, SEED_TRANSACTION_OPTIONS);
+  }
+  return { created, reused, skipped: 0 };
+}

@@ -72,9 +72,5 @@ export async function seedRolePermissions(prisma: PrismaClient): Promise<void> {
     }
   }
 
-  await prisma.$transaction([
-    prisma.rolePermission.createMany({ data: rows, skipDuplicates: true }),
-  ]);
-
-  console.log(`✅ role_permissions seeded (${rows.length} assignments)`);
+  await prisma.rolePermission.createMany({ data: rows, skipDuplicates: true });
 }

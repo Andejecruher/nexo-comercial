@@ -1,31 +1,53 @@
 # Seeding guide
 
-The active baseline is for empty PostgreSQL 16 databases. Run `prisma migrate deploy` before seeding. `backend/prisma/seed/index.ts` defaults to `core`, refuses `NODE_ENV=production`, and runs seeders in this order:
+The single entrypoint is `../seed/index.ts`. It requires an empty-database baseline already
+migrated with `prisma migrate deploy`; it never migrates, resets or pushes.
 
-1. `core/neighborhoods.seed.ts` — operational neighborhood catalog.
-2. `core/roles.seed.ts` — five active panel roles.
-3. `core/permissions.seed.ts` — active permission catalog.
-4. `core/role-permissions.seed.ts` — role to permission assignments.
-5. `core/departments.seed.ts` — seven departments, weekly schedules and configured exceptions.
-6. `dev/superadmin.seed.ts` and `dev/ai-module.seed.ts` — optional development data only.
+## Profiles
 
-The former `test/fixtures.seed.ts` was empty and had no test consumers. It and `prisma:seed:test` were removed. PostgreSQL integration tests now create their own temporary databases and install the active baseline.
+| Argument | Purpose |
+| --- | --- |
+| `core` (default) | Global RBAC catalogs, platform routing departments and the neighborhood catalog. |
+| `demo` | Local SaaS dataset: plans, platform admin, Alfa/Beta workspaces, inventory and storefronts. |
+| `scenarios` | Expired Gamma, suspended Delta and a rejected checkout. |
+| `all` | `core`, then `demo`, then `scenarios`. |
+| `verify` | Read-only consistency check; exits non-zero on any inconsistency. |
+| `status` | Read-only dataset status. |
+| `test` | Validates a disposable `nexo_seed_*` test destination; Jest suites own their fixtures. |
 
-## Commands
+`prisma db seed -- <profile>` is the official command; `package.json` exposes
+`db:seed:<profile>` shortcuts. Unknown arguments fail instead of falling back.
 
-```bash
-pnpm --dir backend migrate:deploy
-pnpm --dir backend prisma:seed:core
-pnpm --dir backend prisma:seed:dev  # Requires SUPERADMIN_PASSWORD and core data first
-pnpm --dir backend prisma:seed:all  # Core, then dev
-```
+From the repository root, `pnpm saas:doctor` validates local prerequisites without printing
+values and `pnpm saas:setup` runs migrations, `all` and `verify` through
+`scripts/local/saas-local.sh`. The helper reads local passwords from `.env.saas-dev`
+(`NEXO_SEED_*`, or the historical `NEXO_LOCAL_FIXTURE_*` names) and never prints or rewrites them.
 
-`prisma:seed` defaults to `core`. `prisma:seed:ai` remains an alias for the `dev` scope. None of these commands should be run on a previously migrated database with the historical 78 migration chain. The generic seeder refuses production.
+## Destination policy
 
-## Idempotency and data classes
+Writes require `NODE_ENV=development|test`, a loopback PostgreSQL URL, the database name in
+`NEXO_SEED_DATABASE`, and the owner-placed comment `nexo:seed:local:v1` on that database.
+`core` also requires `NEXO_SEED_ALLOW_CORE=1`; `demo`/`scenarios`/`all` require
+`NEXO_SEED_ALLOW_DEMO=1` and outbound messaging, AI, workflow and external-effect gates
+explicitly disabled. Demo passwords come from `NEXO_SEED_ADMIN_PASSWORD`,
+`NEXO_SEED_OWNER_PASSWORD` and `NEXO_SEED_MEMBER_PASSWORD`; they are hashed with the
+application password utility and never printed.
 
-Roles, permissions and their matrix are necessary for RBAC. Neighborhoods and departments are operational reference data. The development superadmin requires `SUPERADMIN_PASSWORD` from the environment; its email has a configurable default. The AI seeder uses fixed UUIDs for deterministic demonstration data and reads WhatsApp credentials only from environment variables.
+Detailed commands, accounts and recovery: `docs/saas/DATABASE_SEEDING_GUIDE.md`,
+`docs/saas/DEMO_ENVIRONMENT_GUIDE.md` and `docs/saas/DEMO_USERS_AND_PERMISSIONS_MATRIX.md`
+at the repository root.
 
-Department schedules use `(department_id, day_of_week)` and their existing unique interval ranges as stable identities. Repeated core runs preserve IDs and timestamps for unchanged departments, schedules, intervals and exceptions. Obsolete seeded ranges are removed only when the configured reference schedule changes. `role-permissions.seed.ts` uses `skipDuplicates`; it does not remove older assignments in an already populated database.
+## Idempotency
 
-For the executed two-run evidence, counts and row snapshots, see [`docs/database-refactor/DATABASE_VALIDATION.md`](../../../docs/database-refactor/DATABASE_VALIDATION.md).
+- New rows use deterministic identifiers derived from the dataset namespace.
+- Existing tenants keep their slug, status, users, password hashes and capability overrides.
+  If `nexo-demo-*` is taken, the new fixture uses `-local`; if both are taken, it aborts.
+- Core catalogs insert missing rows only; they never rewrite operator edits.
+- Inventory movements are replayed through their idempotency keys, and balances only change
+  through `InventoryService`.
+- Catalog images are written once through the local storage adapter and reused when the
+  deterministic object already exists with the same content.
+- A database-local advisory lock serializes seeder runs.
+
+PostgreSQL integration tests create their own disposable databases and install the active
+baseline; they do not load the demo dataset.
