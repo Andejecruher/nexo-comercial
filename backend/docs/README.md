@@ -114,21 +114,19 @@ Comandos recomendados:
 make migrate-dev
 make migrate-prod
 
-# Seed general (core default, safe without credentials)
-docker compose -f docker-compose.dev.yml run --rm migrator pnpm run prisma:seed
-
-# Seed AI / dev (requires SUPERADMIN_PASSWORD)
-docker compose -f docker-compose.dev.yml run --rm migrator pnpm run prisma:seed:ai
+# Seed local autorizado (ver docs/saas/DATABASE_SEEDING_GUIDE.md)
+docker compose -f docker-compose.saas-local.yml --profile tools run --rm seeder
 ```
 
-Alternativa local (sin Docker):
+Alternativa local (sin Docker), con una base dedicada marcada y opt-ins explícitos:
 
 ```bash
 pnpm --dir backend prisma:migrate
 pnpm --dir backend prisma:migrate:prod
-pnpm --dir backend prisma:seed        # core only
-pnpm --dir backend prisma:seed:ai     # dev/AI only (requires SUPERADMIN_PASSWORD)
+pnpm --dir backend db:seed:status
 ```
+
+El antiguo `prisma:seed:ai` se retiró; `backend/prisma/seed/dev/ai-module.seed.ts` es referencia histórica sin entrada ejecutable.
 
 Referencias cruzadas:
 

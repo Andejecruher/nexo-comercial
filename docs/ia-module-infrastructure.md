@@ -215,11 +215,9 @@ Qué inicializa:
 - Asociación Topic↔Tools
 - Asociación Línea WhatsApp↔Agente
 
-Comando:
-
-```bash
-npm run prisma:seed:ai
-```
+El antiguo `prisma:seed:ai` se retiró del CLI en Phase 7.2. `backend/prisma/seed/dev/ai-module.seed.ts`
+se conserva como referencia del smoke legado, sin entrada ejecutable; el seeding SaaS vigente se
+documenta en `docs/saas/DATABASE_SEEDING_GUIDE.md`.
 
 ---
 
@@ -257,4 +255,4 @@ npm run prisma:seed:ai
 - [ ] El agente tiene `AiAgentTopic` activo y default.
 - [ ] El topic tiene prompt activo resoluble.
 - [ ] El topic tiene tools necesarias (`createCitizen`, `validateNeighborhood`, `updateCitizenProfile`, `confirmCitizenRegistration`).
-- [ ] El seed AI fue aplicado en el entorno (`npm run prisma:seed:ai`).
+- [ ] El seed AI legado fue aplicado por el procedimiento histórico correspondiente (el CLI `prisma:seed:ai` ya no existe).

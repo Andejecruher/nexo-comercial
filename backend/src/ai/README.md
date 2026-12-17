@@ -322,22 +322,17 @@ Incluye (idempotente por `upsert`):
 Ejecucion recomendada via contenedor:
 
 ```bash
-# Seed general
-docker compose -f docker-compose.dev.yml run --rm migrator pnpm run prisma:seed
-
-# Seed AI
-docker compose -f docker-compose.dev.yml run --rm migrator pnpm run prisma:seed:ai
+# Seed local autorizado (ver docs/saas/DATABASE_SEEDING_GUIDE.md)
+docker compose -f docker-compose.saas-local.yml --profile tools run --rm seeder
 ```
 
 Alternativa local (sin contenedor):
 
 ```bash
-# Seed general
-pnpm --dir backend prisma:seed
-
-# Seed AI
-pnpm --dir backend prisma:seed:ai
+pnpm --dir backend db:seed:status
 ```
+
+`prisma:seed:ai` se retiró en Phase 7.2; `prisma/seed/dev/ai-module.seed.ts` queda como referencia histórica sin entrada ejecutable.
 
 ## 11) Proximo paso #3 - playbook manual E2E (inbound -> orchestrator -> AI -> outbox)
 

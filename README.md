@@ -281,6 +281,13 @@ make smoke-docker
 pnpm lint
 pnpm typecheck
 pnpm test
+
+# Entorno SaaS local (PostgreSQL dedicado, seeders autorizados, API y frontend)
+pnpm saas:doctor   # valida requisitos y configuración sin imprimir secretos
+pnpm saas:setup    # migraciones + seed local + verificación + URLs/cuentas
+pnpm saas:start    # API :8000 y frontend :3000
+pnpm saas:status
+pnpm saas:stop
 ```
 
 ### Backend (scripts)
@@ -293,61 +300,33 @@ pnpm --dir backend format:check
 pnpm --dir backend prisma:generate
 pnpm --dir backend prisma:migrate
 pnpm --dir backend prisma:migrate:prod
-pnpm --dir backend prisma:seed
+pnpm --dir backend db:seed:status
 ```
 
 ### Database seeds
 
-The Prisma seed orchestrator lives at `backend/prisma/seed/index.ts`. Individual domain seeders are under `backend/prisma/seed/core/`, `backend/prisma/seed/dev/`, and `backend/prisma/seed/test/`.
-
-> **Do not run the generic seed command with `NODE_ENV=production`.** `index.ts` throws. En GCP use los Cloud Run Jobs `nexo-seeder-core` y `nexo-seeder-dev` con `NODE_ENV=staging` y `--command=pnpm` (la imagen `nexo-tools` entra por defecto al migrador forward-only). Procedimiento: [docs/DEPLOYMENT_GCP.md](docs/DEPLOYMENT_GCP.md) sección 11.
-
-The default command (`pnpm run prisma:seed` and `prisma db seed`) runs **core** seeds only, so it is safe to run in fresh environments without extra credentials:
+The single seed entrypoint is `backend/prisma/seed/index.ts`. Local profiles and their
+authorization are documented in [docs/saas/DATABASE_SEEDING_GUIDE.md](docs/saas/DATABASE_SEEDING_GUIDE.md);
+the complete developer flow is in [docs/saas/LOCAL_QUICKSTART.md](docs/saas/LOCAL_QUICKSTART.md).
 
 ```bash
-pnpm --dir backend prisma:seed        # core only (roles, departments, neighborhoods)
-pnpm --dir backend prisma:seed:core   # core only (explicit)
+pnpm --dir backend db:seed:core       # system catalogs (explicit authorization)
+pnpm --dir backend db:seed:demo       # synthetic SaaS workspace
+pnpm --dir backend db:seed:scenarios  # expired, suspended and restriction fixtures
+pnpm --dir backend db:seed:all        # core, demo and scenarios in order
+pnpm --dir backend db:seed:verify     # read-only consistency check
+pnpm --dir backend db:seed:status     # read-only dataset status
 ```
 
-Dev seeds require `SUPERADMIN_PASSWORD` and are run explicitly:
-
-```bash
-pnpm --dir backend prisma:seed:dev    # dev only (superadmin + AI module)
-pnpm --dir backend prisma:seed:ai     # alias for dev-only AI seed
-```
-
-`all` runs core + dev. It also requires `SUPERADMIN_PASSWORD`:
-
-```bash
-pnpm --dir backend prisma:seed:all    # core + dev
-```
-
-Docker Compose execution:
-
-> The `migrator` service applies migrations (`migrate deploy`) but does **not** run seed automatically.
-
-```bash
-# Dev core seed (safe default)
-docker compose -f docker-compose.dev.yml run --rm migrator
-docker compose -f docker-compose.dev.yml run --rm migrator pnpm run prisma:seed
-
-# Dev seed with superadmin + AI module (requires SUPERADMIN_PASSWORD)
-docker compose -f docker-compose.dev.yml run --rm migrator pnpm run prisma:seed:dev
-```
-
-Before running any seed that creates the superadmin, define in `backend/.env`:
-
-- `SUPERADMIN_EMAIL`
-- `SUPERADMIN_PASSWORD` (required — the seeder throws if missing)
-- `SUPERADMIN_FULL_NAME`
-
-`SUPERADMIN_PASSWORD` has no development default; it must be provided explicitly.
+Seeding refuses production, non-loopback destinations, unmarked databases and missing explicit
+opt-ins. It never runs migrations or resets. The `migrator` service applies migrations
+(`migrate deploy`) but does **not** run seed automatically.
 
 ### Database baseline
 
 The active Prisma migrations recreate the current schema from an **empty PostgreSQL 16 database**. They replace the historical migration chain and must not be deployed to a database that already records the old migrations in `_prisma_migrations`.
 
-For a new local database, set `DATABASE_URL`, then run `pnpm --dir backend migrate:deploy` and `pnpm --dir backend prisma:seed:core`. See [`docs/database-refactor/DATABASE_CHANGELOG.md`](docs/database-refactor/DATABASE_CHANGELOG.md) and [`docs/database-refactor/DATABASE_VALIDATION.md`](docs/database-refactor/DATABASE_VALIDATION.md) for the scope and checks.
+For a new local database, set `DATABASE_URL`, then run `pnpm --dir backend migrate:deploy` and the authorized local seed described above. See [`docs/database-refactor/DATABASE_CHANGELOG.md`](docs/database-refactor/DATABASE_CHANGELOG.md) and [`docs/database-refactor/DATABASE_VALIDATION.md`](docs/database-refactor/DATABASE_VALIDATION.md) for the scope and checks.
 
 ### Frontend (scripts)
 

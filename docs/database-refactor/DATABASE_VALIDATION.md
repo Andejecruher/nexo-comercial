@@ -68,7 +68,7 @@ pnpm --dir frontend test
 pnpm --dir frontend build
 ```
 
-`prisma:seed:dev` additionally requires `SUPERADMIN_PASSWORD`, a valid `ENCRYPTION_KEY`, and the required app/WhatsApp environment settings. Use disposable values in test databases. PostgreSQL integration suites create and remove their own temporary databases, so the DB role must have `CREATEDB` privilege.
+Phase 7.2 replaced the dev seed with authorized local profiles (`docs/saas/DATABASE_SEEDING_GUIDE.md`); `prisma:seed:dev` no longer exists. PostgreSQL integration suites create and remove their own temporary databases, so the DB role must have `CREATEDB` privilege.
 
 ## Pending and limits
 

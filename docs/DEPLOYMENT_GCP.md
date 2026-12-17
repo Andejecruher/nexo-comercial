@@ -1085,27 +1085,15 @@ gcloud run jobs execute nexo-migrator \
 
 ## 10. Bootstrap de seeds
 
-Los seeds **no** forman parte de `docs/deploy/deploy-gcp.yml`. Cada release solo aplica `prisma migrate deploy` (forward-only). Corra seeders solo en una base vacía o bajo una solicitud operativa auditada (por ejemplo, repoblar catálogo tras pérdida de datos).
+Los seeds **no** forman parte de `docs/deploy/deploy-gcp.yml`. Cada release solo aplica `prisma migrate deploy` (forward-only).
 
-La imagen `nexo-tools` usa `ENTRYPOINT /usr/local/bin/nexo-prod-migrate.sh`, que **solo** ejecuta `migrate:deploy` y rechaza `reset` / `seed`. Los jobs de seed **deben** sustituir ese entrypoint con `--command=pnpm`. Si omite `--command`, el job migrará (o fallará) y **no** sembrará.
+> **Seeding en la nube retirado (Phase 7.2).** El único entrypoint vigente es el seeding local
+> con destino autorizado; rechaza producción y cualquier base que no sea loopback. Los Cloud Run
+> Jobs `nexo-seeder-core` / `nexo-seeder-dev` y los objetivos `make gcp-seed*` ya no se despliegan
+> ni ejecutan. Un seed en un entorno gestionado requiere una solicitud operativa auditada aparte.
+> Procedimiento local: `docs/saas/LOCAL_QUICKSTART.md` y `docs/saas/DATABASE_SEEDING_GUIDE.md`.
 
-### Qué siembra cada scope (código actual)
-
-| Job                | Script                      | Contenido                                                    |
-| ------------------ | --------------------------- | ------------------------------------------------------------ |
-| `nexo-seeder-core` | `pnpm run prisma:seed:core` | Colonias, roles, permisos, `role_permissions`, departamentos |
-| `nexo-seeder-dev`  | `pnpm run prisma:seed:dev`  | Superadmin + módulo IA (agente, topics, tools, línea)        |
-
-`prisma:seed:all` también corre fixtures de test: **prohibido** en GCP.
-
-### Reglas no negociables
-
-- Orden: `core`, después `dev`. No ejecute `dev` si `core` falló.
-- `NODE_ENV=staging`. Con `production` el orquestador (`backend/prisma/seed/index.ts`) aborta.
-- `--command=pnpm` y `--args=run,prisma:seed:core` / `prisma:seed:dev` en cada `jobs deploy`.
-- Imagen `nexo-tools:sha-…` **igual** a la de `nexo-migrator` (mismo SHA que el release aplicado).
-- `SUPERADMIN_*` desde Secret Manager. El upsert del superadmin **no** rota `hashedPassword` si el usuario ya existe.
-- Los seeds no recrean datos de negocio (conversaciones, tickets).
+La imagen `nexo-tools` usa `ENTRYPOINT /usr/local/bin/nexo-prod-migrate.sh`, que **solo** ejecuta `migrate:deploy` y rechaza `reset` / `seed` / `db:seed`.
 
 ### 1. Tomar el SHA de la imagen ya desplegada
 
@@ -1191,14 +1179,10 @@ gcloud logging read \
 
 Salida esperada de `core`: `Seed complete`, roles, permisos, colonias, departamentos. De `dev`: `Superadmin ready` y `AI module seed completed`.
 
-### Local / Compose (no GCP)
+### Local (no GCP)
 
-Con `backend/.env` y Postgres local. Nunca contra `DATABASE_URL` de Cloud SQL desde la laptop.
-
-```bash
-pnpm --dir backend prisma:seed:core
-NODE_ENV=staging pnpm --dir backend prisma:seed:dev   # requiere SUPERADMIN_PASSWORD
-```
+Usá una base PostgreSQL local dedicada y el procedimiento autorizado:
+`docs/saas/LOCAL_QUICKSTART.md`. Nunca apuntes el seeding al `DATABASE_URL` de Cloud SQL.
 
 ## 11. Desplegar Cloud Run
 

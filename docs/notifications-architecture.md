@@ -449,10 +449,9 @@ Reglas:
 - Tras cambiar el schema Prisma: `pnpm prisma migrate dev` + `pnpm prisma generate`
   en el contenedor **y** en el host (los `node_modules` son independientes).
 - **Instancia limpia (después de limpiar Docker / borrar el volumen)**: el migrator
-  recrea el schema al levantar, pero el seed es manual y en dos pasos:
-  `docker compose -f docker-compose.dev.yml exec api pnpm prisma:seed` (roles,
-  departamentos) **y después** `pnpm prisma:seed:dev` (superadmin — requiere los
-  roles del paso anterior). Sin ambos, el login devuelve 401.
+  recrea el schema al levantar; los datos locales se cargan con los perfiles autorizados de
+  `docs/saas/DATABASE_SEEDING_GUIDE.md`. El antiguo `prisma:seed:dev` se retiró. Sin un
+  SUPER_ADMIN local configurado, el login de plataforma falla.
 
 ### Orden de lectura sugerido
 
