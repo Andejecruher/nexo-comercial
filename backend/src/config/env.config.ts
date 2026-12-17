@@ -31,6 +31,12 @@ const envBoolean = (defaultValue: boolean) =>
 export const envSchema = z.object({
   // ── Runtime / HTTP ─────────────────────────────────────────────────────────
   NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+  /**
+   * Local-only simulated payments (Phase 4). Even when enabled, the fake
+   * provider refuses to run in production; without it every simulated charge
+   * fails closed as `unavailable`.
+   */
+  BILLING_FAKE_PAYMENTS_ENABLED: envBoolean(false),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8000),
   WORKER_HEALTH_PORT: z.coerce.number().int().min(1).max(65535).default(8010),
@@ -582,6 +588,10 @@ export const envSchema = z.object({
   TENANT_LOGO_STORAGE_DRIVER: z.enum(['local', 'gcs']).default('local'),
   /** Directorio raíz del almacenamiento local de logotipos. */
   TENANT_LOGO_LOCAL_DIR: z.string().trim().min(1).default('storage/tenants'),
+  /** Almacenamiento de imágenes del catálogo comercial (Phase 6). */
+  CATALOG_IMAGE_STORAGE_DRIVER: z.enum(['local']).default('local'),
+  /** Directorio raíz del almacenamiento local de imágenes del catálogo. */
+  CATALOG_IMAGE_LOCAL_DIR: z.string().trim().min(1).default('storage/catalog'),
   TENANT_LOGO_PUBLIC_ORIGIN: z
     .string()
     .url()
@@ -636,6 +646,12 @@ export const envSchema = z.object({
 
   // ── Correo transaccional / Mailtrap ───────────────────────────────────────
   MAIL_PROVIDER: z.enum(['mailtrap', 'fake']).default('mailtrap'),
+  /**
+   * Local-only: when MAIL_PROVIDER=fake, persist rendered messages to this
+   * private directory so invitation links can be recovered without a real
+   * mail provider. Never enable in production.
+   */
+  MAIL_FAKE_OUTBOX_DIR: optionalString,
   MAILTRAP_API_TOKEN: optionalString,
   MAILTRAP_API_URL: optionalString,
   MAIL_FROM_ADDRESS: optionalString,

@@ -149,14 +149,20 @@ async function startWorker(): Promise<void> {
 
   // Phase 2.7E: workers receive every invalidation through their own
   // PostgreSQL catch-up; Pub/Sub only accelerates it. The dirty tracker makes
-  // subsequent line reads bypass the process cache.
+  // subsequent line reads bypass the process cache. The Pub/Sub transport is
+  // only wired when the durable realtime gate is on (Phase 5 §5), so a local
+  // worker without ADC never initializes the cloud client.
   const invalidationRuntime = createAuthorizationInvalidationRuntime({
     prisma,
     capabilities: tenantCapabilities,
     dirtyTracker: authorizationDirtyTracker,
-    transport: new PubSubAuthorizationInvalidationTransport(
-      createPubSubClient({ projectId: env.GCP_PROJECT_ID || undefined }),
-    ),
+    ...(env.REALTIME_DURABLE_ENABLED
+      ? {
+          transport: new PubSubAuthorizationInvalidationTransport(
+            createPubSubClient({ projectId: env.GCP_PROJECT_ID || undefined }),
+          ),
+        }
+      : {}),
   });
   await invalidationRuntime.start();
   const invalidationRelayInterval = setInterval(() => {

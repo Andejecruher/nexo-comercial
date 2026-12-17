@@ -86,6 +86,7 @@ app.use(
       'Authorization',
       'X-Hub-Signature-256',
       'X-Device-Id',
+      'X-Tenant-ID',
       'Idempotency-Key',
     ],
   }),
@@ -135,10 +136,16 @@ app.get('/api-docs.json', (_req: Request, res: Response) => {
 });
 
 // ── Rutas ─────────────────────────────────────────────────────────────────────
-const pubsubClient = createPubSubClient({
-  projectId: env.GCP_PROJECT_ID || undefined,
-});
-const realtimeTransport = env.REALTIME_DURABLE_ENABLED
+// Phase 5 §5: the Pub/Sub client is only constructed when the durable
+// realtime gate is on. With the gate off (local profile without ADC) no
+// cloud provider is initialized at all; with it on, provider errors still
+// surface through the existing publish/relay paths (fail-closed, never
+// swallowed here). The PostgreSQL invalidation poller below stays the
+// delivery guarantee in both profiles.
+const pubsubClient = env.REALTIME_DURABLE_ENABLED
+  ? createPubSubClient({ projectId: env.GCP_PROJECT_ID || undefined })
+  : undefined;
+const realtimeTransport = pubsubClient
   ? new PubSubRealtimeTransport(pubsubClient)
   : undefined;
 const routeRuntime = registerRoutes(app, { prisma, realtimeTransport });
@@ -197,7 +204,12 @@ async function start(): Promise<void> {
     prisma,
     ...(websocketGateway ? { gateway: websocketGateway } : {}),
     capabilities: tenantCapabilities,
-    transport: new PubSubAuthorizationInvalidationTransport(pubsubClient),
+    // The relay only publishes through Pub/Sub when the durable realtime
+    // gate is on; without a transport the runtime omits the relay and the
+    // PostgreSQL poller remains authoritative.
+    ...(pubsubClient
+      ? { transport: new PubSubAuthorizationInvalidationTransport(pubsubClient) }
+      : {}),
   });
   await invalidationRuntime.start();
   const invalidationRelayTimer = setInterval(() => {

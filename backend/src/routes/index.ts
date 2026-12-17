@@ -56,6 +56,9 @@ import {
   createTenantLogoPublicRouter,
   createTenantsRouter,
 } from './tenants.routes';
+import { createPlatformAdminRouter } from './platform-admin.routes';
+import { createBillingRouters } from './billing.routes';
+import { createCommercialCapabilityGate } from '../services/billing/commercial-access';
 import { AuthorizationRepository } from '../repositories/authorization.repository';
 import { ConversationRepository } from '../repositories/conversation.repository';
 import { MessageRepository } from '../repositories/message.repository';
@@ -161,6 +164,14 @@ import { createTenantTicketsRouter } from './tenant-tickets.routes';
 import { createTenantNotificationsRouter } from './tenant-notifications.routes';
 import { createTenantCampaignsRouter } from './tenant-campaigns.routes';
 import { createTenantTemplatesRouter } from './tenant-templates.routes';
+import { createTenantInventoryRouter } from './tenant-inventory.routes';
+import { createTenantCatalogRouter } from './tenant-catalog.routes';
+import {
+  createPublicCatalogImageRouter,
+  createPublicCatalogRouter,
+} from './public-catalog.routes';
+import { CatalogService } from '../services/catalog/catalog.service';
+import { createCatalogImageStorage } from '../services/catalog/catalog-image.storage';
 import { createWebhookRouter } from './webhook.routes';
 
 type RouteDependencies = {
@@ -221,14 +232,24 @@ export function registerRoutes(
   const tenantBranding = new TenantBrandingRepository(deps.prisma);
   const tenantLogoStorage = createTenantLogoStorageFromEnv();
   const tenantLogo = new TenantLogoService(tenantLogoStorage, tenantBranding);
-  const tenantCapabilities = new TenantCapabilityService(deps.prisma);
+  const catalogImageStorage = createCatalogImageStorage({
+    driver: env.CATALOG_IMAGE_STORAGE_DRIVER,
+    localDir: env.CATALOG_IMAGE_LOCAL_DIR,
+  });
+  const tenantCapabilities = new TenantCapabilityService(
+    deps.prisma,
+    {},
+    createCommercialCapabilityGate(deps.prisma),
+  );
   const tenantContextService = new TenantContextService(
     deps.prisma,
     tenantLogo,
     tenantCapabilities,
   );
   const emailProvider =
-    env.MAIL_PROVIDER === 'fake' ? new FakeEmailProvider() : new MailtrapEmailProvider();
+    env.MAIL_PROVIDER === 'fake'
+      ? new FakeEmailProvider(env.MAIL_FAKE_OUTBOX_DIR)
+      : new MailtrapEmailProvider();
   const emailService = new EmailService(emailProvider);
   const userRepository = new UserRepository(deps.prisma);
   const tenantProvisioning = new TenantProvisioningService(
@@ -246,7 +267,33 @@ export function registerRoutes(
     capabilities: tenantCapabilities,
   };
   apiRouter.use('/tenants', createTenantsRouter(tenantModule));
+  apiRouter.use(
+    '/platform',
+    createPlatformAdminRouter({ prisma: deps.prisma, email: emailService }),
+  );
+  const billingRouters = createBillingRouters({
+    prisma: deps.prisma,
+    provisioning: tenantProvisioning,
+    contexts: tenantContextService,
+    publicRateLimiter: rateLimiter,
+  });
+  apiRouter.use('/public/billing', billingRouters.publicRouter);
+  apiRouter.use('/platform/billing', billingRouters.platformRouter);
+  apiRouter.use('/tenant/billing', billingRouters.tenantRouter);
   apiRouter.use('/public/tenants', createPublicTenantsRouter({ ...tenantModule, rateLimiter }));
+  const catalogService = new CatalogService(
+    deps.prisma,
+    catalogImageStorage,
+    tenantCapabilities,
+  );
+  apiRouter.use(
+    '/public/catalogs',
+    createPublicCatalogRouter({ service: catalogService, rateLimiter }),
+  );
+  apiRouter.use(
+    '/public/catalog-images',
+    createPublicCatalogImageRouter({ service: catalogService, rateLimiter }),
+  );
   apiRouter.use('/owner', createOwnerTenantsRouter(tenantModule));
   app.use(
     TENANT_LOGO_PUBLIC_ROUTE,
@@ -544,6 +591,23 @@ export function registerRoutes(
     createTenantTemplatesRouter({
       contexts: tenantContextService,
       prisma: deps.prisma,
+      capabilities: tenantCapabilities,
+    }),
+  );
+  apiRouter.use(
+    '/tenant/inventory',
+    createTenantInventoryRouter({
+      contexts: tenantContextService,
+      prisma: deps.prisma,
+      capabilities: tenantCapabilities,
+    }),
+  );
+  apiRouter.use(
+    '/tenant/catalog',
+    createTenantCatalogRouter({
+      contexts: tenantContextService,
+      prisma: deps.prisma,
+      storage: catalogImageStorage,
       capabilities: tenantCapabilities,
     }),
   );
