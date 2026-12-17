@@ -163,9 +163,11 @@ describe('Workflow configuration migration upgrade 91 → 92', () => {
   });
 
   it('preserves tenants, memberships, agents, topics, prompts, tools, AiRun and AiToolCall', async () => {
-    expect(await prisma.tenant.findUniqueOrThrow({ where: { id: tenant } })).toMatchObject({
-      status: 'active',
-    });
+    // Raw read: the current client selects columns that do not exist in the
+    // pre-92 snapshot this upgrade test stops at.
+    const tenantRows = await prisma.$queryRaw<Array<{ status: string }>>`
+      SELECT status FROM tenants WHERE id = ${tenant}::uuid`;
+    expect(tenantRows[0]).toMatchObject({ status: 'active' });
     expect(await prisma.tenantMembership.findUniqueOrThrow({ where: { id: membership } })).toMatchObject({
       tenantId: tenant,
       userId: user,

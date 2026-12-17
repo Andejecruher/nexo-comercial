@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { enqueueAuthorizationInvalidation } from '../../services/authorization/authorization-invalidation.service';
+import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
 
 /**
  * Phase 2.7E §34/§37 (distributed evidence, PostgreSQL fan-out + latency).
@@ -15,7 +16,10 @@ import { enqueueAuthorizationInvalidation } from '../../services/authorization/a
  * production SLA. The Pub/Sub emulator variant is conditional: without
  * PUBSUB_EMULATOR_HOST it is skipped, never replaced by a mock-only claim.
  */
-const db = new PrismaClient();
+const admin = new PrismaClient();
+const database = `nexo_invalidation_latency_${randomUUID().replaceAll('-', '')}`;
+let db: PrismaClient;
+let databaseUrl: string;
 const backendRoot = path.resolve(__dirname, '../../..');
 const fixture = path.join(__dirname, 'fixtures/authorization-invalidation-consumer.ts');
 
@@ -35,7 +39,7 @@ function startConsumer(): Consumer {
     ['-r', 'ts-node/register/transpile-only', fixture],
     {
       cwd: backendRoot,
-      env: { ...process.env, NEXO_POSTGRES_DISPOSABLE: '0' },
+      env: { ...process.env, DATABASE_URL: databaseUrl, NEXO_POSTGRES_DISPOSABLE: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -93,8 +97,16 @@ function percentile(values: number[], p: number): number {
   return sorted[index]!;
 }
 
+beforeAll(async () => {
+  // Measure only events produced in this suite, not old rows from other producers.
+  databaseUrl = (await migrateIsolatedDatabase(admin, database)).toString();
+  db = new PrismaClient({ datasourceUrl: databaseUrl });
+});
+
 afterAll(async () => {
-  await db.$disconnect();
+  await db?.$disconnect();
+  await dropIsolatedDatabase(admin, database);
+  await admin.$disconnect();
 });
 
 it('two independent processes receive the same invalidation from PostgreSQL', async () => {

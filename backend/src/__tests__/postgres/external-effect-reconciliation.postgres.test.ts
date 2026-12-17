@@ -288,6 +288,7 @@ function contextOf(fixture: Fixture, permissions: string[], userId = fixture.use
       externalTools: false,
       providerReconciliation: true,
       humanApproval: true,
+      inventory: false,
     },
     branding: { primaryColor: null, secondaryColor: null, logoUrl: null },
   } as unknown as TenantContext;

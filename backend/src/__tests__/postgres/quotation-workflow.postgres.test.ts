@@ -230,6 +230,8 @@ beforeAll(async () => {
       externalTools: false,
       providerReconciliation: false,
       humanApproval: false,
+      inventory: false,
+      catalog: false,
     },
     branding: { primaryColor: '#2563EB', secondaryColor: '#0F172A' },
   };

@@ -334,10 +334,9 @@ describe('2.4D HTTP matrix — authentication and workspace context (1-8)', () =
     expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
   });
 
-  it('08. Owner without an explicit messaging grant gets 403 (no auto-grant)', async () => {
+  it('08. Owner policy grants messaging read', async () => {
     const res = await get(BASE, actors.ownerA, tenants.A);
-    expect(res.status).toBe(403);
-    expect(res.body.code).toBe('TENANT_ACCESS_DENIED');
+    expect(res.status).toBe(200);
   });
 
   describe('attachment delivery matrix', () => {

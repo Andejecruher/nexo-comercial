@@ -382,8 +382,8 @@ describe('template HTTP authorization chain', () => {
     await get(`${BASE}/lines`, actors.readerE, tenants.E).expect(403);
   });
 
-  it('does not grant an Owner or a platform admin implicit access', async () => {
-    await get(`${BASE}/lines`, actors.ownerA, tenants.A).expect(403);
+  it('grants an Owner template read by policy but not a platform admin implicit access', async () => {
+    await get(`${BASE}/lines`, actors.ownerA, tenants.A).expect(200);
     await get(`${BASE}/lines`, actors.platformAdmin, tenants.A).expect(403);
   });
 

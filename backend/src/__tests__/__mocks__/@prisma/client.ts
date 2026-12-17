@@ -50,6 +50,13 @@ export enum TenantStatus {
   suspended = 'suspended',
 }
 
+export enum TenantMembershipStatus {
+  pending = 'pending',
+  active = 'active',
+  inactive = 'inactive',
+  suspended = 'suspended',
+}
+
 export enum ConversationStatus {
   open = 'open',
   in_progress = 'in_progress',

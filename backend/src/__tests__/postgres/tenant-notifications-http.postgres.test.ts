@@ -368,7 +368,10 @@ describe('tenant notification feed', () => {
 
   it('denies members without a ticket permission', async () => {
     expect((await get(BASE, actors.messengerA, tenants.A)).status).toBe(403);
-    expect((await get(BASE, actors.ownerA, tenants.A)).status).toBe(403);
+  });
+
+  it('Owner policy grants the notification feed', async () => {
+    expect((await get(BASE, actors.ownerA, tenants.A)).status).toBe(200);
   });
 
   it('denies suspended membership, suspended tenant and disabled capability', async () => {

@@ -496,8 +496,8 @@ describe('capability and RBAC', () => {
     expect((response.body as { code?: string }).code).toBe('TENANT_CAPABILITY_DISABLED');
   });
 
-  it('10. Owner without ticket permission is denied', async () => {
-    expect((await get(BASE, actors.ownerA, tenants.A)).status).toBe(403);
+  it('10. Owner policy grants ticket read', async () => {
+    expect((await get(BASE, actors.ownerA, tenants.A)).status).toBe(200);
   });
 
   it('11. tenant.workspace.read alone does not grant ticket access', async () => {
@@ -525,7 +525,7 @@ describe('capability and RBAC', () => {
   });
 
   it('14. capability enabled does not replace permission', async () => {
-    expect((await get(BASE, actors.ownerA, tenants.A)).status).toBe(403);
+    expect((await get(BASE, actors.workspaceOnlyA, tenants.A)).status).toBe(403);
   });
 
   it('15. permission does not replace capability', async () => {
@@ -987,8 +987,8 @@ describe('tenant mutations', () => {
     expect(response.body.code).toBe('TENANT_CAPABILITY_DISABLED');
   });
 
-  it('55. Owner without tenant.tickets.manage is rejected', async () => {
-    const response = await post(`${BASE}/${fixtureA.ticketId}/assign`, actors.ownerA, tenants.A, {
+  it('55. read-only member without tenant.tickets.manage is rejected', async () => {
+    const response = await post(`${BASE}/${fixtureA.ticketId}/assign`, actors.readerA, tenants.A, {
       userId: actors.managerA.id,
     });
     expect(response.status).toBe(403);

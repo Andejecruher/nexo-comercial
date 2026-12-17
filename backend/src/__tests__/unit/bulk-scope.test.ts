@@ -41,6 +41,8 @@ function context(permissions: string[]): Extract<TenantContext, { kind: 'tenant'
       externalTools: false,
       providerReconciliation: false,
       humanApproval: false,
+      inventory: false,
+      catalog: false,
     },
     branding: { primaryColor: '#000000', secondaryColor: '#ffffff' },
   };

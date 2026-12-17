@@ -161,6 +161,8 @@ beforeAll(async () => {
   await enableCrm(tenants.C, actors.ownerA.id);
   await makeUser('readerA');
   await grant(tenants.A, actors.readerA.id, [READ]);
+  await makeUser('workspaceOnlyA');
+  await grant(tenants.A, actors.workspaceOnlyA.id, []);
   await makeUser('writerA');
   await grant(tenants.A, actors.writerA.id, [READ, WRITE]);
   await makeUser('writerB');
@@ -227,8 +229,10 @@ describe('auth and workspace context', () => {
 });
 
 describe('RBAC independence', () => {
-  it('07. Owner without crm permissions is denied', async () => {
-    expect((await get(`${BASE}/contacts`, actors.ownerA, tenants.A)).status).toBe(403);
+  it('07. member without crm permissions is denied', async () => {
+    expect((await get(`${BASE}/contacts`, actors.workspaceOnlyA, tenants.A)).status).toBe(403);
+    // The approved Owner policy does grant CRM read to the tenant owner.
+    expect((await get(`${BASE}/contacts`, actors.ownerA, tenants.A)).status).toBe(200);
   });
 
   it('08. read permission allows listing but not creation', async () => {

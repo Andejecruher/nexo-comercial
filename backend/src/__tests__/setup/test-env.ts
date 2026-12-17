@@ -10,6 +10,7 @@ export const requiredTestEnv = {
   WHATSAPP_ACCESS_TOKEN: 'test-access-token',
   WHATSAPP_PHONE_NUMBER_ID: 'test-phone-id',
   WHATSAPP_BUSINESS_ACCOUNT_ID: 'test-business-id',
+  BILLING_FAKE_PAYMENTS_ENABLED: 'true',
 } as const;
 
 for (const [key, value] of Object.entries(requiredTestEnv)) {

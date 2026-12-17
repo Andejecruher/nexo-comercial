@@ -85,6 +85,8 @@ describe('default deny', () => {
       externalTools: false,
       providerReconciliation: false,
       humanApproval: false,
+      inventory: false,
+      catalog: false,
     });
   });
 

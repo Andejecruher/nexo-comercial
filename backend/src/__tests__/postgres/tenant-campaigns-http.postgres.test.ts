@@ -660,8 +660,8 @@ describe('campaign HTTP authorization chain', () => {
     await get(BASE, actors.readerE, tenants.E).expect(403);
   });
 
-  it('does not grant access to an Owner without explicit permissions', async () => {
-    await get(BASE, actors.ownerA, tenants.A).expect(403);
+  it('does not grant access to a member without explicit permissions', async () => {
+    await get(BASE, actors.workspaceOnlyA, tenants.A).expect(403);
   });
 
   it('does not grant a platform administrator access without membership', async () => {

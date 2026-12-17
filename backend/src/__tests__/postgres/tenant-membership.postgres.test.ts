@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { TenantRepository } from '../../repositories/tenant.repository';
+import { TENANT_OWNER_PERMISSION_SLUGS } from '../../repositories/tenant-membership.repository';
 import { authMiddleware } from '../../middlewares/auth.middleware';
 import { requirePanelRole } from '../../middlewares/panel-role.middleware';
 import type { PrismaService } from '../../services/prisma.service';
@@ -77,11 +78,13 @@ test('provisioning atomically creates an active owner membership without platfor
       },
     }),
   ).toBe(1);
-  expect(
-    await db.tenantRolePermission.count({
-      where: { tenantId: result.tenant.id, tenantRoleId: ownerRole.id },
-    }),
-  ).toBe(1);
+  const ownerGrants = await db.tenantRolePermission.findMany({
+    where: { tenantId: result.tenant.id, tenantRoleId: ownerRole.id },
+    select: { permission: { select: { slug: true } } },
+  });
+  expect(ownerGrants.map(({ permission }) => permission.slug).sort()).toEqual(
+    [...TENANT_OWNER_PERMISSION_SLUGS].sort(),
+  );
 });
 
 test('one global identity can own two companies but cannot have duplicate memberships', async () => {

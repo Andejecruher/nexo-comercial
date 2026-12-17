@@ -19,8 +19,11 @@ import { TenantCapabilityService } from '../../services/tenants/tenant-capabilit
 import type { PrismaService } from '../../services/prisma.service';
 import { signAccessToken } from '../../utils/token.util';
 import { createTestApp } from '../setup/test-app';
+import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
 
-const db = new PrismaClient();
+const admin = new PrismaClient();
+const database = `nexo_invalidation_${randomUUID().replaceAll('-', '')}`;
+let db: PrismaClient;
 
 async function createUser(isActive = true) {
   return db.user.create({
@@ -53,8 +56,16 @@ function bearer(userId: string, sessionJti: string | undefined, email = 'u@examp
   )}`;
 }
 
+beforeAll(async () => {
+  // The relay consumes a database-wide batch, so its fixture needs its own queue.
+  const url = await migrateIsolatedDatabase(admin, database);
+  db = new PrismaClient({ datasourceUrl: url.toString() });
+});
+
 afterAll(async () => {
-  await db.$disconnect();
+  await db?.$disconnect();
+  await dropIsolatedDatabase(admin, database);
+  await admin.$disconnect();
 });
 
 /** Express expects void handlers; the guard is async. */

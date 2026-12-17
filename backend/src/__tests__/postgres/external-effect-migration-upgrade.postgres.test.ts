@@ -53,17 +53,12 @@ describe('External effects migration upgrade 103 -> 104', () => {
     deploy(path.join(schemaDir, 'schema.prisma'));
     prisma = new PrismaClient({ datasources: { db: { url: url.toString() } } });
 
-    await prisma.tenant.create({
-      data: {
-        id: tenantId,
-        name: 'Legacy tenant',
-        slug: `legacy-${randomUUID()}`,
-        contactEmail: 'legacy@example.test',
-        timezone: 'UTC',
-        currency: 'MXN',
-        status: TenantStatus.active,
-      },
-    });
+    // Raw INSERT: this fixture runs against the pre-104 snapshot, where
+    // columns added by later migrations (e.g. Phase 4) do not exist yet.
+    await prisma.$executeRaw`
+      INSERT INTO tenants (id, name, slug, contact_email, timezone, currency, status, updated_at)
+      VALUES (${tenantId}::uuid, 'Legacy tenant', ${`legacy-${randomUUID()}`},
+        'legacy@example.test', 'UTC', 'MXN', 'active', now())`;
     const line = await prisma.communicationLine.create({
       data: {
         tenantId,

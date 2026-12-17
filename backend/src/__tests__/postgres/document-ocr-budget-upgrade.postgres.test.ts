@@ -56,17 +56,12 @@ describe('document OCR budget operation migration upgrade 105 -> 106', () => {
     );
 
     prisma = new PrismaClient({ datasources: { db: { url: url.toString() } } });
-    const tenant = await prisma.tenant.create({
-      data: {
-        name: 'ocr-upgrade',
-        slug: `ocr-upgrade-${randomUUID()}`,
-        contactEmail: `ocr-upgrade-${randomUUID()}@example.test`,
-        timezone: 'UTC',
-        currency: 'MXN',
-        status: 'active',
-      },
-    });
-    tenantId = tenant.id;
+    // Raw INSERT for the pre-106 snapshot (see external-effect upgrade test).
+    tenantId = randomUUID();
+    await prisma.$executeRaw`
+      INSERT INTO tenants (id, name, slug, contact_email, timezone, currency, status, updated_at)
+      VALUES (${tenantId}::uuid, 'ocr-upgrade', ${`ocr-upgrade-${randomUUID()}`},
+        ${`ocr-upgrade-${randomUUID()}@example.test`}, 'UTC', 'MXN', 'active', now())`;
     policyId = randomUUID();
     await prisma.$executeRawUnsafe(`
       INSERT INTO resource_budget_policies

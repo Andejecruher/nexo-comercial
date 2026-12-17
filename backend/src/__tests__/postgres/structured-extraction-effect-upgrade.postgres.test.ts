@@ -53,17 +53,11 @@ describe('Structured extraction provider effect upgrade 106 -> 107', () => {
     deploy(path.join(schemaDir, 'schema.prisma'));
     prisma = new PrismaClient({ datasources: { db: { url: url.toString() } } });
 
-    await prisma.tenant.create({
-      data: {
-        id: tenantId,
-        name: 'Legacy extraction tenant',
-        slug: `legacy-extraction-${randomUUID()}`,
-        contactEmail: 'legacy-extraction@example.test',
-        timezone: 'UTC',
-        currency: 'MXN',
-        status: TenantStatus.active,
-      },
-    });
+    // Raw INSERT for the pre-107 snapshot (see external-effect upgrade test).
+    await prisma.$executeRaw`
+      INSERT INTO tenants (id, name, slug, contact_email, timezone, currency, status, updated_at)
+      VALUES (${tenantId}::uuid, 'Legacy extraction tenant', ${`legacy-extraction-${randomUUID()}`},
+        'legacy-extraction@example.test', 'UTC', 'MXN', 'active', now())`;
 
     deploy(path.join(backendRoot, 'prisma/schema.prisma'));
   }, 300_000);

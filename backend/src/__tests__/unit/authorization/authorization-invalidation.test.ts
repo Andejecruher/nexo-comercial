@@ -201,6 +201,30 @@ describe('authorization invalidation poller', () => {
     expect(await poller.pollOnce()).toBe(1);
     poller.stop();
   });
+
+  it('captura el rechazo del poll periódico sin tumbar el proceso', async () => {
+    jest.useFakeTimers();
+    try {
+      const { prisma } = fakePrisma([]);
+      const poller = new AuthorizationInvalidationPoller(
+        prisma,
+        new AuthorizationInvalidationConsumer([]),
+        { intervalMs: 10 },
+      );
+      await poller.start();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      jest.spyOn(poller, 'pollOnce').mockRejectedValueOnce(new Error('db_down'));
+
+      jest.advanceTimersByTime(10);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('db_down'));
+      poller.stop();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('authorization invalidation handlers', () => {

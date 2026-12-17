@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient, TenantStatus } from '@prisma/client';
 import request from 'supertest';
 import { TenantRepository } from '../../repositories/tenant.repository';
+import { TENANT_OWNER_PERMISSION_SLUGS } from '../../repositories/tenant-membership.repository';
 import { authMiddleware } from '../../middlewares/auth.middleware';
 import type { PrismaService } from '../../services/prisma.service';
 import { TenantContextService } from '../../services/tenants/tenant-context.service';
@@ -115,7 +116,7 @@ test('selects an active member using a client selector only after database valid
     membershipStatus: 'active',
     tenantStatus: 'active',
     roles: [{ slug: 'owner' }],
-    permissions: ['tenant.workspace.read'],
+    permissions: [...TENANT_OWNER_PERMISSION_SLUGS].sort(),
     operationalModulesEnabled: false,
   });
   expect(response.body.requestId).toEqual(expect.any(String));
@@ -293,7 +294,7 @@ test('tenant role permissions never expose platform permissions in workspace con
   const context = await contexts.resolveForUser(owner.owner.id, owner.tenant.id);
 
   expect(context.roles.map((role) => role.slug)).toEqual(['owner']);
-  expect(context.permissions).toEqual(['tenant.workspace.read']);
+  expect([...context.permissions].sort()).toEqual([...TENANT_OWNER_PERMISSION_SLUGS].sort());
   expect(context.roles).not.toContain('SUPER_ADMIN');
   expect(context.permissions).not.toContain('users.delete');
 });
