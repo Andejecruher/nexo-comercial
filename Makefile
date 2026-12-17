@@ -155,31 +155,12 @@ docker-reset-dev-volumes: ## Elimina volumenes del stack dev
 dev-backend-rebuild: ## Rebuild de imagenes backend (api/worker/migrator) tras cambiar Dockerfile o lockfile
 	$(COMPOSE_DEV) build api worker migrator
 
-dev-db-seed: ## Ejecuta seeds de desarrollo (base + IA) sin resetear volumenes
-	@if [ "$$NODE_ENV" = "production" ]; then \
-		echo "[dev-db-seed] ERROR: comando bloqueado en produccion."; \
-		exit 1; \
-	fi
-	$(COMPOSE_DEV) up -d postgres
-	$(COMPOSE_DEV) run --rm migrator
-	$(COMPOSE_DEV) run --rm api pnpm run prisma:seed:all
+dev-db-seed: ## Inicializa y verifica la base SaaS local autorizada
+	scripts/local/saas-local.sh setup
 
-dev-db-reset-seed: ## Reset destructivo de DB dev + migraciones + seeds (base + IA)
-	@if [ "$$NODE_ENV" = "production" ]; then \
-		echo "[dev-db-reset-seed] ERROR: comando bloqueado en produccion."; \
-		exit 1; \
-	fi
-	@printf "Este comando eliminara los volumenes de DB de desarrollo. Escribi 'reset' para continuar: "; \
-	read -r confirm; \
-	if [ "$$confirm" != "reset" ]; then \
-		echo "[dev-db-reset-seed] Cancelado."; \
-		exit 1; \
-	fi
-	$(COMPOSE_DEV) down -v --remove-orphans
-	$(COMPOSE_DEV) up -d postgres
-	$(COMPOSE_DEV) run --rm migrator
-	$(COMPOSE_DEV) run --rm api pnpm run prisma:seed:all
-	@echo "[dev-db-reset-seed] OK: DB reiniciada y seeds aplicados."
+dev-db-reset-seed:
+	@echo "Retirado. Usá make dev-db-seed sobre una base SaaS local autorizada." >&2
+	@exit 1
 
 # ── GCP / Cloud Run ─────────────────────────────────────────────────────────
 # Deploy objetivo de la migracion Railway -> GCP. Ver docs/DEPLOYMENT_GCP.md.
@@ -194,9 +175,6 @@ SVC_API      := nexo-api
 SVC_WORKER   := nexo-worker
 SVC_FRONTEND := nexo-frontend
 JOB_MIGRATOR := nexo-migrator
-JOB_SEEDER_CORE := nexo-seeder-core
-JOB_SEEDER_DEV  := nexo-seeder-dev
-JOB_WIPE     := nexo-db-wipe
 SA_RUN       := nexo-comercial-run-sa
 
 GIT_SHA := $(shell git rev-parse --short HEAD 2>/dev/null || echo local)
@@ -265,8 +243,8 @@ GCP_SECRETS := \
   --set-secrets="GOOGLE_DRIVE_REFRESH_TOKEN=GOOGLE_DRIVE_REFRESH_TOKEN:latest" \
   --set-secrets="DOCUMENT_AI_PROCESSOR_ID=DOCUMENT_AI_PROCESSOR_ID:latest"
 
-# Secrets for audited GCP seed jobs (NODE_ENV=staging). Never prisma:seed:all.
-GCP_SEED_SECRETS := DATABASE_URL=DATABASE_URL:latest,ENCRYPTION_KEY=ENCRYPTION_KEY:latest,JWT_SECRET=JWT_SECRET:latest,JWT_REFRESH_SECRET=JWT_REFRESH_SECRET:latest,WHATSAPP_VERIFY_TOKEN=WHATSAPP_VERIFY_TOKEN:latest,WHATSAPP_APP_ID=WHATSAPP_APP_ID:latest,WHATSAPP_APP_SECRET=WHATSAPP_APP_SECRET:latest,WHATSAPP_ACCESS_TOKEN=WHATSAPP_ACCESS_TOKEN:latest,WHATSAPP_PHONE_NUMBER_ID=WHATSAPP_PHONE_NUMBER_ID:latest,WHATSAPP_BUSINESS_ACCOUNT_ID=WHATSAPP_BUSINESS_ACCOUNT_ID:latest,SUPERADMIN_EMAIL=SUPERADMIN_EMAIL:latest,SUPERADMIN_PASSWORD=SUPERADMIN_PASSWORD:latest,SUPERADMIN_FULL_NAME=SUPERADMIN_FULL_NAME:latest
+# The local seed profiles refuse non-loopback databases. Cloud seeding is not
+# authorized through this entrypoint; see docs/saas/DATABASE_SEEDING_GUIDE.md.
 
 .PHONY: gcp-disabled gcp-build gcp-deploy-backend gcp-deploy-frontend \
 	gcp-migrate gcp-seed gcp-seed-core gcp-seed-dev \
@@ -310,33 +288,15 @@ gcp-migrate: ## GCP: ejecuta el Cloud Run Job de migraciones (prisma migrate dep
 
 # --command=pnpm replaces nexo-tools ENTRYPOINT (nexo-prod-migrate.sh). Without it
 # the job would migrate or refuse seed args. See docs/DEPLOYMENT_GCP.md sec 11.
-gcp-seed-core: ## GCP: seed core (roles, permissions, neighborhoods, departments)
-	gcloud run jobs deploy $(JOB_SEEDER_CORE) \
-	  --image=$(IMG_TOOLS) \
-	  --region=$(GCP_REGION) \
-	  --command=pnpm \
-	  --args=run,prisma:seed:core \
-	  --tasks=1 --parallelism=1 --max-retries=0 --task-timeout=30m \
-	  --set-env-vars="NODE_ENV=staging,BASE_URL=$(GCP_API_BASE_URL)" \
-	  --set-secrets="$(GCP_SEED_SECRETS)" \
-	  --set-cloudsql-instances=$(INSTANCE_CN) \
-	  --service-account=$(SA_RUN)@$(GCP_PROJECT).iam.gserviceaccount.com
-	gcloud run jobs execute $(JOB_SEEDER_CORE) --region $(GCP_REGION) --wait
+gcp-seed-core: ## GCP: not available (local-only seeding)
+	@echo "[gcp-seed-core] Cloud seeding is not authorized. Use the local profiles." >&2
+	@exit 1
 
-gcp-seed-dev: ## GCP: seed dev (superadmin + AI). Requires gcp-seed-core first
-	gcloud run jobs deploy $(JOB_SEEDER_DEV) \
-	  --image=$(IMG_TOOLS) \
-	  --region=$(GCP_REGION) \
-	  --command=pnpm \
-	  --args=run,prisma:seed:dev \
-	  --tasks=1 --parallelism=1 --max-retries=0 --task-timeout=30m \
-	  --set-env-vars="NODE_ENV=staging,BASE_URL=$(GCP_API_BASE_URL)" \
-	  --set-secrets="$(GCP_SEED_SECRETS)" \
-	  --set-cloudsql-instances=$(INSTANCE_CN) \
-	  --service-account=$(SA_RUN)@$(GCP_PROJECT).iam.gserviceaccount.com
-	gcloud run jobs execute $(JOB_SEEDER_DEV) --region $(GCP_REGION) --wait
+gcp-seed-dev: ## GCP: not available (local-only seeding)
+	@echo "[gcp-seed-dev] The dev seed was retired. Use the local profiles." >&2
+	@exit 1
 
-gcp-seed: gcp-seed-core gcp-seed-dev ## GCP: core then dev (never seed:all, never reset)
+gcp-seed: gcp-seed-core gcp-seed-dev ## GCP: not available (local-only seeding)
 
 # Requiere roles/cloudsql.editor (o admin) sobre la instancia y actAs sobre la
 # SA de runtime. El wipe usa un job de Cloud Run
@@ -347,35 +307,9 @@ gcp-seed: gcp-seed-core gcp-seed-dev ## GCP: core then dev (never seed:all, neve
 # terminen las transacciones en curso. Luego redeployea y ejecuta gcp-migrate +
 # gcp-seed con la imagen del HEAD local, de modo que los jobs no queden anclados
 # a una imagen vieja (p.ej. una que aun exigia REDIS_URL).
-gcp-db-reset-seed: ## GCP: reset destructivo de DB (wipe schema + migrator + seeds core/dev)
-	@if [ "$$NODE_ENV" = "production" ]; then \
-		echo "[gcp-db-reset-seed] ERROR: comando bloqueado en produccion."; \
-		exit 1; \
-	fi
-	@printf "Esto borrara TODA la data de la instancia %s. Escribi 'reset' para continuar: " "$(DB_INSTANCE)"; \
-	read -r confirm; \
-	if [ "$$confirm" != "reset" ]; then \
-		echo "[gcp-db-reset-seed] Cancelado."; \
-		exit 1; \
-	fi
-	@echo "[gcp-db-reset-seed] Desplegando job de wipe $(JOB_WIPE)..."; \
-	gcloud run jobs deploy $(JOB_WIPE) \
-	  --image="$(IMG_TOOLS)" \
-	  --region="$(GCP_REGION)" \
-	  --command=/bin/sh \
-	  --args=-c,"echo 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;' | pnpm exec prisma db execute --schema=./prisma/schema.prisma --stdin" \
-	  --tasks=1 --max-retries=0 --task-timeout=10m \
-	  --set-env-vars="NODE_ENV=production" \
-	  --set-cloudsql-instances="$(INSTANCE_CN)" \
-	  --set-secrets="DATABASE_URL=DATABASE_URL:latest" \
-	  --service-account="$(SA_RUN)@$(GCP_PROJECT).iam.gserviceaccount.com"; \
-	echo "[gcp-db-reset-seed] Ejecutando wipe de schema..."; \
-	gcloud run jobs execute $(JOB_WIPE) --region="$(GCP_REGION)" --wait || exit 1; \
-	echo "[gcp-db-reset-seed] Migraciones (redeploy + execute nexo-migrator)..."; \
-	$(MAKE) gcp-migrate || exit 1; \
-	echo "[gcp-db-reset-seed] Seeds core -> dev (redeploy + execute)..."; \
-	$(MAKE) gcp-seed || exit 1
-	@echo "[gcp-db-reset-seed] OK: DB reiniciada y seeds aplicados."
+gcp-db-reset-seed: ## GCP: retirado (no ejecuta wipe)
+	@echo "[gcp-db-reset-seed] Retired: it would wipe data and cloud seeding is not available." >&2
+	@exit 1
 
 gcp-deploy-backend: ## GCP: despliega nexo-api + nexo-worker a Cloud Run
 	gcloud run deploy $(SVC_API) \

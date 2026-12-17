@@ -97,7 +97,7 @@ FROM deps AS tools
 WORKDIR /workspace/backend
 
 # Prisma migrations only need the schema copied by `deps`, but TypeScript
-# seeders extend backend/tsconfig.json and the dev/AI scope imports utilities
+# Seed profiles extend backend/tsconfig.json and import domain contracts.
 # from backend/src (encryption + typed environment config).
 COPY backend/tsconfig.json ./tsconfig.json
 COPY backend/src ./src

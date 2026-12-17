@@ -64,6 +64,7 @@ backend/.tmp/
 # Private WhatsApp media archive
 backend/storage/whatsapp/
 backend/storage/tenants/
+backend/storage/catalog/
 
 # skill registry
 .atl/

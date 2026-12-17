@@ -1,5 +1,11 @@
 {
   "scripts": {
+    "dev:setup": "bash scripts/local/saas-local.sh setup",
+    "saas:setup": "bash scripts/local/saas-local.sh setup",
+    "saas:start": "bash scripts/local/saas-local.sh start",
+    "saas:stop": "bash scripts/local/saas-local.sh stop",
+    "saas:status": "bash scripts/local/saas-local.sh status",
+    "saas:doctor": "bash scripts/local/saas-local.sh doctor",
     "lint": "pnpm --dir backend run lint && pnpm --dir frontend run lint",
     "build": "pnpm --dir backend run build && pnpm --dir frontend run build",
     "typecheck": "pnpm --dir backend run typecheck && pnpm --dir frontend run typecheck",

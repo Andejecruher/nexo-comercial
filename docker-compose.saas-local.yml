@@ -1,0 +1,225 @@
+# Nexo Comercial — perfil SaaS local (Phase 7).
+#
+# Stack mínimo para probar la plataforma de punta a punta en la máquina local:
+# PostgreSQL dedicado, migrador, API, frontend y un seeder opcional. No levanta
+# Pub/Sub (REALTIME_DURABLE_ENABLED=false), no monta credenciales de GCP y no
+# contacta proveedores externos: el correo usa el provider `fake` con un buzón
+# en disco y los pagos usan el simulador local.
+#
+#   docker compose -f docker-compose.saas-local.yml up -d --build
+#   docker compose -f docker-compose.saas-local.yml --profile tools run --rm seeder
+#   docker compose -f docker-compose.saas-local.yml logs -f api
+#   docker compose -f docker-compose.saas-local.yml down
+#
+# `down` conserva los volúmenes (datos, imágenes, buzón). Nunca ejecutar
+# `down -v` sobre datos que se quieran conservar.
+
+name: nexo-comercial-saas-local
+
+x-root-env-file: &root-env-file
+  - path: .env
+    required: false
+
+x-backend-env-file: &backend-env-file
+  - path: ./backend/.env
+    required: false
+
+x-frontend-env-file: &frontend-env-file
+  - path: ./frontend/.env
+    required: false
+
+x-backend-build: &backend-build
+  context: .
+  dockerfile: backend/Dockerfile
+  target: dev-runtime
+
+x-backend-workspace: &backend-workspace
+  - ./backend:/workspace/backend
+  - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
+  - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
+  - ./package.json:/workspace/package.json:ro
+  - ./frontend/package.json:/workspace/frontend/package.json:ro
+  - backend_workspace_node_modules:/workspace/node_modules
+  - backend_pkg_node_modules:/workspace/backend/node_modules
+
+x-local-db-url: &local-db-url postgresql://${POSTGRES_USER:-nexo}:${POSTGRES_PASSWORD:-secret}@postgres:5432/${SAAS_LOCAL_DB:-nexo_saas_local}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: *root-env-file
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nexo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
+      POSTGRES_DB: ${SAAS_LOCAL_DB:-nexo_saas_local}
+    ports:
+      - '127.0.0.1:${SAAS_LOCAL_POSTGRES_PORT:-5433}:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-nexo} -d ${SAAS_LOCAL_DB:-nexo_saas_local}']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    stop_grace_period: 30s
+
+  migrator:
+    build: *backend-build
+    env_file: *backend-env-file
+    environment:
+      DATABASE_URL: *local-db-url
+    command: ['pnpm', 'prisma', 'migrate', 'deploy']
+    working_dir: /workspace/backend
+    volumes: *backend-workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  api:
+    build: *backend-build
+    env_file: *backend-env-file
+    environment:
+      DATABASE_URL: *local-db-url
+      PORT: '8000'
+      NODE_ENV: development
+      # Perfil local sin proveedores cloud.
+      WORKERS_ENABLED: 'false'
+      INBOX_POLLING_ENABLED: 'false'
+      OUTBOX_POLLING_ENABLED: 'false'
+      REALTIME_DURABLE_ENABLED: 'false'
+      SOCKETIO_PUBSUB_ADAPTER_ENABLED: 'false'
+      TENANT_OUTBOUND_MESSAGING_ENABLED: 'false'
+      TENANT_PRIVATE_AI_EXECUTION_ENABLED: 'false'
+      TENANT_WORKFLOW_EXECUTION_ENABLED: 'false'
+      EXTERNAL_EFFECTS_ENABLED: 'false'
+      EXTERNAL_EFFECT_RECONCILIATION_ENABLED: 'false'
+      EXTERNAL_OPERATION_APPROVALS_ENABLED: 'false'
+      BACKGROUND_EXECUTION_BACKEND: polling
+      WS_ENABLED: 'true'
+      MAIL_PROVIDER: fake
+      MAIL_FAKE_OUTBOX_DIR: /var/lib/nexo/mail
+      BILLING_FAKE_PAYMENTS_ENABLED: 'true'
+      AUTH_RATE_LIMIT_MAX: '200'
+      AUTH_REFRESH_RATE_LIMIT_MAX: '200'
+      CATALOG_IMAGE_STORAGE_DRIVER: local
+      CATALOG_IMAGE_LOCAL_DIR: /var/lib/nexo/catalog
+      TENANT_LOGO_STORAGE_DRIVER: local
+      TENANT_LOGO_LOCAL_DIR: /var/lib/nexo/tenants
+      PUBLIC_TENANT_REGISTRATION_ENABLED: 'true'
+      CHOKIDAR_USEPOLLING: 'true'
+      CHOKIDAR_INTERVAL: '500'
+    command: ['pnpm', 'run', 'dev:api']
+    working_dir: /workspace/backend
+    ports:
+      - '${API_PUBLIC_PORT:-8000}:8000'
+    volumes:
+      - ./backend:/workspace/backend
+      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
+      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
+      - ./package.json:/workspace/package.json:ro
+      - ./frontend/package.json:/workspace/frontend/package.json:ro
+      - backend_workspace_node_modules:/workspace/node_modules
+      - backend_pkg_node_modules:/workspace/backend/node_modules
+      - catalog_images:/var/lib/nexo/catalog
+      - tenant_logos:/var/lib/nexo/tenants
+      - mail_outbox:/var/lib/nexo/mail
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8000/ready || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: dev
+    env_file: *frontend-env-file
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_BASE_URL: http://localhost:3000
+      NEXT_PUBLIC_WS_ENABLED: 'false'
+    command: ['pnpm', 'exec', 'next', 'dev', '--hostname', '0.0.0.0', '--port', '3000']
+    working_dir: /workspace/frontend
+    ports:
+      - '${FRONTEND_PUBLIC_PORT:-3000}:3000'
+    volumes:
+      - ./frontend:/workspace/frontend
+      - frontend_next:/workspace/frontend/.next
+      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
+      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
+      - ./package.json:/workspace/package.json:ro
+      - ./backend/package.json:/workspace/backend/package.json:ro
+      - frontend_workspace_node_modules:/workspace/node_modules
+      - frontend_pkg_node_modules:/workspace/frontend/node_modules
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  # Seeder sintético de demostración. Corre solo cuando se invoca:
+  #   docker compose -f docker-compose.saas-local.yml --profile tools run --rm seeder
+  seeder:
+    build: *backend-build
+    profiles: ['tools']
+    network_mode: 'service:postgres'
+    env_file: *backend-env-file
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nexo}:${POSTGRES_PASSWORD:-secret}@127.0.0.1:5432/${SAAS_LOCAL_DB:-nexo_saas_local}
+      NODE_ENV: development
+      NEXO_SEED_DATABASE: ${SAAS_LOCAL_DB:-nexo_saas_local}
+      NEXO_SEED_ALLOW_CORE: ${NEXO_SEED_ALLOW_CORE:-0}
+      NEXO_SEED_ALLOW_DEMO: ${NEXO_SEED_ALLOW_DEMO:-0}
+      NEXO_SEED_ADMIN_EMAIL: ${NEXO_SEED_ADMIN_EMAIL:-}
+      NEXO_SEED_ADMIN_PASSWORD: ${NEXO_SEED_ADMIN_PASSWORD:-}
+      NEXO_SEED_OWNER_PASSWORD: ${NEXO_SEED_OWNER_PASSWORD:-}
+      NEXO_SEED_MEMBER_PASSWORD: ${NEXO_SEED_MEMBER_PASSWORD:-}
+      NEXO_SEED_REFERENCE_DATE: ${NEXO_SEED_REFERENCE_DATE:-}
+      TENANT_OUTBOUND_MESSAGING_ENABLED: 'false'
+      TENANT_PRIVATE_AI_EXECUTION_ENABLED: 'false'
+      TENANT_WORKFLOW_EXECUTION_ENABLED: 'false'
+      EXTERNAL_EFFECTS_ENABLED: 'false'
+      EXTERNAL_EFFECT_RECONCILIATION_ENABLED: 'false'
+      EXTERNAL_OPERATION_APPROVALS_ENABLED: 'false'
+      BACKGROUND_EXECUTION_BACKEND: polling
+      MAIL_PROVIDER: fake
+      MAIL_FAKE_OUTBOX_DIR: /var/lib/nexo/mail
+      CATALOG_IMAGE_STORAGE_DRIVER: local
+      CATALOG_IMAGE_LOCAL_DIR: /var/lib/nexo/catalog
+    command: ['pnpm', 'db:seed:all']
+    working_dir: /workspace/backend
+    volumes:
+      - ./backend:/workspace/backend
+      - ./pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
+      - ./pnpm-workspace.yaml:/workspace/pnpm-workspace.yaml:ro
+      - ./package.json:/workspace/package.json:ro
+      - ./frontend/package.json:/workspace/frontend/package.json:ro
+      - backend_workspace_node_modules:/workspace/node_modules
+      - backend_pkg_node_modules:/workspace/backend/node_modules
+      - catalog_images:/var/lib/nexo/catalog
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+    restart: 'no'
+
+volumes:
+  postgres_data:
+  backend_workspace_node_modules:
+  backend_pkg_node_modules:
+  frontend_workspace_node_modules:
+  frontend_pkg_node_modules:
+  frontend_next:
+  catalog_images:
+  tenant_logos:
+  mail_outbox:
