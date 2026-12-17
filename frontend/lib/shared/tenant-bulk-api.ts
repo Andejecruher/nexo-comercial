@@ -100,9 +100,7 @@ export function canCreateTenantBulk(
   );
 }
 
-export function canReadTenantBulk(
-  context: Pick<TenantWorkspaceContext, 'permissions'>,
-): boolean {
+export function canReadTenantBulk(context: Pick<TenantWorkspaceContext, 'permissions'>): boolean {
   return [
     TENANT_MESSAGING_READ_PERMISSION,
     TENANT_TICKETS_READ_PERMISSION,
@@ -116,8 +114,7 @@ export function shouldLoadTenantBulk(
 ): boolean {
   return (
     canReadTenantBulk(workspace) &&
-    (workspace.capabilities.tickets === true ||
-      workspace.capabilities.messagingOutbound === true)
+    (workspace.capabilities.tickets === true || workspace.capabilities.messagingOutbound === true)
   );
 }
 

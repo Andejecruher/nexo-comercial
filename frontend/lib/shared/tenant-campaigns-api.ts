@@ -103,11 +103,7 @@ export interface TenantCampaignSignedMedia {
 }
 
 /** Durable execution states. `prepared` is not `accepted`, and never `delivered`. */
-export type TenantCampaignExecutionStatus =
-  | 'authorized'
-  | 'preparing'
-  | 'prepared'
-  | 'revoked';
+export type TenantCampaignExecutionStatus = 'authorized' | 'preparing' | 'prepared' | 'revoked';
 
 export interface TenantCampaignExecutionResult {
   executionId: string;
@@ -158,10 +154,22 @@ export interface TenantCampaignResults {
   };
   evidence: { accepted: number; delivered: number; read: number; failed: number };
   processing: {
-    outbox: { pending: number; sending: number; failed: number; sent: number; deadLettered: number };
+    outbox: {
+      pending: number;
+      sending: number;
+      failed: number;
+      sent: number;
+      deadLettered: number;
+    };
     complete: boolean;
     deliveryComplete: boolean;
-    state: 'preparing' | 'dispatching' | 'awaiting_results' | 'completed' | 'needs_review' | 'blocked';
+    state:
+      | 'preparing'
+      | 'dispatching'
+      | 'awaiting_results'
+      | 'completed'
+      | 'needs_review'
+      | 'blocked';
   };
   rates: {
     audienceCoverage: number | null;
