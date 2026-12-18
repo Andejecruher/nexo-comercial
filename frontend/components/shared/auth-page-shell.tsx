@@ -9,164 +9,163 @@ type AuthPageShellProps = {
   title: string;
   description: string;
   children: ReactNode;
-  /** New split layout props */
   sideTitle?: string;
   sideDescription?: string;
   sideItems?: AuthSideItem[];
   footnote?: ReactNode;
-  /** Legacy prop kept for compatibility */
   cardEyebrow?: string;
 };
 
 const defaultSideItems: AuthSideItem[] = [
   {
-    title: '100% isolated multi-tenant environment',
-    description: 'Each company gets its own secure workspace with separate data and users.',
+    title: 'Conversaciones con contexto',
+    description: 'WhatsApp y la información de tus clientes, en el mismo lugar.',
   },
   {
-    title: 'Direct connection to WhatsApp Cloud API',
-    description: 'Centralize conversations and commercial follow-up with full context.',
+    title: 'Seguimiento sin perder el hilo',
+    description: 'Ten claros los responsables y próximos pasos de cada oportunidad.',
   },
   {
-    title: 'Brand customization and your own subdomain',
-    description: 'Operate with your identity, your team, and your own workspace URL.',
+    title: 'Un espacio para tu equipo',
+    description: 'Accede al entorno de tu empresa de forma segura.',
   },
 ];
 
-/** Shared auth shell for login/register and recovery flows. */
+const conversations = [
+  {
+    initials: 'MR',
+    name: 'María Ramírez',
+    context: 'Cotización · hace 4 min',
+    stage: 'Por responder',
+  },
+  { initials: 'JL', name: 'Javier López', context: 'Seguimiento · hoy', stage: 'En negociación' },
+];
+
 export function AuthPageShell({
   eyebrow,
   title,
   description,
   children,
-  sideTitle = 'Your commercial operation, in one place.',
-  sideDescription = 'Connect WhatsApp, CRM, and automation in an isolated workspace built for each company.',
+  sideTitle = 'Cada conversación puede convertirse en una oportunidad.',
+  sideDescription = 'Organiza tus contactos, responde a tiempo y da seguimiento a cada venta desde Nexo Comercial.',
   sideItems = defaultSideItems,
   footnote,
   cardEyebrow,
 }: AuthPageShellProps) {
   return (
-    <main className="min-h-screen bg-[#080C0E] text-[#F3F7F6]">
-      <div className="mx-auto grid min-h-screen w-full max-w-[1400px] lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-        <section className="flex flex-col justify-center px-6 py-10 sm:px-10 lg:px-16 xl:px-24">
-          <div className="mx-auto w-full max-w-[480px]">
-            <Link href="/" className="inline-flex items-center gap-3 text-white" aria-label="Go to Nexo Comercial home">
-              <BrandLogo size="lg" label="" />
-              <span className="text-[19px] tracking-tight">
+    <main className="nexo-auth min-h-screen bg-background font-sans text-foreground lg:grid lg:grid-cols-2">
+      <section className="flex flex-col bg-secondary px-6 py-4 text-secondary-foreground sm:px-10 sm:py-6 lg:sticky lg:top-0 lg:h-screen lg:min-h-screen lg:justify-center lg:self-start lg:px-12 lg:py-6 xl:px-20">
+        <div className="mx-auto flex w-full max-w-xl flex-col gap-3 lg:gap-6">
+          <Link
+            href="/"
+            className="inline-flex w-fit items-center gap-3"
+            aria-label="Ir al inicio de Nexo Comercial"
+          >
+            <BrandLogo size="lg" variant="onDark" label="" />
+            <span className="flex flex-col leading-none">
+              <span className="text-[18px] tracking-tight">
                 <span className="font-black text-white">Nexo</span>{' '}
-                <span className="font-medium text-white/65">Comercial</span>
+                <span className="font-medium text-white/70">Comercial</span>
               </span>
-            </Link>
+              <span className="mt-1 text-[10px] font-semibold uppercase tracking-[0.17em] text-white/50">
+                Canales y operación
+              </span>
+            </span>
+          </Link>
 
-            <div className="mt-12">
-              <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-emerald-400/90">
-                {cardEyebrow ?? eyebrow}
-              </p>
-              <h1 className="mt-4 text-4xl font-black tracking-tight text-white sm:text-[44px] sm:leading-[1.05]">
-                {title}
-              </h1>
-              <p className="mt-4 max-w-[440px] text-[15px] leading-7 text-[#9BA8A7]">{description}</p>
-            </div>
+          <p className="text-xs font-medium text-primary lg:hidden">
+            WhatsApp + CRM para equipos comerciales
+          </p>
 
-            <div className="mt-10">{children}</div>
-
-            {footnote ? <div className="mt-8 text-sm text-[#9BA8A7]">{footnote}</div> : null}
-          </div>
-        </section>
-
-        <section className="relative hidden overflow-hidden border-l border-white/10 bg-[#0A1012] px-10 py-12 lg:flex lg:flex-col lg:justify-center xl:px-16">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(16,185,129,0.18),transparent_34%),radial-gradient(circle_at_20%_80%,rgba(16,185,129,0.10),transparent_28%)]"
-          />
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 opacity-[0.35]"
-            style={{
-              backgroundImage:
-                'linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px)',
-              backgroundSize: '36px 36px',
-              maskImage: 'radial-gradient(circle at center, black 35%, transparent 100%)',
-              WebkitMaskImage: 'radial-gradient(circle at center, black 35%, transparent 100%)',
-            }}
-          />
-
-          <div className="relative mx-auto w-full max-w-[560px]">
-            <p className="inline-flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-300">
-              <span className="size-1.5 rounded-full bg-emerald-400" />
-              Built for B2B operations
+          <div className="hidden lg:block">
+            <p className="text-sm font-medium text-primary">
+              WhatsApp + CRM para equipos comerciales
             </p>
-            <h2 className="mt-6 text-3xl font-black tracking-tight text-white xl:text-[40px] xl:leading-[1.1]">
+            <h2 className="mt-3 max-w-lg text-balance text-3xl font-bold tracking-tight sm:text-4xl sm:leading-tight">
               {sideTitle}
             </h2>
-            <p className="mt-4 max-w-[460px] text-[15px] leading-7 text-[#9BA8A7]">{sideDescription}</p>
+            <p className="mt-3 max-w-lg text-sm leading-6 text-white/70 sm:text-base sm:leading-7">
+              {sideDescription}
+            </p>
+          </div>
 
-            <div className="mt-10 space-y-4">
-              {sideItems.map((item) => (
+          <div className="hidden rounded-2xl border border-white/10 bg-white/[0.05] p-4 sm:p-5 lg:block">
+            <div className="mb-4 flex items-center justify-between gap-4 border-b border-white/10 pb-4">
+              <div>
+                <p className="text-sm font-semibold text-white">Bandeja comercial</p>
+                <p className="mt-1 text-xs text-white/55">Conversaciones y oportunidades</p>
+              </div>
+              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-white/80">
+                <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
+                Equipo activo
+              </span>
+            </div>
+
+            <div
+              role="group"
+              className="flex flex-col gap-2.5"
+              aria-label="Ejemplo de seguimiento de conversaciones"
+            >
+              {conversations.map((conversation) => (
                 <div
-                  key={item.title}
-                  className="rounded-2xl border border-white/10 bg-[#0E1417]/90 p-5 backdrop-blur-sm"
+                  key={conversation.name}
+                  className="flex items-center gap-3 rounded-xl bg-white/[0.06] px-3 py-3"
                 >
-                  <div className="flex items-start gap-4">
-                    <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10 text-emerald-400">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    </div>
-                    <div>
-                      <p className="text-sm font-semibold text-white">{item.title}</p>
-                      <p className="mt-1 text-sm leading-6 text-[#95A3A2]">{item.description}</p>
-                    </div>
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/85">
+                    {conversation.initials}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-white">{conversation.name}</p>
+                    <p className="mt-0.5 truncate text-xs text-white/55">{conversation.context}</p>
                   </div>
+                  <span className="hidden rounded-full border border-white/10 px-2.5 py-1 text-[11px] font-medium text-white/70 sm:inline-flex">
+                    {conversation.stage}
+                  </span>
                 </div>
               ))}
             </div>
-
-            <div className="mt-8 rounded-2xl border border-white/10 bg-[#0B1113] p-5">
-              <div className="flex items-center justify-between border-b border-white/8 pb-4">
-                <div className="flex items-center gap-2">
-                  <span className="size-2 rounded-full bg-emerald-400" />
-                  <span className="text-xs font-semibold text-[#C7D3D1]">Workspace preview</span>
-                </div>
-                <span className="rounded-full bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#8FA09E]">
-                  Isolated
-                </span>
-              </div>
-              <div className="mt-4 grid grid-cols-[120px_1fr] gap-3">
-                <div className="rounded-xl border border-white/8 bg-white/[0.03] p-3">
-                  <div className="h-2 w-10 rounded bg-emerald-400/70" />
-                  <div className="mt-4 space-y-2">
-                    <div className="h-2 w-full rounded bg-white/10" />
-                    <div className="h-2 w-4/5 rounded bg-white/6" />
-                    <div className="h-2 w-3/4 rounded bg-white/6" />
-                  </div>
-                </div>
-                <div className="space-y-3">
-                  <div className="grid grid-cols-3 gap-3">
-                    {['Conversations', 'Pipeline', 'Revenue'].map((label) => (
-                      <div key={label} className="rounded-xl border border-white/8 bg-white/[0.03] p-3">
-                        <p className="text-[10px] text-[#8FA09E]">{label}</p>
-                        <div className="mt-2 h-2 w-10 rounded bg-emerald-400/60" />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="rounded-xl border border-white/8 bg-white/[0.03] p-3">
-                    <div className="flex items-center justify-between">
-                      <p className="text-[10px] text-[#8FA09E]">WhatsApp + CRM activity</p>
-                      <p className="text-[10px] text-emerald-400">Live</p>
-                    </div>
-                    <div className="mt-3 flex items-end gap-1.5">
-                      {[28, 44, 36, 58, 46, 72, 54].map((h, i) => (
-                        <div key={i} className="w-full rounded-t bg-emerald-500/55" style={{ height: `${h}%`, minHeight: 18 }} />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <p className="mt-4 text-xs text-white/45">
+              WhatsApp <span aria-hidden="true">·</span> clientes <span aria-hidden="true">·</span>{' '}
+              seguimiento
+            </p>
           </div>
-        </section>
-      </div>
+
+          <ul className="hidden flex-wrap gap-2 lg:flex" aria-label="Ventajas de Nexo Comercial">
+            {sideItems.map((item) => (
+              <li
+                key={item.title}
+                className="rounded-full border border-white/10 px-3 py-2 text-xs font-medium text-white/70"
+              >
+                {item.title}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <section className="flex min-h-[65vh] flex-col justify-center px-6 py-10 sm:px-10 lg:min-h-screen lg:px-12 lg:py-12 xl:px-20">
+        <div className="mx-auto w-full max-w-[480px]">
+          <div className="mb-8 sm:mb-10">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-secondary">
+              {cardEyebrow ?? eyebrow}
+            </p>
+            <h1 className="mt-3 text-balance text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+              {title}
+            </h1>
+            <p className="mt-3 text-sm leading-6 text-muted-foreground sm:text-base sm:leading-7">
+              {description}
+            </p>
+          </div>
+
+          {children}
+
+          {footnote ? (
+            <div className="mt-7 border-t border-border pt-6 text-sm leading-6 text-muted-foreground">
+              {footnote}
+            </div>
+          ) : null}
+        </div>
+      </section>
     </main>
   );
 }
@@ -175,8 +174,8 @@ export function AuthPageLoader() {
   return (
     <div className="flex justify-center py-12">
       <span
-        className="size-7 animate-spin rounded-full border-2 border-emerald-500/20 border-t-emerald-400"
-        aria-label="Loading"
+        className="size-7 animate-spin rounded-full border-2 border-primary/20 border-t-primary"
+        aria-label="Cargando"
       />
     </div>
   );

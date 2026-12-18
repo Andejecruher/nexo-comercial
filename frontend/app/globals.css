@@ -72,6 +72,22 @@
   --sidebar-border: #30413c;
 }
 
+.nexo-auth {
+  --background: #ffffff;
+  --foreground: #0b322b;
+  --card: #ffffff;
+  --card-foreground: #0b322b;
+  --primary: #10b981;
+  --primary-foreground: #0b322b;
+  --secondary: #0b322b;
+  --secondary-foreground: #ffffff;
+  --muted: #f1f5f3;
+  --muted-foreground: #5f6f69;
+  --border: color-mix(in srgb, var(--muted-foreground) 18%, white);
+  --input: var(--border);
+  --ring: #10b981;
+}
+
 @theme inline {
   --font-sans: var(--font-montserrat), 'Montserrat', system-ui, sans-serif;
   --font-serif: var(--font-montserrat), 'Montserrat', system-ui, sans-serif;

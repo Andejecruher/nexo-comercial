@@ -25,7 +25,7 @@ const LoginSchema = z.object({
 type LoginFormValues = z.infer<typeof LoginSchema>;
 
 const inputClassName =
-  'h-12 rounded-xl border-white/10 bg-[#0E1417] text-white placeholder:text-white/25 focus-visible:border-emerald-500 focus-visible:ring-emerald-500/20';
+  'h-12 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:ring-primary/20';
 
 export function LoginForm() {
   const { login } = useAuth();
@@ -67,12 +67,15 @@ export function LoginForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
       {registered && !serverError && (
-        <div role="status" className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+        <div
+          role="status"
+          className="rounded-xl border border-primary/25 bg-primary/10 px-4 py-3 text-sm text-foreground"
+        >
           Espacio de trabajo creado. Ya puedes iniciar sesión con tu correo y contraseña.
         </div>
       )}
       <div className="space-y-2">
-        <Label htmlFor="email" className="text-sm font-medium text-[#D7E2E0]">
+        <Label htmlFor="email" className="text-sm font-medium text-foreground">
           Correo electrónico
         </Label>
         <Input
@@ -85,7 +88,7 @@ export function LoginForm() {
           {...register('email')}
         />
         {errors.email && (
-          <p className="text-xs text-red-400" role="alert">
+          <p className="text-xs text-destructive" role="alert">
             {errors.email.message}
           </p>
         )}
@@ -93,12 +96,12 @@ export function LoginForm() {
 
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
-          <Label htmlFor="password" className="text-sm font-medium text-[#D7E2E0]">
+          <Label htmlFor="password" className="text-sm font-medium text-foreground">
             Contraseña
           </Label>
           <Link
             href="/forgot-password"
-            className="text-xs font-semibold text-emerald-400 transition-colors hover:text-emerald-300"
+            className="text-xs font-semibold text-secondary transition-colors hover:text-primary"
           >
             ¿Olvidaste tu contraseña?
           </Link>
@@ -115,16 +118,15 @@ export function LoginForm() {
           />
           <button
             type="button"
-            tabIndex={-1}
             aria-label={showContraseña ? 'Ocultar contraseña' : 'Mostrar contraseña'}
             onClick={() => setShowContraseña((v) => !v)}
-            className="absolute inset-y-0 right-0 flex items-center px-3 text-white/45 transition-colors hover:text-white"
+            className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground transition-colors hover:text-foreground"
           >
             {showContraseña ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
         </div>
         {errors.password && (
-          <p className="text-xs text-red-400" role="alert">
+          <p className="text-xs text-destructive" role="alert">
             {errors.password.message}
           </p>
         )}
@@ -141,7 +143,7 @@ export function LoginForm() {
 
       <Button
         type="submit"
-        className="h-12 w-full rounded-xl bg-emerald-500 text-sm font-bold text-[#062117] hover:bg-emerald-400 focus-visible:ring-emerald-500/30"
+        className="h-12 w-full rounded-xl bg-primary text-sm font-bold text-primary-foreground hover:bg-primary/90 focus-visible:ring-primary/30"
         disabled={isSubmitting}
       >
         {isSubmitting ? (

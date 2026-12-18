@@ -28,7 +28,7 @@ const RegisterSchema = z.object({
 type RegisterFormValues = z.infer<typeof RegisterSchema>;
 
 const inputClassName =
-  'h-12 rounded-xl border-white/10 bg-[#0E1417] text-white placeholder:text-white/25 focus-visible:border-emerald-500 focus-visible:ring-emerald-500/20';
+  'h-12 rounded-xl border-input bg-background text-foreground placeholder:text-muted-foreground/70 focus-visible:border-primary focus-visible:ring-primary/20';
 
 function getContraseñaStrength(password: string) {
   let score = 0;
@@ -37,7 +37,7 @@ function getContraseñaStrength(password: string) {
   if (/\d/.test(password) || /[^A-Za-z0-9]/.test(password)) score += 1;
   if (password.length >= 12) score += 1;
   const labels = ['Débil', 'Aceptable', 'Buena', 'Fuerte'];
-  return { score, label: labels[Math.max(0, score - 1)] ?? 'Weak' };
+  return { score, label: labels[Math.max(0, score - 1)] ?? 'Débil' };
 }
 
 export function RegisterForm() {
@@ -114,7 +114,7 @@ export function RegisterForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
       <div className="space-y-2">
-        <Label htmlFor="ownerFullName" className="text-sm font-medium text-[#D7E2E0]">
+        <Label htmlFor="ownerFullName" className="text-sm font-medium text-foreground">
           Nombre completo
         </Label>
         <Input
@@ -126,14 +126,14 @@ export function RegisterForm() {
           {...register('ownerFullName')}
         />
         {errors.ownerFullName && (
-          <p className="text-xs text-red-400" role="alert">
+          <p className="text-xs text-destructive" role="alert">
             {errors.ownerFullName.message}
           </p>
         )}
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="contactEmail" className="text-sm font-medium text-[#D7E2E0]">
+        <Label htmlFor="contactEmail" className="text-sm font-medium text-foreground">
           Correo electrónico corporativo
         </Label>
         <Input
@@ -146,14 +146,14 @@ export function RegisterForm() {
           {...register('contactEmail')}
         />
         {errors.contactEmail && (
-          <p className="text-xs text-red-400" role="alert">
+          <p className="text-xs text-destructive" role="alert">
             {errors.contactEmail.message}
           </p>
         )}
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="name" className="text-sm font-medium text-[#D7E2E0]">
+        <Label htmlFor="name" className="text-sm font-medium text-foreground">
           Nombre de tu empresa
         </Label>
         <Input
@@ -171,14 +171,14 @@ export function RegisterForm() {
           })}
         />
         {errors.name && (
-          <p className="text-xs text-red-400" role="alert">
+          <p className="text-xs text-destructive" role="alert">
             {errors.name.message}
           </p>
         )}
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="slug" className="text-sm font-medium text-[#D7E2E0]">
+        <Label htmlFor="slug" className="text-sm font-medium text-foreground">
           URL del espacio de trabajo
         </Label>
         <Input
@@ -189,25 +189,25 @@ export function RegisterForm() {
           className={inputClassName}
           {...register('slug')}
         />
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[#7F8E8C]">
+        <div className="rounded-xl border border-border bg-muted px-3 py-2.5">
+          <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
             Tu espacio estará disponible en
           </p>
           <p className="mt-1 text-sm text-[#CFE0DD]">
-            <span className="text-emerald-400">{subdomain}</span>
-            <span className="text-white/45">.nexocomercial.com</span>
+            <span className="text-secondary">{subdomain}</span>
+            <span className="text-muted-foreground">.nexocomercial.com</span>
           </p>
         </div>
         {errors.slug && (
-          <p className="text-xs text-red-400" role="alert">
+          <p className="text-xs text-destructive" role="alert">
             {errors.slug.message}
           </p>
         )}
-        {!errors.slug && slugHint && <p className="text-xs text-amber-300">{slugHint}</p>}
+        {!errors.slug && slugHint && <p className="text-xs text-muted-foreground">{slugHint}</p>}
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="password" className="text-sm font-medium text-[#D7E2E0]">
+        <Label htmlFor="password" className="text-sm font-medium text-foreground">
           Contraseña
         </Label>
         <div className="relative">
@@ -222,10 +222,9 @@ export function RegisterForm() {
           />
           <button
             type="button"
-            tabIndex={-1}
             aria-label={showContraseña ? 'Ocultar contraseña' : 'Mostrar contraseña'}
             onClick={() => setShowContraseña((v) => !v)}
-            className="absolute inset-y-0 right-0 flex items-center px-3 text-white/45 transition-colors hover:text-white"
+            className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground transition-colors hover:text-foreground"
           >
             {showContraseña ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </button>
@@ -235,17 +234,19 @@ export function RegisterForm() {
             {[0, 1, 2, 3].map((index) => (
               <span
                 key={index}
-                className={`h-1 flex-1 rounded-full ${index < strength.score ? 'bg-emerald-400' : 'bg-white/10'}`}
+                className={`h-1 flex-1 rounded-full ${index < strength.score ? 'bg-primary' : 'bg-muted'}`}
               />
             ))}
           </div>
-          <p className="text-xs text-[#8FA09E]">
-            Contraseña strength:{' '}
-            <span className="text-[#D7E2E0]">{password ? strength.label : 'Add a password'}</span>
+          <p className="text-xs text-muted-foreground">
+            Seguridad de la contraseña:{' '}
+            <span className="text-foreground">
+              {password ? strength.label : 'Crea una contraseña'}
+            </span>
           </p>
         </div>
         {errors.password && (
-          <p className="text-xs text-red-400" role="alert">
+          <p className="text-xs text-destructive" role="alert">
             {errors.password.message}
           </p>
         )}
@@ -254,7 +255,7 @@ export function RegisterForm() {
       {serverError && (
         <div
           role="alert"
-          className="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+          className="rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive"
         >
           {serverError}
         </div>
@@ -262,7 +263,7 @@ export function RegisterForm() {
 
       <Button
         type="submit"
-        className="h-12 w-full rounded-xl bg-emerald-500 text-sm font-bold text-[#062117] hover:bg-emerald-400 focus-visible:ring-emerald-500/30"
+        className="h-12 w-full rounded-xl bg-primary text-sm font-bold text-primary-foreground hover:bg-primary/90 focus-visible:ring-primary/30"
         disabled={isSubmitting}
       >
         {isSubmitting ? (
@@ -277,18 +278,18 @@ export function RegisterForm() {
         )}
       </Button>
 
-      <p className="text-xs leading-6 text-[#7F8E8C]">
+      <p className="text-xs leading-6 text-muted-foreground">
         Al crear un espacio, aceptas los{' '}
         <Link
           href="/terminos-y-condiciones"
-          className="text-[#B9C8C5] underline decoration-white/20 underline-offset-4 hover:text-white"
+          className="text-foreground underline decoration-foreground/20 underline-offset-4 hover:text-primary"
         >
           términos y condiciones
         </Link>{' '}
         y la{' '}
         <Link
           href="/politica-y-privacidad"
-          className="text-[#B9C8C5] underline decoration-white/20 underline-offset-4 hover:text-white"
+          className="text-foreground underline decoration-foreground/20 underline-offset-4 hover:text-primary"
         >
           política de privacidad
         </Link>
