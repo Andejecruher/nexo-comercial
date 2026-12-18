@@ -61,6 +61,17 @@
   --sidebar-ring: #711b2c;
 }
 
+.nexo-public {
+  --primary: #047857;
+  --primary-hover: #065f46;
+  --primary-light: #6ee7b7;
+  --accent: var(--primary);
+  --ring: var(--primary);
+  --sidebar: #080c0e;
+  --sidebar-accent: #192824;
+  --sidebar-border: #30413c;
+}
+
 @theme inline {
   --font-sans: var(--font-montserrat), 'Montserrat', system-ui, sans-serif;
   --font-serif: var(--font-montserrat), 'Montserrat', system-ui, sans-serif;

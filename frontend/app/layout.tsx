@@ -14,6 +14,13 @@ const montserrat = localFont({
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.baseUrl),
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: '16x16 32x32 48x48' },
+      { url: '/favicon.svg', type: 'image/svg+xml', sizes: 'any' },
+    ],
+    apple: { url: '/apple-touch-icon.png', sizes: '180x180' },
+  },
 
   title: {
     template: '%s | Nexo Comercial',
@@ -69,6 +76,7 @@ const jsonLd = {
   '@type': 'Organization',
   name: 'Nexo Comercial',
   url: siteConfig.baseUrl,
+  logo: new URL('/icon-512.png', siteConfig.baseUrl).href,
   description: siteConfig.defaultDescription,
 };
 

@@ -7,10 +7,10 @@ import { PublicNav } from '@/components/shared/public/public-nav';
  */
 export default function PublicLayout({ children }: { children: React.ReactNode }) {
   return (
-    <>
+    <div className="nexo-public">
       <PublicNav />
       <main>{children}</main>
       <PublicFooter />
-    </>
+    </div>
   );
 }

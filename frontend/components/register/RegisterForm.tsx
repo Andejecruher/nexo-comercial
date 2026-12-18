@@ -81,7 +81,9 @@ export function RegisterForm() {
       return;
     }
     if (available === null) {
-      setSlugHint('No pudimos verificar la disponibilidad ahora. Aun así puedes intentar crear el espacio.');
+      setSlugHint(
+        'No pudimos verificar la disponibilidad ahora. Aun así puedes intentar crear el espacio.',
+      );
     }
 
     try {
@@ -101,7 +103,11 @@ export function RegisterForm() {
       sessionStorage.setItem('nexo.registration.receipt', JSON.stringify(result));
       router.push('/login?registered=1');
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : 'No se pudo crear el espacio de trabajo. Inténtalo de nuevo.');
+      setServerError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo crear el espacio de trabajo. Inténtalo de nuevo.',
+      );
     }
   }
 
@@ -119,7 +125,11 @@ export function RegisterForm() {
           className={inputClassName}
           {...register('ownerFullName')}
         />
-        {errors.ownerFullName && <p className="text-xs text-red-400" role="alert">{errors.ownerFullName.message}</p>}
+        {errors.ownerFullName && (
+          <p className="text-xs text-red-400" role="alert">
+            {errors.ownerFullName.message}
+          </p>
+        )}
       </div>
 
       <div className="space-y-2">
@@ -135,7 +145,11 @@ export function RegisterForm() {
           className={inputClassName}
           {...register('contactEmail')}
         />
-        {errors.contactEmail && <p className="text-xs text-red-400" role="alert">{errors.contactEmail.message}</p>}
+        {errors.contactEmail && (
+          <p className="text-xs text-red-400" role="alert">
+            {errors.contactEmail.message}
+          </p>
+        )}
       </div>
 
       <div className="space-y-2">
@@ -156,7 +170,11 @@ export function RegisterForm() {
             },
           })}
         />
-        {errors.name && <p className="text-xs text-red-400" role="alert">{errors.name.message}</p>}
+        {errors.name && (
+          <p className="text-xs text-red-400" role="alert">
+            {errors.name.message}
+          </p>
+        )}
       </div>
 
       <div className="space-y-2">
@@ -172,13 +190,19 @@ export function RegisterForm() {
           {...register('slug')}
         />
         <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-          <p className="text-[11px] uppercase tracking-[0.14em] text-[#7F8E8C]">Tu espacio estará disponible en</p>
+          <p className="text-[11px] uppercase tracking-[0.14em] text-[#7F8E8C]">
+            Tu espacio estará disponible en
+          </p>
           <p className="mt-1 text-sm text-[#CFE0DD]">
             <span className="text-emerald-400">{subdomain}</span>
             <span className="text-white/45">.nexocomercial.com</span>
           </p>
         </div>
-        {errors.slug && <p className="text-xs text-red-400" role="alert">{errors.slug.message}</p>}
+        {errors.slug && (
+          <p className="text-xs text-red-400" role="alert">
+            {errors.slug.message}
+          </p>
+        )}
         {!errors.slug && slugHint && <p className="text-xs text-amber-300">{slugHint}</p>}
       </div>
 
@@ -215,13 +239,23 @@ export function RegisterForm() {
               />
             ))}
           </div>
-          <p className="text-xs text-[#8FA09E]">Contraseña strength: <span className="text-[#D7E2E0]">{password ? strength.label : 'Add a password'}</span></p>
+          <p className="text-xs text-[#8FA09E]">
+            Contraseña strength:{' '}
+            <span className="text-[#D7E2E0]">{password ? strength.label : 'Add a password'}</span>
+          </p>
         </div>
-        {errors.password && <p className="text-xs text-red-400" role="alert">{errors.password.message}</p>}
+        {errors.password && (
+          <p className="text-xs text-red-400" role="alert">
+            {errors.password.message}
+          </p>
+        )}
       </div>
 
       {serverError && (
-        <div role="alert" className="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+        <div
+          role="alert"
+          className="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-300"
+        >
           {serverError}
         </div>
       )}
@@ -237,18 +271,26 @@ export function RegisterForm() {
             Creando espacio de trabajo…
           </>
         ) : (
-          <>Crear mi espacio de trabajo <span aria-hidden="true">→</span></>
+          <>
+            Crear mi espacio de trabajo <span aria-hidden="true">→</span>
+          </>
         )}
       </Button>
 
       <p className="text-xs leading-6 text-[#7F8E8C]">
         Al crear un espacio, aceptas los{' '}
-        <Link href="/terminos-y-condiciones" className="text-[#B9C8C5] underline decoration-white/20 underline-offset-4 hover:text-white">
-          Terms
+        <Link
+          href="/terminos-y-condiciones"
+          className="text-[#B9C8C5] underline decoration-white/20 underline-offset-4 hover:text-white"
+        >
+          términos y condiciones
         </Link>{' '}
-        y{' '}
-        <Link href="/politica-y-privacidad" className="text-[#B9C8C5] underline decoration-white/20 underline-offset-4 hover:text-white">
-          Privacy Policy
+        y la{' '}
+        <Link
+          href="/politica-y-privacidad"
+          className="text-[#B9C8C5] underline decoration-white/20 underline-offset-4 hover:text-white"
+        >
+          política de privacidad
         </Link>
         .
       </p>

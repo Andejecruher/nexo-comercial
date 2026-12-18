@@ -1,81 +1,59 @@
-import { legalConfig, legalRoutes, type LegalTocItem } from '@/lib/shared/legal-config';
+import { legalRoutes } from '@/lib/shared/legal-config';
 import Link from 'next/link';
 
-/** Secciones (h2) de los Términos y Condiciones para la tabla de contenidos. */
-export const terminosToc: LegalTocItem[] = [
-  { id: 'aceptacion', label: '1. Aceptación de los Términos' },
-  { id: 'registro', label: '2. Registro de Usuario' },
-  { id: 'edad', label: '3. Requisitos de Edad' },
-  { id: 'datos-personales', label: '4. Uso de la Información y Datos Personales' },
-  { id: 'propiedad-intelectual', label: '5. Propiedad Intelectual' },
-  { id: 'responsabilidad', label: '6. Limitación de Responsabilidad' },
-  { id: 'suspension', label: '7. Suspensión o Cancelación de Cuenta' },
-  { id: 'legislacion', label: '8. Legislación Aplicable' },
+export const terminosToc = [
+  { id: 'aceptacion', label: 'Alcance del servicio' },
+  { id: 'registro', label: 'Cuentas y permisos' },
+  { id: 'datos-personales', label: 'Contactos y mensajería' },
+  { id: 'propiedad-intelectual', label: 'Titularidad del contenido' },
+  { id: 'suspension', label: 'Uso indebido y suspensión' },
+  { id: 'legislacion', label: 'Legislación aplicable' },
 ];
-
-/** Cuerpo de los Términos y Condiciones de Uso. */
 export function TerminosContent() {
   return (
     <>
-      <h2 id="aceptacion">1. Aceptación de los Términos</h2>
+      <h2 id="aceptacion">Alcance del servicio</h2>
       <p>
-        El uso de la plataforma &quot;Nexo Comercial&quot; implica la aceptación plena y sin
-        reservas de todos los términos aquí establecidos. Si no está de acuerdo, no deberá
-        registrarse ni utilizar el sitio.
+        Nexo Comercial reúne conversaciones, contactos y tareas de seguimiento en un espacio de
+        trabajo para cada empresa. Al registrar una cuenta o utilizar el servicio, aceptas estas
+        condiciones. Si actúas en nombre de una empresa, debes contar con autorización para hacerlo.
       </p>
-
-      <h2 id="registro">2. Registro de Usuario</h2>
+      <h2 id="registro">Cuentas y permisos</h2>
       <p>
-        Para utilizar la plataforma, el usuario deberá registrarse proporcionando información{' '}
-        <strong>veraz, exacta y completa</strong>. El usuario es el único responsable de la
-        confidencialidad de su contraseña y de todas las actividades que se realicen en su cuenta.
+        Para registrar una empresa debes tener al menos 18 años y proporcionar datos de contacto
+        correctos. Protege tus credenciales y no las compartas. Si administras un espacio de
+        trabajo, revisa quién puede consultar conversaciones, modificar contactos o conectar
+        canales.
       </p>
-
-      <h2 id="edad">3. Requisitos de Edad</h2>
+      <h2 id="datos-personales">Contactos y mensajería</h2>
       <p>
-        El usuario declara tener <strong>18 años o más</strong> al momento del registro, en
-        cumplimiento con los requisitos para ser elector en México.
+        Antes de incorporar contactos o enviar mensajes, comprueba que tienes autorización para ese
+        uso. Respeta las solicitudes de baja y las condiciones de los canales que conectes, incluido
+        WhatsApp Business. No utilices el servicio para suplantar identidades, enviar mensajes no
+        solicitados ni acceder a datos de otra empresa.
       </p>
-
-      <h2 id="datos-personales">4. Uso de la Información y Datos Personales</h2>
       <p>
-        El usuario otorga su consentimiento para el tratamiento de sus datos personales conforme a
-        lo establecido en el <Link href={legalRoutes.privacy}>Aviso de Privacidad</Link> de la
-        plataforma. Los datos capturados (CURP, Clave de Elector, etc.) serán utilizados
-        exclusivamente para los fines de vinculación y comunicación ciudadana.
+        El <Link href={legalRoutes.notice}>aviso de privacidad</Link> describe el tratamiento de
+        datos y la <Link href={legalRoutes.privacy}>política de privacidad</Link> explica su gestión
+        dentro del servicio.
       </p>
-
-      <h2 id="propiedad-intelectual">5. Propiedad Intelectual</h2>
+      <h2 id="propiedad-intelectual">Titularidad del contenido</h2>
       <p>
-        Todos los contenidos de la plataforma (textos, logotipos, diseños) son propiedad de
-        &quot;Nexo Comercial&quot; o de sus licenciantes. Queda prohibida su reproducción sin
-        autorización previa.
+        El software, la marca y el diseño de Nexo Comercial pertenecen a sus titulares. Incorporar
+        un catálogo, una marca o un archivo a la plataforma no transfiere su titularidad. Comparte
+        únicamente material que tengas derecho a utilizar.
       </p>
-
-      <h2 id="responsabilidad">6. Limitación de Responsabilidad</h2>
+      <h2 id="suspension">Uso indebido y suspensión</h2>
       <p>
-        &quot;Nexo Comercial&quot; no será responsable por daños o perjuicios derivados del uso
-        indebido de la plataforma por parte del usuario, el acceso no autorizado a su cuenta por
-        negligencia del usuario, o fallos técnicos de la plataforma. La participación es voluntaria
-        y el usuario es responsable de sus actos.
+        El incumplimiento de estas condiciones puede dar lugar a la restricción del acceso o la
+        suspensión de la cuenta. La disponibilidad de los canales externos también depende de sus
+        proveedores.
       </p>
-
-      <h2 id="suspension">7. Suspensión o Cancelación de Cuenta</h2>
+      <h2 id="legislacion">Legislación aplicable</h2>
       <p>
-        Nos reservamos el derecho de suspender o cancelar cuentas de usuario que proporcionen
-        información falsa, incumplan estos términos, o que a nuestro criterio, realicen un uso
-        indebido de la plataforma.
-      </p>
-
-      <h2 id="legislacion">8. Legislación Aplicable</h2>
-      <p>
-        Los presentes Términos y Condiciones se rigen por las leyes de los Estados Unidos Mexicanos.
-        Para cualquier controversia, las partes se someten a la jurisdicción de los tribunales
-        competentes en la Ciudad de México.
-      </p>
-
-      <p>
-        <strong>Última actualización:</strong> {legalConfig.lastUpdated}
+        Estas condiciones se rigen por las leyes de los Estados Unidos Mexicanos. Las controversias
+        se someterán a los tribunales competentes de la Ciudad de México, sin perjuicio de los
+        derechos que la ley reconozca al usuario.
       </p>
     </>
   );

@@ -15,7 +15,8 @@ type NewsletterUiState =
 const DEFAULT_SITE_LINKS = [{ label: 'Iniciar sesión', href: '/login' }];
 
 const DEFAULT_CONTACT_LINKS = [
-  { label: 'Aviso de privacidad', href: legalRoutes.privacy },
+  { label: 'Aviso de privacidad', href: legalRoutes.notice },
+  { label: 'Política de privacidad', href: legalRoutes.privacy },
   { label: 'Términos y condiciones', href: legalRoutes.terms },
 ];
 
@@ -58,8 +59,8 @@ export function PublicFooter() {
             <div>
               <h3 className="text-xl font-black text-white mb-1">Mantente al tanto</h3>
               <p className="text-sidebar-foreground/50 text-sm">
-                Recibe avisos de jornadas de atención, gestión vecinal y participación directamente
-                en tu correo.
+                Recibe por correo novedades sobre los canales de atención y las herramientas de Nexo
+                Comercial.
               </p>
             </div>
             {newsletter.phase === 'success' ? (
@@ -78,6 +79,7 @@ export function PublicFooter() {
                       type="email"
                       required
                       disabled={newsletter.phase === 'loading'}
+                      aria-label="Tu correo electrónico"
                       placeholder="Tu correo electrónico"
                       value={email}
                       onChange={(e) => {
@@ -123,12 +125,13 @@ export function PublicFooter() {
               <div>
                 <div className="text-white font-black text-xl leading-none">Nexo Comercial</div>
                 <div className="text-sidebar-foreground/40 text-[10px] font-semibold uppercase tracking-widest">
-                  Atención y enlace social · Chiapas
+                  Canales y operación
                 </div>
               </div>
             </div>
             <p className="text-sidebar-foreground/50 text-sm leading-relaxed max-w-xs">
-              Plataforma de atención y enlace social de Nexo Comercial.
+              Conversaciones, clientes y seguimiento comercial en un espacio de trabajo para tu
+              empresa.
             </p>
           </div>
 
@@ -168,12 +171,11 @@ export function PublicFooter() {
 
         <div className="border-t border-sidebar-border pt-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-sidebar-foreground/30 text-xs">
-            © {new Date().getFullYear()} Nexo Comercial · Cintalapa de Figueroa, Chiapas. Todos los
-            derechos reservados.
+            © {new Date().getFullYear()} Nexo Comercial. Todos los derechos reservados.
           </p>
           <p className="text-sidebar-foreground/20 text-xs">
             Información de contacto y enlaces sujetos a actualización. Consulta el{' '}
-            <a href={legalRoutes.privacy} className="underline hover:text-sidebar-foreground/50">
+            <a href={legalRoutes.notice} className="underline hover:text-sidebar-foreground/50">
               aviso de privacidad
             </a>
             .
