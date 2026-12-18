@@ -1,8 +1,15 @@
-import { PrismaClient } from '@prisma/client';
-import { hashPassword } from '../shared/utils';
+import { runWithTenant } from '../../../src/database/tenant-context';
+import { hashPassword, type SeedPrisma } from '../shared/utils';
+import type { SeedTenant } from '../core/tenant.seed';
 
-export async function seedSuperadmin(prisma: PrismaClient): Promise<void> {
-  const email = process.env.SUPERADMIN_EMAIL ?? 'admin@nexocomercial.mx';
+/**
+ * Usuario admin del tenant de pruebas + membresía + rol scoped.
+ *
+ * El usuario es global (`users` no está aislado), pero `tenant_memberships` y
+ * `user_roles` sí: por eso todo el bloque corre dentro de `runWithTenant`.
+ */
+export async function seedSuperadmin(prisma: SeedPrisma, tenant: SeedTenant): Promise<void> {
+  const email = (process.env.SUPERADMIN_EMAIL ?? 'admin@nexocomercial.mx').toLowerCase().trim();
   const password = process.env.SUPERADMIN_PASSWORD;
   const fullName = process.env.SUPERADMIN_FULL_NAME ?? 'Super Administrador';
 
@@ -15,33 +22,44 @@ export async function seedSuperadmin(prisma: PrismaClient): Promise<void> {
     throw new Error('Role super-admin not found — run seedRoles first');
   }
 
-  const normalizedEmail = email.toLowerCase().trim();
   const hashedPassword = await hashPassword(password);
 
-  const user = await prisma.$transaction(async (tx) => {
-    const upsertedUser = await tx.user.upsert({
-      where: { email: normalizedEmail },
-      update: {
-        fullName,
-        isActive: true,
-      },
-      create: {
-        email: normalizedEmail,
-        hashedPassword,
-        fullName,
-        isActive: true,
-      },
+  await runWithTenant(tenant.id, async () => {
+    const user = await prisma.user.upsert({
+      where: { email },
+      update: { fullName, isActive: true },
+      create: { email, hashedPassword, fullName, isActive: true },
       select: { id: true, email: true },
     });
 
-    await tx.userRole.createMany({
-      data: [{ userId: upsertedUser.id, roleId: superadminRole.id }],
-      skipDuplicates: true,
+    await prisma.tenantMembership.upsert({
+      where: { tenantId_userId: { tenantId: tenant.id, userId: user.id } },
+      update: { roleId: superadminRole.id, isOwner: true, status: 'active' },
+      create: {
+        tenantId: tenant.id,
+        userId: user.id,
+        roleId: superadminRole.id,
+        isOwner: true,
+        status: 'active',
+      },
     });
 
-    return upsertedUser;
-  });
+    await prisma.userRole.upsert({
+      where: {
+        tenantId_userId_roleId: {
+          tenantId: tenant.id,
+          userId: user.id,
+          roleId: superadminRole.id,
+        },
+      },
+      update: {},
+      create: { tenantId: tenant.id, userId: user.id, roleId: superadminRole.id },
+    });
 
-  console.log(`✅ Superadmin ready: ${user.email}`);
-  console.log(`   ⚠️  Change the password in production via SUPERADMIN_PASSWORD env var`);
+    // El owner del tenant es el admin principal del seed.
+    await prisma.tenant.update({ where: { id: tenant.id }, data: { ownerId: user.id } });
+
+    console.log(`✅ Superadmin ready: ${user.email} (owner of ${tenant.slug})`);
+  });
+  console.log('   ⚠️  Change the password in production via SUPERADMIN_PASSWORD env var');
 }

@@ -4,6 +4,7 @@ import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { TicketRepository } from '../../repositories/ticket.repository';
 import { MessageRepository } from '../../repositories/message.repository';
+import { requireTenantId } from '../../database/tenant-context';
 import { PrismaService } from '../prisma.service';
 import { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import {
@@ -27,7 +28,9 @@ export class CampaignMessageService {
       });
       if (!row?.messageId) return;
       const idempotencyKey = `campaign:${row.id}`;
-      const existing = await tx.message.findUnique({ where: { idempotencyKey } });
+      const existing = await tx.message.findUnique({
+        where: { tenantId_idempotencyKey: { tenantId: requireTenantId(), idempotencyKey } },
+      });
       const db = tx as unknown as PrismaService;
       const messages = new MessageRepository(db);
       let message = existing;

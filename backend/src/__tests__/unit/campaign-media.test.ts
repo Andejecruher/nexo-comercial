@@ -8,6 +8,7 @@ import {
 } from '../../services/campaigns/campaign-media.service';
 import { CampaignService } from '../../services/campaigns/campaign.service';
 import { TemplateManagementService } from '../../services/templates/template-management.service';
+import { runWithTenant } from '../../database/tenant-context';
 
 const id = '00000000-0000-4000-8000-000000000001';
 const template = {
@@ -29,6 +30,14 @@ const file = {
 const url = 'https://storage.googleapis.com/nexo_comercial_public/campanas/Aviso/file.pdf';
 const viewUrl = url;
 afterEach(() => jest.restoreAllMocks());
+
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
 
 describe('Campaign media', () => {
   it.each(['IMAGE', 'VIDEO', 'DOCUMENT'])(
@@ -54,7 +63,7 @@ describe('Campaign media', () => {
       expect(() => buildCampaignPayload(mediaTemplate, {}, '525512345678', id)).toThrow('adjunto');
     },
   );
-  it('rejects spoofed types, wrong header types and oversized files before GCS', () => {
+  itTenant('rejects spoofed types, wrong header types and oversized files before GCS', () => {
     expect(() => validateCampaignMedia(file, 'DOCUMENT')).not.toThrow();
     expect(() => validateCampaignMedia(file, 'IMAGE')).toThrow();
     expect(() =>
@@ -80,7 +89,7 @@ describe('Campaign media', () => {
     );
     return { service, create, storage };
   }
-  it('stores under the campaign name and persists the static URL from the public bucket', async () => {
+  itTenant('stores under the campaign name and persists the static URL from the public bucket', async () => {
     const { service, storage, create } = fixture();
     const result = await service.upload({ name: 'Aviso', lineId: id, templateId: '123' }, id, file);
     expect(storage.uploadStream).toHaveBeenCalledWith(
@@ -100,7 +109,7 @@ describe('Campaign media', () => {
       }),
     );
   });
-  it('cleans up the uploaded file when persistence fails', async () => {
+  itTenant('cleans up the uploaded file when persistence fails', async () => {
     const { service, storage, create } = fixture();
     create.mockRejectedValue(new Error('failure'));
     await expect(
@@ -150,7 +159,7 @@ describe('Campaign attachment binding', () => {
       findFirst,
     };
   }
-  it('rejects missing, foreign, already claimed or incompatible media', async () => {
+  itTenant('rejects missing, foreign, already claimed or incompatible media', async () => {
     for (const attachment of [null, { id, mediaType: 'IMAGE', url }]) {
       const { service, prisma, findFirst } = fixture(attachment);
       await expect(service.create(input, id, id)).rejects.toMatchObject({ statusCode: 400 });
@@ -160,7 +169,7 @@ describe('Campaign attachment binding', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     }
   });
-  it('snapshots the server-owned URL into recipients and claims the attachment atomically', async () => {
+  itTenant('snapshots the server-owned URL into recipients and claims the attachment atomically', async () => {
     const { service, createMany, updateMany } = fixture({ id, mediaType: 'DOCUMENT', url });
     const result = await service.create(input, id, id);
     expect(result.id).toBe(id);
@@ -177,7 +186,7 @@ describe('Campaign attachment binding', () => {
       data: { campaignId: id },
     });
   });
-  it('rolls back if another request already claimed the attachment', async () => {
+  itTenant('rolls back if another request already claimed the attachment', async () => {
     const { service, updateMany, createMany } = fixture({ id, mediaType: 'DOCUMENT', url });
     updateMany.mockResolvedValue({ count: 0 });
     await expect(service.create(input, id, id)).rejects.toMatchObject({ statusCode: 409 });

@@ -2,10 +2,26 @@ import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
 import { MessageRepository } from '../../repositories/message.repository';
 import { MessageMediaService } from '../../services/media/message-media.service';
+import { runWithTenant } from '../../database/tenant-context';
 import { PrismaService } from '../../services/prisma.service';
 import { templateSnapshot } from '../../services/whatsapp/template-snapshot';
 
 const prisma = new PrismaService();
+let tenantId: string;
+beforeAll(async () => {
+  const tenant = await prisma.tenant.create({
+    data: {
+      name: 'Jest media history',
+      slug: `jest-media-${randomUUID().slice(0, 8)}`,
+      contactEmail: 'media@example.test',
+      timezone: 'America/Mexico_City',
+      currency: 'MXN',
+      status: 'active',
+    },
+    select: { id: true },
+  });
+  tenantId = tenant.id;
+});
 const conversations: string[] = [];
 const citizens: string[] = [];
 const lines: string[] = [];
@@ -15,24 +31,30 @@ const png = Buffer.from(
 );
 jest.setTimeout(30000);
 async function conversation() {
-  const citizen = await prisma.citizen.create({
-    data: { phone: `audit-${randomUUID().slice(0, 20)}` },
+  return runWithTenant(tenantId, async () => {
+    const citizen = await prisma.citizen.create({
+      data: { tenantId, phone: `audit-${randomUUID().slice(0, 20)}` },
+    });
+    citizens.push(citizen.id);
+    const row = await prisma.conversation.create({ data: { tenantId, citizenId: citizen.id } });
+    conversations.push(row.id);
+    return row.id;
   });
-  citizens.push(citizen.id);
-  const row = await prisma.conversation.create({ data: { citizenId: citizen.id } });
-  conversations.push(row.id);
-  return row.id;
 }
 afterAll(async () => {
-  await prisma.attachment.deleteMany({
-    where: { message: { conversationId: { in: conversations } } },
+  await runWithTenant(tenantId, async () => {
+    await prisma.attachment.deleteMany({
+      where: { tenantId, message: { conversationId: { in: conversations } } },
+    });
+    await prisma.conversation.deleteMany({ where: { tenantId, id: { in: conversations } } });
+    await prisma.communicationLine.deleteMany({ where: { tenantId, id: { in: lines } } });
+    await prisma.citizen.deleteMany({ where: { tenantId, id: { in: citizens } } });
   });
-  await prisma.conversation.deleteMany({ where: { id: { in: conversations } } });
-  await prisma.communicationLine.deleteMany({ where: { id: { in: lines } } });
-  await prisma.citizen.deleteMany({ where: { id: { in: citizens } } });
+  await prisma.tenant.deleteMany({ where: { id: tenantId } });
   await prisma.disconnect();
 });
-it('atomically deduplicates inbound messages and their attachments under concurrent PostgreSQL writes', async () => {
+it('atomically deduplicates inbound messages and their attachments under concurrent PostgreSQL writes', () =>
+  runWithTenant(tenantId, async () => {
   const conversationId = await conversation();
   const externalMessageId = 'wamid.audit.' + randomUUID();
   const repo = new MessageRepository(prisma);
@@ -54,8 +76,9 @@ it('atomically deduplicates inbound messages and their attachments under concurr
   expect(messages[0].body).toBe(input.body);
   expect(messages[0].attachmentsViaMessageId).toHaveLength(1);
   expect(messages[0].attachmentsViaMessageId[0].processingState).toBe('pending');
-});
-it('persists a historical template snapshot as JSON without mutating its parameters', async () => {
+  }));
+it('persists a historical template snapshot as JSON without mutating its parameters', () =>
+  runWithTenant(tenantId, async () => {
   const conversationId = await conversation();
   const instance = {
     name: 'audit_notice',
@@ -91,8 +114,9 @@ it('persists a historical template snapshot as JSON without mutating its paramet
   const stored = await prisma.message.findUniqueOrThrow({ where: { id: message.id } });
   expect(stored.meta).toEqual({ templateSnapshot: snapshot });
   expect(snapshot.resolved[0].text).toBe('Uno\nDos');
-});
-it('claims a pending media job once across two real PostgreSQL workers and persists a GCS path after upload', async () => {
+  }));
+it('claims a pending media job once across two real PostgreSQL workers and persists a GCS path after upload', () =>
+  runWithTenant(tenantId, async () => {
   const conversationId = await conversation();
   const line = await prisma.communicationLine.create({
     data: { displayName: 'Media audit', channel: 'whatsapp', externalIdentifier: randomUUID() },
@@ -142,4 +166,4 @@ it('claims a pending media job once across two real PostgreSQL workers and persi
   expect(stored.fileSizeBytes).toBe(BigInt(png.length));
   expect(provider.downloadMediaStream).toHaveBeenCalledTimes(1);
   expect(storage.put).toHaveBeenCalledTimes(1);
-});
+  }));

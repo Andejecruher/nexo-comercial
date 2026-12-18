@@ -7,6 +7,7 @@ import { paginate } from '../middlewares/pagination';
 import type { AuditService } from '../services/audit.service';
 import type { PrismaService } from '../services/prisma.service';
 import type { TagsService } from '../services/tags.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createTagsRouter(
   tagsService: TagsService,
@@ -17,6 +18,7 @@ export function createTagsRouter(
   const ctrl = new TagsController(tagsService, audit);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

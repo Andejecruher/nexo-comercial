@@ -11,6 +11,9 @@ jest.mock('../../middlewares/auth.middleware', () => ({
     else res.sendStatus(401);
   },
 }));
+jest.mock('../../middlewares/tenant-context.middleware', () => ({
+  createTenantContextMiddleware: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
 jest.mock('../../middlewares/permission.middleware', () => ({
   requireAnyPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   requirePermissions:

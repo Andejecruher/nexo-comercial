@@ -43,6 +43,7 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction):
       email: decoded.email,
       fullName: decoded.fullName,
       roles: decoded.roles,
+      ...(decoded.tenantId ? { tenantId: decoded.tenantId } : {}),
     };
 
     req.user = user;

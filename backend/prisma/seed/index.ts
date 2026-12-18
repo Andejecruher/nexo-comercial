@@ -1,9 +1,11 @@
-import { PrismaClient } from '@prisma/client';
+import { runAsSystem } from '../../src/database/tenant-context';
 import { seedDepartments } from './core/departments.seed';
 import { seedNeighborhoods } from './core/neighborhoods.seed';
 import { seedPermissions } from './core/permissions.seed';
 import { seedRolePermissions } from './core/role-permissions.seed';
 import { seedRoles } from './core/roles.seed';
+import { seedTenant } from './core/tenant.seed';
+import { createSeedPrismaClient, type SeedPrisma } from './shared/utils';
 
 type SeedScope = 'all' | 'core' | 'dev';
 
@@ -13,21 +15,36 @@ function parseScope(): SeedScope {
   return 'core';
 }
 
-async function seedCore(prisma: PrismaClient): Promise<void> {
-  await seedNeighborhoods(prisma);
-  await seedRoles(prisma);
-  await seedPermissions(prisma);
-  await seedRolePermissions(prisma);
-  await seedDepartments(prisma);
+/**
+ * Catálogos globales del sistema (no pertenecen a ningún tenant):
+ * roles, permisos, matriz rol-permiso y barrios.
+ */
+async function seedGlobalCatalogs(prisma: SeedPrisma): Promise<void> {
+  await runAsSystem(async () => {
+    await seedNeighborhoods(prisma);
+    await seedRoles(prisma);
+    await seedPermissions(prisma);
+    await seedRolePermissions(prisma);
+  }, 'seed:global-catalogs');
 }
 
-async function seedDev(prisma: PrismaClient): Promise<void> {
-  const [{ seedSuperadmin }, { seedAiModule }] = await Promise.all([
-    import('./dev/superadmin.seed'),
+/** Tenant de pruebas + admin owner + departamentos base. */
+async function seedTenantBase(prisma: SeedPrisma): Promise<void> {
+  const tenant = await seedTenant(prisma);
+  const [{ seedSuperadmin }] = await Promise.all([import('./dev/superadmin.seed')]);
+  await seedSuperadmin(prisma, tenant);
+  await seedDepartments(prisma, tenant);
+}
+
+/** Datos operativos/demo del tenant de pruebas: IA, línea, ciudadano, ticket, evento. */
+async function seedTenantDevData(prisma: SeedPrisma): Promise<void> {
+  const tenant = await seedTenant(prisma);
+  const [{ seedAiModule }, { seedTenantDemoData }] = await Promise.all([
     import('./dev/ai-module.seed'),
+    import('./dev/tenant-demo.seed'),
   ]);
-  await seedSuperadmin(prisma);
-  await seedAiModule(prisma);
+  await seedAiModule(prisma, tenant);
+  await seedTenantDemoData(prisma, tenant);
 }
 
 async function main(): Promise<void> {
@@ -36,17 +53,18 @@ async function main(): Promise<void> {
   }
 
   const scope = parseScope();
-  const prisma = new PrismaClient();
+  const prisma = createSeedPrismaClient();
 
   try {
     console.log(`🌱 Seeding database (scope: ${scope})...`);
 
     if (scope === 'all' || scope === 'core') {
-      await seedCore(prisma);
+      await seedGlobalCatalogs(prisma);
+      await seedTenantBase(prisma);
     }
 
     if (scope === 'all' || scope === 'dev') {
-      await seedDev(prisma);
+      await seedTenantDevData(prisma);
     }
 
     console.log('🎉 Seed complete');

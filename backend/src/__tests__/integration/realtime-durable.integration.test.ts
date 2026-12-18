@@ -10,6 +10,8 @@ import { RealtimeOutboxRelay } from '../../services/realtime/realtime-outbox-rel
 import { RealtimeApiSubscriber } from '../../services/realtime/realtime-api-subscriber.service';
 import { PubSubRealtimeTransport } from '../../services/realtime/pubsub-realtime-transport.service';
 import type { PubSubClientLike } from '../../services/realtime/pubsub.util';
+import { runWithTenant } from '../../database/tenant-context';
+import { TEST_TENANT_ID } from '../../__tests__/setup/tenant-stub';
 
 function buildDurableEvent(eventId?: string): RealtimeDurableEvent {
   return {
@@ -69,7 +71,12 @@ describe('Realtime durable integration — outbox → Pub/Sub push → subscribe
       $queryRaw: jest.fn(async () => {
         return outboxRows
           .filter((r) => r.status === RealtimeOutboxStatus.pending)
-          .map((r) => ({ id: r.id, payload: r.payload, attempts: r.attempts }));
+          .map((r) => ({
+            id: r.id,
+            tenantId: TEST_TENANT_ID,
+            payload: r.payload,
+            attempts: r.attempts,
+          }));
       }),
       realtimeOutboxEvent: {
         updateMany: jest.fn(
@@ -125,7 +132,8 @@ describe('Realtime durable integration — outbox → Pub/Sub push → subscribe
     outboxRows = [];
   });
 
-  it('embedded mode: notifier -> outbox -> relay -> Pub/Sub push -> subscriber -> gateway', async () => {
+  it('embedded mode: notifier -> outbox -> relay -> Pub/Sub push -> subscriber -> gateway', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const { client } = createPubSubClient();
     const transport = new PubSubRealtimeTransport(client);
     const notifier = new RealtimeNotifier(transport, true);
@@ -171,9 +179,10 @@ describe('Realtime durable integration — outbox → Pub/Sub push → subscribe
     expect(pushDelivered).toHaveLength(1);
     expect(gatewayEmitted).toHaveLength(1);
     expect(gatewayEmitted[0].eventName).toBe(SocketEventName.ConversationMessageNew);
-  });
+    }));
 
-  it('deduplicates repeated delivery in the subscriber', async () => {
+  it('deduplicates repeated delivery in the subscriber', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const { client } = createPubSubClient();
     const transport = new PubSubRealtimeTransport(client);
     const notifier = new RealtimeNotifier(transport, true);
@@ -200,9 +209,10 @@ describe('Realtime durable integration — outbox → Pub/Sub push → subscribe
     await subscriber.handleEvent(parsed as never);
 
     expect(gatewayEmitted).toHaveLength(1);
-  });
+    }));
 
-  it('rollback: a failed transaction removes the outbox row', async () => {
+  it('rollback: a failed transaction removes the outbox row', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const { client } = createPubSubClient();
     const transport = new PubSubRealtimeTransport(client);
     const notifier = new RealtimeNotifier(transport, true);
@@ -222,5 +232,5 @@ describe('Realtime durable integration — outbox → Pub/Sub push → subscribe
     ).rejects.toThrow('DB deadlock');
 
     expect(outboxRows).toHaveLength(0);
-  });
+    }));
 });

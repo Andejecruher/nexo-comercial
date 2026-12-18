@@ -8,6 +8,7 @@ import type { AuditService } from '../services/audit.service';
 import type { CitizensService } from '../services/citizens.service';
 import type { PrismaService } from '../services/prisma.service';
 import type { TicketService } from '../services/tickets/ticket.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createCitizensRouter(
   citizensService: CitizensService,
@@ -19,6 +20,7 @@ export function createCitizensRouter(
   const ctrl = new CitizensController(citizensService, audit, ticketService);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

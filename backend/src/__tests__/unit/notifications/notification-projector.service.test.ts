@@ -9,6 +9,7 @@ import {
   RealtimeDurableEvent,
   SocketEventName,
 } from '../../../services/realtime/realtime-event.contracts';
+import { runWithTenant } from '../../../database/tenant-context';
 
 function buildDurableEvent(overrides: Partial<RealtimeDurableEvent>): RealtimeDurableEvent {
   return {
@@ -46,8 +47,16 @@ function buildMessageInboundEvent(): RealtimeDurableEvent {
   });
 }
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
 describe('deriveNotification', () => {
-  it('deriva message.received desde mensaje inbound', () => {
+  itTenant('deriva message.received desde mensaje inbound', () => {
     const event = buildMessageInboundEvent();
     const notification = deriveNotification(event);
 
@@ -61,7 +70,7 @@ describe('deriveNotification', () => {
     expect(notification?.departmentSlug).toBe('soporte');
   });
 
-  it('no deriva nada desde mensaje outbound', () => {
+  itTenant('no deriva nada desde mensaje outbound', () => {
     const event = buildDurableEvent({
       messagePatch: {
         id: '550e8400-e29b-41d4-a716-446655440002',
@@ -75,7 +84,7 @@ describe('deriveNotification', () => {
     expect(deriveNotification(event)).toBeNull();
   });
 
-  it('no deriva nada desde eventos que no generan admin.notification', () => {
+  itTenant('no deriva nada desde eventos que no generan admin.notification', () => {
     const event = buildDurableEvent({
       socketEventName: SocketEventName.ConversationUpdated,
     });
@@ -83,7 +92,7 @@ describe('deriveNotification', () => {
     expect(deriveNotification(event)).toBeNull();
   });
 
-  it('deriva conversation.handover con fallback de departamento y usuario asignado', () => {
+  itTenant('deriva conversation.handover con fallback de departamento y usuario asignado', () => {
     const event = buildDurableEvent({
       eventType: CriticalEventType.ConversationHandover,
       socketEventName: SocketEventName.ConversationHandover,
@@ -110,7 +119,7 @@ describe('deriveNotification', () => {
 });
 
 describe('NotificationProjector', () => {
-  it('persiste con skipDuplicates (idempotente ante redelivery)', async () => {
+  itTenant('persiste con skipDuplicates (idempotente ante redelivery)', async () => {
     const createMany = jest
       .fn<(...args: unknown[]) => Promise<{ count: number }>>()
       .mockResolvedValue({ count: 1 });
@@ -129,7 +138,7 @@ describe('NotificationProjector', () => {
     expect(call.data[0].type).toBe('message.received');
   });
 
-  it('no toca la DB para eventos que no derivan notificación', async () => {
+  itTenant('no toca la DB para eventos que no derivan notificación', async () => {
     const createMany = jest.fn();
     const projector = new NotificationProjector({ notification: { createMany } } as never);
 

@@ -150,6 +150,7 @@ export function registerRoutes(
     emailService,
   );
   const tenantModule = {
+    prisma: deps.prisma,
     tenantService: new TenantService(new TenantRepository(deps.prisma), tenantLogo),
     provisioningService: tenantProvisioning,
     brandingService: new TenantBrandingService(tenantBranding, tenantLogo),
@@ -322,7 +323,7 @@ export function registerRoutes(
     '/auth',
     createAuthRouter(authService, auditService, lockoutService, deps.prisma, rateLimiter),
   );
-  apiRouter.use('/users', createUserProfileRouter(userService, auditService));
+  apiRouter.use('/users', createUserProfileRouter(userService, auditService, deps.prisma));
   apiRouter.use('/admin', createUsersRouter(userService, auditService, deps.prisma));
   apiRouter.use('/admin', createNotificationsRouter(deps.prisma));
   apiRouter.use(
@@ -341,7 +342,7 @@ export function registerRoutes(
     createCitizensRouter(citizensService, auditService, deps.prisma, ticketService),
   );
   const multimodalTestOrchestrator = createMultimodalTestOrchestrator();
-  apiRouter.use('/internal', createMultimodalTestRouter(multimodalTestOrchestrator));
+  apiRouter.use('/internal', createMultimodalTestRouter(multimodalTestOrchestrator, deps.prisma));
   apiRouter.use('/admin', createDepartmentsRouter(departmentsService, auditService, deps.prisma));
   apiRouter.use(
     '/admin',
@@ -358,8 +359,11 @@ export function registerRoutes(
     createConversationsRouter(conversationsController, deps.prisma, ticketsController),
   );
   apiRouter.use('/tickets', createTicketsRouter(ticketsController, deps.prisma));
-  apiRouter.use('/realtime', createRealtimeTelemetryRouter({ metrics: realtimeMetrics }));
-  apiRouter.use('/system', createSystemRouter(systemService));
+  apiRouter.use(
+    '/realtime',
+    createRealtimeTelemetryRouter({ metrics: realtimeMetrics, prisma: deps.prisma }),
+  );
+  apiRouter.use('/system', createSystemRouter(systemService, deps.prisma));
   apiRouter.use('/exports', createExportsRouter(deps.prisma, scopeService, taskDispatcher));
 
   // ── Analytics ───────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 /**
  * MediaService — Gestión de media: upload, download, URLs CDN.
  */
+import { requireTenantId } from '../../database/tenant-context';
 import { PrismaService } from '../prisma.service';
 import { WhatsAppProvider } from './whatsapp.provider';
 
@@ -32,6 +33,7 @@ export class MediaService {
     // Persistir en Attachment para referencia futura
     await this.prisma.attachment.create({
       data: {
+        tenantId: requireTenantId(),
         storageKey: response.id, // usamos el mediaId como storage key
         mimeType,
         fileSizeBytes: BigInt(fileBuffer.byteLength),

@@ -5,6 +5,7 @@ import { createNeighborhoodsRouter } from '../../routes/neighborhoods.routes';
 import { createTagsRouter } from '../../routes/tags.routes';
 import { AppError } from '../../utils/app-error';
 import { createTestApp } from '../setup/test-app';
+import { createTenantResolverStub } from '../setup/tenant-stub';
 
 jest.mock('../../middlewares/auth.middleware', () => ({
   authMiddleware: (
@@ -156,7 +157,7 @@ const auditService = {
     .mockResolvedValue(undefined),
 };
 
-const prismaStub = {} as never;
+const prismaStub = createTenantResolverStub() as never;
 
 const app = createTestApp((_, router) => {
   router.use(

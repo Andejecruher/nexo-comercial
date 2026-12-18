@@ -10,18 +10,22 @@ import { EventRepository } from '../../repositories/event.repository';
 import { PrismaService } from '../../services/prisma.service';
 import { PublicEventosService } from '../../services/public-eventos.service';
 import { createTestApp } from '../setup/test-app';
+import { runWithTenant } from '../../database/tenant-context';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
+import { createPostgresTestTenant } from './support/test-tenant';
 
 describe('event visibility — real PostgreSQL', () => {
   const database = `event_visibility_test_${randomUUID().replace(/-/g, '')}`;
   let admin: PrismaClient;
   let prisma: PrismaClient;
   let repository: EventRepository;
+  let tenantId: string;
 
   beforeAll(async () => {
     admin = new PrismaClient();
     const url = await migrateIsolatedDatabase(admin, database);
     prisma = new PrismaClient({ datasources: { db: { url: url.toString() } } });
+    tenantId = (await createPostgresTestTenant(prisma, 'jest-event-visibility')).id;
     repository = new EventRepository(prisma as unknown as PrismaService);
   }, 60000);
 
@@ -34,20 +38,21 @@ describe('event visibility — real PostgreSQL', () => {
   });
 
   beforeEach(async () => {
-    await prisma.$executeRawUnsafe('DELETE FROM events');
+    await prisma.$executeRaw`DELETE FROM events WHERE tenant_id = ${tenantId}::uuid`;
   });
 
   async function createEvent(input: { visibility: 'public' | 'private'; startsAt: Date }) {
     const id = randomUUID();
     await prisma.$executeRaw`
-      INSERT INTO events (id, title, slug, status, starts_at, visibility, updated_at)
-      VALUES (${id}::uuid, ${`${input.visibility} event`}, ${`${input.visibility}-${id}`},
+      INSERT INTO events (id, tenant_id, title, slug, status, starts_at, visibility, updated_at)
+      VALUES (${id}::uuid, ${tenantId}::uuid, ${`${input.visibility} event`}, ${`${input.visibility}-${id}`},
         'published'::event_status, ${input.startsAt}, ${input.visibility}::event_visibility, now())
     `;
     return id;
   }
 
-  it('omits a published private event from the public weekly repository query', async () => {
+  it('omits a published private event from the public weekly repository query', () =>
+    runWithTenant(tenantId, async () => {
     const weekStart = new Date('2026-05-04T06:00:00.000Z');
     const weekEnd = new Date('2026-05-11T06:00:00.000Z');
     const privateId = await createEvent({
@@ -63,9 +68,10 @@ describe('event visibility — real PostgreSQL', () => {
 
     expect(events.map((event) => event.id)).toEqual([publicId]);
     expect(events.map((event) => event.id)).not.toContain(privateId);
-  });
+    }));
 
-  it('omits private events from upcoming and in-range public listings', async () => {
+  it('omits private events from upcoming and in-range public listings', () =>
+    runWithTenant(tenantId, async () => {
     const from = new Date('2026-05-01T06:00:00.000Z');
     const privateId = await createEvent({
       visibility: 'private',
@@ -85,9 +91,10 @@ describe('event visibility — real PostgreSQL', () => {
     expect(upcoming.map((event) => event.id)).toEqual([publicId]);
     expect(inRange.map((event) => event.id)).toEqual([publicId]);
     expect([privateId]).not.toContain(publicId);
-  });
+    }));
 
-  it('returns 404 for public attendance registration against a private event', async () => {
+  it('returns 404 for public attendance registration against a private event', () =>
+    runWithTenant(tenantId, async () => {
     const privateId = await createEvent({
       visibility: 'private',
       startsAt: new Date(Date.now() + 86_400_000),
@@ -111,9 +118,10 @@ describe('event visibility — real PostgreSQL', () => {
 
     expect(response.status).toBe(404);
     expect(response.body).toMatchObject({ code: 'NOT_FOUND' });
-  });
+    }));
 
-  it('permite gestión administrativa de asistencia e invitaciones de un evento privado', async () => {
+  it('permite gestión administrativa de asistencia e invitaciones de un evento privado', () =>
+    runWithTenant(tenantId, async () => {
     const privateId = await createEvent({
       visibility: 'private',
       startsAt: new Date(Date.now() + 86_400_000),
@@ -124,9 +132,10 @@ describe('event visibility — real PostgreSQL', () => {
     expect(event?.id).toBe(privateId);
 
     await expect(attendance.eventExists(privateId)).resolves.toBe(true);
-  });
+    }));
 
-  it('omits private events from the getWeeklyEvents AI tool', async () => {
+  it('omits private events from the getWeeklyEvents AI tool', () =>
+    runWithTenant(tenantId, async () => {
     const now = new Date('2026-05-06T12:00:00.000Z');
     await createEvent({ visibility: 'private', startsAt: new Date('2026-05-07T18:00:00.000Z') });
 
@@ -135,9 +144,10 @@ describe('event visibility — real PostgreSQL', () => {
     });
 
     expect(result).toMatchObject({ found: false, items: [] });
-  });
+    }));
 
-  it('stores private visibility through the migration chain', async () => {
+  it('stores private visibility through the migration chain', () =>
+    runWithTenant(tenantId, async () => {
     const id = await createEvent({
       visibility: 'private',
       startsAt: new Date('2026-05-07T18:00:00.000Z'),
@@ -149,5 +159,5 @@ describe('event visibility — real PostgreSQL', () => {
     });
 
     expect(row.visibility).toBe('private');
-  });
+    }));
 });

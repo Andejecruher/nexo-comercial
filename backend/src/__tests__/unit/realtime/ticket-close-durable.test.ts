@@ -10,6 +10,7 @@ import {
 } from '../../../services/realtime/realtime-notifier.service';
 import { TicketService } from '../../../services/tickets/ticket.service';
 import { TicketPriority, TicketSource, TicketStatus } from '../../../services/tickets/ticket.types';
+import { runWithTenant } from '../../../database/tenant-context';
 
 const asyncMock = <T = unknown>() => jest.fn<() => Promise<T>>();
 
@@ -52,6 +53,14 @@ function makeDurableHarness() {
   return { tx, prisma, notifier };
 }
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
 describe('TicketService.closeTicket (modo durable)', () => {
   let service: TicketService;
 
@@ -59,7 +68,7 @@ describe('TicketService.closeTicket (modo durable)', () => {
     jest.clearAllMocks();
   });
 
-  it('emite ticket.closed dentro de la misma transacción cuando realtime está habilitado', async () => {
+  itTenant('emite ticket.closed dentro de la misma transacción cuando realtime está habilitado', async () => {
     const { tx, prisma, notifier } = makeDurableHarness();
     tx.ticket.update.mockResolvedValue(makeClosedTicket());
     tx.realtimeOutboxEvent.create.mockResolvedValue({ id: 'outbox-1' });
@@ -88,7 +97,7 @@ describe('TicketService.closeTicket (modo durable)', () => {
     expect(payload.inboxPatch).toMatchObject({ inboxStatus: 'inactive' });
   });
 
-  it('conserva la ruta legacy (sin outbox) cuando realtime está deshabilitado', async () => {
+  itTenant('conserva la ruta legacy (sin outbox) cuando realtime está deshabilitado', async () => {
     const prisma: any = {
       ticket: { update: asyncMock<Record<string, unknown>>() },
       conversation: { update: asyncMock<Record<string, unknown>>() },

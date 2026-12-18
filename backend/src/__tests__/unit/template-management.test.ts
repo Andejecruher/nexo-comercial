@@ -8,6 +8,7 @@ import {
 } from '../../services/templates/template-status.service';
 import { TemplateManagementService } from '../../services/templates/template-management.service';
 import { WhatsAppLineConfigResolver } from '../../services/whatsapp/whatsapp-line-config.resolver';
+import { runWithTenant } from '../../database/tenant-context';
 const base = {
   name: 'saludo',
   category: 'UTILITY',
@@ -155,7 +156,8 @@ describe('Durable status events', () => {
     };
     const prisma = { $transaction: jest.fn((fn) => fn(tx)) };
     const service = new TemplateStatusService(prisma as never);
-    await service.ingest(payload());
+    const tenantId = '11111111-1111-4111-8111-111111111111';
+    await runWithTenant(tenantId, () => service.ingest(payload()));
     expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
       tx.templateStatusEvent.upsert.mock.invocationCallOrder[0],
     );
@@ -163,7 +165,9 @@ describe('Durable status events', () => {
       expect.objectContaining({ update: {}, where: { dedupeKey: expect.any(String) } }),
     );
     tx.templateStatusEvent.upsert.mockRejectedValueOnce(new Error('DB down'));
-    await expect(service.ingest(payload())).rejects.toThrow('DB down');
+    await expect(runWithTenant(tenantId, () => service.ingest(payload()))).rejects.toThrow(
+      'DB down',
+    );
   });
   it('scopes SSE replay to the selected WABA and cursor', async () => {
     const findMany = jest.fn().mockResolvedValue([]);

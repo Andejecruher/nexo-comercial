@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { env } from '../../config/env.config';
+import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 import type {
   ProvisionedTenant,
   ProvisionTenantData,
@@ -121,7 +122,12 @@ export class TenantProvisioningService {
 
     let created: ProvisionedTenant;
     try {
-      created = await this.tenants.createProvisionedTenant(provisionData);
+      // Todavía no existe contexto de tenant: el tenant se está creando junto
+      // con su branding y membresía inicial. Es una tarea de plataforma.
+      created = await runAsSystem(
+        () => this.tenants.createProvisionedTenant(provisionData),
+        'tenant-provisioning:create-tenant',
+      );
     } catch (error) {
       await this.compensateLogo(tenantId, logoStorageKey);
       if (isUniqueViolation(error, 'email')) throw ownerEmailInUse();
@@ -181,28 +187,32 @@ export class TenantProvisioningService {
     const tenant = await this.tenants.findByOwnerId(user.id);
     if (tenant === null) return;
 
-    const latest = await this.users.findLatestInvitation(user.id);
-    if (latest?.createdAt) {
-      const ageSeconds = Math.floor((Date.now() - latest.createdAt.getTime()) / 1000);
-      if (ageSeconds < env.INVITATION_RESEND_COOLDOWN_SECONDS) return;
-    }
+    // La invitación (UserInvitation) está aislada por tenant: a partir de aquí
+    // todo corre con el tenant dueño de la cuenta.
+    await runWithTenant(tenant.id, async () => {
+      const latest = await this.users.findLatestInvitation(user.id);
+      if (latest?.createdAt) {
+        const ageSeconds = Math.floor((Date.now() - latest.createdAt.getTime()) / 1000);
+        if (ageSeconds < env.INVITATION_RESEND_COOLDOWN_SECONDS) return;
+      }
 
-    const rawToken = generateInvitationToken();
-    const expiresAt = new Date(Date.now() + env.INVITATION_EXPIRATION_MINUTES * 60_000);
-    const invitation = await this.users.createInvitationForExistingUser({
-      userId: user.id,
-      tokenHash: hashInvitationToken(rawToken),
-      expiresAt,
-    });
+      const rawToken = generateInvitationToken();
+      const expiresAt = new Date(Date.now() + env.INVITATION_EXPIRATION_MINUTES * 60_000);
+      const invitation = await this.users.createInvitationForExistingUser({
+        userId: user.id,
+        tokenHash: hashInvitationToken(rawToken),
+        expiresAt,
+      });
 
-    await this.deliver({
-      invitationId: invitation.id,
-      tenantName: tenant.name,
-      recipientName: user.fullName ?? 'propietario',
-      email: user.email,
-      rawToken,
-      expiresAt,
-      isResend: true,
+      await this.deliver({
+        invitationId: invitation.id,
+        tenantName: tenant.name,
+        recipientName: user.fullName ?? 'propietario',
+        email: user.email,
+        rawToken,
+        expiresAt,
+        isResend: true,
+      });
     });
   }
 

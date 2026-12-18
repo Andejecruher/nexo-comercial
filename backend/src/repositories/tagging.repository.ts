@@ -1,4 +1,5 @@
 import { PrismaService } from '../services/prisma.service';
+import { requireTenantId } from '../database/tenant-context';
 
 export class TaggingRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -7,6 +8,7 @@ export class TaggingRepository {
     citizenId: string;
     normalizedTagNames: string[];
   }): Promise<{ assigned: string[]; skipped: string[] }> {
+    const tenantId = requireTenantId();
     return this.prisma.$transaction(async (tx) => {
       const existingTags = await tx.tag.findMany({
         where: {
@@ -23,8 +25,8 @@ export class TaggingRepository {
 
       for (const name of missingNames) {
         const created = await tx.tag.upsert({
-          where: { name },
-          create: { name },
+          where: { tenantId_name: { tenantId, name } },
+          create: { tenantId, name },
           update: {},
           select: { id: true, name: true },
         });
@@ -52,7 +54,11 @@ export class TaggingRepository {
 
       if (toAssign.length > 0) {
         await tx.citizenTag.createMany({
-          data: toAssign.map((t) => ({ citizenId: params.citizenId, tagId: t.id })),
+          data: toAssign.map((t) => ({
+            tenantId,
+            citizenId: params.citizenId,
+            tagId: t.id,
+          })),
           skipDuplicates: true,
         });
       }

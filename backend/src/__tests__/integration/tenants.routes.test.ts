@@ -21,6 +21,7 @@ import {
 } from '../../routes/tenants.routes';
 import type { AuditService } from '../../services/audit.service';
 import { createTestApp } from '../setup/test-app';
+import { createTenantResolverStub } from '../setup/tenant-stub';
 import type { PanelRole } from '../../types/auth.types';
 import { signAccessToken } from '../../utils/token.util';
 
@@ -139,6 +140,7 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
     brandingService: brandingService as unknown as TenantBrandingService,
     logoService: logoService as unknown as TenantLogoService,
     audit: audit as unknown as AuditService,
+    prisma: createTenantResolverStub() as never,
   });
   const publicRouter = createPublicTenantsRouter({
     tenantService: tenantService as unknown as TenantService,
@@ -147,6 +149,7 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
     logoService: logoService as unknown as TenantLogoService,
     audit: audit as unknown as AuditService,
     rateLimiter: rateLimiter as never,
+    prisma: createTenantResolverStub() as never,
     registrationEnabled: options.enabled ?? true,
     rateLimits: {
       registerMax: 2,
@@ -171,6 +174,7 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
       brandingService: brandingService as unknown as TenantBrandingService,
       logoService: logoService as unknown as TenantLogoService,
       audit: audit as unknown as AuditService,
+      prisma: createTenantResolverStub() as never,
     }));
     router.use('/api/v1/public/tenant-logos', logos);
   });
@@ -208,6 +212,7 @@ const validFields = {
   slug: 'acme',
   contactEmail: 'contact@acme.test',
   ownerFullName: 'Ana Pérez',
+  password: 'DemoPass123!',
   timezone: 'America/Mexico_City',
   currency: 'MXN',
   primaryColor: '#2563EB',

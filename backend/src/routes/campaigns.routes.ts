@@ -10,6 +10,7 @@ import { createBackgroundTaskDispatcher } from '../services/tasks/cloud-tasks-di
 import { AppError } from '../utils/app-error';
 import { hasAllPermissions } from '../utils/authorization.util';
 import { parseMultipartForm } from '../utils/multipart';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 const route =
   (fn: (req: Request, res: Response) => Promise<void>): RequestHandler =>
@@ -25,7 +26,9 @@ const pageNumber = (value: unknown) => {
 export function createCampaignsRouter(prisma: PrismaService): Router {
   const router = Router();
   const service = new CampaignService(prisma, createBackgroundTaskDispatcher());
-  router.use(authMiddleware, requirePermissions(prisma, 'campanas_whatsapp.view'));
+  router.use(authMiddleware);
+  router.use(createTenantContextMiddleware(prisma));
+  router.use(requirePermissions(prisma, 'campanas_whatsapp.view'));
   router.get(
     '/',
     route(async (req, res) => {

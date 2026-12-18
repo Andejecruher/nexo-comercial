@@ -1,4 +1,7 @@
 import { DeliveryStatusService } from '../../services/whatsapp/delivery-status.service';
+import { runWithTenant } from '../../database/tenant-context';
+
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
 const receipt = {
   wamid: 'wamid.fixture',
   recipientPhone: '',
@@ -8,6 +11,7 @@ const receipt = {
 it('retains an unmatched receipt and recovers after provider id binding', async () => {
   const log: any = {
     id: 'log',
+    tenantId: TEST_TENANT_ID,
     rawPayload: { kind: 'delivery-receipts-v1', statuses: [receipt], attempts: 0 },
   };
   const prisma: any = {
@@ -57,7 +61,9 @@ it('does not emit another notification for a duplicate receipt', async () => {
   };
   const notifier: any = { isEnabled: () => true, notifyCritical: jest.fn() };
   await expect(
-    new DeliveryStatusService(prisma, repository, notifier).apply([receipt]),
+    runWithTenant(TEST_TENANT_ID, () =>
+      new DeliveryStatusService(prisma, repository, notifier).apply([receipt]),
+    ),
   ).resolves.toBe(true);
   expect(notifier.notifyCritical).not.toHaveBeenCalled();
 });

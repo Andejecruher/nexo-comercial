@@ -86,6 +86,7 @@ export const Prisma = {
     values,
   }),
   join: (values: unknown[]): string => values.join(','),
+  defineExtension: <T>(extension: T): T => extension,
 };
 
 export enum EventStatus {

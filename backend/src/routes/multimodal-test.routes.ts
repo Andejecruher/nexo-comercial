@@ -17,15 +17,21 @@ import { MultimodalTestController } from '../controllers/multimodal-test.control
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requireRole } from '../middlewares/rbac';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 import type { MultimodalTestOrchestrator } from '../services/multimodal-test/multimodal-test.orchestrator';
+import type { PrismaService } from '../services/prisma.service';
 
 const TEST_ROLES = ['SUPER_ADMIN', 'COORDINADOR'] as const;
 
-export function createMultimodalTestRouter(orchestrator: MultimodalTestOrchestrator): Router {
+export function createMultimodalTestRouter(
+  orchestrator: MultimodalTestOrchestrator,
+  prisma: PrismaService,
+): Router {
   const router = Router();
   const ctrl = new MultimodalTestController(orchestrator);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
   // Feature gate: disabled → indistinguishable from a non-existent route (404).
   router.use((_req, res, next) => {
     if (!env.MULTIMODAL_TEST_ENABLED) {

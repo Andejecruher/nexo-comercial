@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
+import { requireTenantId } from '../database/tenant-context';
 
 const departmentInclude = {
   schedules: {
@@ -68,12 +69,15 @@ export class DepartmentRepository {
   }
 
   async findBySlug(slug: string): Promise<{ id: string } | null> {
-    return this.prisma.department.findUnique({ where: { slug }, select: { id: true } });
+    return this.prisma.department.findUnique({
+      where: { tenantId_slug: { tenantId: requireTenantId(), slug } },
+      select: { id: true },
+    });
   }
 
   async findForAvailabilityBySlug(slug: string, localDate: Date): Promise<DepartmentRecord | null> {
     return this.prisma.department.findUnique({
-      where: { slug },
+      where: { tenantId_slug: { tenantId: requireTenantId(), slug } },
       select: {
         ...departmentSelect,
         scheduleExceptions: {
@@ -106,7 +110,7 @@ export class DepartmentRepository {
     serviceSchedule: Prisma.JsonValue | null;
   } | null> {
     return this.prisma.department.findUnique({
-      where: { slug },
+      where: { tenantId_slug: { tenantId: requireTenantId(), slug } },
       select: { slug: true, name: true, isActive: true, serviceHours: true, serviceSchedule: true },
     });
   }
@@ -139,7 +143,10 @@ export class DepartmentRepository {
     },
     tx: DepartmentTx = this.prisma,
   ): Promise<DepartmentRecord> {
-    return tx.department.create({ data, select: departmentSelect });
+    return tx.department.create({
+      data: { ...data, tenantId: requireTenantId() },
+      select: departmentSelect,
+    });
   }
 
   async update(

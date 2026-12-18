@@ -12,6 +12,7 @@ import {
   generateInvitationToken,
   hashInvitationToken,
 } from './invitations/invitation-token';
+import { runAsSystem, runWithTenant } from '../database/tenant-context';
 
 export const CreateUserSchema = z.object({
   email: z.string().trim().email(),
@@ -327,12 +328,15 @@ export class UserService {
   }
 
   async activateInvitation(token: string, password: string): Promise<UserResponse> {
-    const invitation = await this.getActivatableInvitation(token);
+    // El token es el único dato del request: se resuelve la invitación en modo
+    // sistema y el resto del flujo corre con el tenant dueño de la invitación.
+    const invitation = await runAsSystem(
+      () => this.getActivatableInvitation(token),
+      'invitation:resolve-for-activation',
+    );
     const hashedPassword = await hashPassword(password);
-    const user = await this.users.acceptInvitation(
-      invitation.id,
-      invitation.userId,
-      hashedPassword,
+    const user = await runWithTenant(invitation.tenantId, () =>
+      this.users.acceptInvitation(invitation.id, invitation.userId, hashedPassword),
     );
     await this.emailService?.send({
       to: { email: user.email, name: user.fullName ?? undefined },
@@ -347,29 +351,31 @@ export class UserService {
   }
 
   async validateInvitation(token: string): Promise<InvitationValidation> {
-    const invitation = await this.users.findInvitationByTokenHash(hashInvitationToken(token));
-    if (!invitation) return { valid: false, reason: 'invalid' };
-    if (invitation.status === 'accepted' || invitation.user.isActive) {
-      return { valid: false, reason: 'used' };
-    }
-    if (invitation.expiresAt.getTime() <= Date.now() || invitation.status === 'expired') {
-      return { valid: false, reason: 'expired' };
-    }
-    if (!['pending', 'sent', 'failed'].includes(invitation.status)) {
-      return { valid: false, reason: 'invalid' };
-    }
+    return runAsSystem(async () => {
+      const invitation = await this.users.findInvitationByTokenHash(hashInvitationToken(token));
+      if (!invitation) return { valid: false, reason: 'invalid' };
+      if (invitation.status === 'accepted' || invitation.user.isActive) {
+        return { valid: false, reason: 'used' };
+      }
+      if (invitation.expiresAt.getTime() <= Date.now() || invitation.status === 'expired') {
+        return { valid: false, reason: 'expired' };
+      }
+      if (!['pending', 'sent', 'failed'].includes(invitation.status)) {
+        return { valid: false, reason: 'invalid' };
+      }
 
-    const inviter = invitation.createdById
-      ? await this.users.findInvitationCreator(invitation.createdById)
-      : null;
-    return {
-      valid: true,
-      email: invitation.user.email,
-      name: invitation.user.fullName,
-      teamName: env.MAIL_PLATFORM_NAME,
-      invitedBy: inviter?.fullName ?? inviter?.email ?? null,
-      expiresAt: invitation.expiresAt,
-    };
+      const inviter = invitation.createdById
+        ? await this.users.findInvitationCreator(invitation.createdById)
+        : null;
+      return {
+        valid: true,
+        email: invitation.user.email,
+        name: invitation.user.fullName,
+        teamName: env.MAIL_PLATFORM_NAME,
+        invitedBy: inviter?.fullName ?? inviter?.email ?? null,
+        expiresAt: invitation.expiresAt,
+      };
+    }, 'invitation:validate');
   }
 
   private async getActivatableInvitation(token: string) {

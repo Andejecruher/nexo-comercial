@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { AppError } from '../../utils/app-error';
+import { requireTenantId } from '../../database/tenant-context';
 import { PrismaService } from '../prisma.service';
 import { BulkAction } from './bulk-action.schema';
 
@@ -12,17 +13,24 @@ export class BulkActionQueue {
     requestKey: string,
     payload: BulkAction,
   ): Promise<{ job_id: string; total: number }> {
+    const tenantId = requireTenantId();
     const payloadHash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     const job = await this.prisma.conversationBulkJob
       .upsert({
         where: { actorId_requestKey: { actorId, requestKey } },
         update: {},
         create: {
+          tenantId,
           actorId,
           requestKey,
           payloadHash,
           payload,
-          items: { create: payload.conversation_ids.map((conversationId) => ({ conversationId })) },
+          items: {
+            create: payload.conversation_ids.map((conversationId) => ({
+              tenantId,
+              conversationId,
+            })),
+          },
         },
         select: { id: true, payloadHash: true },
       })

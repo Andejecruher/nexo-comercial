@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { CitizenRepository } from '../../repositories';
 import { CitizenListFiltersSchema, CitizensService } from '../../services/citizens.service';
+import { runWithTenant } from '../../database/tenant-context';
 
 function makePrismaMock() {
   const asyncMock = <T = unknown>() => jest.fn<(...args: unknown[]) => Promise<T>>();
@@ -43,8 +44,16 @@ function makePrismaMock() {
   };
 }
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
 describe('CitizensService — unit', () => {
-  it('crea un ciudadano normalizando el teléfono', async () => {
+  itTenant('crea un ciudadano normalizando el teléfono', async () => {
     const prisma = makePrismaMock();
     // @ts-ignore
     const svc = new CitizensService(new CitizenRepository(prisma));
@@ -59,7 +68,7 @@ describe('CitizensService — unit', () => {
     expect(created.phone).toBe('521234567890');
   });
 
-  it('list devuelve paginación cursor-based correctamente', async () => {
+  itTenant('list devuelve paginación cursor-based correctamente', async () => {
     const prisma = makePrismaMock();
     const rows = [
       {
@@ -107,7 +116,7 @@ describe('CitizensService — unit', () => {
     expect(result.meta.nextCursor).toBe('c1');
   });
 
-  it('list aplica elegibilidad para campañas en el mismo where compartido', async () => {
+  itTenant('list aplica elegibilidad para campañas en el mismo where compartido', async () => {
     const prisma = makePrismaMock();
     prisma.citizen.findMany.mockResolvedValue([]);
 
@@ -130,7 +139,7 @@ describe('CitizensService — unit', () => {
     );
   });
 
-  it('list no agrega contains vacío de teléfono en búsquedas por nombre', async () => {
+  itTenant('list no agrega contains vacío de teléfono en búsquedas por nombre', async () => {
     const prisma = makePrismaMock();
     prisma.citizen.findMany.mockResolvedValue([]);
 
@@ -148,7 +157,7 @@ describe('CitizensService — unit', () => {
     ]);
   });
 
-  it('list normaliza el teléfono cuando search contiene dígitos', async () => {
+  itTenant('list normaliza el teléfono cuando search contiene dígitos', async () => {
     const prisma = makePrismaMock();
     prisma.citizen.findMany.mockResolvedValue([]);
 
@@ -166,13 +175,13 @@ describe('CitizensService — unit', () => {
     expect(call.where.OR).toContainEqual({ phone: { contains: '529611234567' } });
   });
 
-  it('parsea filtros booleanos desde query params HTTP', () => {
+  itTenant('parsea filtros booleanos desde query params HTTP', () => {
     expect(
       CitizenListFiltersSchema.parse({ consentGiven: 'true', hasPhone: 'true' }),
     ).toMatchObject({ consentGiven: true, hasPhone: true });
   });
 
-  it('asigna una etiqueta a un ciudadano', async () => {
+  itTenant('asigna una etiqueta a un ciudadano', async () => {
     const prisma = makePrismaMock();
 
     // preparar citizen y tag
@@ -194,13 +203,18 @@ describe('CitizensService — unit', () => {
     expect(prisma.tag.findUnique).toHaveBeenCalled();
     expect(prisma.citizenTag.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { citizenId: 'cit-1', tagId: 'tag-1', assignedById: 'user-1' },
+        data: {
+          tenantId: TEST_TENANT_ID,
+          citizenId: 'cit-1',
+          tagId: 'tag-1',
+          assignedById: 'user-1',
+        },
       }),
     );
     expect(created).toBeDefined();
   });
 
-  it('list aplica filtros phone y tagIds al where', async () => {
+  itTenant('list aplica filtros phone y tagIds al where', async () => {
     const prisma = makePrismaMock();
     prisma.citizen.findMany.mockResolvedValue([]);
 
@@ -232,7 +246,7 @@ describe('CitizensService — unit', () => {
     });
   });
 
-  it('bulkTagAssignmentPartial procesa parcialmente y reporta errores por item', async () => {
+  itTenant('bulkTagAssignmentPartial procesa parcialmente y reporta errores por item', async () => {
     const prisma = makePrismaMock();
 
     prisma.citizen.findMany.mockResolvedValue([{ id: 'cit-1' }]);

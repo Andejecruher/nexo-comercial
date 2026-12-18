@@ -14,6 +14,7 @@ import { createConversationsRouter } from '../../routes/conversations.routes';
 import { createMessagesRouter } from '../../routes/messages.routes';
 import { AppError } from '../../utils/app-error';
 import { createTestApp } from '../setup/test-app';
+import { createTenantResolverStub } from '../setup/tenant-stub';
 
 // ── Auth mock ─────────────────────────────────────────────────────────────────
 
@@ -123,9 +124,9 @@ const messagesController = new MessagesController(
 const app = createTestApp((_, router) => {
   router.use(
     '/api/v1/conversations',
-    createConversationsRouter(conversationsController, {} as never),
+    createConversationsRouter(conversationsController, createTenantResolverStub() as never),
   );
-  router.use('/api/v1/messages', createMessagesRouter(messagesController, {} as never));
+  router.use('/api/v1/messages', createMessagesRouter(messagesController, createTenantResolverStub() as never));
 });
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────

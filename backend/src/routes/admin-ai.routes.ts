@@ -8,6 +8,7 @@ import { AdminAiController } from '../controllers/admin-ai.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import type { PrismaService } from '../services/prisma.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createAdminAiRouter(prisma: PrismaService): Router {
   const router = Router();
@@ -16,7 +17,9 @@ export function createAdminAiRouter(prisma: PrismaService): Router {
   // Todas las rutas requieren auth + permisos ai.view y ai.create.
   // Se usa requirePermissions (no checkRole) para mantener el shape uniforme de errores
   // gestionado por errorHandler global: { success: false, error, message }.
-  router.use(authMiddleware, requirePermissions(prisma, ['ai.view', 'ai.create'], 'all'));
+  router.use(authMiddleware);
+  router.use(createTenantContextMiddleware(prisma));
+  router.use(requirePermissions(prisma, ['ai.view', 'ai.create'], 'all'));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

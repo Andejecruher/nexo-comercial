@@ -311,6 +311,16 @@ export const envSchema = z.object({
   PUBLIC_TENANT_SLUG_CHECK_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
   PUBLIC_TENANT_SLUG_CHECK_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
 
+  /**
+   * Fallback transicional de contexto de tenant (Paso 4 multi-tenant).
+   * Deshabilitado por defecto: si el usuario autenticado no envía tenant por
+   * header/claim y no tiene membresía activa, la request falla con TENANT_REQUIRED.
+   * Solo para desarrollo/transición mientras el frontend empieza a enviar X-Tenant-Id.
+   */
+  ALLOW_DEFAULT_TENANT_FALLBACK: envBoolean(false),
+  /** Slug del tenant usado únicamente si ALLOW_DEFAULT_TENANT_FALLBACK=true. */
+  DEFAULT_TENANT_SLUG: z.string().trim().min(1).default('default'),
+
   /** Almacenamiento de logotipos: `local` (desarrollo) o `gcs` (bucket público). */
   TENANT_LOGO_STORAGE_DRIVER: z.enum(['local', 'gcs']).default('local'),
   /** Directorio raíz del almacenamiento local de logotipos. */

@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import type { SeedPrisma } from '../shared/utils';
 
 /**
  * RBAC Role Seed — Nexo Comercial
@@ -45,7 +45,7 @@ export const PANEL_ROLES: readonly RoleDef[] = [
  * Persiste los roles del sistema.
  * Usa `upsert` por `slug` dentro de una transacción para atomicidad.
  */
-export async function seedRoles(prisma: PrismaClient): Promise<void> {
+export async function seedRoles(prisma: SeedPrisma): Promise<void> {
   await prisma.$transaction(
     PANEL_ROLES.map((role) =>
       prisma.role.upsert({

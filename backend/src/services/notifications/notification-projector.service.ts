@@ -1,7 +1,13 @@
+import {
+  getCurrentTenantId,
+  requireTenantId,
+  runAsSystem,
+  runWithTenant,
+} from '../../database/tenant-context';
 import type { PrismaService } from '../prisma.service';
 import { RealtimeDurableEvent, SocketEventName } from '../realtime/realtime-event.contracts';
 
-export type NotificationPrismaClient = Pick<PrismaService, 'notification'>;
+export type NotificationPrismaClient = Pick<PrismaService, 'notification' | 'conversation'>;
 
 export interface ProjectedNotification {
   communicationLineId?: string;
@@ -101,9 +107,27 @@ export class NotificationProjector {
     const notification = deriveNotification(event);
     if (!notification) return;
 
-    await this.prisma.notification.createMany({
-      data: [notification],
-      skipDuplicates: true,
-    });
+    // En el path del notifier ya hay contexto de tenant. En el consumidor de
+    // Pub/Sub (sin auth) se resuelve el tenant desde la conversación del evento.
+    const tenantId =
+      getCurrentTenantId() ??
+      (
+        await runAsSystem(
+          () =>
+            this.prisma.conversation.findUnique({
+              where: { id: notification.conversationId },
+              select: { tenantId: true },
+            }),
+          'notification-projector:resolve-tenant',
+        )
+      )?.tenantId;
+    if (!tenantId) return;
+
+    await runWithTenant(tenantId, () =>
+      this.prisma.notification.createMany({
+        data: [{ ...notification, tenantId: requireTenantId() }],
+        skipDuplicates: true,
+      }),
+    );
   }
 }

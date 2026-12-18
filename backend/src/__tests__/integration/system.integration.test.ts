@@ -17,6 +17,7 @@ import request from 'supertest';
 import { createSystemRouter } from '../../routes/system.routes';
 import { AppError, NotFoundError } from '../../utils/app-error';
 import { createTestApp } from '../setup/test-app';
+import { createTenantResolverStub } from '../setup/tenant-stub';
 
 jest.mock('../../middlewares/auth.middleware', () => ({
   authMiddleware: (
@@ -92,7 +93,7 @@ const systemService = {
 };
 
 const app = createTestApp((_, router) => {
-  router.use('/api/v1/system', createSystemRouter(systemService as unknown as never));
+  router.use('/api/v1/system', createSystemRouter(systemService as unknown as never, createTenantResolverStub() as never));
 });
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────

@@ -49,6 +49,7 @@ import { TicketService } from './tickets/ticket.service';
 import { AudioTranscoder, FfmpegAudioTranscoder } from './whatsapp/audio-transcoder';
 import { WhatsAppProvider } from './whatsapp/whatsapp.provider';
 import { formatPhoneForMeta } from '../utils/phone-normalizer';
+import { requireTenantId } from '../database/tenant-context';
 
 const MAX_AUDIO_BYTES = 16 * 1024 * 1024;
 
@@ -163,7 +164,9 @@ export class MessageService {
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.idempotencyKey}, 0))`;
         const replay = await tx.message.findUnique({
-          where: { idempotencyKey: input.idempotencyKey },
+          where: {
+            tenantId_idempotencyKey: { tenantId: requireTenantId(), idempotencyKey: input.idempotencyKey },
+          },
           include: { sender: { select: { id: true, fullName: true, email: true } } },
         });
         if (replay) {
@@ -195,6 +198,7 @@ export class MessageService {
         });
         await tx.attachment.create({
           data: {
+            tenantId: requireTenantId(),
             messageId: created.id,
             storageKey: uploaded.id,
             providerMediaId: uploaded.id,
@@ -208,6 +212,7 @@ export class MessageService {
         });
         await tx.outboxEvent.create({
           data: {
+            tenantId: requireTenantId(),
             phone: conv.citizen.phone,
             conversationId: conv.id,
             idempotencyKey: input.idempotencyKey,
@@ -307,6 +312,7 @@ export class MessageService {
     // Reuse Attachment as a private, user-owned upload receipt. No public sharing.
     const attachment = await this.prisma.attachment.create({
       data: {
+        tenantId: requireTenantId(),
         storageKey: uploaded.id,
         mimeType: file.mimeType,
         fileSizeBytes: BigInt(file.buffer.length),
@@ -406,7 +412,9 @@ export class MessageService {
         // Serialize the canonical conversation and key claim before any provider send.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'template:' + input.conversationId}, 0))`;
         const replay = await tx.message.findUnique({
-          where: { idempotencyKey: input.idempotencyKey },
+          where: {
+            tenantId_idempotencyKey: { tenantId: requireTenantId(), idempotencyKey: input.idempotencyKey },
+          },
           include: { sender: { select: { id: true, fullName: true, email: true } } },
         });
         if (replay) {
@@ -424,7 +432,11 @@ export class MessageService {
           throw AppError.conflict('La línea de conversación cambió');
         await tx.conversationMeta.upsert({
           where: { conversationId: conv.id },
-          create: { conversationId: conv.id, communicationLineId: input.lineId },
+          create: {
+            tenantId: requireTenantId(),
+            conversationId: conv.id,
+            communicationLineId: input.lineId,
+          },
           update: { communicationLineId: input.lineId },
         });
         const ticket = this.ticketService
@@ -465,6 +477,7 @@ export class MessageService {
         }
         await tx.outboxEvent.create({
           data: {
+            tenantId: requireTenantId(),
             phone: conv.citizen.phone!,
             conversationId: conv.id,
             idempotencyKey: input.idempotencyKey,
@@ -867,6 +880,7 @@ export class MessageService {
       if (params.attachment)
         await tx.attachment.create({
           data: {
+            tenantId: requireTenantId(),
             ...params.attachment,
             providerMediaId: params.attachment.storageKey,
             communicationLineId: conv.meta?.communicationLineId,
@@ -877,6 +891,7 @@ export class MessageService {
         });
       await tx.outboxEvent.create({
         data: {
+          tenantId: requireTenantId(),
           phone: conv.citizen.phone,
           conversationId: params.conversationId,
           idempotencyKey: params.idempotencyKey,
@@ -1138,6 +1153,7 @@ export class MessageService {
           });
           await tx.outboxEvent.create({
             data: {
+              tenantId: requireTenantId(),
               phone: conv.citizen.phone,
               conversationId: params.conversationId,
               idempotencyKey: params.idempotencyKey,

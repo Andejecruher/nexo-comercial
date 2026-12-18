@@ -9,6 +9,7 @@
  * wamid ya vive en la tabla y el retry lo orquesta el reconciler.
  */
 import { Prisma } from '@prisma/client';
+import { requireTenantId, runAsSystem, runWithTenant } from '../../database/tenant-context';
 import { randomUUID } from 'crypto';
 import { env } from '../../config/env.config';
 import { QUEUE_CONFIG } from '../../config/messaging.constants';
@@ -37,6 +38,7 @@ const QUEUE_LEASE_MS = 5 * 60_000;
 
 interface InboxWorkItem {
   inboxEventId: string;
+  tenantId: string;
   parsedMessage: ParsedWebhookMessage;
   retryCount: number;
   correlationId: string;
@@ -44,6 +46,7 @@ interface InboxWorkItem {
 
 type InboxClaimRow = {
   id: string;
+  tenantId: string;
   payload: Prisma.JsonValue;
   retryCount: number;
   idempotencyKey: string | null;
@@ -94,7 +97,10 @@ export class InboxProcessorService {
   }
 
   async processEventById(inboxEventId: string): Promise<BackgroundTaskResult> {
-    const event = await this.prisma.inboxEvent.findUnique({ where: { id: inboxEventId } });
+    const event = await runAsSystem(
+      () => this.prisma.inboxEvent.findUnique({ where: { id: inboxEventId } }),
+      'inbox:load-event-for-task',
+    );
     if (!event) return 'not_found';
     if (['processed', 'dead_lettered'].includes(event.status)) return 'noop';
     if (
@@ -105,48 +111,52 @@ export class InboxProcessorService {
       throw new Error('Inbox event is still being processed');
     }
 
-    const parsedMessage = event.payload as unknown as ParsedWebhookMessage;
-    if (!isParsedWebhookMessage(parsedMessage)) {
-      await this.prisma.inboxEvent.updateMany({
-        where: { id: inboxEventId, status: { in: ['pending', 'failed', 'processing'] } },
-        data: {
-          status: 'dead_lettered',
-          lastError: 'Invalid persisted inbox payload',
-          lockedAt: null,
-          lockedBy: null,
-        },
-      });
-      return 'processed';
-    }
-
-    // En modo batching positivo redirigimos al agregador por conversación en lugar de procesar un turno único.
-    if (env.BATCHING_WINDOW_MS > 0) {
-      if (event.batchGeneration !== null && event.batchGeneration !== undefined) {
-        await this.taskDispatcher?.dispatchBatchEvent(parsedMessage.phone, event.batchGeneration);
-      } else {
-        const window = await this.upsertBatchWindow(parsedMessage.phone, inboxEventId);
-        await this.taskDispatcher?.dispatchBatchEvent(
-          parsedMessage.phone,
-          window.batch_generation,
-          this.batchScheduleTime(window.batch_ready_at),
-        );
+    const tenantId = event.tenantId;
+    return runWithTenant(tenantId, async () => {
+      const parsedMessage = event.payload as unknown as ParsedWebhookMessage;
+      if (!isParsedWebhookMessage(parsedMessage)) {
+        await this.prisma.inboxEvent.updateMany({
+          where: { id: inboxEventId, status: { in: ['pending', 'failed', 'processing'] } },
+          data: {
+            status: 'dead_lettered',
+            lastError: 'Invalid persisted inbox payload',
+            lockedAt: null,
+            lockedBy: null,
+          },
+        });
+        return 'processed';
       }
+
+      // En modo batching positivo redirigimos al agregador por conversación en lugar de procesar un turno único.
+      if (env.BATCHING_WINDOW_MS > 0) {
+        if (event.batchGeneration !== null && event.batchGeneration !== undefined) {
+          await this.taskDispatcher?.dispatchBatchEvent(parsedMessage.phone, event.batchGeneration);
+        } else {
+          const window = await this.upsertBatchWindow(parsedMessage.phone, inboxEventId);
+          await this.taskDispatcher?.dispatchBatchEvent(
+            parsedMessage.phone,
+            window.batch_generation,
+            this.batchScheduleTime(window.batch_ready_at),
+          );
+        }
+        return 'processed';
+      }
+
+      const claimed = await this.claimInboxEvent(inboxEventId, event.retryCount);
+      if (!claimed) return 'noop';
+
+      await this.processItem(
+        {
+          inboxEventId,
+          tenantId,
+          parsedMessage,
+          retryCount: event.retryCount,
+          correlationId: event.correlationId ?? event.idempotencyKey ?? inboxEventId,
+        },
+        true,
+      );
       return 'processed';
-    }
-
-    const claimed = await this.claimInboxEvent(inboxEventId, event.retryCount);
-    if (!claimed) return 'noop';
-
-    await this.processItem(
-      {
-        inboxEventId,
-        parsedMessage,
-        retryCount: event.retryCount,
-        correlationId: event.correlationId ?? event.idempotencyKey ?? inboxEventId,
-      },
-      true,
-    );
-    return 'processed';
+    });
   }
 
   start(): void {
@@ -177,12 +187,12 @@ export class InboxProcessorService {
       await this.recoverBatchWindows();
       return;
     }
-    const items = await this.claimDbBatch();
+    const items = await runAsSystem(() => this.claimDbBatch(), 'inbox:claim-next-batch');
     for (const item of items) {
       // Aislamiento por ítem: un fallo (incluso uno al persistir el estado de
       // error) nunca debe abortar el resto del lote ya reclamado.
       try {
-        await this.processItem(item);
+        await runWithTenant(item.tenantId, () => this.processItem(item));
       } catch (err: unknown) {
         log('error', 'inbox.batch_item_failed', item.correlationId, {
           inboxEventId: item.inboxEventId,
@@ -277,6 +287,7 @@ export class InboxProcessorService {
       WHERE ie.id = eligible.id
       RETURNING
         ie.id,
+        ie.tenant_id AS "tenantId",
         ie.payload,
         ie.retry_count AS "retryCount",
         ie.idempotency_key AS "idempotencyKey"
@@ -284,6 +295,7 @@ export class InboxProcessorService {
 
     return rows.map((row) => ({
       inboxEventId: row.id,
+      tenantId: row.tenantId,
       parsedMessage: row.payload as unknown as ParsedWebhookMessage,
       retryCount: row.retryCount,
       correlationId: row.idempotencyKey ?? row.id,
@@ -314,194 +326,253 @@ export class InboxProcessorService {
     return claimResult.count === 1;
   }
 
-  async processBatch(phone: string, generation: number): Promise<BackgroundTaskResult> {
+  async processBatch(
+    phone: string,
+    generation: number,
+    tenantIdOverride?: string,
+  ): Promise<BackgroundTaskResult> {
+    const tenantId =
+      tenantIdOverride ??
+      (await runAsSystem(
+        () => this.resolveBatchTenant(phone, generation),
+        'inbox:resolve-batch-tenant',
+      ));
+    if (!tenantId) return 'noop';
+
     const claimToken = randomUUID();
-    const claimRows = await this.prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'inbound:' + phone}, 0))`;
-        const prior = await tx.batchWindowClaim.findUnique({
-          where: { phone_batchGeneration: { phone, batchGeneration: generation } },
-        });
-        if (prior?.completedAt) return null;
-        const unfinishedPredecessor = await tx.batchWindowClaim.findFirst({
-          where: { phone, batchGeneration: { lt: generation }, completedAt: null },
-        });
-        if (unfinishedPredecessor) throw new Error('An earlier batch has not finished');
-        const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
-        // A sealed window has no worker token. Clock rounding must not look like a live lease.
-        if (prior?.claimToken && prior.claimLeaseUntil && prior.claimLeaseUntil > now)
-          throw new Error('Batch claim is still active');
-        const windows = await tx.$queryRaw<
-          { batch_generation: number; batch_ready_at: Date | null }[]
-        >`
-        SELECT batch_generation, batch_ready_at FROM batch_windows WHERE phone = ${phone} FOR UPDATE`;
-        const window = windows[0];
-        if (!prior && (!window || window.batch_generation !== generation)) return null;
-        if (!prior && window!.batch_ready_at && window!.batch_ready_at > now)
-          throw new Error('Batch window is not ready');
-        if (!prior && !window!.batch_ready_at) return null;
-        const boundary = prior?.drainBoundary ?? window!.batch_ready_at ?? now;
-        await tx.batchWindowClaim.upsert({
-          where: { phone_batchGeneration: { phone, batchGeneration: generation } },
-          create: {
-            phone,
-            batchGeneration: generation,
-            claimToken,
-            claimLeaseUntil: new Date(now.getTime() + BATCH_WINDOW_LEASE_MS),
-            drainBoundary: boundary,
+    const claimRows = await runAsSystem(
+      () =>
+        this.prisma.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'inbound:' + tenantId + ':' + phone}, 0))`;
+            const prior = await tx.batchWindowClaim.findUnique({
+              where: {
+                tenantId_phone_batchGeneration: { tenantId, phone, batchGeneration: generation },
+              },
+            });
+            if (prior?.completedAt) return null;
+            const unfinishedPredecessor = await tx.batchWindowClaim.findFirst({
+              where: { tenantId, phone, batchGeneration: { lt: generation }, completedAt: null },
+            });
+            if (unfinishedPredecessor) throw new Error('An earlier batch has not finished');
+            const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+            // A sealed window has no worker token. Clock rounding must not look like a live lease.
+            if (prior?.claimToken && prior.claimLeaseUntil && prior.claimLeaseUntil > now)
+              throw new Error('Batch claim is still active');
+            const windows = await tx.$queryRaw<
+              { batch_generation: number; batch_ready_at: Date | null }[]
+            >`
+              SELECT batch_generation, batch_ready_at FROM batch_windows
+              WHERE tenant_id = ${tenantId}::uuid AND phone = ${phone} FOR UPDATE`;
+            const window = windows[0];
+            if (!prior && (!window || window.batch_generation !== generation)) return null;
+            if (!prior && window!.batch_ready_at && window!.batch_ready_at > now)
+              throw new Error('Batch window is not ready');
+            if (!prior && !window!.batch_ready_at) return null;
+            const boundary = prior?.drainBoundary ?? window!.batch_ready_at ?? now;
+            await tx.batchWindowClaim.upsert({
+              where: {
+                tenantId_phone_batchGeneration: { tenantId, phone, batchGeneration: generation },
+              },
+              create: {
+                tenantId,
+                phone,
+                batchGeneration: generation,
+                claimToken,
+                claimLeaseUntil: new Date(now.getTime() + BATCH_WINDOW_LEASE_MS),
+                drainBoundary: boundary,
+              },
+              update: {
+                claimToken,
+                claimLeaseUntil: new Date(now.getTime() + BATCH_WINDOW_LEASE_MS),
+              },
+            });
+            // A retry retains its original membership. Only legacy claims without markers adopt rows.
+            const hasMembership = prior
+              ? await tx.inboxEvent.count({
+                  where: { tenantId, phone, batchGeneration: generation },
+                })
+              : 0;
+            if (!prior || hasMembership === 0)
+              await tx.inboxEvent.updateMany({
+                where: {
+                  tenantId,
+                  phone,
+                  batchGeneration: null,
+                  status: { in: ['pending', 'failed'] },
+                  createdAt: { lte: boundary },
+                },
+                data: { batchGeneration: generation },
+              });
+            if (!prior || window?.batch_generation === generation)
+              await tx.batchWindow.updateMany({
+                where: { tenantId, phone, batchGeneration: generation },
+                data: { batchReadyAt: null, windowOpenedAt: null },
+              });
+            return { drainBoundary: boundary };
           },
-          update: { claimToken, claimLeaseUntil: new Date(now.getTime() + BATCH_WINDOW_LEASE_MS) },
-        });
-        // A retry retains its original membership. Only legacy claims without markers adopt rows.
-        const hasMembership = prior
-          ? await tx.inboxEvent.count({ where: { phone, batchGeneration: generation } })
-          : 0;
-        if (!prior || hasMembership === 0)
-          await tx.inboxEvent.updateMany({
-            where: {
-              phone,
-              batchGeneration: null,
-              status: { in: ['pending', 'failed'] },
-              createdAt: { lte: boundary },
-            },
-            data: { batchGeneration: generation },
-          });
-        if (!prior || window?.batch_generation === generation)
-          await tx.batchWindow.updateMany({
-            where: { phone, batchGeneration: generation },
-            data: { batchReadyAt: null, windowOpenedAt: null },
-          });
-        return { drainBoundary: boundary };
-      },
-      { maxWait: 10_000, timeout: 15_000 },
+          { maxWait: 10_000, timeout: 15_000 },
+        ),
+      'inbox:claim-batch',
     );
     if (!claimRows) return 'noop';
 
-    try {
-      const rows = await this.prisma.$queryRaw<
-        Array<{
-          id: string;
-          payload: Prisma.JsonValue;
-          retry_count: number;
-          created_at: Date;
-        }>
-      >(
-        Prisma.sql`
-          WITH eligible AS (
-            SELECT ie.id
-            FROM inbox_events ie
-            WHERE ie.phone = ${phone}
-              AND ie.batch_generation = ${generation}
-              AND ie.status IN ('pending', 'failed', 'processing')
-            ORDER BY ie.created_at ASC, ie.id ASC
-            FOR UPDATE SKIP LOCKED
-          ),
-          updated AS (
-            UPDATE inbox_events ie
-            SET status = 'processing', locked_at = now(), locked_by = ${claimToken}
-            FROM eligible
-            WHERE ie.id = eligible.id
-            RETURNING ie.id, ie.payload, ie.retry_count, ie.created_at
-          )
-          SELECT id, payload, retry_count, created_at
-          FROM updated
-          ORDER BY created_at ASC, id ASC
-        `,
-      );
+    return runWithTenant<Promise<BackgroundTaskResult>>(
+      tenantId,
+      async (): Promise<BackgroundTaskResult> => {
+        try {
+          const rows = await this.prisma.$queryRaw<
+            Array<{
+              id: string;
+              payload: Prisma.JsonValue;
+              retry_count: number;
+              created_at: Date;
+            }>
+          >(
+            Prisma.sql`
+            WITH eligible AS (
+              SELECT ie.id
+              FROM inbox_events ie
+              WHERE ie.tenant_id = ${tenantId}::uuid
+                AND ie.phone = ${phone}
+                AND ie.batch_generation = ${generation}
+                AND ie.status IN ('pending', 'failed', 'processing')
+              ORDER BY ie.created_at ASC, ie.id ASC
+              FOR UPDATE SKIP LOCKED
+            ),
+            updated AS (
+              UPDATE inbox_events ie
+              SET status = 'processing', locked_at = now(), locked_by = ${claimToken}
+              FROM eligible
+              WHERE ie.id = eligible.id
+              RETURNING ie.id, ie.payload, ie.retry_count, ie.created_at
+            )
+            SELECT id, payload, retry_count, created_at
+            FROM updated
+            ORDER BY created_at ASC, id ASC
+          `,
+          );
 
-      if (rows.length === 0) {
-        await this.completeBatchClaim(phone, generation, claimToken);
-        return 'processed';
-      }
+          if (rows.length === 0) {
+            await this.completeBatchClaim(phone, generation, claimToken);
+            return 'processed';
+          }
 
-      const orchestrator = await this.buildOrchestrator(`batch:${phone}:${generation}`);
-      const fragments = rows.map((row) => ({
-        ...(row.payload as unknown as ParsedWebhookMessage),
-        inboxEventId: row.id,
-        createdAt: row.created_at,
-      }));
+          const orchestrator = await this.buildOrchestrator(`batch:${phone}:${generation}`);
+          const fragments = rows.map((row) => ({
+            ...(row.payload as unknown as ParsedWebhookMessage),
+            inboxEventId: row.id,
+            createdAt: row.created_at,
+          }));
 
-      await orchestrator.handleInboundBatch(phone, fragments, generation);
+          await orchestrator.handleInboundBatch(phone, fragments, generation);
 
-      await this.prisma.inboxEvent.updateMany({
-        where: { id: { in: fragments.map((f) => f.inboxEventId) }, lockedBy: claimToken },
-        data: {
-          status: 'processed',
-          processedAt: new Date(),
-          lockedAt: null,
-          lockedBy: null,
-        },
-      });
+          await this.prisma.inboxEvent.updateMany({
+            where: { id: { in: fragments.map((f) => f.inboxEventId) }, lockedBy: claimToken },
+            data: {
+              status: 'processed',
+              processedAt: new Date(),
+              lockedAt: null,
+              lockedBy: null,
+            },
+          });
 
-      await this.completeBatchClaim(phone, generation, claimToken);
-      return 'processed';
-    } catch (err: unknown) {
-      const terminal = isNonRetryableError(err);
-      const reason = persistenceErrorReason(err);
+          await this.completeBatchClaim(phone, generation, claimToken);
+          return 'processed';
+        } catch (err: unknown) {
+          const terminal = isNonRetryableError(err);
+          const reason = persistenceErrorReason(err);
 
-      if (terminal) {
-        // El lote agregado es un solo turno: si un fragmento viola una regla
-        // determinista (p. ej. SQLSTATE 23514 al reasignar línea), reintentar
-        // el mismo lote fallará siempre. Se descarta a DLQ y se libera la
-        // ventana para que el worker siga con el siguiente lote.
-        const deadLettered = await this.prisma.$executeRaw`
+          if (terminal) {
+            // El lote agregado es un solo turno: si un fragmento viola una regla
+            // determinista (p. ej. SQLSTATE 23514 al reasignar línea), reintentar
+            // el mismo lote fallará siempre. Se descarta a DLQ y se libera la
+            // ventana para que el worker siga con el siguiente lote.
+            const deadLettered = await this.prisma.$executeRaw`
+            UPDATE inbox_events
+            SET status = 'dead_lettered'::inbox_event_status,
+                last_error = ${reason}, last_error_at = clock_timestamp(),
+                locked_at = NULL, locked_by = NULL
+            WHERE tenant_id = ${tenantId}::uuid
+              AND phone = ${phone} AND batch_generation = ${generation}
+              AND status = 'processing' AND locked_by = ${claimToken}
+          `;
+            await this.completeBatchClaim(phone, generation, claimToken);
+            log('error', 'inbox.batch_dead_lettered', `batch:${phone}:${generation}`, {
+              phone,
+              generation,
+              deadLettered,
+              ...prismaLogFields(err),
+            });
+            return 'processed';
+          }
+
+          // Fallo transitorio: se reprograma el lote y Cloud Tasks/reconciler
+          // deciden el siguiente intento.
+          await this.prisma.$executeRaw`
           UPDATE inbox_events
-          SET status = 'dead_lettered'::inbox_event_status,
+          SET status = CASE WHEN retry_count >= ${QUEUE_CONFIG.MAX_RETRIES} THEN 'dead_lettered' ELSE 'failed' END::inbox_event_status,
+              retry_count = retry_count + 1,
               last_error = ${reason}, last_error_at = clock_timestamp(),
               locked_at = NULL, locked_by = NULL
-          WHERE phone = ${phone} AND batch_generation = ${generation}
+          WHERE tenant_id = ${tenantId}::uuid
+            AND phone = ${phone} AND batch_generation = ${generation}
             AND status = 'processing' AND locked_by = ${claimToken}
         `;
-        await this.completeBatchClaim(phone, generation, claimToken);
-        log('error', 'inbox.batch_dead_lettered', `batch:${phone}:${generation}`, {
-          phone,
-          generation,
-          deadLettered,
-          ...prismaLogFields(err),
-        });
-        return 'processed';
-      }
+          await this.prisma.batchWindowClaim.updateMany({
+            where: { tenantId, phone, batchGeneration: generation, claimToken },
+            data: { claimLeaseUntil: new Date() },
+          });
+          throw err;
+        }
+      },
+    );
+  }
 
-      // Fallo transitorio: se reprograma el lote y Cloud Tasks/reconciler
-      // deciden el siguiente intento.
-      await this.prisma.$executeRaw`
-        UPDATE inbox_events
-        SET status = CASE WHEN retry_count >= ${QUEUE_CONFIG.MAX_RETRIES} THEN 'dead_lettered' ELSE 'failed' END::inbox_event_status,
-            retry_count = retry_count + 1,
-            last_error = ${reason}, last_error_at = clock_timestamp(),
-            locked_at = NULL, locked_by = NULL
-        WHERE phone = ${phone} AND batch_generation = ${generation}
-          AND status = 'processing' AND locked_by = ${claimToken}
-      `;
-      await this.prisma.batchWindowClaim.updateMany({
-        where: { phone, batchGeneration: generation, claimToken },
-        data: { claimLeaseUntil: new Date() },
-      });
-      throw err;
-    }
+  private async resolveBatchTenant(phone: string, generation: number): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ tenant_id: string }>>(Prisma.sql`
+      SELECT tenant_id FROM batch_windows
+      WHERE phone = ${phone} AND batch_generation = ${generation}
+      UNION
+      SELECT tenant_id FROM batch_window_claims
+      WHERE phone = ${phone} AND batch_generation = ${generation}
+      LIMIT 2
+    `);
+    const tenantIds = [...new Set(rows.map((row) => row.tenant_id).filter(Boolean))];
+    if (tenantIds.length > 1) throw new Error('Ambiguous tenant for batch window');
+    return tenantIds[0] ?? null;
   }
 
   async recoverBatchWindows(): Promise<void> {
     const now = new Date();
-    const rows = await this.prisma.$queryRaw<
-      Array<{ phone: string; batch_generation: number; batch_ready_at: Date }>
-    >(
-      Prisma.sql`
-        SELECT phone, batch_generation, batch_ready_at
-        FROM batch_windows
-        WHERE batch_ready_at <= ${now}
-        UNION ALL
-        SELECT phone, batch_generation, claim_lease_until AS batch_ready_at
-        FROM batch_window_claims
-        WHERE completed_at IS NULL
-          AND claim_lease_until <= ${now}
-      `,
+    const rows = await runAsSystem(
+      () =>
+        this.prisma.$queryRaw<
+          Array<{
+            tenant_id: string;
+            phone: string;
+            batch_generation: number;
+            batch_ready_at: Date;
+          }>
+        >(
+          Prisma.sql`
+            SELECT tenant_id, phone, batch_generation, batch_ready_at
+            FROM batch_windows
+            WHERE batch_ready_at <= ${now}
+            UNION ALL
+            SELECT tenant_id, phone, batch_generation, claim_lease_until AS batch_ready_at
+            FROM batch_window_claims
+            WHERE completed_at IS NULL
+              AND claim_lease_until <= ${now}
+          `,
+        ),
+      'inbox:recover-batch-windows',
     );
 
     for (const row of rows) {
       // Una ventana envenenada no debe impedir reconciliar las demás.
       try {
-        await this.processBatch(row.phone, row.batch_generation);
+        await this.processBatch(row.phone, row.batch_generation, row.tenant_id);
       } catch (err: unknown) {
         log('error', 'inbox.batch_recovery_failed', `${row.phone}:${row.batch_generation}`, {
           phone: row.phone,
@@ -516,15 +587,25 @@ export class InboxProcessorService {
     phone: string,
     inboxEventId?: string,
   ): Promise<{ batch_generation: number; batch_ready_at: Date }> {
+    const tenantId = requireTenantId();
     const rows = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'inbound:' + phone}, 0))`;
-      const window = await tx.batchWindow.findUnique({ where: { phone } });
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'inbound:' + tenantId + ':' + phone}, 0))`;
+      const window = await tx.batchWindow.findUnique({
+        where: { tenantId_phone: { tenantId, phone } },
+      });
       const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
       if (window?.batchReadyAt && window.batchReadyAt <= now) {
         // Seal an expired idle/capped window even if its worker has not started.
         await tx.batchWindowClaim.upsert({
-          where: { phone_batchGeneration: { phone, batchGeneration: window.batchGeneration } },
+          where: {
+            tenantId_phone_batchGeneration: {
+              tenantId,
+              phone,
+              batchGeneration: window.batchGeneration,
+            },
+          },
           create: {
+            tenantId,
             phone,
             batchGeneration: window.batchGeneration,
             drainBoundary: window.batchReadyAt,
@@ -543,16 +624,16 @@ export class InboxProcessorService {
           data: { batchGeneration: window.batchGeneration },
         });
         await tx.batchWindow.update({
-          where: { phone },
+          where: { tenantId_phone: { tenantId, phone } },
           data: { windowOpenedAt: null, batchReadyAt: null },
         });
       }
       const updated = await tx.$queryRaw<
         { batch_generation: number; batch_ready_at: Date }[]
       >(Prisma.sql`
-      INSERT INTO batch_windows AS bw (phone, batch_generation, batch_ready_at, window_opened_at, updated_at)
-      VALUES (${phone}, 1, clock_timestamp() + ${Math.min(env.BATCHING_WINDOW_MS, env.BATCHING_MAX_WAIT_MS)} * INTERVAL '1 millisecond', clock_timestamp(), clock_timestamp())
-      ON CONFLICT (phone) DO UPDATE SET
+      INSERT INTO batch_windows AS bw (tenant_id, phone, batch_generation, batch_ready_at, window_opened_at, updated_at)
+      VALUES (${tenantId}::uuid, ${phone}, 1, clock_timestamp() + ${Math.min(env.BATCHING_WINDOW_MS, env.BATCHING_MAX_WAIT_MS)} * INTERVAL '1 millisecond', clock_timestamp(), clock_timestamp())
+      ON CONFLICT (tenant_id, phone) DO UPDATE SET
         batch_generation = bw.batch_generation + CASE WHEN bw.window_opened_at IS NULL THEN 1 ELSE 0 END,
         window_opened_at = COALESCE(bw.window_opened_at, clock_timestamp()),
         batch_ready_at = LEAST(
@@ -583,11 +664,13 @@ export class InboxProcessorService {
     generation: number,
     claimToken: string,
   ): Promise<void> {
+    const tenantId = requireTenantId();
     await this.prisma.$queryRaw(
       Prisma.sql`
         UPDATE batch_window_claims
         SET completed_at = now()
-        WHERE phone = ${phone}
+        WHERE tenant_id = ${tenantId}::uuid
+          AND phone = ${phone}
           AND batch_generation = ${generation}
           AND claim_token = ${claimToken}
       `,

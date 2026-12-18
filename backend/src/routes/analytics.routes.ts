@@ -4,6 +4,7 @@ import { jwtMiddleware } from '../middlewares/jwt.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import type { PrismaService } from '../services/prisma.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createAnalyticsRouter(
   controller: AnalyticsController,
@@ -12,6 +13,7 @@ export function createAnalyticsRouter(
   const router = Router();
 
   router.use(jwtMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

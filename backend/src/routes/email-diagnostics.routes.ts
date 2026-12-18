@@ -7,6 +7,7 @@ import { requirePermissions } from '../middlewares/permission.middleware';
 import { validate } from '../middlewares/validation';
 import type { EmailDiagnosticsService } from '../services/email-diagnostics.service';
 import type { PrismaService } from '../services/prisma.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 const hasUnsafeCharacters = (value: string): boolean =>
   value.split('').some((char) => {
@@ -50,6 +51,7 @@ export function createEmailDiagnosticsRouter(
   const ctrl = new EmailDiagnosticsController(service);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
   router.use(requirePermissions(prisma, 'email.test'));
 
   router.get('/configuration', ctrl.configuration);

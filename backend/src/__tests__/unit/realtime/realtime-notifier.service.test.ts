@@ -10,6 +10,7 @@ import {
 import { RealtimeNotifier } from '../../../services/realtime/realtime-notifier.service';
 import { RealtimeMetrics } from '../../../services/realtime/realtime-observability.service';
 import type { RealtimeTransport } from '../../../services/realtime/realtime-transport.contracts';
+import { runWithTenant } from '../../../database/tenant-context';
 
 function buildDurableEvent(): RealtimeDurableEvent {
   return {
@@ -43,6 +44,14 @@ function buildEphemeralEvent(): RealtimeEphemeralEvent {
   };
 }
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
 describe('RealtimeNotifier', () => {
   const publishMock = jest.fn(async () => {
     // no-op
@@ -74,7 +83,7 @@ describe('RealtimeNotifier', () => {
     incrementCounterMock.mockClear();
   });
 
-  it('writes a critical event to the outbox inside the transaction with status pending', async () => {
+  itTenant('writes a critical event to the outbox inside the transaction with status pending', async () => {
     const transport = createTransport();
     const metrics: RealtimeMetrics = {
       incrementCounter: incrementCounterMock,
@@ -107,7 +116,7 @@ describe('RealtimeNotifier', () => {
     });
   });
 
-  it('does not schedule realtime delivery before the surrounding transaction commits', async () => {
+  itTenant('does not schedule realtime delivery before the surrounding transaction commits', async () => {
     const setImmediateSpy = jest.spyOn(global, 'setImmediate');
     const notifier = new RealtimeNotifier(createTransport(), true);
 
@@ -122,7 +131,7 @@ describe('RealtimeNotifier', () => {
     }
   });
 
-  it('throws when notifyCritical is called without a transaction client', async () => {
+  itTenant('throws when notifyCritical is called without a transaction client', async () => {
     const transport = createTransport();
     const notifier = new RealtimeNotifier(transport, true);
     const event = buildDurableEvent();
@@ -135,7 +144,7 @@ describe('RealtimeNotifier', () => {
     ).rejects.toThrow('RealtimeNotifier.notifyCritical requires a transaction client');
   });
 
-  it('skips the outbox write when the durable flag is disabled', async () => {
+  itTenant('skips the outbox write when the durable flag is disabled', async () => {
     const transport = createTransport();
     const notifier = new RealtimeNotifier(transport, false);
     const tx = createTx();
@@ -149,7 +158,7 @@ describe('RealtimeNotifier', () => {
     expect(createMock).not.toHaveBeenCalled();
   });
 
-  it('does not publish ephemeral events through the outbox', async () => {
+  itTenant('does not publish ephemeral events through the outbox', async () => {
     const transport = createTransport();
     const notifier = new RealtimeNotifier(transport, true);
     const tx = createTx();
@@ -162,7 +171,7 @@ describe('RealtimeNotifier', () => {
     expect(publishMock).toHaveBeenCalledWith(event);
   });
 
-  it('skips ephemeral publish when transport is not configured', async () => {
+  itTenant('skips ephemeral publish when transport is not configured', async () => {
     const notifier = new RealtimeNotifier(undefined, true);
     const event = buildEphemeralEvent();
 
@@ -171,7 +180,7 @@ describe('RealtimeNotifier', () => {
     expect(publishMock).not.toHaveBeenCalled();
   });
 
-  it('rolls back the outbox write when the transaction aborts', async () => {
+  itTenant('rolls back the outbox write when the transaction aborts', async () => {
     const transport = createTransport();
     const notifier = new RealtimeNotifier(transport, true);
     const failingCreate = jest.fn(async () => {

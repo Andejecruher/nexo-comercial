@@ -5,6 +5,7 @@ import { GoogleDriveFileStorageProvider } from '../ine/google-drive-file-storage
 import { GCSFileStorageProvider } from '../ine/gcs-file-storage.provider';
 import type { PrismaService } from '../prisma.service';
 import { createStructuredLogger } from '../../utils/structured-logger';
+import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 import { EXPORT_RECONCILE_BATCH_SIZE, ExportJobService } from './export-job.service';
 import { XlsxExportWriter } from './xlsx-export.writer';
 
@@ -45,22 +46,29 @@ export class ExportProcessorService {
   }
 
   async processBatch(): Promise<void> {
-    const id = await this.jobs.findNextQueuedId();
+    // Claim global del worker; el job se procesa después con su tenant.
+    const id = await runAsSystem(() => this.jobs.findNextQueuedId(), 'export:claim-next');
     if (!id) return;
     await this.processJobById(id);
   }
 
   async processJobById(id: string): Promise<'processed' | 'noop' | 'not_found'> {
-    const job = await this.jobs.getById(id);
+    const job = await runAsSystem(() => this.jobs.getById(id), 'export:load-job');
     if (!job) return 'not_found';
-    if (!(await this.jobs.claim(id))) return 'noop';
-    try {
-      await this.process(job);
-      return 'processed';
-    } catch (error) {
-      await this.jobs.markFailed(id, errorCode(error), `export processing: ${errorMessage(error)}`);
-      throw error;
-    }
+    return runWithTenant(job.tenantId, async (): Promise<'processed' | 'noop'> => {
+      if (!(await this.jobs.claim(id))) return 'noop';
+      try {
+        await this.process(job);
+        return 'processed';
+      } catch (error) {
+        await this.jobs.markFailed(
+          id,
+          errorCode(error),
+          `export processing: ${errorMessage(error)}`,
+        );
+        throw error;
+      }
+    });
   }
 
   async reconcile(batchSize = EXPORT_RECONCILE_BATCH_SIZE): Promise<number> {

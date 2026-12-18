@@ -21,6 +21,7 @@ import { TenantProvisioningService } from '../../services/tenants/tenant-provisi
 import { TenantService } from '../../services/tenants/tenant.service';
 import { signAccessToken } from '../../utils/token.util';
 import { createTestApp } from '../setup/test-app';
+import { runAsSystem } from '../../database/tenant-context';
 
 const prisma = new PrismaService();
 const prefix = `tenant-proof-${randomUUID()}`;
@@ -49,6 +50,7 @@ const input = (slug: string) => ({
   name: 'Acme Registration',
   contactEmail: `${slug}@example.test`,
   ownerFullName: 'Ana Pérez',
+  password: 'DemoPass123!',
 });
 
 beforeAll(async () => {
@@ -109,13 +111,15 @@ afterAll(async () => {
       select: { id: true },
     });
     const ids = tenants.map(({ id }) => id);
-    await prisma.auditLog.deleteMany({
-      where: { targetId: { in: ids }, targetType: { in: ['Tenant', 'TenantBranding'] } },
-    });
-    await prisma.userInvitation.deleteMany({
-      where: { user: { is: { email: { startsWith: prefix } } } },
-    });
-    await prisma.tenantBranding.deleteMany({ where: { tenantId: { in: ids } } });
+    await runAsSystem(async () => {
+      await prisma.auditLog.deleteMany({
+        where: { targetId: { in: ids }, targetType: { in: ['Tenant', 'TenantBranding'] } },
+      });
+      await prisma.userInvitation.deleteMany({
+        where: { user: { is: { email: { startsWith: prefix } } } },
+      });
+      await prisma.tenantBranding.deleteMany({ where: { tenantId: { in: ids } } });
+    }, 'test:tenant-management-cleanup');
     await prisma.tenant.deleteMany({ where: { id: { in: ids } } });
     await prisma.user.deleteMany({ where: { email: { startsWith: prefix } } });
     await prisma.user.deleteMany({ where: { id: adminId } });
@@ -135,6 +139,7 @@ test('concurrent multipart registrations create one pending tenant, its Owner an
       .field('slug', slug.toUpperCase())
       .field('contactEmail', email.toUpperCase())
       .field('ownerFullName', '  Ana   Pérez  ')
+      .field('password', 'DemoPass123!')
       .attach('logo', png, { filename: 'logo.png', contentType: 'image/png' });
   const result = await Promise.all([register(), register()]);
   expect(result.map(({ status }) => status).sort()).toEqual([201, 409]);
@@ -154,11 +159,16 @@ test('concurrent multipart registrations create one pending tenant, its Owner an
     timezone: 'America/Mexico_City',
     currency: 'MXN',
     branding: { primaryColor: '#2563EB', secondaryColor: '#0F172A' },
-    owner: { email, fullName: 'Ana Pérez', isActive: false },
+    owner: { email, fullName: 'Ana Pérez', isActive: true },
   });
   expect(tenant.ownerId).toBe(tenant.owner?.id);
   expect(await prisma.user.count({ where: { email } })).toBe(1);
-  expect(await prisma.userInvitation.count({ where: { userId: tenant.ownerId ?? '' } })).toBe(1);
+  expect(
+    await runAsSystem(
+      () => prisma.userInvitation.count({ where: { userId: tenant.ownerId ?? '' } }),
+      'test:invitation-count',
+    ),
+  ).toBe(0);
   expect(await prisma.refreshSession.count({ where: { userId: tenant.ownerId ?? '' } })).toBe(0);
 
   const receipt = result.find(({ status }) => status === 201);
@@ -170,14 +180,19 @@ test('concurrent multipart registrations create one pending tenant, its Owner an
     createdAt: tenant.createdAt.toISOString(),
     branding: { primaryColor: '#2563EB', secondaryColor: '#0F172A', logoUrl: expect.any(String) },
     onboarding: {
-      accountStatus: 'pending_activation',
-      invitationStatus: 'pending',
+      accountStatus: 'active',
+      invitationStatus: 'sent',
       ownerEmail: email,
     },
   });
   expect(receipt?.headers['set-cookie']).toBeUndefined();
   expect(JSON.stringify(receipt?.body)).not.toContain('hashedPassword');
-  expect(await prisma.tenantBranding.count({ where: { tenantId: tenant.id } })).toBe(1);
+  expect(
+    await runAsSystem(
+      () => prisma.tenantBranding.count({ where: { tenantId: tenant.id } }),
+      'test:branding-count',
+    ),
+  ).toBe(1);
   const files = await readdir(root, { recursive: true });
   expect(files.filter((file) => file.endsWith('.webp'))).toHaveLength(1);
 });
@@ -265,7 +280,10 @@ test('admin filters across pages, edits details/colors/status and serializes con
   expect(initial.status).toBe(200);
   const results = await Promise.all([put(), put()]);
   expect(results.map(({ status }) => status)).toEqual([200, 200]);
-  const stored = await prisma.tenantBranding.findUniqueOrThrow({ where: { tenantId: a.id } });
+  const stored = await runAsSystem(
+    () => prisma.tenantBranding.findUniqueOrThrow({ where: { tenantId: a.id } }),
+    'test:branding-read',
+  );
   const key = stored.logoStorageKey ?? '';
   expect(await readdir(path.join(root, 'tenants', a.id, 'branding'))).toEqual([path.basename(key)]);
   const url = new URL(storage.publicUrl(key)).pathname;
@@ -277,6 +295,11 @@ test('admin filters across pages, edits details/colors/status and serializes con
   expect(await storage.read(key)).toBeUndefined();
   expect((await request(app).get(url)).status).toBe(404);
   expect(
-    (await prisma.tenantBranding.findUniqueOrThrow({ where: { tenantId: a.id } })).logoStorageKey,
+    (
+      await runAsSystem(
+        () => prisma.tenantBranding.findUniqueOrThrow({ where: { tenantId: a.id } }),
+        'test:branding-read',
+      )
+    ).logoStorageKey,
   ).toBeNull();
 });

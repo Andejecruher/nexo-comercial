@@ -64,6 +64,7 @@ function createPubSubHub() {
 function createPrismaClient(
   outboxRows: Array<{
     id: string;
+    tenantId: string;
     payload: unknown;
     status: RealtimeOutboxStatus;
     attempts: number;
@@ -75,7 +76,12 @@ function createPrismaClient(
     $queryRaw: jest.fn(async () => {
       return outboxRows
         .filter((r) => r.status === RealtimeOutboxStatus.pending)
-        .map((r) => ({ id: r.id, payload: r.payload, attempts: r.attempts }));
+        .map((r) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          payload: r.payload,
+          attempts: r.attempts,
+        }));
     }),
     realtimeOutboxEvent: {
       updateMany: jest.fn(
@@ -116,6 +122,7 @@ describe('Realtime durable — separated worker/API runtime over Pub/Sub push', 
     const event = buildDurableEvent();
     outboxRows.push({
       id: event.eventId,
+      tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event,
       status: RealtimeOutboxStatus.pending,
       attempts: 0,
@@ -153,6 +160,7 @@ describe('Realtime durable — separated worker/API runtime over Pub/Sub push', 
     const event = buildDurableEvent();
     outboxRows.push({
       id: event.eventId,
+      tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event,
       status: RealtimeOutboxStatus.pending,
       attempts: 0,

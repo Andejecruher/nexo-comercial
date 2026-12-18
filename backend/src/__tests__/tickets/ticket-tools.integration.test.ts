@@ -10,12 +10,13 @@
 
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 import { TicketService } from '../../services/tickets/ticket.service';
-import {
-  TicketStatus,
+import {  TicketStatus,
   TicketPriority,
   TicketSource,
   TicketActorType,
 } from '../../services/tickets/ticket.types';
+import { runWithTenant } from '../../database/tenant-context';
+import { TEST_TENANT_ID } from '../../__tests__/setup/tenant-stub';
 
 const CONVERSATION_ID = '550e8400-e29b-41d4-a716-446655440000';
 
@@ -85,7 +86,8 @@ describe('TicketService — integración con tools', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('sendMessage integration: attachMessageToTicket', () => {
-    it('asocia mensaje outbound al ticket activo (idempotente)', async () => {
+    it('asocia mensaje outbound al ticket activo (idempotente)', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const ticket = makeTicketMock();
       // findFirst para idempotencia → no existe aún
       prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
@@ -103,9 +105,10 @@ describe('TicketService — integración con tools', () => {
 
       expect(result.ticketId).toBe('ticket-uuid-1');
       expect(result.messageId).toBe('outbound-msg-1');
-    });
+      }));
 
-    it('no duplica TicketMessage en segundo attach', async () => {
+    it('no duplica TicketMessage en segundo attach', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const existing = {
         id: 'tm-1',
         ticketId: 'ticket-uuid-1',
@@ -119,7 +122,7 @@ describe('TicketService — integración con tools', () => {
 
       expect(result.id).toBe('tm-1');
       expect(prisma.ticketMessage.create).not.toHaveBeenCalled();
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -127,7 +130,8 @@ describe('TicketService — integración con tools', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('assignDepartment integration: assignTicket', () => {
-    it('asigna departmentSlug al ticket activo', async () => {
+    it('asigna departmentSlug al ticket activo', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const updated = makeTicketMock({ departmentSlug: 'obras-publicas' });
       prisma.ticket.update.mockResolvedValue(updated as never);
 
@@ -136,9 +140,10 @@ describe('TicketService — integración con tools', () => {
       });
 
       expect(result.departmentSlug).toBe('obras-publicas');
-    });
+      }));
 
-    it('getOrCreateActiveTicket retorna ticket existente para assignDepartment', async () => {
+    it('getOrCreateActiveTicket retorna ticket existente para assignDepartment', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const existing = makeTicketMock();
       prisma.ticket.findFirst.mockResolvedValue(existing as never);
 
@@ -147,7 +152,7 @@ describe('TicketService — integración con tools', () => {
       expect(result.ticket.id).toBe('ticket-uuid-1');
       expect(result.created).toBe(false);
       expect(prisma.ticket.create).not.toHaveBeenCalled();
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -155,7 +160,8 @@ describe('TicketService — integración con tools', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('escalateToHuman integration: updateStatus → IN_PROGRESS', () => {
-    it('transiciona ticket a IN_PROGRESS al escalar', async () => {
+    it('transiciona ticket a IN_PROGRESS al escalar', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const current = makeTicketMock({ status: TicketStatus.OPEN });
       prisma.ticket.findUnique.mockResolvedValue(current as never);
       const updated = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
@@ -164,7 +170,7 @@ describe('TicketService — integración con tools', () => {
       const result = await service.updateStatus('ticket-uuid-1', TicketStatus.IN_PROGRESS);
 
       expect(result.status).toBe(TicketStatus.IN_PROGRESS);
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -172,7 +178,8 @@ describe('TicketService — integración con tools', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('closeConversation integration: closeTicket', () => {
-    it('cierra el ticket cuando se cierra la conversación', async () => {
+    it('cierra el ticket cuando se cierra la conversación', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const closed = makeTicketMock({ status: TicketStatus.CLOSED, closedAt: new Date() });
       prisma.ticket.update.mockResolvedValue(closed as never);
 
@@ -180,14 +187,15 @@ describe('TicketService — integración con tools', () => {
 
       expect(result.status).toBe(TicketStatus.CLOSED);
       expect(result.closedAt).toBeDefined();
-    });
+      }));
 
-    it('getActiveTicketByConversation retorna undefined después del cierre', async () => {
+    it('getActiveTicketByConversation retorna undefined después del cierre', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.ticket.findFirst.mockResolvedValue(null as never);
 
       const result = await service.getActiveTicketByConversation(CONVERSATION_ID);
 
       expect(result).toBeUndefined();
-    });
+      }));
   });
 });

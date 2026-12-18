@@ -1,6 +1,7 @@
 import { InboxEvent, MessageType, Prisma } from '@prisma/client';
 import { env } from '../../config/env.config';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
+import { requireTenantId } from '../../database/tenant-context';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
@@ -36,6 +37,7 @@ export class InboundIngestionService {
               where: { wamid: input.wamid },
               update: {},
               create: {
+                tenantId: requireTenantId(),
                 wamid: input.wamid,
                 phone: input.phone,
                 payload: input as unknown as Prisma.InputJsonValue,

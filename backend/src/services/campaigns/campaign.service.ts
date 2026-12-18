@@ -3,6 +3,7 @@ import { Prisma, type Campaign, type CampaignRecipient } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { TemplateManagementService } from '../templates/template-management.service';
 import { BackgroundTaskDispatcher } from '../tasks/cloud-tasks-dispatcher.service';
+import { requireTenantId } from '../../database/tenant-context';
 import { AppError } from '../../utils/app-error';
 import {
   CampaignInput,
@@ -37,9 +38,10 @@ export class CampaignService {
     userId: string,
     idempotencyKey: string,
   ): Promise<Pick<Campaign, 'id' | 'total' | 'status'>> {
+    const tenantId = requireTenantId();
     const requestHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     const existing = await this.prisma.campaign.findUnique({
-      where: { createdBy_idempotencyKey: { createdBy: userId, idempotencyKey } },
+      where: { tenantId_createdBy_idempotencyKey: { tenantId, createdBy: userId, idempotencyKey } },
     });
     if (existing) {
       if (existing.requestHash !== requestHash)
@@ -132,6 +134,7 @@ export class CampaignService {
         async (tx) => {
           await tx.campaign.create({
             data: {
+              tenantId,
               id,
               name: input.name,
               purpose: input.purpose,
@@ -158,7 +161,9 @@ export class CampaignService {
           }
           for (let offset = 0; offset < recipients.length; offset += 500)
             await tx.campaignRecipient.createMany({
-              data: recipients.slice(offset, offset + 500).map((r) => ({ ...r, campaignId: id })),
+              data: recipients
+                .slice(offset, offset + 500)
+                .map((r) => ({ ...r, tenantId, campaignId: id })),
             });
         },
         { timeout: 30_000 },
@@ -166,7 +171,9 @@ export class CampaignService {
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002') {
         const winner = await this.prisma.campaign.findUnique({
-          where: { createdBy_idempotencyKey: { createdBy: userId, idempotencyKey } },
+          where: {
+            tenantId_createdBy_idempotencyKey: { tenantId, createdBy: userId, idempotencyKey },
+          },
         });
         if (winner?.requestHash === requestHash)
           return { id: winner.id, total: winner.total, status: winner.status };

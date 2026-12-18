@@ -16,6 +16,7 @@ import { eventBus } from './event-bus.service';
  * `next_retry_at` + el reconciler: no hay re-enqueue interno.
  */
 import { Prisma } from '@prisma/client';
+import { requireTenantId, runAsSystem, runWithTenant } from '../../database/tenant-context';
 import { env } from '../../config/env.config';
 import { QUEUE_CONFIG } from '../../config/messaging.constants';
 import { MessageRepository } from '../../repositories/message.repository';
@@ -39,6 +40,7 @@ const MISSING_WAMID_ERROR = 'Provider returned success without message id';
 
 interface OutboxWorkItem {
   outboxEventId: string;
+  tenantId: string;
   phone: string;
   waPayload: WaOutboundMessage;
   lineContext?: OutboxLineContext;
@@ -49,6 +51,7 @@ interface OutboxWorkItem {
 
 type OutboxClaimRow = {
   id: string;
+  tenantId: string;
   phone: string;
   payload: Prisma.JsonValue;
   retryCount: number;
@@ -88,7 +91,10 @@ export class OutboxProcessorService {
     conversationId?: string,
     lineContext?: OutboxLineContext,
   ): Promise<void> {
-    const existing = await this.prisma.outboxEvent.findUnique({ where: { idempotencyKey } });
+    const tenantId = requireTenantId();
+    const existing = await this.prisma.outboxEvent.findUnique({
+      where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
+    });
     if (existing) {
       log('debug', 'outbox.duplicate_ignored', idempotencyKey, {
         outboxEventId: existing.id,
@@ -102,6 +108,7 @@ export class OutboxProcessorService {
 
     const outboxEvent = await this.prisma.outboxEvent.create({
       data: {
+        tenantId,
         phone,
         payload: serializeOutboxPayload(waPayload, lineContext) as object,
         idempotencyKey,
@@ -121,7 +128,10 @@ export class OutboxProcessorService {
   }
 
   async processEventById(outboxEventId: string): Promise<BackgroundTaskResult> {
-    const event = await this.prisma.outboxEvent.findUnique({ where: { id: outboxEventId } });
+    const event = await runAsSystem(
+      () => this.prisma.outboxEvent.findUnique({ where: { id: outboxEventId } }),
+      'outbox:load-event-for-task',
+    );
     if (!event) return 'not_found';
     if (['sent', 'dead_lettered'].includes(event.status)) return 'noop';
     if (
@@ -132,38 +142,42 @@ export class OutboxProcessorService {
       throw new Error('Outbox event is still being sent');
     }
 
-    const payload = parseOutboxPayload(event.payload);
-    if (!payload) {
-      await this.prisma.outboxEvent.updateMany({
-        where: { id: outboxEventId, status: { in: ['pending', 'failed', 'sending'] } },
-        data: {
-          status: 'dead_lettered',
-          lastError: 'Invalid persisted outbox payload',
-          lockedAt: null,
-          lockedBy: null,
+    const tenantId = event.tenantId;
+    return runWithTenant(tenantId, async () => {
+      const payload = parseOutboxPayload(event.payload);
+      if (!payload) {
+        await this.prisma.outboxEvent.updateMany({
+          where: { id: outboxEventId, status: { in: ['pending', 'failed', 'sending'] } },
+          data: {
+            status: 'dead_lettered',
+            lastError: 'Invalid persisted outbox payload',
+            lockedAt: null,
+            lockedBy: null,
+          },
+        });
+        return 'processed';
+      }
+
+      const claimed = await this.claimOutboxEvent(outboxEventId, event.retryCount);
+      if (!claimed) return 'noop';
+
+      await this.processItem(
+        {
+          outboxEventId,
+          tenantId,
+          phone: event.phone,
+          waPayload: payload.waPayload,
+          ...(payload.lineContext ? { lineContext: payload.lineContext } : {}),
+          retryCount: event.retryCount,
+          correlationId: event.idempotencyKey,
+          ...(typeof event.wamid === 'string' && event.wamid.trim().length > 0
+            ? { wamid: event.wamid.trim() }
+            : {}),
         },
-      });
+        true,
+      );
       return 'processed';
-    }
-
-    const claimed = await this.claimOutboxEvent(outboxEventId, event.retryCount);
-    if (!claimed) return 'noop';
-
-    await this.processItem(
-      {
-        outboxEventId,
-        phone: event.phone,
-        waPayload: payload.waPayload,
-        ...(payload.lineContext ? { lineContext: payload.lineContext } : {}),
-        retryCount: event.retryCount,
-        correlationId: event.idempotencyKey,
-        ...(typeof event.wamid === 'string' && event.wamid.trim().length > 0
-          ? { wamid: event.wamid.trim() }
-          : {}),
-      },
-      true,
-    );
-    return 'processed';
+    });
   }
 
   start(): void {
@@ -190,8 +204,19 @@ export class OutboxProcessorService {
   }
 
   private async processNextBatch(): Promise<void> {
-    const items = await this.claimDbBatch();
-    await Promise.allSettled(items.map((item) => this.processItem(item)));
+    const items = await runAsSystem(() => this.claimDbBatch(), 'outbox:claim-next-batch');
+    await Promise.allSettled(
+      items.map((item) =>
+        runWithTenant(item.tenantId, () =>
+          this.processItem(item).catch((err: unknown) => {
+            log('error', 'outbox.batch_item_failed', item.correlationId, {
+              outboxEventId: item.outboxEventId,
+              ...prismaLogFields(err),
+            });
+          }),
+        ),
+      ),
+    );
   }
 
   private async processItem(item: OutboxWorkItem, propagateFailure = false): Promise<void> {
@@ -240,12 +265,14 @@ export class OutboxProcessorService {
           where: { id: outboxEventId, status: 'sending' },
           data: { status: 'dead_lettered', lastError: err.code, lockedAt: null, lockedBy: null },
         });
+        const tenantId = requireTenantId();
         const message = await this.prisma.message.findUnique({
-          where: { idempotencyKey: item.correlationId },
+          where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: item.correlationId } },
         });
         if (message)
           await this.prisma.messageStatus.create({
             data: {
+              tenantId,
               messageId: message.id,
               wamid: message.externalMessageId ?? item.correlationId,
               status: 'failed',
@@ -296,9 +323,11 @@ export class OutboxProcessorService {
         const deliveryState = uncertain ? 'uncertain' : 'failed';
         await withRealtimeTransaction(this.prisma, this.realtimeNotifier, async (tx) => {
           await tx.outboxEvent.updateMany(failureUpdate);
+          const tenantId = requireTenantId();
           const rows = await tx.$queryRaw<Array<{ conversationId: string }>>`
             UPDATE messages SET meta = jsonb_set(jsonb_set(meta, '{deliveryState}', to_jsonb(${deliveryState}::text)), '{deliveryErrorCode}', to_jsonb(${errorMsg}::text))
-            WHERE idempotency_key = ${item.correlationId} RETURNING conversation_id AS "conversationId"`;
+            WHERE idempotency_key = ${item.correlationId} AND tenant_id = ${tenantId}::uuid
+            RETURNING conversation_id AS "conversationId"`;
           const conversationId = rows[0]?.conversationId;
           if (!conversationId) return;
           if (this.realtimeNotifier?.isEnabled())
@@ -389,6 +418,7 @@ export class OutboxProcessorService {
       WHERE oe.id = eligible.id
       RETURNING
         oe.id,
+        oe.tenant_id AS "tenantId",
         oe.phone,
         oe.payload,
         oe.retry_count AS "retryCount",
@@ -400,6 +430,7 @@ export class OutboxProcessorService {
       const parsed = parseOutboxPayload(row.payload);
       return {
         outboxEventId: row.id,
+        tenantId: row.tenantId,
         phone: row.phone,
         waPayload: parsed?.waPayload ?? (row.payload as unknown as WaOutboundMessage),
         ...(parsed?.lineContext ? { lineContext: parsed.lineContext } : {}),
@@ -461,6 +492,7 @@ export class OutboxProcessorService {
           FROM conversation_meta cm
           LEFT JOIN communication_lines cl ON cl.id = cm.communication_line_id
           WHERE cm.conversation_id = ${conversationId}::uuid
+            AND cm.tenant_id = ${requireTenantId()}::uuid
           LIMIT 1
         `);
 

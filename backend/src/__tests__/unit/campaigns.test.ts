@@ -20,6 +20,7 @@ import { CampaignService } from '../../services/campaigns/campaign.service';
 import { TemplateManagementService } from '../../services/templates/template-management.service';
 import { WebhookParserService } from '../../services/whatsapp/webhook-parser.service';
 import { WhatsAppLineConfigResolver } from '../../services/whatsapp/whatsapp-line-config.resolver';
+import { runWithTenant } from '../../database/tenant-context';
 const id = '00000000-0000-4000-8000-000000000001';
 const template = {
   id: '123',
@@ -63,8 +64,16 @@ const body = (status: string, callback = id, recipientId = '525512345678') => ({
   ],
 });
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
 describe('Campaign contract', () => {
-  it('orders numeric positions within their components and evaluates mappings', () => {
+  itTenant('orders numeric positions within their components and evaluates mappings', () => {
     const vars = templateVariables(template);
     const values = resolveVariables(
       vars,
@@ -86,7 +95,7 @@ describe('Campaign contract', () => {
       },
     ]);
   });
-  it('supports named variables and templates without variables', () => {
+  itTenant('supports named variables and templates without variables', () => {
     const named = {
       ...template,
       parameter_format: 'NAMED',
@@ -105,7 +114,7 @@ describe('Campaign contract', () => {
       ).template.components,
     ).toEqual([]);
   });
-  it('rejects unapproved/unsupported templates, missing values, inherited fields and invalid phones', () => {
+  itTenant('rejects unapproved/unsupported templates, missing values, inherited fields and invalid phones', () => {
     expect(() => templateVariables({ ...template, status: 'PAUSED' })).toThrow();
     expect(() =>
       templateVariables({ ...template, components: [{ type: 'HEADER', format: 'LOCATION' }] }),
@@ -137,7 +146,7 @@ describe('Campaign creation durability', () => {
     audience: { source: 'csv', phoneColumn: 'tel', rows: [{ tel: '525512345678' }] },
   });
   afterEach(() => jest.restoreAllMocks());
-  it('commits all rows before enqueue; queue outage leaves a recoverable campaign', async () => {
+  itTenant('commits all rows before enqueue; queue outage leaves a recoverable campaign', async () => {
     jest.spyOn(TemplateManagementService.prototype, 'config').mockResolvedValue(config as never);
     jest
       .spyOn(TemplateManagementService.prototype, 'assertOwnership')
@@ -173,7 +182,7 @@ describe('Campaign creation durability', () => {
     });
     expect(dispatchCampaign).toHaveBeenCalledWith(result.id);
   });
-  it('normalizes citizen phones before persisting campaign recipients', async () => {
+  itTenant('normalizes citizen phones before persisting campaign recipients', async () => {
     jest.spyOn(TemplateManagementService.prototype, 'config').mockResolvedValue(config as never);
     jest
       .spyOn(TemplateManagementService.prototype, 'assertOwnership')
@@ -209,7 +218,7 @@ describe('Campaign creation durability', () => {
       data: [expect.objectContaining({ campaignId: expect.any(String), phone: '5215512345678' })],
     });
   });
-  it('rejects invalid and equivalent duplicate phones before persistence', async () => {
+  itTenant('rejects invalid and equivalent duplicate phones before persistence', async () => {
     jest.spyOn(TemplateManagementService.prototype, 'config').mockResolvedValue(config as never);
     jest
       .spyOn(TemplateManagementService.prototype, 'assertOwnership')
@@ -235,7 +244,7 @@ describe('Campaign creation durability', () => {
     await expect(service.create(duplicateInput, id, id)).rejects.toMatchObject({ statusCode: 400 });
     expect(transaction).not.toHaveBeenCalled();
   });
-  it('rejects reuse of an idempotency key with different content before doing external work', async () => {
+  itTenant('rejects reuse of an idempotency key with different content before doing external work', async () => {
     const prisma = {
       campaign: { findUnique: jest.fn().mockResolvedValue({ requestHash: 'different' }) },
     };
@@ -259,6 +268,7 @@ function workerFixture() {
     campaign: {
       findUnique: jest.fn().mockResolvedValue({
         id,
+        tenantId: TEST_TENANT_ID,
         lineId: id,
         phoneNumberId: '12345',
         templateSnapshot: { ...template, components: [{ type: 'BODY', text: 'Hola' }] },
@@ -282,7 +292,7 @@ describe('Campaign worker', () => {
     jest.spyOn(WhatsAppLineConfigResolver.prototype, 'resolve').mockResolvedValue(config as never);
   });
   afterEach(() => jest.restoreAllMocks());
-  it('accepts an HTTP response without claiming that delivery was confirmed', async () => {
+  itTenant('accepts an HTTP response without claiming that delivery was confirmed', async () => {
     const fetchMock = jest
       .spyOn(global, 'fetch')
       .mockResolvedValue(
@@ -303,14 +313,14 @@ describe('Campaign worker', () => {
     );
     expect(updateMany.mock.calls.at(-1)![0].data.status).toBeUndefined();
   });
-  it('does not send when another worker has claimed the recipient', async () => {
+  itTenant('does not send when another worker has claimed the recipient', async () => {
     const fetchMock = jest.spyOn(global, 'fetch');
     const { worker, updateMany } = workerFixture();
     updateMany.mockResolvedValue({ count: 0 });
     await worker.processBatch(id);
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it('keeps a timeout uncertain instead of automatically duplicating the message', async () => {
+  itTenant('keeps a timeout uncertain instead of automatically duplicating the message', async () => {
     jest.spyOn(global, 'fetch').mockRejectedValue(new Error('timeout'));
     const { worker, updateMany } = workerFixture();
     await worker.processBatch(id);
@@ -320,7 +330,7 @@ describe('Campaign worker', () => {
       }),
     );
   });
-  it('reschedules explicit throttling and respects Retry-After', async () => {
+  itTenant('reschedules explicit throttling and respects Retry-After', async () => {
     jest.spyOn(global, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: { code: 130429 } }), {
         status: 429,
@@ -337,7 +347,7 @@ describe('Campaign worker', () => {
       Date.parse('2031-01-01T00:00:00Z'),
     );
   });
-  it('defers without HTTP when the distributed rate budget is consumed', async () => {
+  itTenant('defers without HTTP when the distributed rate budget is consumed', async () => {
     const fetchMock = jest.spyOn(global, 'fetch');
     const { worker, prisma } = workerFixture();
     prisma.rateLimitCounter.upsert.mockResolvedValue({ count: 999 });
@@ -347,12 +357,12 @@ describe('Campaign worker', () => {
 });
 
 describe('Campaign webhooks', () => {
-  it('never regresses read/delivered and allows delivered evidence after failure', () => {
+  itTenant('never regresses read/delivered and allows delivered evidence after failure', () => {
     expect(allowedPreviousStatuses('sent')).not.toContain('read');
     expect(allowedPreviousStatuses('failed')).not.toContain('delivered');
     expect(allowedPreviousStatuses('delivered')).toContain('failed');
   });
-  it('correlates a webhook arriving before the HTTP response using callback and number scope', async () => {
+  itTenant('correlates a webhook arriving before the HTTP response using callback and number scope', async () => {
     jest.spyOn(CampaignMessageService.prototype, 'sync').mockResolvedValue(undefined);
     const findFirst = jest.fn().mockResolvedValue({ id, campaignId: id });
     const updateMany = jest.fn().mockResolvedValue({ count: 1 });
@@ -367,7 +377,7 @@ describe('Campaign webhooks', () => {
     });
     expect(updateMany.mock.calls[1][0].data.status).toBe('read');
   });
-  it('correlates legacy stored phones when Meta returns the 521 format', async () => {
+  itTenant('correlates legacy stored phones when Meta returns the 521 format', async () => {
     const findFirst = jest.fn().mockResolvedValue({ id, campaignId: id });
     await new CampaignStatusService({
       campaignRecipient: {
@@ -380,7 +390,7 @@ describe('Campaign webhooks', () => {
       in: expect.arrayContaining(['5215512345678', '525512345678']),
     });
   });
-  it('does not discard statuses in a mixed batch with duplicate inbound messages', async () => {
+  itTenant('does not discard statuses in a mixed batch with duplicate inbound messages', async () => {
     const payload = body('read');
     (payload.entry[0].changes[0].value as Record<string, unknown>).messages = [{ id: 'existing' }];
     const next = jest.fn();
@@ -393,7 +403,7 @@ describe('Campaign webhooks', () => {
     expect(next).toHaveBeenCalledTimes(1);
     expect(findMany).not.toHaveBeenCalled();
   });
-  it('returns 500 when campaign status persistence fails so Meta retries', async () => {
+  itTenant('returns 500 when campaign status persistence fails so Meta retries', async () => {
     const prisma = {
       campaignRecipient: { findFirst: jest.fn().mockRejectedValue(new Error('DB down')) },
     };

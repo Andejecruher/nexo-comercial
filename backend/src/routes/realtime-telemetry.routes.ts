@@ -12,6 +12,8 @@
 import { Router } from 'express';
 import { jwtMiddleware } from '../middlewares/jwt.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
+import type { PrismaService } from '../services/prisma.service';
 import {
   logRealtimeBoundary,
   noopRealtimeMetrics,
@@ -31,6 +33,7 @@ const ALLOWED_EVENT_TYPES = new Set([
 
 export interface RealtimeTelemetryDeps {
   metrics?: RealtimeMetrics;
+  prisma?: PrismaService;
 }
 
 export function createRealtimeTelemetryRouter(deps: RealtimeTelemetryDeps = {}): Router {
@@ -38,6 +41,7 @@ export function createRealtimeTelemetryRouter(deps: RealtimeTelemetryDeps = {}):
   const router = Router();
 
   router.use(jwtMiddleware, requirePanelRole());
+  if (deps.prisma) router.use(createTenantContextMiddleware(deps.prisma));
 
   router.post('/telemetry', (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;

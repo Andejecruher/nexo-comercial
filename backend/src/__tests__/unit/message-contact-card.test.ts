@@ -1,7 +1,16 @@
 import { MessageService } from '../../services/message.service';
+import { runWithTenant } from '../../database/tenant-context';
+
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
 
 describe('MessageService.sendContactMessage', () => {
-  it('builds a Meta contacts payload from the selected citizen and preserves the citizen snapshot', async () => {
+  itTenant('builds a Meta contacts payload from the selected citizen and preserves the citizen snapshot', async () => {
     const citizen = {
       id: '550e8400-e29b-41d4-a716-446655440010',
       name: 'María',

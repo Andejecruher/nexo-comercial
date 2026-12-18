@@ -2,11 +2,20 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { createHash } from 'node:crypto';
 import { env } from '../../../config/env.config';
 import { EXPORT_JOB_TTL_MS, ExportJobService } from '../../../services/exports/export-job.service';
+import { runWithTenant } from '../../../database/tenant-context';
 
 const now = new Date('2026-09-07T10:00:00Z');
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
 describe('ExportJobService', () => {
-  it('claims a queued job exactly once and applies the configured TTL', async () => {
+  itTenant('claims a queued job exactly once and applies the configured TTL', async () => {
     const prisma = {
       exportJob: { create: jest.fn(), updateMany: jest.fn(async () => ({ count: 1 })) },
     } as any;
@@ -17,7 +26,7 @@ describe('ExportJobService', () => {
     );
   });
 
-  it('returns the oldest queued job id for the polling worker', async () => {
+  itTenant('returns the oldest queued job id for the polling worker', async () => {
     const prisma = {
       exportJob: {
         findFirst: jest.fn(async () => ({ id: 'job-oldest' })),
@@ -32,7 +41,7 @@ describe('ExportJobService', () => {
     });
   });
 
-  it('creates a job with the default TTL, ISO UTC expiry, and audit fields', async () => {
+  itTenant('creates a job with the default TTL, ISO UTC expiry, and audit fields', async () => {
     let captured: Record<string, unknown> | undefined;
     const prisma = {
       exportJob: {
@@ -65,7 +74,7 @@ describe('ExportJobService', () => {
     expect(expiresAt.toISOString().endsWith('Z')).toBe(true);
   });
 
-  it('keeps audit fields on a row that moves from queued to processing to ready', async () => {
+  itTenant('keeps audit fields on a row that moves from queued to processing to ready', async () => {
     const created: Record<string, unknown> = {};
     const updates: Array<Record<string, unknown>> = [];
     const prisma = {
@@ -113,7 +122,7 @@ describe('ExportJobService', () => {
     });
   });
 
-  it('persists the full audit trail when marking a job ready', async () => {
+  itTenant('persists the full audit trail when marking a job ready', async () => {
     let captured: Record<string, unknown> | undefined;
     const prisma = {
       exportJob: {
@@ -141,7 +150,7 @@ describe('ExportJobService', () => {
     });
   });
 
-  it('persists a stable errorCode and truncated lastError on failure', async () => {
+  itTenant('persists a stable errorCode and truncated lastError on failure', async () => {
     let captured: Record<string, unknown> | undefined;
     const prisma = {
       exportJob: {
@@ -161,7 +170,7 @@ describe('ExportJobService', () => {
     expect((captured!.lastError as string).length).toBe(4_000);
   });
 
-  it('consumes a valid, unexpired, unconsumed token exactly once', async () => {
+  itTenant('consumes a valid, unexpired, unconsumed token exactly once', async () => {
     const prisma = {
       exportJob: {
         updateMany: jest.fn(async () => ({ count: 1 })),
@@ -186,7 +195,7 @@ describe('ExportJobService', () => {
     expect(whereArg.where.downloadTokenExpiresAt).toMatchObject({ gt: expect.any(Date) });
   });
 
-  it('rejects a second use of the same token and any non-matching token', async () => {
+  itTenant('rejects a second use of the same token and any non-matching token', async () => {
     const prisma = {
       exportJob: {
         updateMany: jest.fn(async () => ({ count: 0 })).mockResolvedValueOnce({ count: 1 }),
@@ -198,7 +207,7 @@ describe('ExportJobService', () => {
     await expect(service.consumeDownloadToken('job-1', 'wrong-token')).resolves.toBe(false);
   });
 
-  it('issues a download token and persists only its SHA-256 hash', async () => {
+  itTenant('issues a download token and persists only its SHA-256 hash', async () => {
     const savedData: Record<string, unknown> = {};
     const prisma = {
       exportJob: {
@@ -227,7 +236,7 @@ describe('ExportJobService', () => {
     expect(issued!.expiresAt.getTime()).toBeLessThanOrEqual(now.getTime() + 3_600_000);
   });
 
-  it('clamps the token TTL to the job expiry when that is earlier', async () => {
+  itTenant('clamps the token TTL to the job expiry when that is earlier', async () => {
     const savedData: Record<string, unknown> = {};
     const prisma = {
       exportJob: {
@@ -248,7 +257,7 @@ describe('ExportJobService', () => {
     expect(issued!.expiresAt.getTime()).toBe(now.getTime() + 60_000);
   });
 
-  it('refuses to issue a token for a job that is not ready', async () => {
+  itTenant('refuses to issue a token for a job that is not ready', async () => {
     const prisma = {
       exportJob: {
         findUnique: jest.fn(async () => ({
@@ -265,7 +274,7 @@ describe('ExportJobService', () => {
     expect(prisma.exportJob.update).not.toHaveBeenCalled();
   });
 
-  it('reports consumption failure when no row matches', async () => {
+  itTenant('reports consumption failure when no row matches', async () => {
     const prisma = {
       exportJob: {
         updateMany: jest.fn(async () => ({ count: 0 })),
@@ -281,6 +290,7 @@ describe('ExportJobService reconciliation', () => {
 
   const readyJob = {
     id: 'job-1',
+    tenantId: TEST_TENANT_ID,
     status: 'ready',
     driveFileId: 'drive-file-1',
     driveFolderId: 'folder-1',
@@ -296,7 +306,7 @@ describe('ExportJobService reconciliation', () => {
     createdAt: now,
   };
 
-  it('marks an expired ready job as expired, deletes its Drive file, and purges it', async () => {
+  itTenant('marks an expired ready job as expired, deletes its Drive file, and purges it', async () => {
     let updated: Record<string, unknown> | undefined;
     const deleteDriveFile = jest.fn(async () => undefined);
     const prisma = {
@@ -321,7 +331,7 @@ describe('ExportJobService reconciliation', () => {
     expect(prisma.exportJob.delete).toHaveBeenCalledWith({ where: { id: 'job-1' } });
   });
 
-  it('purges expired failed jobs and their partial artifacts', async () => {
+  itTenant('purges expired failed jobs and their partial artifacts', async () => {
     const deleteDriveFile = jest.fn(async () => undefined);
     const prisma = {
       exportJob: {
@@ -342,7 +352,7 @@ describe('ExportJobService reconciliation', () => {
     expect(prisma.exportJob.delete).toHaveBeenCalled();
   });
 
-  it('purges an expired processing job as failed after its watchdog timeout', async () => {
+  itTenant('purges an expired processing job as failed after its watchdog timeout', async () => {
     const deleteDriveFile = jest.fn(async () => undefined);
     const prisma = {
       exportJob: {
@@ -365,7 +375,7 @@ describe('ExportJobService reconciliation', () => {
     expect(prisma.exportJob.delete).toHaveBeenCalled();
   });
 
-  it('marks a hung (non-expired) processing job as failed WORKER_TIMEOUT without deleting its row or file', async () => {
+  itTenant('marks a hung (non-expired) processing job as failed WORKER_TIMEOUT without deleting its row or file', async () => {
     const deleteDriveFile = jest.fn(async () => undefined);
     const hungAt = new Date(now.getTime() - env.EXPORT_WATCHDOG_TIMEOUT_MS - 60_000);
     const prisma = {
@@ -394,7 +404,7 @@ describe('ExportJobService reconciliation', () => {
     expect(prisma.exportJob.delete).not.toHaveBeenCalled();
   });
 
-  it('leaves active jobs untouched when nothing is expired', async () => {
+  itTenant('leaves active jobs untouched when nothing is expired', async () => {
     const deleteDriveFile = jest.fn(async () => undefined);
     const prisma = {
       exportJob: {
@@ -411,7 +421,7 @@ describe('ExportJobService reconciliation', () => {
     expect(prisma.exportJob.delete).not.toHaveBeenCalled();
   });
 
-  it('keeps the full audit trail readable on the job before it is purged', async () => {
+  itTenant('keeps the full audit trail readable on the job before it is purged', async () => {
     const deleteDriveFile = jest.fn(async () => undefined);
     const queried = [
       {

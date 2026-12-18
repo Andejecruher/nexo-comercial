@@ -12,6 +12,7 @@ import {
 } from '../realtime/realtime-event.contracts';
 import { eventBus } from '../events/event-bus.service';
 import { startExclusiveInterval } from '../../utils/exclusive-interval';
+import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 
 export const DELIVERY_STATUS_RECONCILE_BATCH_SIZE = 50;
 export const DELIVERY_STATUS_CRON_RECONCILE_BATCH_SIZE = 200;
@@ -77,41 +78,49 @@ export class DeliveryStatusService {
     return () => clearInterval(timer);
   }
   async reconcile(batchSize = DELIVERY_STATUS_RECONCILE_BATCH_SIZE): Promise<void> {
-    const logs = await this.prisma.webhookEventLog.findMany({
-      where: {
-        processedOk: false,
-        errorMessage: null,
-        rawPayload: { path: ['kind'], equals: 'delivery-receipts-v1' },
-      },
-      orderBy: { createdAt: 'asc' },
-      take: batchSize,
-    });
+    // Barrido global del worker: se lee sin tenant y cada recibo se procesa con
+    // el tenant dueño de la fila (la extensión bloquea escrituras cruzadas).
+    const logs = await runAsSystem(
+      () =>
+        this.prisma.webhookEventLog.findMany({
+          where: {
+            processedOk: false,
+            errorMessage: null,
+            rawPayload: { path: ['kind'], equals: 'delivery-receipts-v1' },
+          },
+          orderBy: { createdAt: 'asc' },
+          take: batchSize,
+        }),
+      'delivery-status:reconcile-scan',
+    );
     for (const log of logs) {
-      const payload = log.rawPayload as unknown as {
-        statuses: ParsedWebhookStatus[];
-        attempts: number;
-        nextAttemptAt?: number;
-      };
-      if (payload.nextAttemptAt && payload.nextAttemptAt > Date.now()) continue;
-      const complete = await this.apply(payload.statuses);
-      const attempts = payload.attempts + 1;
-      await this.prisma.webhookEventLog.updateMany({
-        where: {
-          id: log.id,
-          processedOk: false,
-          rawPayload: { equals: log.rawPayload as Prisma.InputJsonValue },
-        },
-        data: complete
-          ? { processedOk: true }
-          : attempts >= 10
-            ? { errorMessage: 'DELIVERY_RECONCILIATION_EXHAUSTED' }
-            : {
-                rawPayload: {
-                  ...payload,
-                  attempts,
-                  nextAttemptAt: Date.now() + Math.min(600000, 1000 * 2 ** attempts),
-                } as unknown as Prisma.InputJsonValue,
-              },
+      await runWithTenant(log.tenantId, async () => {
+        const payload = log.rawPayload as unknown as {
+          statuses: ParsedWebhookStatus[];
+          attempts: number;
+          nextAttemptAt?: number;
+        };
+        if (payload.nextAttemptAt && payload.nextAttemptAt > Date.now()) return;
+        const complete = await this.apply(payload.statuses);
+        const attempts = payload.attempts + 1;
+        await this.prisma.webhookEventLog.updateMany({
+          where: {
+            id: log.id,
+            processedOk: false,
+            rawPayload: { equals: log.rawPayload as Prisma.InputJsonValue },
+          },
+          data: complete
+            ? { processedOk: true }
+            : attempts >= 10
+              ? { errorMessage: 'DELIVERY_RECONCILIATION_EXHAUSTED' }
+              : {
+                  rawPayload: {
+                    ...payload,
+                    attempts,
+                    nextAttemptAt: Date.now() + Math.min(600000, 1000 * 2 ** attempts),
+                  } as unknown as Prisma.InputJsonValue,
+                },
+        });
       });
     }
   }

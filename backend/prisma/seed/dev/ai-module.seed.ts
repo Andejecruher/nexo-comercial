@@ -1,6 +1,9 @@
-import { ConversationChannel, Prisma, PrismaClient } from '@prisma/client';
+import { ConversationChannel, Prisma } from '@prisma/client';
 import 'dotenv/config';
+import { runAsSystem, runWithTenant } from '../../../src/database/tenant-context';
 import { encrypt } from '../../../src/utils/crypto';
+import type { SeedTenant } from '../core/tenant.seed';
+import type { SeedPrisma } from '../shared/utils';
 
 const IDS = {
   agent: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f01',
@@ -961,7 +964,11 @@ async function runSeedStep<T>(label: string, action: () => Promise<T>): Promise<
   }
 }
 
-export async function seedAiModule(prisma: PrismaClient): Promise<void> {
+export async function seedAiModule(prisma: SeedPrisma, tenant: SeedTenant): Promise<void> {
+  await runWithTenant(tenant.id, () => seedAiModuleInTenant(prisma, tenant.id));
+}
+
+async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('Refusing to run seed in production environment.');
   }
@@ -990,6 +997,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         },
       },
       create: {
+        tenantId,
         id: IDS.agent,
         slug: 'ai-smoke-agent',
         name: 'AI Smoke Agent',
@@ -1022,6 +1030,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         },
       },
       create: {
+        tenantId,
         id: IDS.prompt,
         name: 'Atención y Registro WhatsApp v2',
         type: 'topic',
@@ -1055,6 +1064,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         isActive: true,
       },
       create: {
+        tenantId,
         id: IDS.topic,
         slug: 'atencion-ciudadana-whatsapp',
         name: 'Atención Ciudadana WhatsApp',
@@ -1080,6 +1090,9 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
     });
   });
 
+  // Las tools del sistema son globales (ai_tools.tenant_id = NULL):
+  // escribirlas exige contexto de sistema, no el del tenant de pruebas.
+  await runAsSystem(async () => {
   await runSeedStep('AI tools: 9 synchronized', async () => {
     await prisma.aiTool.upsert({
       where: { id: IDS.toolCreateCitizen },
@@ -1413,6 +1426,29 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
     );
   });
 
+
+    // Garantiza el contrato híbrido: estas tools son del sistema, no de un tenant.
+    await prisma.aiTool.updateMany({
+      where: {
+        id: {
+          in: [
+            IDS.toolCreateCitizen,
+            IDS.toolValidateNeighborhood,
+            IDS.toolUpdateCitizenProfile,
+            IDS.toolConfirmCitizenRegistration,
+            IDS.toolAssignDepartment,
+            IDS.toolEscalateToHuman,
+            IDS.toolCloseConversation,
+            IDS.toolCloseTicket,
+            IDS.toolGetMunicipalInfo,
+            IDS.toolGetWeeklyEvents,
+          ],
+        },
+      },
+      data: { tenantId: null },
+    });
+  }, 'seed:ai-tools-global');
+
   await runSeedStep('AI agent-topic relationships: primary synchronized', async () => {
     await prisma.aiAgentTopic.upsert({
       where: { id: IDS.agentTopic },
@@ -1425,6 +1461,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         isActive: true,
       },
       create: {
+        tenantId,
         id: IDS.agentTopic,
         agentId: IDS.agent,
         topicId: IDS.topic,
@@ -1447,6 +1484,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         isActive: true,
       },
       create: {
+        tenantId,
         id: IDS.topicToolCreateCitizen,
         topicId: IDS.topic,
         toolId: IDS.toolCreateCitizen,
@@ -1466,6 +1504,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         isActive: true,
       },
       create: {
+        tenantId,
         id: IDS.topicToolValidateNeighborhood,
         topicId: IDS.topic,
         toolId: IDS.toolValidateNeighborhood,
@@ -1485,6 +1524,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         isActive: true,
       },
       create: {
+        tenantId,
         id: IDS.topicToolUpdateCitizenProfile,
         topicId: IDS.topic,
         toolId: IDS.toolUpdateCitizenProfile,
@@ -1504,6 +1544,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         isActive: true,
       },
       create: {
+        tenantId,
         id: IDS.topicToolConfirmCitizenRegistration,
         topicId: IDS.topic,
         toolId: IDS.toolConfirmCitizenRegistration,
@@ -1541,6 +1582,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
           isActive: true,
         },
         create: {
+          tenantId,
           id: link.id,
           topicId: IDS.topic,
           toolId: link.toolId,
@@ -1564,6 +1606,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         metadata: { seededBy: 'ai-module.seed.ts', purpose: 'information' },
       },
       create: {
+        tenantId,
         id: IDS.promptInfo,
         name: 'Información Ciudadana WhatsApp',
         type: 'topic',
@@ -1598,6 +1641,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         isActive: true,
       },
       create: {
+        tenantId,
         id: IDS.topicInfo,
         slug: 'informacion-ciudadana-whatsapp',
         name: 'Información Ciudadana WhatsApp',
@@ -1639,6 +1683,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
         isActive: true,
       },
       create: {
+        tenantId,
         id: IDS.agentTopicInfo,
         agentId: IDS.agent,
         topicId: IDS.topicInfo,
@@ -1671,6 +1716,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
           isActive: true,
         },
         create: {
+          tenantId,
           id: link.id,
           topicId: IDS.topicInfo,
           toolId: link.toolId,
@@ -1743,7 +1789,7 @@ export async function seedAiModule(prisma: PrismaClient): Promise<void> {
     await prisma.communicationLine.upsert({
       where: { id: IDS.communicationLine },
       update: lineData,
-      create: { id: IDS.communicationLine, ...lineData },
+      create: { id: IDS.communicationLine, tenantId, ...lineData },
     });
   });
 

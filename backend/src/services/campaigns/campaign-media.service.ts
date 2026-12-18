@@ -7,6 +7,7 @@ import { safeFilename } from '../whatsapp/media-policy';
 import { TemplateManagementService } from '../templates/template-management.service';
 import { templateVariables, campaignMediaType } from './campaign-contract';
 import type { MultipartFilePart } from '../../utils/multipart';
+import { requireTenantId } from '../../database/tenant-context';
 import { AppError } from '../../utils/app-error';
 
 const DEFAULT_PUBLIC_BUCKET = 'voz_ciudadana_public';
@@ -78,6 +79,7 @@ export class CampaignMediaService {
       const viewUrl = url;
       return await this.prisma.campaignAttachment.create({
         data: {
+          tenantId: requireTenantId(),
           id,
           createdBy: userId,
           lineId: input.lineId,

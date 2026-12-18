@@ -80,6 +80,11 @@ describe('Template webhook integration', () => {
   it.each([false, true])('responds only after persistence; database failure=%s', async (fail) => {
     let persisted = false;
     const prisma = {
+      communicationLine: {
+        findMany: jest.fn(async () => [
+          { tenantId: '11111111-1111-4111-8111-111111111111' },
+        ]),
+      },
       $transaction: jest.fn(async (fn) => {
         if (fail) throw new Error('DB down');
         const result = await fn({

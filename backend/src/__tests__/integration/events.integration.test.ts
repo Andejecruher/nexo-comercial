@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createEventsRouter } from '../../routes/events.routes';
 import { AppError } from '../../utils/app-error';
 import { createTestApp } from '../setup/test-app';
+import { createTenantResolverStub } from '../setup/tenant-stub';
 
 // ── Auth mock ─────────────────────────────────────────────────────────────────
 
@@ -175,7 +176,7 @@ const app = createTestApp((_, router) => {
       eventService as unknown as never,
       attendanceService as unknown as never,
       auditService as unknown as never,
-      {} as never,
+      createTenantResolverStub() as never,
     ),
   );
 });

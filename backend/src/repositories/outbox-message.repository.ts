@@ -7,6 +7,7 @@ import {
 import { type Message, MessageDirection, MessageType, Prisma } from '@prisma/client';
 import type { WaTextOutbound } from '../types/whatsapp.types';
 import { PrismaService } from '../services/prisma.service';
+import { requireTenantId } from '../database/tenant-context';
 
 export class OutboxMessageRepository {
   constructor(
@@ -22,9 +23,10 @@ export class OutboxMessageRepository {
     waPayload: WaTextOutbound;
     ticketId?: string;
   }): Promise<{ messageId: string; isReplay: boolean }> {
+    const tenantId = requireTenantId();
     return withRealtimeTransaction(this.prisma, this.notifier, async (tx) => {
       const existingOutbox = await tx.outboxEvent.findUnique({
-        where: { idempotencyKey: params.idempotencyKey },
+        where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: params.idempotencyKey } },
       });
 
       if (existingOutbox) {
@@ -36,6 +38,7 @@ export class OutboxMessageRepository {
 
         const repairedMessage = await tx.message.create({
           data: {
+            tenantId,
             conversationId: params.conversationId,
             ...(params.ticketId ? { ticketId: params.ticketId } : {}),
             body: params.body,
@@ -52,6 +55,7 @@ export class OutboxMessageRepository {
 
       await tx.outboxEvent.create({
         data: {
+          tenantId,
           phone: params.phone,
           payload: params.waPayload as object,
           idempotencyKey: params.idempotencyKey,
@@ -61,6 +65,7 @@ export class OutboxMessageRepository {
 
       const message = await tx.message.create({
         data: {
+          tenantId,
           conversationId: params.conversationId,
           ...(params.ticketId ? { ticketId: params.ticketId } : {}),
           body: params.body,
@@ -85,7 +90,12 @@ export class OutboxMessageRepository {
     if (params.ticketId)
       await tx.ticketMessage.upsert({
         where: { ticketId_messageId: { ticketId: params.ticketId, messageId: message.id } },
-        create: { ticketId: params.ticketId, messageId: message.id, actorType: 'BOT' },
+        create: {
+          tenantId: requireTenantId(),
+          ticketId: params.ticketId,
+          messageId: message.id,
+          actorType: 'BOT',
+        },
         update: {},
       });
     const context = await tx.conversation.findUniqueOrThrow({
@@ -119,7 +129,12 @@ export class OutboxMessageRepository {
     params: { conversationId: string; idempotencyKey: string },
   ): Promise<{ id: string } | null> {
     const byKey = await tx.message.findUnique({
-      where: { idempotencyKey: params.idempotencyKey },
+      where: {
+        tenantId_idempotencyKey: {
+          tenantId: requireTenantId(),
+          idempotencyKey: params.idempotencyKey,
+        },
+      },
       select: { id: true },
     });
     if (byKey) return byKey;

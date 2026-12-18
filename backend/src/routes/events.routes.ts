@@ -9,6 +9,7 @@ import type { AttendanceService } from '../services/attendance.service';
 import type { AuditService } from '../services/audit.service';
 import type { EventService } from '../services/event.service';
 import type { PrismaService } from '../services/prisma.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createEventsRouter(
   eventService: EventService,
@@ -20,6 +21,7 @@ export function createEventsRouter(
   const ctrl = new EventsController(eventService, attendanceService, audit);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

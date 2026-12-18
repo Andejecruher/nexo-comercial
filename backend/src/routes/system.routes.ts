@@ -5,13 +5,16 @@ import { authMiddleware } from '../middlewares/auth.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { paginate } from '../middlewares/pagination';
 import { requireRole } from '../middlewares/rbac';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
+import type { PrismaService } from '../services/prisma.service';
 import type { SystemService } from '../services/system.service';
 
-export function createSystemRouter(systemService: SystemService): Router {
+export function createSystemRouter(systemService: SystemService, prisma: PrismaService): Router {
   const router = Router();
   const ctrl = new SystemController(systemService);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

@@ -15,6 +15,7 @@ import { UserNotificationPreferencesRepository } from '../repositories/user-noti
 import type { AuditService } from '../services/audit.service';
 import type { PrismaService } from '../services/prisma.service';
 import type { UserService } from '../services/user.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 import {
   UserNotificationPreferencesSchema,
   UserNotificationPreferencesService,
@@ -35,6 +36,7 @@ export function createUsersRouter(
   const preferencesCtrl = new UserNotificationPreferencesController(preferencesService);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 
@@ -90,10 +92,15 @@ export function createUsersRouter(
 }
 
 /** Perfil propio: no requiere permisos administrativos de usuarios. */
-export function createUserProfileRouter(userService: UserService, audit: AuditService): Router {
+export function createUserProfileRouter(
+  userService: UserService,
+  audit: AuditService,
+  prisma: PrismaService,
+): Router {
   const router = Router();
   const ctrl = new UsersController(userService, audit);
   router.use(authMiddleware);
+  router.use(createTenantContextMiddleware(prisma));
   /* eslint-disable @typescript-eslint/no-misused-promises */
   router.get('/me', ctrl.getMyProfile);
   router.patch('/me', ctrl.updateMyProfile);

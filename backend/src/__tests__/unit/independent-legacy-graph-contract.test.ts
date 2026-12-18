@@ -7,6 +7,9 @@ import { errorHandler } from '../../middlewares/errorHandler';
 jest.mock('../../middlewares/auth.middleware', () => ({
   authMiddleware: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+jest.mock('../../middlewares/tenant-context.middleware', () => ({
+  createTenantContextMiddleware: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
 jest.mock('../../middlewares/permission.middleware', () => ({
   requireAnyPermission: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   requirePermissions: () => (_req: unknown, _res: unknown, next: () => void) => next(),

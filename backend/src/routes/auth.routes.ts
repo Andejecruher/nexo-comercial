@@ -10,6 +10,7 @@ import {
   createRefreshRateLimitMiddleware,
 } from '../middlewares/rate-limit.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 import { createPasswordResetRateLimitMiddleware } from '../middlewares/public-ip-rate-limit.middleware';
 import type { AuditService } from '../services/audit.service';
 import type { AuthService } from '../services/auth.service';
@@ -29,6 +30,7 @@ export function createAuthRouter(
   const loginRateLimit = createLoginRateLimitMiddleware(lockoutService);
   const refreshRateLimit = createRefreshRateLimitMiddleware(lockoutService);
   const passwordResetRateLimit = createPasswordResetRateLimitMiddleware(rateLimiter);
+  const tenantContext = createTenantContextMiddleware(prisma);
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 
@@ -56,13 +58,13 @@ export function createAuthRouter(
   router.post('/refresh', refreshRateLimit, ctrl.refresh);
 
   /** GET /auth/me — requiere token válido */
-  router.get('/me', authMiddleware, ctrl.me);
+  router.get('/me', authMiddleware, tenantContext, ctrl.me);
 
   /**
    * POST /auth/logout — requiere token válido
    * Body opcional: { refreshToken?: string, logoutAll?: boolean }
    */
-  router.post('/logout', authMiddleware, ctrl.logout);
+  router.post('/logout', authMiddleware, tenantContext, ctrl.logout);
 
   /**
    * POST /auth/register — solo SUPERADMIN
@@ -71,6 +73,7 @@ export function createAuthRouter(
   router.post(
     '/register',
     authMiddleware,
+    tenantContext,
     requirePermissions(prisma, 'users.create'),
     ctrl.register,
   );

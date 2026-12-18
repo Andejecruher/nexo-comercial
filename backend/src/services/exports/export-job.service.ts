@@ -3,6 +3,7 @@ import type { ExportJob, ExportModule, Prisma } from '@prisma/client';
 import { env } from '../../config/env.config';
 import type { ScopeContext } from '../../types/auth.types';
 import type { PrismaService } from '../prisma.service';
+import { requireTenantId, runAsSystem, runWithTenant } from '../../database/tenant-context';
 import { assertObjectPath } from '../storage/object-path';
 
 export const EXPORT_JOB_TTL_MS = (): number => env.EXPORT_JOB_TTL_MS;
@@ -24,6 +25,7 @@ export class ExportJobService {
   }): Promise<ExportJob> {
     return this.prisma.exportJob.create({
       data: {
+        tenantId: requireTenantId(),
         module: input.module,
         filtersJson: input.filters as Prisma.InputJsonValue,
         scopeSnapshot: input.scopeSnapshot as Prisma.InputJsonValue,
@@ -144,33 +146,36 @@ export class ExportJobService {
     deleteGcsFile?: (path: string) => Promise<void>,
     batchSize = EXPORT_RECONCILE_BATCH_SIZE,
   ): Promise<number> {
-    const jobs = await this.listExpired(now, batchSize);
+    // Barrido global del worker: cada job expirado se limpia con su tenant.
+    const jobs = await runAsSystem(() => this.listExpired(now, batchSize), 'export:reconcile-scan');
     for (const job of jobs) {
-      const expired = job.expiresAt < now;
-      const timedOut =
-        job.status === 'processing' &&
-        now.getTime() - job.updatedAt.getTime() >= env.EXPORT_WATCHDOG_TIMEOUT_MS;
-      if (timedOut && !expired) {
-        await this.markFailed(
-          job.id,
-          'WORKER_TIMEOUT',
-          'export processing exceeded its watchdog timeout',
-        );
-        continue;
-      }
-      if (job.filePath) {
-        if (!deleteGcsFile) throw new Error('GCS_DELETE_HANDLER_MISSING');
-        await deleteGcsFile(job.filePath);
-      } else if (job.driveFileId) await deleteDriveFile(job.driveFileId);
-      await this.prisma.exportJob.update({
-        where: { id: job.id },
-        data: {
-          status: job.status === 'processing' ? 'failed' : 'expired',
-          errorCode: job.status === 'processing' ? 'WORKER_TIMEOUT' : undefined,
-          completedAt: new Date(),
-        },
+      await runWithTenant(job.tenantId, async () => {
+        const expired = job.expiresAt < now;
+        const timedOut =
+          job.status === 'processing' &&
+          now.getTime() - job.updatedAt.getTime() >= env.EXPORT_WATCHDOG_TIMEOUT_MS;
+        if (timedOut && !expired) {
+          await this.markFailed(
+            job.id,
+            'WORKER_TIMEOUT',
+            'export processing exceeded its watchdog timeout',
+          );
+          return;
+        }
+        if (job.filePath) {
+          if (!deleteGcsFile) throw new Error('GCS_DELETE_HANDLER_MISSING');
+          await deleteGcsFile(job.filePath);
+        } else if (job.driveFileId) await deleteDriveFile(job.driveFileId);
+        await this.prisma.exportJob.update({
+          where: { id: job.id },
+          data: {
+            status: job.status === 'processing' ? 'failed' : 'expired',
+            errorCode: job.status === 'processing' ? 'WORKER_TIMEOUT' : undefined,
+            completedAt: new Date(),
+          },
+        });
+        await this.purge(job.id);
       });
-      await this.purge(job.id);
     }
     return jobs.length;
   }

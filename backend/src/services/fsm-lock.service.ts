@@ -45,8 +45,10 @@ export class ConversationLeaseLock {
     const expiresAt = new Date(now.getTime() + leaseSeconds * 1000);
 
     const updated = await this.prisma.$executeRaw`
-      INSERT INTO conversation_meta (conversation_id, fsm_lock_token, fsm_locked_at, updated_at)
-      VALUES (${conversationUuid}::uuid, ${token}, ${expiresAt}, ${now})
+      INSERT INTO conversation_meta (tenant_id, conversation_id, fsm_lock_token, fsm_locked_at, updated_at)
+      SELECT c.tenant_id, c.id, ${token}, ${expiresAt}, ${now}
+      FROM conversations c
+      WHERE c.id = ${conversationUuid}::uuid
       ON CONFLICT (conversation_id)
       DO UPDATE
         SET fsm_lock_token = EXCLUDED.fsm_lock_token,

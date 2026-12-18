@@ -10,11 +10,13 @@ import { recordRealtimeEvent } from './realtime-transaction';
 import { RealtimeOutboxRelay } from './realtime-outbox-relay.service';
 import { PrismaService } from '../prisma.service';
 import { NotificationProjector } from '../notifications/notification-projector.service';
+import { requireTenantId } from '../../database/tenant-context';
 
 export type RealtimePrismaTransactionClient = {
   realtimeOutboxEvent: {
     create(args: {
       data: {
+        tenantId: string;
         id: string;
         eventType: string;
         socketEventName: string;
@@ -77,6 +79,7 @@ export class RealtimeNotifier {
     };
     await tx.realtimeOutboxEvent.create({
       data: {
+        tenantId: requireTenantId(),
         id: event.eventId,
         eventType: event.eventType,
         socketEventName: event.socketEventName,

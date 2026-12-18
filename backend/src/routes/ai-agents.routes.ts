@@ -10,12 +10,15 @@ import { authMiddleware } from '../middlewares/auth.middleware';
 import { requireAnyPermission } from '../middlewares/permission.middleware';
 import { AiAgentsService } from '../services/ai-agents.service';
 import type { PrismaService } from '../services/prisma.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createAiAgentsRouter(prisma: PrismaService): Router {
   const router = Router();
   const ctrl = new AiAgentsController(new AiAgentsService(prisma));
 
-  router.use(authMiddleware, requireAnyPermission(prisma, ['conversaciones.view', 'tickets.view']));
+  router.use(authMiddleware);
+  router.use(createTenantContextMiddleware(prisma));
+  router.use(requireAnyPermission(prisma, ['conversaciones.view', 'tickets.view']));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

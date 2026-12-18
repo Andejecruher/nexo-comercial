@@ -14,6 +14,8 @@ import { randomUUID } from 'crypto';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { ConversationStateMachine } from '../../services/orchestrator/conversation-state-machine';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { runWithTenant } from '../../database/tenant-context';
+import { createPostgresTestTenant } from './support/test-tenant';
 
 describe('conversation-cycle — real PostgreSQL', () => {
   let prisma: PrismaClient;
@@ -21,31 +23,38 @@ describe('conversation-cycle — real PostgreSQL', () => {
   let stateMachine: ConversationStateMachine;
   let ticketService: TicketService;
   const createdCitizenIds: string[] = [];
+  let tenantId: string;
 
   beforeAll(async () => {
     prisma = new PrismaClient();
     await prisma.$connect();
+    tenantId = (await createPostgresTestTenant(prisma, 'jest-conversation-cycle')).id;
     repo = new ConversationRepository(prisma as never);
     stateMachine = new ConversationStateMachine(repo);
     ticketService = new TicketService(prisma as never);
   });
 
   afterAll(async () => {
+    await prisma.tenant.deleteMany({ where: { id: tenantId } });
     await prisma.$disconnect();
   });
 
   afterEach(async () => {
-    for (const citizenId of createdCitizenIds.splice(0)) {
-      await prisma.citizen.deleteMany({ where: { id: citizenId } });
-    }
+    await runWithTenant(tenantId, async () => {
+      for (const citizenId of createdCitizenIds.splice(0)) {
+        await prisma.citizen.deleteMany({ where: { tenantId, id: citizenId } });
+      }
+    });
   });
 
   async function createCitizen(): Promise<string> {
-    const citizen = await prisma.citizen.create({
-      data: { phone: `+54911${randomUUID().slice(0, 8)}` },
+    return runWithTenant(tenantId, async () => {
+      const citizen = await prisma.citizen.create({
+        data: { tenantId, tenantId, phone: `+54911${randomUUID().slice(0, 8)}` },
+      });
+      createdCitizenIds.push(citizen.id);
+      return citizen.id;
     });
-    createdCitizenIds.push(citizen.id);
-    return citizen.id;
   }
 
   function makeFolio(): string {
@@ -59,27 +68,29 @@ describe('conversation-cycle — real PostgreSQL', () => {
     });
   }
 
-  it('el índice único parcial impide una segunda fila canónica por ciudadano', async () => {
+  it('el índice único parcial impide una segunda fila canónica por ciudadano', () =>
+    runWithTenant(tenantId, async () => {
     const citizenId = await createCitizen();
-    const first = await prisma.conversation.create({ data: { citizenId } });
+    const first = await prisma.conversation.create({ data: { tenantId, citizenId } });
     await prisma.conversation.update({
       where: { id: first.id },
-      data: { status: 'closed' },
+      data: { tenantId, status: 'closed' },
     });
 
-    await expect(prisma.conversation.create({ data: { citizenId } })).rejects.toMatchObject({
+    await expect(prisma.conversation.create({ data: { tenantId, citizenId } })).rejects.toMatchObject({
       code: 'P2002',
     });
 
     // Con la primera demovida, la segunda puede ser la canónica.
     await prisma.conversation.update({
       where: { id: first.id },
-      data: { isCanonical: false },
+      data: { tenantId, isCanonical: false },
     });
-    await expect(prisma.conversation.create({ data: { citizenId } })).resolves.toBeDefined();
-  });
+    await expect(prisma.conversation.create({ data: { tenantId, citizenId } })).resolves.toBeDefined();
+    }));
 
-  it('reutiliza la conversación viva sin reactivar ni crear', async () => {
+  it('reutiliza la conversación viva sin reactivar ni crear', () =>
+    runWithTenant(tenantId, async () => {
     const citizenId = await createCitizen();
     const created = await repo.findOrCreateCanonical(citizenId);
     expect(created.created).toBe(true);
@@ -90,19 +101,20 @@ describe('conversation-cycle — real PostgreSQL', () => {
     expect(again.status).toBe('open');
     expect(again.created).toBe(false);
     expect(again.reactivated).toBe(false);
-  });
+    }));
 
-  it('reactiva la canónica cerrada: misma fila, BOT_FLOW y ticket viejo cerrado', async () => {
+  it('reactiva la canónica cerrada: misma fila, BOT_FLOW y ticket viejo cerrado', () =>
+    runWithTenant(tenantId, async () => {
     const citizenId = await createCitizen();
-    const conversation = await prisma.conversation.create({ data: { citizenId } });
-    await prisma.conversationMeta.create({ data: { conversationId: conversation.id } });
+    const conversation = await prisma.conversation.create({ data: { tenantId, citizenId } });
+    await prisma.conversationMeta.create({ data: { tenantId, conversationId: conversation.id } });
     await prisma.conversation.update({
       where: { id: conversation.id },
-      data: { status: 'closed' },
+      data: { tenantId, status: 'closed' },
     });
     await setFlowState(conversation.id, 'CLOSED');
     const staleTicket = await prisma.ticket.create({
-      data: { conversationId: conversation.id, citizenId, folio: makeFolio() },
+      data: { tenantId, conversationId: conversation.id, citizenId, folio: makeFolio() },
     });
 
     const result = await repo.findOrCreateCanonical(citizenId);
@@ -125,15 +137,16 @@ describe('conversation-cycle — real PostgreSQL', () => {
 
     const rows = await prisma.conversation.count({ where: { citizenId } });
     expect(rows).toBe(1);
-  });
+    }));
 
-  it('el estado bug (status open + FSM CLOSED) se cura y siempre nace ticket nuevo', async () => {
+  it('el estado bug (status open + FSM CLOSED) se cura y siempre nace ticket nuevo', () =>
+    runWithTenant(tenantId, async () => {
     const citizenId = await createCitizen();
-    const conversation = await prisma.conversation.create({ data: { citizenId } });
-    await prisma.conversationMeta.create({ data: { conversationId: conversation.id } });
+    const conversation = await prisma.conversation.create({ data: { tenantId, citizenId } });
+    await prisma.conversationMeta.create({ data: { tenantId, conversationId: conversation.id } });
     await setFlowState(conversation.id, 'CLOSED');
     const staleTicket = await prisma.ticket.create({
-      data: { conversationId: conversation.id, citizenId, folio: makeFolio() },
+      data: { tenantId, conversationId: conversation.id, citizenId, folio: makeFolio() },
     });
 
     const result = await repo.findOrCreateCanonical(citizenId);
@@ -157,18 +170,19 @@ describe('conversation-cycle — real PostgreSQL', () => {
 
     const rows = await prisma.conversation.count({ where: { citizenId } });
     expect(rows).toBe(1);
-  });
+    }));
 
-  it('el listado devuelve una sola fila por ciudadano aunque exista una legacy', async () => {
+  it('el listado devuelve una sola fila por ciudadano aunque exista una legacy', () =>
+    runWithTenant(tenantId, async () => {
     const citizenId = await createCitizen();
-    const legacy = await prisma.conversation.create({ data: { citizenId } });
-    await prisma.conversationMeta.create({ data: { conversationId: legacy.id } });
+    const legacy = await prisma.conversation.create({ data: { tenantId, citizenId } });
+    await prisma.conversationMeta.create({ data: { tenantId, conversationId: legacy.id } });
     await prisma.conversation.update({
       where: { id: legacy.id },
-      data: { status: 'closed', isCanonical: false },
+      data: { tenantId, status: 'closed', isCanonical: false },
     });
-    const canonical = await prisma.conversation.create({ data: { citizenId } });
-    await prisma.conversationMeta.create({ data: { conversationId: canonical.id } });
+    const canonical = await prisma.conversation.create({ data: { tenantId, citizenId } });
+    await prisma.conversationMeta.create({ data: { tenantId, conversationId: canonical.id } });
 
     const total = await prisma.conversation.count({ where: { citizenId } });
     expect(total).toBe(2);
@@ -176,15 +190,16 @@ describe('conversation-cycle — real PostgreSQL', () => {
     const list = await repo.listWithContext({ limit: 10, citizenId });
     expect(list.items).toHaveLength(1);
     expect(list.items[0]?.id).toBe(canonical.id);
-  });
+    }));
 
-  it('la reactivación concurrente es idempotente: una sola vez reporta el ciclo', async () => {
+  it('la reactivación concurrente es idempotente: una sola vez reporta el ciclo', () =>
+    runWithTenant(tenantId, async () => {
     const citizenId = await createCitizen();
-    const conversation = await prisma.conversation.create({ data: { citizenId } });
-    await prisma.conversationMeta.create({ data: { conversationId: conversation.id } });
+    const conversation = await prisma.conversation.create({ data: { tenantId, citizenId } });
+    await prisma.conversationMeta.create({ data: { tenantId, conversationId: conversation.id } });
     await prisma.conversation.update({
       where: { id: conversation.id },
-      data: { status: 'closed' },
+      data: { tenantId, status: 'closed' },
     });
     await setFlowState(conversation.id, 'CLOSED');
 
@@ -206,14 +221,15 @@ describe('conversation-cycle — real PostgreSQL', () => {
 
     const rows = await prisma.conversation.count({ where: { citizenId } });
     expect(rows).toBe(1);
-  });
+    }));
 
-  it('la state machine cierra status y tickets al llegar a CLOSED', async () => {
+  it('la state machine cierra status y tickets al llegar a CLOSED', () =>
+    runWithTenant(tenantId, async () => {
     const citizenId = await createCitizen();
-    const conversation = await prisma.conversation.create({ data: { citizenId } });
-    await prisma.conversationMeta.create({ data: { conversationId: conversation.id } });
+    const conversation = await prisma.conversation.create({ data: { tenantId, citizenId } });
+    await prisma.conversationMeta.create({ data: { tenantId, conversationId: conversation.id } });
     const ticket = await prisma.ticket.create({
-      data: { conversationId: conversation.id, citizenId, folio: makeFolio() },
+      data: { tenantId, conversationId: conversation.id, citizenId, folio: makeFolio() },
     });
 
     await stateMachine.transition(conversation.id, 'CLOSED', 0, { suppressEventBus: true });
@@ -228,5 +244,5 @@ describe('conversation-cycle — real PostgreSQL', () => {
     const closedTicket = await prisma.ticket.findUniqueOrThrow({ where: { id: ticket.id } });
     expect(closedTicket.status).toBe(TicketStatus.CLOSED);
     expect(closedTicket.closeReason).toBe('conversation_closed');
-  });
+    }));
 });

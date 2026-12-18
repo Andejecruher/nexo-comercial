@@ -142,6 +142,8 @@ model User {
   conversationReads       ConversationRead[]          @relation("ConversationReadUser")
   notificationPreferences UserNotificationPreference? @relation("UserNotificationPreferences")
 
+  memberships TenantMembership[]
+
   @@index([email])
   @@map("users")
 }
@@ -183,9 +185,13 @@ model ExportJob {
   createdAt               DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([requestedByUserId, createdAt])
   @@index([status, expiresAt])
   @@index([status, completedAt])
+  @@index([tenantId])
   @@map("export_jobs")
 }
 
@@ -208,9 +214,13 @@ model UserInvitation {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([tokenHash], map: "uq_user_invitations_token_hash")
   @@index([userId, status])
   @@index([expiresAt])
+  @@index([tenantId])
   @@map("user_invitations")
 }
 
@@ -246,6 +256,8 @@ model Role {
   userRoles       UserRole[]
   rolePermissions RolePermission[]
 
+  tenantMemberships TenantMembership[]
+
   @@index([name])
   @@index([slug])
   @@map("roles")
@@ -280,9 +292,13 @@ model UserRole {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, roleId], map: "uq_user_roles_user_role")
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId, roleId], map: "uq_user_roles_tenant_user_role")
   @@index([userId])
   @@index([roleId])
+  @@index([tenantId])
   @@map("user_roles")
 }
 
@@ -328,9 +344,9 @@ model Neighborhood {
 model Citizen {
   campaignRecipients  CampaignRecipient[]
   id                  String              @id @default(uuid()) @db.Uuid
-  phone               String?             @unique @db.VarChar(30)
-  voterKeyFingerprint String?             @unique(map: "uq_citizens_voter_key_fingerprint") @map("voter_key_fingerprint") @db.VarChar(32)
-  curpFingerprint     String?             @unique(map: "uq_citizens_curp_fingerprint") @map("curp_fingerprint") @db.VarChar(32)
+  phone               String?             @db.VarChar(30)
+  voterKeyFingerprint String?             @map("voter_key_fingerprint") @db.VarChar(32)
+  curpFingerprint     String?             @map("curp_fingerprint") @db.VarChar(32)
   name                String?             @db.VarChar(255)
   lastName            String?             @map("last_name") @db.VarChar(255)
   email               String?             @db.VarChar(255)
@@ -353,10 +369,17 @@ model Citizen {
   aiRuns             AiRun[]
   tickets            Ticket[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, phone], map: "uq_citizens_tenant_phone")
+  @@unique([tenantId, voterKeyFingerprint], map: "uq_citizens_tenant_voter_key_fingerprint")
+  @@unique([tenantId, curpFingerprint], map: "uq_citizens_tenant_curp_fingerprint")
   @@index([phone])
   @@index([voterKeyFingerprint])
   @@index([curpFingerprint])
   @@index([email])
+  @@index([tenantId])
   @@map("citizens")
 }
 
@@ -406,10 +429,14 @@ model Conversation {
   tickets     Ticket[]
   reads       ConversationRead[] @relation("ConversationReadConversation")
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([transferredAt])
   @@index([assignedUserId])
   @@index([citizenId, status])
   @@index([activeTicketId])
+  @@index([tenantId])
   @@map("conversations")
 }
 
@@ -423,8 +450,12 @@ model ConversationRead {
   user         User         @relation("ConversationReadUser", fields: [userId], references: [id], onDelete: Cascade)
   conversation Conversation @relation("ConversationReadConversation", fields: [conversationId], references: [id], onDelete: Cascade)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@id([userId, conversationId])
   @@index([conversationId])
+  @@index([tenantId])
   @@map("conversation_reads")
 }
 
@@ -439,7 +470,7 @@ model Message {
   direction         MessageDirection
   messageType       MessageType      @default(text) @map("message_type")
   externalMessageId String?          @map("external_message_id") @db.VarChar(255)
-  idempotencyKey    String?          @unique @map("idempotency_key") @db.VarChar(255)
+  idempotencyKey    String?          @map("idempotency_key") @db.VarChar(255)
   attachmentId      String?          @map("attachment_id") @db.Uuid
   sendByUserId      String?          @map("send_by_user_id") @db.Uuid
   meta              Json             @default("{}") @db.JsonB
@@ -457,12 +488,17 @@ model Message {
   statuses                MessageStatus[]
   ticketMessages          TicketMessage[] @relation("MessageTickets")
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, idempotencyKey], map: "uq_messages_tenant_idempotency_key")
   @@index([conversationId, createdAt, id])
   @@index([conversationId, direction, createdAt])
   @@index([ticketId, createdAt, id])
   @@index([externalMessageId])
   @@index([sendByUserId])
   @@index([ticketId])
+  @@index([tenantId])
   @@map("messages")
 }
 
@@ -500,24 +536,33 @@ model Attachment {
 
   messagesViaAttachmentId Message[] @relation("MessageAttachmentByAttachmentId")
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([messageId, providerMediaId])
   @@index([messageId])
   @@index([citizenId])
   @@index([providerMediaId])
   @@index([processingState, nextAttemptAt])
+  @@index([tenantId])
   @@map("attachments")
 }
 
 model Tag {
   id          String   @id @default(uuid()) @db.Uuid
-  name        String   @unique @db.VarChar(100)
+  name        String   @db.VarChar(100)
   description String?  @db.Text
   color       String?  @db.VarChar(20)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   citizenTags CitizenTag[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, name], map: "uq_tags_tenant_name")
   @@index([name])
+  @@index([tenantId])
   @@map("tags")
 }
 
@@ -538,10 +583,16 @@ model AuditLog {
 
   actor User? @relation("AuditLogActor", fields: [actorId], references: [id], onDelete: SetNull)
 
+  /// Nullable: NULL records platform-global actions (tenant lifecycle, platform
+  /// admin operations) that have no tenant scope. Tenant-scoped actions set it.
+  tenantId String? @map("tenant_id") @db.Uuid
+  tenant   Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
   @@index([actorId])
   @@index([action])
   @@index([targetType, targetId])
   @@index([createdAt])
+  @@index([tenantId])
   @@map("audit_logs")
 }
 
@@ -557,9 +608,13 @@ model CitizenTag {
 
   assignedBy User? @relation("CitizenTagAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([citizenId, tagId], map: "uq_citizen_tags_citizen_tag")
   @@index([citizenId])
   @@index([tagId])
+  @@index([tenantId])
   @@map("citizen_tags")
 }
 
@@ -695,10 +750,14 @@ model ConversationMeta {
   conversation      Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   communicationLine CommunicationLine? @relation(fields: [communicationLineId], references: [id], onDelete: SetNull)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([flowState])
   @@index([lockedByUserId])
   @@index([communicationLineId])
   @@index([conversationId, flowState])
+  @@index([tenantId])
   @@map("conversation_meta")
 }
 
@@ -715,8 +774,12 @@ model MessageStatus {
 
   message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([wamid])
   @@index([messageId])
+  @@index([tenantId])
   @@map("message_statuses")
 }
 
@@ -740,24 +803,33 @@ model InboxEvent {
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   processedAt     DateTime?        @map("processed_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([phone])
   @@index([createdAt])
   @@index([status, createdAt])
   @@index([messageId])
   @@index([phone, batchGeneration, status])
+  @@index([tenantId])
   @@map("inbox_events")
 }
 
 /// Ventana de batching durable por teléfono.
 model BatchWindow {
-  phone           String    @id @db.VarChar(30)
+  phone           String    @db.VarChar(30)
   batchGeneration Int       @default(0) @map("batch_generation")
   batchReadyAt    DateTime? @map("batch_ready_at") @db.Timestamptz(6)
   windowOpenedAt  DateTime? @map("window_opened_at") @db.Timestamptz(6)
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, phone])
   @@index([batchReadyAt, batchGeneration], map: "batch_windows_ready_generation_idx")
+  @@index([tenantId])
   @@map("batch_windows")
 }
 
@@ -772,9 +844,13 @@ model BatchWindowClaim {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@id([phone, batchGeneration])
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, phone, batchGeneration])
   @@index([claimLeaseUntil, completedAt], map: "batch_window_claims_lease_idx")
   @@index([phone, completedAt, batchGeneration], map: "batch_window_claims_phone_completion_idx")
+  @@index([tenantId])
   @@map("batch_window_claims")
 }
 
@@ -791,13 +867,18 @@ model OutboxEvent {
   lockedAt       DateTime?         @map("locked_at") @db.Timestamptz(6)
   lockedBy       String?           @map("locked_by") @db.VarChar(255)
   wamid          String?           @map("wamid") @db.VarChar(255) // id retornado por Meta
-  idempotencyKey String            @unique @map("idempotency_key") @db.VarChar(255)
+  idempotencyKey String            @map("idempotency_key") @db.VarChar(255)
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   sentAt         DateTime?         @map("sent_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, idempotencyKey], map: "uq_outbox_events_tenant_idempotency_key")
   @@index([phone])
   @@index([status, nextRetryAt])
   @@index([conversationId])
+  @@index([tenantId])
   @@map("outbox_events")
 }
 
@@ -819,9 +900,13 @@ model RealtimeOutboxEvent {
   createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([status, nextRetryAt])
   @@index([eventType])
   @@index([createdAt])
+  @@index([tenantId])
   @@map("realtime_outbox_events")
 }
 
@@ -848,8 +933,12 @@ model Notification {
   occurredAt          DateTime @map("occurred_at") @db.Timestamptz(6)
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([occurredAt])
   @@index([createdAt, id])
+  @@index([tenantId])
   @@map("notifications")
 }
 
@@ -864,16 +953,20 @@ model WebhookEventLog {
   ipAddress     String?  @map("ip_address") @db.VarChar(45)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([correlationId])
   @@index([createdAt])
   @@index([processedOk, createdAt])
+  @@index([tenantId])
   @@map("webhook_event_logs")
 }
 
 /// Departamentos disponibles para enrutamiento de conversaciones.
 model Department {
   id              String   @id @default(uuid()) @db.Uuid
-  slug            String   @unique @db.VarChar(100)
+  slug            String   @db.VarChar(100)
   name            String   @db.VarChar(255)
   description     String?  @db.Text
   serviceHours    String?  @map("service_hours") @db.VarChar(255) // horario legible (display)
@@ -886,8 +979,13 @@ model Department {
   schedules          DepartmentSchedule[]
   scheduleExceptions DepartmentScheduleException[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, slug], map: "uq_departments_tenant_slug")
   @@index([slug])
   @@index([isActive])
+  @@index([tenantId])
   @@map("departments")
 }
 
@@ -1047,7 +1145,7 @@ enum AttendanceStatus {
 model Event {
   id              String          @id @default(uuid()) @db.Uuid
   title           String          @db.VarChar(255)
-  slug            String          @unique @db.VarChar(255)
+  slug            String          @db.VarChar(255)
   description     String?         @db.Text
   eventType       EventType       @default(townhall) @map("event_type")
   status          EventStatus     @default(draft)
@@ -1068,11 +1166,16 @@ model Event {
   registrations EventRegistration[]
   checkins      EventCheckin[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, slug], map: "uq_events_tenant_slug")
   @@index([status])
   @@index([startsAt])
   @@index([visibility, status, startsAt], map: "idx_events_visibility_status_starts_at")
   @@index([visibility, startsAt], map: "idx_events_visibility_starts_at")
   @@index([organizerUserId])
+  @@index([tenantId])
   @@map("events")
 }
 
@@ -1094,10 +1197,14 @@ model EventRegistration {
   citizen  Citizen        @relation(fields: [citizenId], references: [id], onDelete: Cascade)
   checkins EventCheckin[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([eventId, citizenId], map: "uq_event_registrations_event_citizen")
   @@index([eventId])
   @@index([citizenId])
   @@index([registrationStatus])
+  @@index([tenantId])
   @@map("event_registrations")
 }
 
@@ -1115,8 +1222,12 @@ model EventCheckin {
   registration    EventRegistration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
   checkedInByUser User?             @relation("EventCheckinByUser", fields: [checkedInBy], references: [id], onDelete: SetNull)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([eventId])
   @@index([registrationId])
+  @@index([tenantId])
   @@map("event_checkins")
 }
 
@@ -1133,9 +1244,13 @@ model Assignment {
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user         User         @relation("AssignmentUser", fields: [userId], references: [id], onDelete: Cascade)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([conversationId])
   @@index([userId])
   @@index([isActive])
+  @@index([tenantId])
   @@map("assignments")
 }
 
@@ -1167,17 +1282,23 @@ model CommunicationLine {
   conversationMetas ConversationMeta[]
   aiRuns            AiRun[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  /// Meta identifiers are globally unique and inbound webhooks resolve the
+  /// tenant from them before a tenant context exists, so this stays global.
   @@unique([channel, externalIdentifier], map: "uq_communication_lines_channel_external")
   @@index([phoneNumber])
   @@index([agentId])
   @@index([aiAgentId])
   @@index([isActive, aiEnabled])
+  @@index([tenantId])
   @@map("communication_lines")
 }
 
 model AiAgent {
   id          String     @id @default(uuid()) @db.Uuid
-  slug        String     @unique @db.VarChar(100)
+  slug        String     @db.VarChar(100)
   name        String     @db.VarChar(255)
   description String?    @db.Text
   provider    AIProvider
@@ -1194,13 +1315,18 @@ model AiAgent {
   legacyCommunicationLines CommunicationLine[] @relation("CommunicationLineLegacyAgent")
   aiRuns                   AiRun[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, slug], map: "uq_ai_agents_tenant_slug")
   @@index([isActive])
+  @@index([tenantId])
   @@map("ai_agents")
 }
 
 model AiTopic {
   id              String   @id @default(uuid()) @db.Uuid
-  slug            String   @unique @db.VarChar(100)
+  slug            String   @db.VarChar(100)
   name            String   @db.VarChar(255)
   description     String?  @db.Text
   systemPromptId  String?  @map("system_prompt_id") @db.Uuid
@@ -1215,8 +1341,13 @@ model AiTopic {
   agentLinks   AiAgentTopic[]
   aiRuns       AiRun[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, slug], map: "uq_ai_topics_tenant_slug")
   @@index([isActive])
   @@index([systemPromptId])
+  @@index([tenantId])
   @@map("ai_topics")
 }
 
@@ -1237,14 +1368,21 @@ model AiPrompt {
   agentLinks      AiAgentTopic[]
   aiRuns          AiRun[]
 
-  @@unique([topicId, version], map: "uq_ai_prompts_topic_version")
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, topicId, version], map: "uq_ai_prompts_tenant_topic_version")
   @@index([topicId, isActive])
+  @@index([tenantId])
   @@map("ai_prompts")
 }
 
 model AiTool {
   id                 String              @id @default(uuid()) @db.Uuid
-  name               String              @unique @db.VarChar(120)
+  /// Global system tools keep tenant_id NULL. Uniqueness is enforced by the
+  /// partial indexes uq_ai_tools_global_name (tenant_id IS NULL) and
+  /// uq_ai_tools_tenant_name (tenant_id IS NOT NULL), which Prisma cannot model.
+  name               String              @db.VarChar(120)
   description        String              @db.Text
   type               AIToolKind          @default(internal)
   executionType      AIToolExecutionType @default(function) @map("execution_type")
@@ -1266,7 +1404,11 @@ model AiTool {
   topicLinks  AiTopicTool[]
   aiToolCalls AiToolCall[]
 
+  tenantId String? @map("tenant_id") @db.Uuid
+  tenant   Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([kind, isActive])
+  @@index([tenantId])
   @@map("ai_tools")
 }
 
@@ -1282,9 +1424,13 @@ model AiTopicTool {
   topic AiTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
   tool  AiTool  @relation(fields: [toolId], references: [id], onDelete: Cascade)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([topicId, toolId], map: "uq_ai_topic_tools_topic_tool")
   @@index([topicId, isActive])
   @@index([toolId])
+  @@index([tenantId])
   @@map("ai_topic_tools")
 }
 
@@ -1303,10 +1449,14 @@ model AiAgentTopic {
   topic  AiTopic  @relation(fields: [topicId], references: [id], onDelete: Cascade)
   prompt AiPrompt @relation(fields: [promptId], references: [id], onDelete: Cascade)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([agentId, topicId], map: "uq_ai_agent_topics_agent_topic")
   @@index([agentId, isActive])
   @@index([topicId, isActive])
   @@index([promptId])
+  @@index([tenantId])
   @@map("ai_agent_topics")
 }
 
@@ -1341,9 +1491,13 @@ model AiRun {
 
   toolCalls AiToolCall[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([conversationId, createdAt])
   @@index([communicationLineId, createdAt])
   @@index([agentId, topicId, createdAt])
+  @@index([tenantId])
   @@map("ai_runs")
 }
 
@@ -1397,7 +1551,7 @@ enum NewsletterSubscriberStatus {
 /// Suscripciones al boletín (sitio público). Independiente del CRM Citizen.
 model NewsletterSubscriber {
   id                    String                     @id @default(uuid()) @db.Uuid
-  email                 String                     @unique @db.VarChar(255)
+  email                 String                     @db.VarChar(255)
   name                  String?                    @db.VarChar(255)
   status                NewsletterSubscriberStatus @default(pending)
   source                String                     @db.VarChar(50)
@@ -1410,9 +1564,14 @@ model NewsletterSubscriber {
   createdAt             DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, email], map: "uq_newsletter_subscribers_tenant_email")
   @@index([status])
   @@index([confirmTokenHash])
   @@index([unsubscribeTokenHash])
+  @@index([tenantId])
   @@map("newsletter_subscribers")
 }
 
@@ -1429,7 +1588,7 @@ model Ticket {
   citizenId        String         @map("citizen_id") @db.Uuid
   /// Folio legible único: YYYYMMDDHHMMSS_XXXX_YYYY (timestamp UTC + últimos 4 de
   /// la línea de plataforma + últimos 4 del teléfono del ciudadano).
-  folio            String         @unique(map: "uq_tickets_folio") @db.VarChar(32)
+  folio            String         @db.VarChar(32)
   status           TicketStatus   @default(OPEN)
   priority         TicketPriority @default(MEDIUM)
   source           TicketSource   @default(WHATSAPP)
@@ -1454,6 +1613,10 @@ model Ticket {
   /// Conversaciones que tienen este ticket como activo (a lo sumo una).
   activeInConversation Conversation[] @relation("ConversationActiveTicket")
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, folio], map: "uq_tickets_tenant_folio")
   @@index([conversationId, status])
   @@index([citizenId])
   @@index([assignedUserId])
@@ -1463,6 +1626,7 @@ model Ticket {
   @@index([status, updatedAt, id])
   @@index([departmentSlug, updatedAt, id])
   @@index([assignedUserId, updatedAt, id])
+  @@index([tenantId])
   @@map("tickets")
 }
 
@@ -1479,9 +1643,13 @@ model TicketMessage {
   ticket  Ticket  @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   message Message @relation("MessageTickets", fields: [messageId], references: [id], onDelete: Cascade)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([ticketId, messageId], map: "uq_ticket_messages_ticket_message")
   @@index([ticketId])
   @@index([messageId])
+  @@index([tenantId])
   @@map("ticket_messages")
 }
 
@@ -1501,9 +1669,13 @@ model AiToolCall {
   run  AiRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
   tool AiTool @relation(fields: [toolId], references: [id], onDelete: Cascade)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([runId, createdAt])
   @@index([toolId])
   @@index([status])
+  @@index([tenantId])
   @@map("ai_tool_calls")
 }
 
@@ -1567,7 +1739,11 @@ model TemplateStatusEvent {
   occurredAt   DateTime @map("occurred_at") @db.Timestamptz(6)
   receivedAt   DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([wabaId, id])
+  @@index([tenantId])
   @@map("template_status_events")
 }
 
@@ -1577,7 +1753,11 @@ model ManagedTemplate {
   createdAt  DateTime? @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime? @map("updated_at") @db.Timestamptz(6)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([wabaId])
+  @@index([tenantId])
   @@map("managed_templates")
 }
 
@@ -1627,9 +1807,13 @@ model Campaign {
   creator            User                @relation(fields: [createdBy], references: [id], onDelete: Restrict)
   line               CommunicationLine   @relation(fields: [lineId], references: [id], onDelete: Restrict)
 
-  @@unique([createdBy, idempotencyKey])
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, createdBy, idempotencyKey], map: "uq_campaigns_tenant_created_by_idempotency_key")
   @@index([createdAt, id])
   @@index([status, createdAt])
+  @@index([tenantId])
   @@map("campaigns")
 }
 
@@ -1657,9 +1841,13 @@ model CampaignRecipient {
   campaign      Campaign              @relation(fields: [campaignId], references: [id], onDelete: Restrict)
   citizen       Citizen?              @relation(fields: [citizenId], references: [id], onDelete: SetNull)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([campaignId, phone])
   @@index([campaignId, status])
   @@index([campaignId, dispatchState, nextAttemptAt])
+  @@index([tenantId])
   @@map("campaign_recipients")
 }
 
@@ -1680,7 +1868,11 @@ model CampaignAttachment {
   campaignId String?   @unique @map("campaign_id") @db.Uuid
   campaign   Campaign? @relation(fields: [campaignId], references: [id], onDelete: Restrict)
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@index([createdBy, createdAt])
+  @@index([tenantId])
   @@map("campaign_attachments")
 }
 
@@ -1694,7 +1886,11 @@ model ConversationBulkJob {
   createdAt   DateTime               @default(now()) @db.Timestamptz(6)
   items       ConversationBulkItem[]
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([actorId, requestKey])
+  @@index([tenantId])
   @@map("conversation_bulk_jobs")
 }
 
@@ -1707,8 +1903,12 @@ model ConversationBulkItem {
   claimedAt      DateTime?           @db.Timestamptz(6)
   job            ConversationBulkJob @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "conversation_bulk_items_jobId_fkey")
 
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   @@unique([jobId, conversationId])
   @@index([status, claimedAt])
+  @@index([tenantId])
   @@map("conversation_bulk_items")
 }
 
@@ -1740,10 +1940,79 @@ model Tenant {
   branding     TenantBranding?
   owner        User?           @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
+  memberships           TenantMembership[]
+  communicationLines    CommunicationLine[]
+  departments           Department[]
+  tags                  Tag[]
+  citizens              Citizen[]
+  conversations         Conversation[]
+  messages              Message[]
+  attachments           Attachment[]
+  tickets               Ticket[]
+  events                Event[]
+  newsletterSubscribers NewsletterSubscriber[]
+  campaigns             Campaign[]
+  campaignAttachments   CampaignAttachment[]
+  aiAgents              AiAgent[]
+  aiTopics              AiTopic[]
+  aiPrompts             AiPrompt[]
+  aiRuns                AiRun[]
+  exportJobs            ExportJob[]
+  inboxEvents           InboxEvent[]
+  outboxEvents          OutboxEvent[]
+  conversationBulkJobs  ConversationBulkJob[]
+  userInvitations       UserInvitation[]
+  userRoles             UserRole[]
+  conversationReads     ConversationRead[]
+  citizenTags           CitizenTag[]
+  conversationMetas     ConversationMeta[]
+  messageStatuses       MessageStatus[]
+  batchWindows          BatchWindow[]
+  batchWindowClaims     BatchWindowClaim[]
+  realtimeOutboxEvents  RealtimeOutboxEvent[]
+  notifications         Notification[]
+  webhookEventLogs      WebhookEventLog[]
+  auditLogs             AuditLog[]
+  eventRegistrations    EventRegistration[]
+  eventCheckins         EventCheckin[]
+  assignments           Assignment[]
+  aiTools               AiTool[]
+  aiTopicTools          AiTopicTool[]
+  aiAgentTopics         AiAgentTopic[]
+  ticketMessages        TicketMessage[]
+  aiToolCalls           AiToolCall[]
+  templateStatusEvents  TemplateStatusEvent[]
+  managedTemplates      ManagedTemplate[]
+  campaignRecipients    CampaignRecipient[]
+  conversationBulkItems ConversationBulkItem[]
+
   @@index([status])
   @@index([createdAt])
   @@index([ownerId], map: "idx_tenants_owner_id")
   @@map("tenants")
+}
+
+/// Membership of a global User in a Tenant. Roles/permissions stay global for now.
+model TenantMembership {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  roleId    String?  @map("role_id") @db.Uuid
+  isOwner   Boolean  @default(false) @map("is_owner")
+  /// active | invited | suspended
+  status    String   @default("active") @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role?  @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, userId], map: "uq_tenant_memberships_tenant_user")
+  @@index([userId])
+  @@index([tenantId])
+  @@index([roleId])
+  @@map("tenant_memberships")
 }
 
 model TenantBranding {

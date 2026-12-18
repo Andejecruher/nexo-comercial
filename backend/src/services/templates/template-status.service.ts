@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { z } from 'zod';
+import { requireTenantId } from '../../database/tenant-context';
 import type { PrismaService } from '../prisma.service';
 
 const payloadSchema = z.object({
@@ -73,7 +74,7 @@ export class TemplateStatusService {
       for (const data of updates)
         await tx.templateStatusEvent.upsert({
           where: { dedupeKey: data.dedupeKey },
-          create: data,
+          create: { ...data, tenantId: requireTenantId() },
           update: {},
         });
     });

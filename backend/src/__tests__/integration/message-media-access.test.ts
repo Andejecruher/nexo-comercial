@@ -4,6 +4,7 @@ import request from 'supertest';
 import { Readable } from 'stream';
 import { createConversationsRouter } from '../../routes/conversations.routes';
 import { createMessagesRouter } from '../../routes/messages.routes';
+import { createTenantResolverStub } from '../setup/tenant-stub';
 import { GoogleDriveFileStorageProvider } from '../../services/ine/google-drive-file-storage.provider';
 
 jest.mock('../../middlewares/jwt.middleware', () => ({
@@ -38,6 +39,7 @@ function setup() {
     .mockImplementation(async () => ({ stream: Readable.from([Buffer.from('private fixture')]) }));
   (GoogleDriveFileStorageProvider as jest.Mock).mockImplementation(() => ({ getStream: download }));
   const prisma: any = {
+    ...createTenantResolverStub(),
     attachment: {
       findFirst: jest.fn().mockResolvedValue({
         id: attachmentId,

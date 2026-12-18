@@ -78,6 +78,9 @@ const input = {
   slug: 'acme',
   contactEmail: 'Owner@Acme.test ',
   ownerFullName: '  Ana   Pérez  ',
+  // CreateTenantSchema requires the owner password: registration activates
+  // the account directly instead of sending a set-password invitation.
+  password: 'Sup3r-Secret-Pass',
 };
 
 const emailService = () =>
@@ -103,21 +106,21 @@ describe('TenantProvisioningService.provision', () => {
     expect(data.owner.hashedPassword).not.toMatch(/password/i);
     expect(result.tenant.status).toBe('pending');
     expect(result.onboarding).toEqual({
-      accountStatus: 'pending_activation',
-      invitationStatus: 'pending',
+      accountStatus: 'active',
+      invitationStatus: 'sent',
       ownerEmail: 'owner@acme.test',
     });
   });
 
-  it('stores a server-generated password that can never be the activation password', async () => {
+  it('stores only a hash of the owner-provided password', async () => {
     const { service, tenants, users } = build();
     users.findByEmail.mockResolvedValue(null);
 
     await service.provision(input);
 
     const hash = tenants.createProvisionedTenant.mock.calls[0][0].owner.hashedPassword;
-    expect(await comparePassword('', hash)).toBe(false);
-    expect(hash).not.toBe(input.ownerFullName);
+    expect(hash).not.toBe(input.password);
+    expect(await comparePassword(input.password, hash)).toBe(true);
   });
 
   it('rejects an email that already belongs to an account without creating anything', async () => {
@@ -167,40 +170,25 @@ describe('TenantProvisioningService.provision', () => {
     expect(logo.discard).toHaveBeenCalledWith(`tenants/${TENANT_ID}/branding/a.webp`);
   });
 
-  it('sends the owner invitation after commit and records a sent invitation', async () => {
+  it('activates the owner directly at registration without sending an invitation email', async () => {
     const email = emailService();
     const { service, users } = build({ email });
     users.findByEmail.mockResolvedValue(null);
 
     const result = await service.provision(input);
 
+    // The owner chose a password, so there is no invitation to deliver.
     // eslint-disable-next-line @typescript-eslint/unbound-method
-    expect(email.send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        template: 'tenant-owner-invitation',
-        to: expect.objectContaining({ email: 'owner@acme.test' }),
-        props: expect.objectContaining({
-          tenantName: 'Acme S.A.',
-          recipientName: 'Ana Pérez',
-          activationUrl: expect.stringContaining('/activate-account?token='),
-        }),
-      }),
-    );
-    expect(users.updateInvitationDelivery).toHaveBeenCalledWith(
-      'invitation-1',
-      expect.objectContaining({ success: true }),
-    );
-    expect(result.onboarding.invitationStatus).toBe('sent');
+    expect(email.send).not.toHaveBeenCalled();
+    expect(users.updateInvitationDelivery).not.toHaveBeenCalled();
+    expect(result.onboarding.accountStatus).toBe('active');
   });
 
-  it('keeps the records and reports a failed invitation when the provider fails', async () => {
+  it('keeps the records even when the email provider would fail (no email is sent)', async () => {
     const email = {
-      send: jest.fn(async () => ({
-        success: false,
-        provider: 'fake',
-        errorCode: 'EMAIL_TIMEOUT',
-        durationMs: 1,
-      })),
+      send: jest.fn(async () => {
+        throw new Error('EMAIL_TIMEOUT');
+      }),
     } as unknown as EmailService;
     const { service, users } = build({ email });
     users.findByEmail.mockResolvedValue(null);
@@ -208,11 +196,8 @@ describe('TenantProvisioningService.provision', () => {
     const result = await service.provision(input);
 
     expect(result.tenant.id).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/));
-    expect(result.onboarding.invitationStatus).toBe('failed');
-    expect(users.updateInvitationDelivery).toHaveBeenCalledWith(
-      'invitation-1',
-      expect.objectContaining({ success: false, errorCode: 'EMAIL_TIMEOUT' }),
-    );
+    expect(result.onboarding.invitationStatus).toBe('sent');
+    expect(users.updateInvitationDelivery).not.toHaveBeenCalled();
   });
 });
 

@@ -14,6 +14,7 @@ import { PrismaService } from '../services/prisma.service';
 import { ConversationFlowState } from '../types/whatsapp.types';
 import { ConflictError } from '../utils/app-error';
 import { assertConversationId } from '../utils/conversation-id';
+import { requireTenantId } from '../database/tenant-context';
 
 export const ACTIVE_TICKET_STATUSES: TicketStatus[] = [TicketStatus.OPEN, TicketStatus.IN_PROGRESS];
 
@@ -277,13 +278,15 @@ export class ConversationRepository {
     if (existing) return existing;
 
     try {
+      const tenantId = requireTenantId();
       const conversation = await this.prisma.conversation.create({
         data: {
+          tenantId,
           citizenId,
           communicationLineId: lineId,
           status: ConversationStatus.open,
           meta: {
-            create: { flowState: 'BOT_FLOW', communicationLineId: lineId },
+            create: { tenantId, flowState: 'BOT_FLOW', communicationLineId: lineId },
           },
         },
       });
@@ -496,7 +499,11 @@ export class ConversationRepository {
         // Keep the meta row consistent with the immutable indexed scope. Creating
         // it without this value makes the line-scope trigger read NULL as a
         // reassignment for conversations already bound before meta existed.
-        data: { conversationId: existing.id, communicationLineId: existing.communicationLineId },
+        data: {
+          tenantId: requireTenantId(),
+          conversationId: existing.id,
+          communicationLineId: existing.communicationLineId,
+        },
       });
     }
     return existing;
@@ -792,6 +799,7 @@ export class ConversationRepository {
 
     await tx.assignment.create({
       data: {
+        tenantId: requireTenantId(),
         conversationId: params.conversationId,
         userId: params.userId,
         departmentSlug: params.departmentSlug,
@@ -1209,6 +1217,7 @@ export class ConversationRepository {
         userId_conversationId: { userId, conversationId },
       },
       create: {
+        tenantId: requireTenantId(),
         userId,
         conversationId,
         lastReadAt: readAt,

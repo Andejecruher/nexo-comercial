@@ -10,11 +10,13 @@ import {
   RealtimeMetrics,
 } from './realtime-observability.service';
 import { RealtimeTransport } from './realtime-transport.contracts';
+import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 
 export type RealtimeOutboxPrismaClient = Pick<PrismaService, '$queryRaw' | 'realtimeOutboxEvent'>;
 
 type ClaimedOutboxRow = {
   id: string;
+  tenantId: string;
   payload: unknown;
   attempts: number;
   lockedBy: string;
@@ -40,9 +42,10 @@ export class RealtimeOutboxRelay {
   ) {}
 
   async runCycle(): Promise<void> {
-    const rows = await this.claimBatch();
+    // Reclamo global del worker; cada fila se publica con el tenant dueño.
+    const rows = await runAsSystem(() => this.claimBatch(), 'realtime-outbox:claim-batch');
     if (rows.length === 0) {
-      await this.updateBacklogGauges();
+      await runAsSystem(() => this.updateBacklogGauges(), 'realtime-outbox:backlog-gauges');
       return;
     }
 
@@ -53,17 +56,32 @@ export class RealtimeOutboxRelay {
 
     // Limit concurrent RPCs and drain claimed rows before the 30s recovery lease.
     for (let offset = 0; offset < rows.length; offset += 4) {
-      await Promise.all(rows.slice(offset, offset + 4).map((row) => this.processRow(row)));
+      await Promise.all(
+        rows
+          .slice(offset, offset + 4)
+          .map((row) => runWithTenant(row.tenantId, () => this.processRow(row))),
+      );
     }
 
-    await this.updateBacklogGauges();
+    await runAsSystem(() => this.updateBacklogGauges(), 'realtime-outbox:backlog-gauges');
   }
 
   async processEventById(id: string): Promise<BackgroundTaskResult> {
-    const event = await this.prisma.realtimeOutboxEvent.findUnique({
-      where: { id },
-      select: { id: true, payload: true, attempts: true, status: true, lockedAt: true },
-    });
+    const event = await runAsSystem(
+      () =>
+        this.prisma.realtimeOutboxEvent.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            tenantId: true,
+            payload: true,
+            attempts: true,
+            status: true,
+            lockedAt: true,
+          },
+        }),
+      'realtime-outbox:load-event-for-task',
+    );
     if (!event) return 'not_found';
     if (['published', 'dead_lettered'].includes(event.status)) return 'noop';
 
@@ -74,31 +92,42 @@ export class RealtimeOutboxRelay {
       return 'noop';
     }
 
-    const lockedBy = randomUUID();
-    const claimed = await this.prisma.realtimeOutboxEvent.updateMany({
-      where: {
-        id,
-        OR: [
-          {
-            status: { in: ['pending', 'failed'] },
-            OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }],
-          },
-          {
-            status: 'publishing',
-            OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
-          },
-        ],
-      },
-      data: {
-        status: RealtimeOutboxStatus.publishing,
-        lockedAt: new Date(),
-        lockedBy,
-      },
-    });
-    if (claimed.count !== 1) return 'noop';
+    return runWithTenant(event.tenantId, async (): Promise<BackgroundTaskResult> => {
+      const lockedBy = randomUUID();
+      const claimed = await this.prisma.realtimeOutboxEvent.updateMany({
+        where: {
+          id,
+          OR: [
+            {
+              status: { in: ['pending', 'failed'] },
+              OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }],
+            },
+            {
+              status: 'publishing',
+              OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
+            },
+          ],
+        },
+        data: {
+          status: RealtimeOutboxStatus.publishing,
+          lockedAt: new Date(),
+          lockedBy,
+        },
+      });
+      if (claimed.count !== 1) return 'noop';
 
-    await this.processRow({ id, payload: event.payload, attempts: event.attempts, lockedBy }, true);
-    return 'processed';
+      await this.processRow(
+        {
+          id,
+          tenantId: event.tenantId,
+          payload: event.payload,
+          attempts: event.attempts,
+          lockedBy,
+        },
+        true,
+      );
+      return 'processed';
+    });
   }
 
   private async claimBatch(): Promise<ClaimedOutboxRow[]> {
@@ -132,7 +161,7 @@ export class RealtimeOutboxRelay {
         locked_by = ${instanceId}
       FROM eligible
       WHERE r.id = eligible.id
-      RETURNING r.id, r.payload, r.attempts, r.locked_by AS "lockedBy"
+      RETURNING r.id, r.tenant_id AS "tenantId", r.payload, r.attempts, r.locked_by AS "lockedBy"
     `);
   }
 

@@ -7,6 +7,7 @@ import { paginate } from '../middlewares/pagination';
 import type { AuditService } from '../services/audit.service';
 import type { NeighborhoodsService } from '../services/neighborhoods.service';
 import type { PrismaService } from '../services/prisma.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createNeighborhoodsRouter(
   neighborhoodsService: NeighborhoodsService,
@@ -17,6 +18,7 @@ export function createNeighborhoodsRouter(
   const ctrl = new NeighborhoodsController(neighborhoodsService, audit);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

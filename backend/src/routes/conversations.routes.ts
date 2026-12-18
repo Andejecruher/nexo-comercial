@@ -15,6 +15,7 @@ import { BULK_PERMISSIONS } from '../services/bulk/bulk-action.schema';
 import { GoogleDriveFileStorageProvider } from '../services/ine/google-drive-file-storage.provider';
 import type { PrismaService } from '../services/prisma.service';
 import { safeFilename } from '../services/whatsapp/media-policy';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createConversationsRouter(
   controller: ConversationsController,
@@ -24,6 +25,7 @@ export function createConversationsRouter(
   const router = Router();
 
   router.use(jwtMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

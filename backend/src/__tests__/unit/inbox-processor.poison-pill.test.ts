@@ -45,6 +45,7 @@ function buildProcessor() {
     inboxEvent: {
       findUnique: jest.fn(async () => ({
         id: INBOX_ID,
+        tenantId: '11111111-1111-4111-8111-111111111111',
         status: 'pending',
         payload,
         retryCount: 0,
@@ -199,7 +200,9 @@ describe('InboxProcessorService poison-pill handling', () => {
           }) as never,
       );
 
-    await expect(processor.processBatch(PHONE, 3)).resolves.toBe('processed');
+    await expect(
+      processor.processBatch(PHONE, 3, '11111111-1111-4111-8111-111111111111'),
+    ).resolves.toBe('processed');
 
     const sql = executeRaw.mock.calls.map((call) => sqlText(call[0])).join('\n');
     expect(sql).toContain('dead_lettered');

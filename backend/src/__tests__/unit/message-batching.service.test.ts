@@ -96,6 +96,8 @@ async function makeProcessor(params: {
   return { processor: processor as InboxProcessorService, prisma, dispatcher, fsmLock };
 }
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+
 describe('InboxProcessorService batching dispatch', () => {
   it('schedules the task at the durable DB deadline, including the maximum-wait cap', async () => {
     const readyAt = new Date('2026-10-13T16:00:02.125Z');
@@ -104,21 +106,26 @@ describe('InboxProcessorService batching dispatch', () => {
     });
     const dispatcher = makeDispatcher();
     const { processor } = await makeProcessor({ prisma, dispatcher });
-    await processor.enqueue(
-      {
-        wamid: 'wamid-1',
-        phone: '521999888777',
-        timestamp: '1700000000',
-        phoneNumberId: '123456',
-        message: {
-          id: 'wamid-1',
-          type: 'text',
-          from: '521999888777',
+    // makeProcessor reinicia el registro de módulos: el contexto debe venir
+    // de la misma instancia de tenant-context que usa el servicio.
+    const { runWithTenant: withTenant } = await import('../../database/tenant-context');
+    await withTenant(TEST_TENANT_ID, () =>
+      processor.enqueue(
+        {
+          wamid: 'wamid-1',
+          phone: '521999888777',
           timestamp: '1700000000',
-          text: { body: 'hola' },
+          phoneNumberId: '123456',
+          message: {
+            id: 'wamid-1',
+            type: 'text',
+            from: '521999888777',
+            timestamp: '1700000000',
+            text: { body: 'hola' },
+          },
         },
-      },
-      'inbox-1',
+        'inbox-1',
+      ),
     );
     expect(dispatcher.dispatchBatchEvent).toHaveBeenCalledWith('521999888777', 7, {
       seconds: Math.floor(readyAt.getTime() / 1000),

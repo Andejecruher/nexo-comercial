@@ -6,6 +6,7 @@ import {
   SocketEventName,
 } from '../../../services/realtime/realtime-event.contracts';
 import { RealtimeNotifier } from '../../../services/realtime/realtime-notifier.service';
+import { runWithTenant } from '../../../database/tenant-context';
 
 function makeMessage() {
   return {
@@ -30,6 +31,14 @@ function makeConversation() {
     meta: { communicationLineId: 'line-1' },
   };
 }
+
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
 
 describe('MessageService — durable realtime producer', () => {
   const messageRepo: any = {
@@ -79,7 +88,7 @@ describe('MessageService — durable realtime producer', () => {
     notifier.isEnabled.mockReturnValue(true);
   });
 
-  it('writes message.created and conversation.updated outbox events inside the transaction when durable is enabled', async () => {
+  itTenant('writes message.created and conversation.updated outbox events inside the transaction when durable is enabled', async () => {
     const service = new MessageService(
       messageRepo,
       outboxProcessor,
@@ -118,7 +127,7 @@ describe('MessageService — durable realtime producer', () => {
     );
   });
 
-  it('emits legacy EventBus events when durable realtime is disabled', async () => {
+  itTenant('emits legacy EventBus events when durable realtime is disabled', async () => {
     notifier.isEnabled.mockReturnValue(false);
     const service = new MessageService(
       messageRepo,
@@ -139,7 +148,7 @@ describe('MessageService — durable realtime producer', () => {
     expect(notifier.notifyCritical).not.toHaveBeenCalled();
   });
 
-  it('does not write outbox events when the transaction aborts', async () => {
+  itTenant('does not write outbox events when the transaction aborts', async () => {
     const failingRepo = {
       ...messageRepo,
       createInTransaction: jest
@@ -166,7 +175,7 @@ describe('MessageService — durable realtime producer', () => {
     expect(notifier.notifyCritical).not.toHaveBeenCalled();
   });
 
-  it('uses the same transaction client for message creation and outbox writes', async () => {
+  itTenant('uses the same transaction client for message creation and outbox writes', async () => {
     let capturedTx: unknown;
     prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
       capturedTx = {
@@ -201,7 +210,7 @@ describe('MessageService — durable realtime producer', () => {
     }
   });
 
-  it('rolls back both the message and outbox writes when the transaction fails to commit', async () => {
+  itTenant('rolls back both the message and outbox writes when the transaction fails to commit', async () => {
     let capturedTx: unknown;
     prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
       capturedTx = {
@@ -236,7 +245,7 @@ describe('MessageService — durable realtime producer', () => {
     }
   });
 
-  it('generates valid UUID eventIds for all durable events', async () => {
+  itTenant('generates valid UUID eventIds for all durable events', async () => {
     const service = new MessageService(
       messageRepo,
       outboxProcessor,
@@ -259,7 +268,7 @@ describe('MessageService — durable realtime producer', () => {
     }
   });
 
-  it('works without notifier/prisma when legacy mode has no optional deps', async () => {
+  itTenant('works without notifier/prisma when legacy mode has no optional deps', async () => {
     notifier.isEnabled.mockReturnValue(false);
     const service = new MessageService(messageRepo, outboxProcessor);
 
@@ -327,7 +336,7 @@ describe('MessageService.sendAudio', () => {
     audioTranscoder.transcodeToOggOpus.mockResolvedValue(oggOpusAudio);
   });
 
-  it('sube a Meta, persiste audio y encola payload WhatsApp', async () => {
+  itTenant('sube a Meta, persiste audio y encola payload WhatsApp', async () => {
     const service = new MessageService(
       messageRepo,
       outboxProcessor,
@@ -380,7 +389,7 @@ describe('MessageService.sendAudio', () => {
     expect(result.isReplay).toBe(false);
   });
 
-  it('reuses an already-valid OGG Opus recording without requiring FFmpeg', async () => {
+  itTenant('reuses an already-valid OGG Opus recording without requiring FFmpeg', async () => {
     const service = new MessageService(
       messageRepo,
       outboxProcessor,
@@ -416,7 +425,7 @@ describe('MessageService.sendAudio', () => {
     );
   });
 
-  it('rechaza MIME que no es audio', async () => {
+  itTenant('rechaza MIME que no es audio', async () => {
     const service = new MessageService(
       messageRepo,
       outboxProcessor,

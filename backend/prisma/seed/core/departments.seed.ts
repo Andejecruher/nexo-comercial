@@ -2,9 +2,11 @@ import {
   DepartmentDayOfWeek,
   DepartmentScheduleExceptionType,
   Prisma,
-  PrismaClient,
 } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
+import { runWithTenant } from '../../../src/database/tenant-context';
+import type { SeedTenant } from './tenant.seed';
+import type { SeedPrisma } from '../shared/utils';
 
 const DEFAULT_DEPARTMENT_TIMEZONE = 'America/Mexico_City';
 const ALL_DAYS = [
@@ -58,7 +60,13 @@ type DepartmentSeed = {
   demoScheduleExceptions?: ScheduleExceptionSeed[];
 };
 
-type DepartmentTx = Prisma.TransactionClient;
+type DepartmentTx = Pick<
+  SeedPrisma,
+  | 'departmentSchedule'
+  | 'departmentScheduleInterval'
+  | 'departmentScheduleException'
+  | 'departmentExceptionInterval'
+>;
 
 type SeedDepartmentResult = {
   created: boolean;
@@ -556,11 +564,12 @@ async function synchronizeDepartmentExceptions(
 }
 
 async function seedDepartment(
-  prisma: PrismaClient,
+  prisma: SeedPrisma,
+  tenantId: string,
   data: DepartmentSeed,
 ): Promise<SeedDepartmentResult> {
   const existing = await prisma.department.findUnique({
-    where: { slug: data.slug },
+    where: { tenantId_slug: { tenantId, slug: data.slug } },
     select: {
       id: true,
       name: true,
@@ -591,9 +600,9 @@ async function seedDepartment(
   const department = isCurrent
     ? existing
     : await prisma.department.upsert({
-        where: { slug: data.slug },
+        where: { tenantId_slug: { tenantId, slug: data.slug } },
         update: values,
-        create: values,
+        create: { ...values, tenantId },
         select: { id: true },
       });
   if (!department) throw new Error(`No se pudo crear el departamento ${data.slug}.`);
@@ -618,28 +627,30 @@ async function seedDepartment(
   };
 }
 
-export async function seedDepartments(prisma: PrismaClient): Promise<void> {
-  console.log('🌱 Seeding departments...');
-  validateDepartmentsSeed(DEPARTMENTS);
-  let created = 0;
-  let updated = 0;
-  let scheduleDays = 0;
-  let scheduleIntervals = 0;
-  let exceptionsCreated = 0;
-  let exceptionsUpdated = 0;
-  for (const department of DEPARTMENTS) {
-    const result = await seedDepartment(prisma, department);
-    if (result.created) created += 1;
-    else updated += 1;
-    scheduleDays += result.scheduleDays;
-    scheduleIntervals += result.scheduleIntervals;
-    exceptionsCreated += result.exceptionsCreated;
-    exceptionsUpdated += result.exceptionsUpdated;
+export async function seedDepartments(prisma: SeedPrisma, tenant: SeedTenant): Promise<void> {
+  await runWithTenant(tenant.id, async () => {
+    console.log(`🌱 Seeding departments for tenant ${tenant.slug}...`);
+    validateDepartmentsSeed(DEPARTMENTS);
+    let created = 0;
+    let updated = 0;
+    let scheduleDays = 0;
+    let scheduleIntervals = 0;
+    let exceptionsCreated = 0;
+    let exceptionsUpdated = 0;
+    for (const department of DEPARTMENTS) {
+      const result = await seedDepartment(prisma, tenant.id, department);
+      if (result.created) created += 1;
+      else updated += 1;
+      scheduleDays += result.scheduleDays;
+      scheduleIntervals += result.scheduleIntervals;
+      exceptionsCreated += result.exceptionsCreated;
+      exceptionsUpdated += result.exceptionsUpdated;
+      console.log(
+        `✓ Department ${result.created ? 'created' : 'updated'}: ${department.name}; schedule days=${result.scheduleDays}, intervals=${result.scheduleIntervals}, exceptions created=${result.exceptionsCreated}, updated=${result.exceptionsUpdated}`,
+      );
+    }
     console.log(
-      `✓ Department ${result.created ? 'created' : 'updated'}: ${department.name}; schedule days=${result.scheduleDays}, intervals=${result.scheduleIntervals}, exceptions created=${result.exceptionsCreated}, updated=${result.exceptionsUpdated}`,
+      `✅ Departments seed completed: ${DEPARTMENTS.length} processed (${created} created, ${updated} updated, ${scheduleDays} days, ${scheduleIntervals} intervals, ${exceptionsCreated} exceptions created, ${exceptionsUpdated} exceptions updated).`,
     );
-  }
-  console.log(
-    `✅ Departments seed completed: ${DEPARTMENTS.length} processed (${created} created, ${updated} updated, ${scheduleDays} days, ${scheduleIntervals} intervals, ${exceptionsCreated} exceptions created, ${exceptionsUpdated} exceptions updated).`,
-  );
+  });
 }

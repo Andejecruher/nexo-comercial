@@ -9,28 +9,39 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { runWithTenant } from '../../database/tenant-context';
 import { ConversationLeaseLock } from '../../services/fsm-lock.service';
+import { createPostgresTestTenant } from './support/test-tenant';
 
 describe('ConversationLeaseLock — real PostgreSQL', () => {
   let prisma: PrismaClient;
   let lock: ConversationLeaseLock;
+  let tenantId: string;
   const createdCitizenIds: string[] = [];
   const createdLineIds: string[] = [];
 
   beforeAll(async () => {
     prisma = new PrismaClient();
     await prisma.$connect();
+    tenantId = (await createPostgresTestTenant(prisma, 'jest-fsm-lock')).id;
     lock = new ConversationLeaseLock(prisma);
   });
 
   afterAll(async () => {
+    await prisma.tenant.deleteMany({ where: { id: tenantId } });
     await prisma.$disconnect();
   });
 
   afterEach(async () => {
     // Citizens cascade to conversations and meta; delete lines only afterwards.
-    await prisma.citizen.deleteMany({ where: { id: { in: createdCitizenIds } } });
-    await prisma.communicationLine.deleteMany({ where: { id: { in: createdLineIds } } });
+    await runWithTenant(tenantId, async () => {
+      await prisma.citizen.deleteMany({
+        where: { tenantId, id: { in: createdCitizenIds } },
+      });
+      await prisma.communicationLine.deleteMany({
+        where: { tenantId, id: { in: createdLineIds } },
+      });
+    });
     createdCitizenIds.length = 0;
     createdLineIds.length = 0;
   });
@@ -44,27 +55,31 @@ describe('ConversationLeaseLock — real PostgreSQL', () => {
     communicationLineId: string | null = null,
     withMeta = true,
   ): Promise<string> {
-    const citizen = await prisma.citizen.create({
-      data: { phone: `+54911${randomUUID().slice(0, 8)}` },
-    });
-    createdCitizenIds.push(citizen.id);
-    const conversation = await prisma.conversation.create({
-      data: { citizenId: citizen.id, communicationLineId },
-    });
-    if (withMeta) {
-      await prisma.conversationMeta.create({
-        data: { conversationId: conversation.id, communicationLineId },
+    return runWithTenant(tenantId, async () => {
+      const citizen = await prisma.citizen.create({
+        data: { tenantId, phone: `+54911${randomUUID().slice(0, 8)}` },
       });
-    }
-    return conversation.id;
+      createdCitizenIds.push(citizen.id);
+      const conversation = await prisma.conversation.create({
+        data: { tenantId, citizenId: citizen.id, communicationLineId },
+      });
+      if (withMeta) {
+        await prisma.conversationMeta.create({
+          data: { tenantId, conversationId: conversation.id, communicationLineId },
+        });
+      }
+      return conversation.id;
+    });
   }
 
   async function createLine(): Promise<string> {
-    const line = await prisma.communicationLine.create({
-      data: { displayName: 'FSM regression', externalIdentifier: randomUUID() },
+    return runWithTenant(tenantId, async () => {
+      const line = await prisma.communicationLine.create({
+        data: { tenantId, displayName: 'FSM regression', externalIdentifier: randomUUID() },
+      });
+      createdLineIds.push(line.id);
+      return line.id;
     });
-    createdLineIds.push(line.id);
-    return line.id;
   }
 
   async function expectLine(conversationId: string, communicationLineId: string | null) {

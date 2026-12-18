@@ -13,6 +13,7 @@ const WA_PAYLOAD = {
 function makeEvent(overrides: Record<string, unknown> = {}) {
   return {
     id: EVENT_ID,
+    tenantId: '11111111-1111-4111-8111-111111111111',
     status: 'pending',
     retryCount: 0,
     phone: '521100000000',

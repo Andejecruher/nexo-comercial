@@ -5,11 +5,13 @@ import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { paginate } from '../middlewares/pagination';
 import { requireAnyPermission } from '../middlewares/permission.middleware';
 import type { PrismaService } from '../services/prisma.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createTicketsRouter(controller: TicketsController, prisma: PrismaService): Router {
   const router = Router();
 
   router.use(jwtMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

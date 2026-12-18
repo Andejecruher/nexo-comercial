@@ -3,6 +3,7 @@ import type { TenantBrandingRepository } from '../../repositories/tenant-brandin
 import type { TenantLogoService } from './tenant-logo.service';
 import { TENANT_LOGO_KEY_PATTERN } from './tenant-logo.storage';
 import { UpdateTenantBrandingSchema, type TenantBrandingDto } from './tenant.contract';
+import { runAsSystem } from '../../database/tenant-context';
 
 export function toTenantBrandingDto(
   branding: {
@@ -31,7 +32,13 @@ export class TenantBrandingService {
 
   async hasLogo(tenantId: string, key: string): Promise<boolean> {
     if (!TENANT_LOGO_KEY_PATTERN.test(key)) return false;
-    return (await this.branding.findByTenantId(tenantId))?.logoStorageKey === key;
+    // El logo público se sirve sin sesión: el tenant viene del path y la
+    // lectura de branding se hace en modo sistema, no fail-closed.
+    const branding = await runAsSystem(
+      () => this.branding.findByTenantId(tenantId),
+      'tenant-logo:public-lookup',
+    );
+    return branding?.logoStorageKey === key;
   }
 
   async getByTenantId(tenantId: string): Promise<TenantBrandingDto> {

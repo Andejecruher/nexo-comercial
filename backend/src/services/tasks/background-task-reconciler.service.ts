@@ -3,6 +3,7 @@ import { env } from '../../config/env.config';
 import { QUEUE_CONFIG } from '../../config/messaging.constants';
 import { PrismaService } from '../prisma.service';
 import { BackgroundTaskDispatcher } from './cloud-tasks-dispatcher.service';
+import { runAsSystem } from '../../database/tenant-context';
 
 export type BackgroundTaskReconciliationResult = {
   attempted: number;
@@ -14,10 +15,22 @@ type IdRow = { id: string };
 type PageFetcher = (cursor: string | undefined, take: number) => Promise<IdRow[]>;
 type BatchWindowRow = { phone: string; generation: number; ready_at: Date };
 
-export async function reconcilePendingBackgroundTasks(
+export function reconcilePendingBackgroundTasks(
   prisma: PrismaService,
   dispatcher: BackgroundTaskDispatcher | undefined,
   options: { maxPerType?: number; pageSize?: number } = {},
+): Promise<BackgroundTaskReconciliationResult> {
+  // Tarea de plataforma: barre todos los tenants y solo despacha por id.
+  return runAsSystem(
+    () => reconcilePendingBackgroundTasksInner(prisma, dispatcher, options),
+    'background-task-reconciler',
+  );
+}
+
+async function reconcilePendingBackgroundTasksInner(
+  prisma: PrismaService,
+  dispatcher: BackgroundTaskDispatcher | undefined,
+  options: { maxPerType?: number; pageSize?: number },
 ): Promise<BackgroundTaskReconciliationResult> {
   if (!dispatcher) return { attempted: 0, failed: 0, capped: false };
 

@@ -4,6 +4,7 @@ import {
   hashNewsletterToken,
   normalizeNewsletterEmail,
 } from '../../services/newsletter.service';
+import { runWithTenant } from '../../database/tenant-context';
 
 const ST = { active: 'active', pending: 'pending', unsubscribed: 'unsubscribed' } as const;
 
@@ -18,11 +19,18 @@ function makePrismaNewsletterMock() {
 
   return {
     newsletterSubscriber: {
-      findUnique: jest.fn(async ({ where }: { where: { email?: string; id?: string } }) => {
-        if (where.email) return rowsByEmail[where.email] ?? null;
-        if (where.id) return rowsById[where.id] ?? null;
-        return null;
-      }),
+      findUnique: jest.fn(
+        async ({
+          where,
+        }: {
+          where: { email?: string; id?: string; tenantId_email?: { email: string } };
+        }) => {
+          const email = where.email ?? where.tenantId_email?.email;
+          if (email) return rowsByEmail[email] ?? null;
+          if (where.id) return rowsById[where.id] ?? null;
+          return null;
+        },
+      ),
       findFirst: jest.fn(
         async ({
           where,
@@ -67,19 +75,27 @@ function makePrismaNewsletterMock() {
   };
 }
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
 describe('NewsletterService — helpers', () => {
-  it('normaliza email a minúsculas y trim', () => {
+  itTenant('normaliza email a minúsculas y trim', () => {
     expect(normalizeNewsletterEmail('  Test@EXAMPLE.com ')).toBe('test@example.com');
   });
 
-  it('hash de token es determinista (sha256 hex)', () => {
+  itTenant('hash de token es determinista (sha256 hex)', () => {
     expect(hashNewsletterToken('abc')).toBe(hashNewsletterToken('abc'));
     expect(hashNewsletterToken('abc')).not.toBe(hashNewsletterToken('abd'));
   });
 });
 
 describe('NewsletterService — subscribe', () => {
-  it('crea suscriptor activo sin double opt-in', async () => {
+  itTenant('crea suscriptor activo sin double opt-in', async () => {
     const prisma = makePrismaNewsletterMock();
     // @ts-expect-error mock parcial
     const svc = new NewsletterService(prisma);
@@ -105,7 +121,7 @@ describe('NewsletterService — subscribe', () => {
     expect(call.data.unsubscribeTokenHash).toHaveLength(64);
   });
 
-  it('devuelve alreadySubscribed si ya está activo', async () => {
+  itTenant('devuelve alreadySubscribed si ya está activo', async () => {
     const prisma = makePrismaNewsletterMock();
     const subbed = new Date('2026-01-01T00:00:00.000Z');
     prisma._indexRow({
@@ -132,7 +148,7 @@ describe('NewsletterService — subscribe', () => {
     expect(prisma.newsletterSubscriber.create).not.toHaveBeenCalled();
   });
 
-  it('double opt-in deja pending y token de confirmación', async () => {
+  itTenant('double opt-in deja pending y token de confirmación', async () => {
     const prisma = makePrismaNewsletterMock();
     // @ts-expect-error mock
     const svc = new NewsletterService(prisma);
@@ -156,7 +172,7 @@ describe('NewsletterService — subscribe', () => {
 });
 
 describe('NewsletterService — confirm y unsubscribe', () => {
-  it('confirm pasa de pending a active', async () => {
+  itTenant('confirm pasa de pending a active', async () => {
     const prisma = makePrismaNewsletterMock();
     const rawToken = 'a'.repeat(64);
     const hash = hashNewsletterToken(rawToken);
@@ -180,7 +196,7 @@ describe('NewsletterService — confirm y unsubscribe', () => {
     expect(row.unsubscribeTokenHash).toHaveLength(64);
   });
 
-  it('unsubscribe marca unsubscribed', async () => {
+  itTenant('unsubscribe marca unsubscribed', async () => {
     const prisma = makePrismaNewsletterMock();
     const rawUnsub = 'b'.repeat(64);
     const unsubHash = hashNewsletterToken(rawUnsub);
@@ -198,7 +214,7 @@ describe('NewsletterService — confirm y unsubscribe', () => {
     expect(prisma._rowsByEmail['v@example.com'].unsubscribeTokenHash).toBeNull();
   });
 
-  it('verify devuelve valid false si token no coincide', async () => {
+  itTenant('verify devuelve valid false si token no coincide', async () => {
     const prisma = makePrismaNewsletterMock();
     // @ts-expect-error mock
     const svc = new NewsletterService(prisma);
@@ -216,7 +232,7 @@ describe('NewsletterService — correos de double opt-in', () => {
     })),
   });
 
-  it('envía la confirmación con el token en claro al suscribir con DOI', async () => {
+  itTenant('envía la confirmación con el token en claro al suscribir con DOI', async () => {
     const prisma = makePrismaNewsletterMock();
     const emailService = makeEmailService();
     // @ts-expect-error mock
@@ -242,7 +258,7 @@ describe('NewsletterService — correos de double opt-in', () => {
     );
   });
 
-  it('no envía confirmación cuando el double opt-in está apagado', async () => {
+  itTenant('no envía confirmación cuando el double opt-in está apagado', async () => {
     const prisma = makePrismaNewsletterMock();
     const emailService = makeEmailService();
     // @ts-expect-error mock
@@ -258,7 +274,7 @@ describe('NewsletterService — correos de double opt-in', () => {
     expect(emailService.send).not.toHaveBeenCalled();
   });
 
-  it('envía la bienvenida con enlace de baja al confirmar', async () => {
+  itTenant('envía la bienvenida con enlace de baja al confirmar', async () => {
     const prisma = makePrismaNewsletterMock();
     const emailService = makeEmailService();
     const rawToken = 'a'.repeat(64);
@@ -284,7 +300,7 @@ describe('NewsletterService — correos de double opt-in', () => {
     );
   });
 
-  it('un fallo de correo no cancela el alta', async () => {
+  itTenant('un fallo de correo no cancela el alta', async () => {
     const prisma = makePrismaNewsletterMock();
     const emailService = {
       send: jest.fn(async () => {

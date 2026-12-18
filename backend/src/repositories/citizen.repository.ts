@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
 import { normalizePhoneForStorage } from '../utils/phone-normalizer';
+import { requireTenantId } from '../database/tenant-context';
 
 const citizenSelect = {
   id: true,
@@ -92,12 +93,14 @@ export class CitizenRepository {
   async findByPhone(rawPhone: string): Promise<Citizen | null> {
     const phone = normalizePhoneForStorage(rawPhone);
     return this.prisma.citizen.findUnique({
-      where: { phone },
+      where: { tenantId_phone: { tenantId: requireTenantId(), phone } },
     });
   }
 
   async findByNormalizedPhone(phone: string): Promise<Citizen | null> {
-    return this.prisma.citizen.findUnique({ where: { phone } });
+    return this.prisma.citizen.findUnique({
+      where: { tenantId_phone: { tenantId: requireTenantId(), phone } },
+    });
   }
 
   async findByEmailInsensitive(email: string): Promise<Citizen | null> {
@@ -161,6 +164,7 @@ export class CitizenRepository {
   }): Promise<CitizenRecord> {
     return this.prisma.citizen.create({
       data: {
+        tenantId: requireTenantId(),
         phone: data.phone,
         name: data.name,
         lastName: data.lastName,
@@ -243,7 +247,7 @@ export class CitizenRepository {
     assignedById?: string,
   ): Promise<CitizenTagWithTag> {
     return this.prisma.citizenTag.create({
-      data: { citizenId, tagId, assignedById },
+      data: { tenantId: requireTenantId(), citizenId, tagId, assignedById },
       include: { tag: { select: tagSelect } },
     });
   }
@@ -342,6 +346,7 @@ export class CitizenRepository {
     try {
       return await this.prisma.citizen.create({
         data: {
+          tenantId: requireTenantId(),
           phone,
           name: nameParts[0],
           lastName: nameParts.slice(1).join(' ') || undefined,

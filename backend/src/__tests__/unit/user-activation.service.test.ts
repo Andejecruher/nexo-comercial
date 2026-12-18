@@ -19,6 +19,7 @@ const invitation = (overrides: Record<string, unknown> = {}) => {
   const expiresAt = new Date(Date.now() + 60_000);
   return {
     id: 'invitation-1',
+    tenantId: '11111111-1111-4111-8111-111111111111',
     userId: 'user-1',
     tokenHash: 'hash',
     status: 'sent',

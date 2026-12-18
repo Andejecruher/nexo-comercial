@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import type { SeedPrisma } from '../shared/utils';
 import {
   neighborhoodMatchKey,
   normalizeNeighborhoodName,
@@ -6055,7 +6055,7 @@ const NEIGHBORHOOD_NAMES: readonly {
   },
 ];
 
-export async function seedNeighborhoods(prisma: PrismaClient): Promise<void> {
+export async function seedNeighborhoods(prisma: SeedPrisma): Promise<void> {
   let created = 0;
 
   for (const rawName of NEIGHBORHOOD_NAMES) {

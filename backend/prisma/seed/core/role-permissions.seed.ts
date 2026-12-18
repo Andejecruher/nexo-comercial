@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import type { SeedPrisma } from '../shared/utils';
 import {
   PERMISSIONS,
   slugsForGroup,
@@ -44,7 +44,7 @@ function buildMatrix(): Readonly<Record<string, readonly string[]>> {
 
 const MATRIX = buildMatrix();
 
-export async function seedRolePermissions(prisma: PrismaClient): Promise<void> {
+export async function seedRolePermissions(prisma: SeedPrisma): Promise<void> {
   const roles = await prisma.role.findMany({ select: { id: true, slug: true } });
   const permissions = await prisma.permission.findMany({ select: { id: true, slug: true } });
 

@@ -15,6 +15,7 @@ import { TemplateStatusService } from '../services/templates/template-status.ser
 import { templateInputSchema } from '../services/templates/template.schemas';
 import { parseMultipartForm } from '../utils/multipart';
 import { AppError, ValidationError } from '../utils/app-error';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 function parseInput(body: unknown) {
   const result = templateInputSchema.safeParse(body);
@@ -34,10 +35,9 @@ export function createTemplatesRouter(prisma: PrismaService): Router {
   const router = Router();
   const service = new TemplateManagementService(prisma);
   const updates = new TemplateStatusService(prisma);
-  router.use(
-    authMiddleware,
-    requireAnyPermission(prisma, ['plantillas.view', 'conversaciones.update']),
-  );
+  router.use(authMiddleware);
+  router.use(createTenantContextMiddleware(prisma));
+  router.use(requireAnyPermission(prisma, ['plantillas.view', 'conversaciones.update']));
   router.get(
     '/lines',
     route(async (_req, res) => {

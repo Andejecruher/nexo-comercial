@@ -19,6 +19,7 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import { NextFunction, Request, Response, type RequestHandler } from 'express';
+import { runAsSystem } from '../database/tenant-context';
 import { getCommunicationLineCached } from '../services/communication-line-cache.service';
 import { validateHmacSignature } from '../utils/hmac-validator';
 
@@ -81,9 +82,10 @@ export function createMetaSignatureMiddleware(prisma: PrismaClient): RequestHand
         res.status(401).json({ error: 'Invalid communication line' });
         return;
       }
-      const otherLine = await getCommunicationLineCached(prisma, {
-        externalIdentifier: identifier,
-      });
+      const otherLine = await runAsSystem(
+        () => getCommunicationLineCached(prisma, { externalIdentifier: identifier }),
+        'webhook:signature-line',
+      );
       if (
         !otherLine?.whatsappAppSecret ||
         !validateHmacSignature(reqWithRawBody.rawBody, signature, otherLine.whatsappAppSecret)
@@ -108,10 +110,14 @@ export function createMetaSignatureMiddleware(prisma: PrismaClient): RequestHand
           res.status(401).json({ error: 'Invalid WABA identifier' });
           return;
         }
-        const lines = await prisma.communicationLine.findMany({
-          where: { channel: 'whatsapp', isActive: true, whatsappBusinessAccountId: entry.id },
-          select: { whatsappAppSecret: true },
-        });
+        const lines = await runAsSystem(
+          () =>
+            prisma.communicationLine.findMany({
+              where: { channel: 'whatsapp', isActive: true, whatsappBusinessAccountId: entry.id },
+              select: { whatsappAppSecret: true },
+            }),
+          'webhook:signature-waba-lines',
+        );
         if (
           !lines.some(
             (line) =>
@@ -137,9 +143,10 @@ export function createMetaSignatureMiddleware(prisma: PrismaClient): RequestHand
       next();
       return;
     }
-    const line = await getCommunicationLineCached(prisma, {
-      externalIdentifier: extId,
-    });
+    const line = await runAsSystem(
+      () => getCommunicationLineCached(prisma, { externalIdentifier: extId }),
+      'webhook:signature-line',
+    );
 
     const appSecret = line?.whatsappAppSecret;
 

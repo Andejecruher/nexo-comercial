@@ -7,6 +7,7 @@ import { paginate } from '../middlewares/pagination';
 import type { AuditService } from '../services/audit.service';
 import type { DepartmentsService } from '../services/departments.service';
 import type { PrismaService } from '../services/prisma.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createDepartmentsRouter(
   departmentsService: DepartmentsService,
@@ -17,6 +18,7 @@ export function createDepartmentsRouter(
   const ctrl = new DepartmentsController(departmentsService, audit);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

@@ -6,6 +6,7 @@ import {
 } from '../../services/realtime/message-event.builder';
 import { serializeOutboxPayload } from '../../services/events/outbox-payload';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
+import { requireTenantId } from '../../database/tenant-context';
 import { ConversationChannel, MessageDirection, MessageType } from '@prisma/client';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
@@ -232,7 +233,12 @@ export class AIService {
         this.deps.prisma,
         notifier,
         async (tx) => {
-          if (await tx.message.findUnique({ where: { idempotencyKey } })) return;
+          if (
+            await tx.message.findUnique({
+              where: { tenantId_idempotencyKey: { tenantId: requireTenantId(), idempotencyKey } },
+            })
+          )
+            return;
           const context = await tx.conversation.findUniqueOrThrow({
             where: { id: conversationId },
             include: { meta: true, citizen: true },
@@ -262,6 +268,7 @@ export class AIService {
               .attachMessageToTicket(active.id, message.id);
           await tx.outboxEvent.create({
             data: {
+              tenantId: requireTenantId(),
               phone: execution.phone,
               conversationId,
               idempotencyKey,

@@ -28,6 +28,7 @@ import { WebsocketGatewayService } from '../../services/realtime/websocket-gatew
 import { RealtimeApiSubscriber } from '../../services/realtime/realtime-api-subscriber.service';
 import { createPubSubRouter } from '../../routes/pubsub.routes';
 import { PubSubRealtimeTransport } from '../../services/realtime/pubsub-realtime-transport.service';
+import { runWithTenant } from '../../database/tenant-context';
 
 jest.setTimeout(30_000);
 
@@ -41,11 +42,26 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
   let phone: string;
   const externalLine = `realtime-${randomUUID()}`;
   let lineId: string;
+  let tenantId: string;
   beforeAll(async () => {
+    const tenant = await prisma.tenant.create({
+      data: {
+        name: 'Jest realtime ingress',
+        slug: `jest-realtime-${randomUUID().slice(0, 8)}`,
+        contactEmail: 'realtime@example.test',
+        timezone: 'America/Mexico_City',
+        currency: 'MXN',
+        status: 'active',
+      },
+      select: { id: true },
+    });
+    tenantId = tenant.id;
     lineId = (
-      await prisma.communicationLine.create({
-        data: { displayName: 'Realtime fixture', externalIdentifier: externalLine },
-      })
+      await runWithTenant(tenantId, () =>
+        prisma.communicationLine.create({
+          data: { displayName: 'Realtime fixture', externalIdentifier: externalLine },
+        }),
+      )
     ).id;
   });
   const dispatcher = {
@@ -90,11 +106,15 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     env.BATCHING_MAX_WAIT_MS = 30000;
   });
   afterAll(async () => {
-    await prisma.communicationLine.update({ where: { id: lineId }, data: { isActive: false } });
+    await runWithTenant(tenantId, () =>
+      prisma.communicationLine.update({ where: { id: lineId }, data: { isActive: false } }),
+    );
+    await prisma.tenant.deleteMany({ where: { id: tenantId } });
     await prisma.disconnect();
   });
 
-  it('publishes the visible message and a real ticket before the 5s window or any AI call', async () => {
+  it('publishes the visible message and a real ticket before the 5s window or any AI call', () =>
+    runWithTenant(tenantId, async () => {
     const message = input();
     const inbox = await ingress.ingest(message, 'ingress-test');
     await batch.enqueue(message, inbox.id);
@@ -127,9 +147,10 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
         })
       ).every((event) => event.status === 'published'),
     ).toBe(true);
-  });
+    }));
 
-  it('deduplicates concurrent webhook retries in one transactionally consistent ingress', async () => {
+  it('deduplicates concurrent webhook retries in one transactionally consistent ingress', () =>
+    runWithTenant(tenantId, async () => {
     const message = input();
     const [a, b] = await Promise.all([ingress.ingest(message, 'a'), ingress.ingest(message, 'b')]);
     expect(a.messageId).toBe(b.messageId);
@@ -141,9 +162,10 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
         where: { conversationId: stored.conversationId, status: 'OPEN' },
       }),
     ).toBe(1);
-  });
+    }));
 
-  it('publishes an AI tool reply only after its message, ticket association and WhatsApp outbox commit', async () => {
+  it('publishes an AI tool reply only after its message, ticket association and WhatsApp outbox commit', () =>
+    runWithTenant(tenantId, async () => {
     const inbound = await ingress.ingest(input(), 'reply-seed');
     const original = await prisma.message.findUniqueOrThrow({ where: { id: inbound.messageId! } });
     const key = 'reply-' + randomUUID();
@@ -155,7 +177,7 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
             ticketId_messageId: { ticketId: original.ticketId!, messageId: event.messagePatch.id },
           },
         });
-        const outbox = await prisma.outboxEvent.findUnique({ where: { idempotencyKey: key } });
+        const outbox = await prisma.outboxEvent.findUnique({ where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: key } } });
         committed.push(Boolean(association && outbox));
       }
     });
@@ -183,9 +205,10 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
         })
       ).actorType,
     ).toBe('BOT');
-  });
+    }));
 
-  it('keeps an AI reply on its originating ticket when another case opens during generation', async () => {
+  it('keeps an AI reply on its originating ticket when another case opens during generation', () =>
+    runWithTenant(tenantId, async () => {
     const inbound = await ingress.ingest(input('first case'), 'origin');
     const original = await prisma.message.findUniqueOrThrow({ where: { id: inbound.messageId! } });
     await tickets.closeTicket(original.ticketId!);
@@ -224,11 +247,12 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
       },
     );
     expect(
-      (await prisma.message.findUniqueOrThrow({ where: { idempotencyKey: key } })).ticketId,
+      (await prisma.message.findUniqueOrThrow({ where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: key } } })).ticketId,
     ).toBe(original.ticketId);
-  });
+    }));
 
-  it('keeps future pending fragments out of AI history while retaining completed turns and replies', async () => {
+  it('keeps future pending fragments out of AI history while retaining completed turns and replies', () =>
+    runWithTenant(tenantId, async () => {
     const previous = await ingress.ingest(input('completed turn'), 'previous');
     const pending = await ingress.ingest(input('successor turn'), 'future');
     await prisma.inboxEvent.update({ where: { id: previous.id }, data: { status: 'processed' } });
@@ -255,9 +279,10 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
         })
       ).map((row) => row.id),
     ).toContain(pending.messageId);
-  });
+    }));
 
-  it('does not publish an event from an aborted transaction', async () => {
+  it('does not publish an event from an aborted transaction', () =>
+    runWithTenant(tenantId, async () => {
     const inbox = await ingress.ingest(input(), 'seed');
     const original = await prisma.message.findUniqueOrThrow({ where: { id: inbox.messageId! } });
     publish.mockClear();
@@ -287,9 +312,10 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     ).rejects.toThrow('abort');
     expect(publish).not.toHaveBeenCalled();
     expect(await prisma.message.count({ where: { externalMessageId: externalId } })).toBe(0);
-  });
+    }));
 
-  it('recovers committed events after transport failure without Scheduler or Cloud Tasks notifications', async () => {
+  it('recovers committed events after transport failure without Scheduler or Cloud Tasks notifications', () =>
+    runWithTenant(tenantId, async () => {
     publish.mockRejectedValue(new Error('transport unavailable'));
     const inbox = await ingress.ingest(input(), 'recovery');
     const message = await prisma.message.findUniqueOrThrow({ where: { id: inbox.messageId! } });
@@ -304,30 +330,32 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     expect(
       await prisma.realtimeOutboxEvent.count({ where: { id: { in: ids }, status: 'published' } }),
     ).toBe(3);
-  });
+    }));
 
-  it('caps the DB window at 30s rather than extending it to last arrival plus 5s', async () => {
+  it('caps the DB window at 30s rather than extending it to last arrival plus 5s', () =>
+    runWithTenant(tenantId, async () => {
     const message = input();
     const inbox = await ingress.ingest(message, 'cap');
     await batch.enqueue(message, inbox.id);
     const opened = new Date(Date.now() - 28_000);
-    await prisma.batchWindow.update({ where: { phone }, data: { windowOpenedAt: opened } });
+    await prisma.batchWindow.update({ where: { tenantId_phone: { tenantId, phone } }, data: { windowOpenedAt: opened } });
     await batch.enqueue(message, inbox.id);
-    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
+    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
     expect(window.batchReadyAt!.getTime()).toBeLessThanOrEqual(opened.getTime() + 30_000);
     expect(window.batchReadyAt!.getTime()).toBeGreaterThan(opened.getTime() + 29_000);
-  });
+    }));
 
-  it('seals an elapsed window before a later arrival when its worker has not started', async () => {
+  it('seals an elapsed window before a later arrival when its worker has not started', () =>
+    runWithTenant(tenantId, async () => {
     const first = input('old window');
     const oldInbox = await ingress.ingest(first, 'old');
     await batch.enqueue(first, oldInbox.id);
-    const oldWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
-    await prisma.$executeRaw`UPDATE batch_windows SET batch_ready_at = clock_timestamp() WHERE phone = ${phone}`;
+    const oldWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
+    await prisma.$executeRaw`UPDATE batch_windows SET batch_ready_at = clock_timestamp() WHERE tenant_id = ${tenantId}::uuid AND phone = ${phone}`;
     const second = input('successor');
     const newInbox = await ingress.ingest(second, 'new');
     await batch.enqueue(second, newInbox.id);
-    const currentWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
+    const currentWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
     expect(currentWindow.batchGeneration).toBe(oldWindow.batchGeneration + 1);
     expect(
       (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: oldInbox.id } })).batchGeneration,
@@ -341,9 +369,10 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     await batch.processBatch(phone, oldWindow.batchGeneration);
     const fragments = handleBatch.mock.calls[0][1] as ParsedWebhookMessage[];
     expect(fragments.map((fragment) => fragment.wamid)).toEqual([first.wamid]);
-  });
+    }));
 
-  it('prevents a late publisher from finalizing a newer owner claim', async () => {
+  it('prevents a late publisher from finalizing a newer owner claim', () =>
+    runWithTenant(tenantId, async () => {
     const inbox = await ingress.ingest(input(), 'owner');
     const id = inbox.messageId!;
     await prisma.realtimeOutboxEvent.update({
@@ -362,15 +391,16 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
       lockedBy: 'new-owner',
       publishedAt: null,
     });
-  });
+    }));
 
-  it('dead letters exhausted fragments and releases the next generation after retiring the failed claim', async () => {
+  it('dead letters exhausted fragments and releases the next generation after retiring the failed claim', () =>
+    runWithTenant(tenantId, async () => {
     const first = input('exhausted');
     const inbox = await ingress.ingest(first, 'exhausted');
     await batch.enqueue(first, inbox.id);
-    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
+    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
     await prisma.inboxEvent.update({ where: { id: inbox.id }, data: { retryCount: 5 } });
-    await prisma.batchWindow.update({ where: { phone }, data: { batchReadyAt: new Date() } });
+    await prisma.batchWindow.update({ where: { tenantId_phone: { tenantId, phone } }, data: { batchReadyAt: new Date() } });
     handleBatch.mockRejectedValueOnce(new Error('unavailable'));
     await expect(batch.processBatch(phone, window.batchGeneration)).rejects.toThrow('unavailable');
     expect((await prisma.inboxEvent.findUniqueOrThrow({ where: { id: inbox.id } })).status).toBe(
@@ -380,23 +410,24 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     const successor = input('next generation');
     const nextInbox = await ingress.ingest(successor, 'next');
     await batch.enqueue(successor, nextInbox.id);
-    const nextWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
-    await prisma.batchWindow.update({ where: { phone }, data: { batchReadyAt: new Date() } });
+    const nextWindow = await prisma.batchWindow.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
+    await prisma.batchWindow.update({ where: { tenantId_phone: { tenantId, phone } }, data: { batchReadyAt: new Date() } });
     await batch.processBatch(phone, nextWindow.batchGeneration);
     expect(
       (await prisma.inboxEvent.findUniqueOrThrow({ where: { id: nextInbox.id } })).status,
     ).toBe('processed');
-  });
+    }));
 
-  it('keeps failed-batch membership stable while new fragments form a successor window', async () => {
+  it('keeps failed-batch membership stable while new fragments form a successor window', () =>
+    runWithTenant(tenantId, async () => {
     const first = input('uno');
     const second = input('dos');
     for (const message of [first, second]) {
       const inbox = await ingress.ingest(message, 'batch');
       await batch.enqueue(message, inbox.id);
     }
-    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { phone } });
-    await prisma.batchWindow.update({ where: { phone }, data: { batchReadyAt: new Date() } });
+    const window = await prisma.batchWindow.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
+    await prisma.batchWindow.update({ where: { tenantId_phone: { tenantId, phone } }, data: { batchReadyAt: new Date() } });
     let fail!: (error: Error) => void;
     handleBatch.mockImplementationOnce(
       () =>
@@ -423,7 +454,7 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     expect((await prisma.inboxEvent.findUniqueOrThrow({ where: { id: inbox.id } })).status).toBe(
       'pending',
     );
-  });
+    }));
 
   (process.env.PUBSUB_EMULATOR_HOST ? it : it.skip)(
     'delivers eager ingress through real Pub/Sub, the push handler and two Socket.IO replicas',

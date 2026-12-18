@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
+import { requireTenantId } from '../database/tenant-context';
 
 const tagSelect = {
   id: true,
@@ -61,7 +62,7 @@ export class TagRepository {
 
   async create(data: { name: string; description?: string; color?: string }): Promise<TagRecord> {
     return this.prisma.tag.create({
-      data,
+      data: { ...data, tenantId: requireTenantId() },
       select: tagSelect,
     });
   }

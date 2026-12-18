@@ -9,6 +9,8 @@ import { TicketService } from '../../services/tickets/ticket.service';
 import { AgentRegistry } from '../../ai/registry/agent.registry';
 import { MessageService } from '../../services/message.service';
 import type { ParsedWebhookMessage } from '../../utils/wa-message-parser';
+import { runWithTenant } from '../../database/tenant-context';
+import { createPostgresTestTenant } from './support/test-tenant';
 
 describe('WhatsApp line isolation — real PostgreSQL', () => {
   const prisma = new PrismaClient();
@@ -23,33 +25,42 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
   const agentIds: string[] = [];
   let a: { id: string; externalIdentifier: string };
   let b: typeof a;
+  let tenantId: string;
 
   beforeAll(async () => {
-    for (const label of ['A', 'B']) {
-      const agent = await prisma.aiAgent.create({
-        data: {
-          slug: `isolation-${randomUUID()}`,
-          name: label,
-          provider: 'openai',
-          model: `model-${label}`,
-        },
-      });
-      agentIds.push(agent.id);
-      const line = await prisma.communicationLine.create({
-        data: {
-          displayName: label,
-          externalIdentifier: randomUUID(),
-          agentId: agent.id,
-          aiEnabled: true,
-        },
-      });
-      lineIds.push(line.id);
-      if (label === 'A') a = line;
-      else b = line;
-    }
+    tenantId = (await createPostgresTestTenant(prisma, 'jest-line-isolation')).id;
+    await runWithTenant(tenantId, async () => {
+      for (const label of ['A', 'B']) {
+        const agent = await prisma.aiAgent.create({
+          data: {
+            tenantId,
+            slug: `isolation-${randomUUID()}`,
+            name: label,
+            provider: 'openai',
+            model: `model-${label}`,
+          },
+        });
+        agentIds.push(agent.id);
+        const line = await prisma.communicationLine.create({
+          data: {
+            tenantId,
+            displayName: label,
+            externalIdentifier: randomUUID(),
+            agentId: agent.id,
+            aiEnabled: true,
+          },
+        });
+        lineIds.push(line.id);
+        if (label === 'A') a = line;
+        else b = line;
+      }
+    });
   });
   afterAll(async () => {
-    const citizens = await prisma.citizen.findMany({ where: { phone: { in: createdPhones } } });
+    await runWithTenant(tenantId, async () => {
+    const citizens = await prisma.citizen.findMany({
+      where: { tenantId, phone: { in: createdPhones } },
+    });
     const conversations = await prisma.conversation.findMany({
       where: { citizenId: { in: citizens.map((c) => c.id) } },
     });
@@ -61,7 +72,9 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
     await prisma.inboxEvent.deleteMany({ where: { phone: { in: createdPhones } } });
     await prisma.citizen.deleteMany({ where: { id: { in: citizens.map((c) => c.id) } } });
     await prisma.communicationLine.deleteMany({ where: { id: { in: lineIds } } });
-    await prisma.aiAgent.deleteMany({ where: { id: { in: agentIds } } });
+    await prisma.aiAgent.deleteMany({ where: { tenantId, id: { in: agentIds } } });
+    });
+    await prisma.tenant.deleteMany({ where: { id: tenantId } });
     await prisma.$disconnect();
   });
   function input(line: typeof a, text: string, contact = phone): ParsedWebhookMessage {
@@ -86,7 +99,8 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
     return prisma.message.findUniqueOrThrow({ where: { id: event.messageId! } });
   }
 
-  it('A → B → A preserves both inboxes, messages, ticket ownership and realtime line IDs', async () => {
+  it('A → B → A preserves both inboxes, messages, ticket ownership and realtime line IDs', () =>
+    runWithTenant(tenantId, async () => {
     const first = await ingest(a, 'only A');
     const second = await ingest(b, 'only B');
     const third = await ingest(a, 'back to A');
@@ -120,15 +134,16 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
         data: { communicationLineId: b.id },
       }),
     ).rejects.toThrow();
-  });
+    }));
 
-  it('duplicate and simultaneous webhooks preserve exactly one message per wamid and one conversation per line', async () => {
+  it('duplicate and simultaneous webhooks preserve exactly one message per wamid and one conversation per line', () =>
+    runWithTenant(tenantId, async () => {
     const contact = `521${Date.now()}99`;
     createdPhones.push(contact);
     const one = input(a, 'concurrent A', contact);
     const two = input(b, 'concurrent B', contact);
     await Promise.all([one, two, one, two].map((event) => ingestion.ingest(event, randomUUID())));
-    const citizen = await prisma.citizen.findUniqueOrThrow({ where: { phone: contact } });
+    const citizen = await prisma.citizen.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone: contact } } });
     const rows = await prisma.conversation.findMany({
       where: { citizenId: citizen.id },
       include: { messages: true },
@@ -141,13 +156,15 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
       repo.findOrCreateCanonical(citizen.id, { communicationLineId: a.id }),
     ]);
     expect(left.id).toBe(right.id);
-  });
+    }));
 
-  it('preserves an indexed line scope when recovering a missing meta row', async () => {
-    const citizen = await prisma.citizen.create({ data: { phone: `521${Date.now()}77` } });
+  it('preserves an indexed line scope when recovering a missing meta row', () =>
+    runWithTenant(tenantId, async () => {
+    const citizen = await prisma.citizen.create({ data: { tenantId, phone: `521${Date.now()}77` } });
     createdPhones.push(citizen.phone!);
     const conversation = await prisma.conversation.create({
       data: {
+        tenantId,
         citizenId: citizen.id,
         communicationLineId: a.id,
         status: 'open',
@@ -169,10 +186,11 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
     const context = await repo.getConversationContext(conversation.id);
     expect(context?.communicationLineId).toBe(a.id);
     expect(context?.meta?.communicationLineId).toBe(a.id);
-  });
+    }));
 
-  it('rejects ambiguous line-less resolution and preserves multimedia metadata on each line', async () => {
-    const citizen = await prisma.citizen.findUniqueOrThrow({ where: { phone } });
+  it('rejects ambiguous line-less resolution and preserves multimedia metadata on each line', () =>
+    runWithTenant(tenantId, async () => {
+    const citizen = await prisma.citizen.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
     await expect(repo.findOrCreateCanonical(citizen.id)).rejects.toThrow('Selecciona la línea');
     for (const line of [a, b]) {
       const event = input(line, '');
@@ -196,10 +214,11 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
         (await repo.getConversationContext(message.conversationId))?.meta?.communicationLineId,
       ).toBe(line.id);
     }
-  });
+    }));
 
-  it('same-line first-create race resolves one winner while different lines create independent rows', async () => {
-    const citizen = await prisma.citizen.create({ data: { phone: `521${Date.now()}88` } });
+  it('same-line first-create race resolves one winner while different lines create independent rows', () =>
+    runWithTenant(tenantId, async () => {
+    const citizen = await prisma.citizen.create({ data: { tenantId, phone: `521${Date.now()}88` } });
     createdPhones.push(citizen.phone!);
     const [one, two, other] = await Promise.all([
       repo.findOrCreateCanonical(citizen.id, { communicationLineId: a.id }),
@@ -217,10 +236,11 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
       one.id,
     );
     expect((await repo.getConversationContext(other.id))?.meta?.flowState).toBe('BOT_FLOW');
-  });
+    }));
 
-  it('resolves distinct agents and reads AI history only from the requested conversation', async () => {
-    await prisma.inboxEvent.updateMany({ where: { phone }, data: { status: 'processed' } });
+  it('resolves distinct agents and reads AI history only from the requested conversation', () =>
+    runWithTenant(tenantId, async () => {
+    await prisma.inboxEvent.updateMany({ where: { tenantId, phone }, data: { status: 'processed' } });
     // A contact number may also be a configured business line. The explicit
     // receiver must still select B, regardless of a phone lookup matching A.
     await prisma.communicationLine.update({
@@ -246,7 +266,7 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
       });
       expect(agent?.agent.name).toBe(label);
       expect(agent?.agent.model).toBe(`model-${label}`);
-      const citizen = await prisma.citizen.findUniqueOrThrow({ where: { phone } });
+      const citizen = await prisma.citizen.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
       const conversation = await repo.findOrCreateCanonical(citizen.id, {
         communicationLineId: line.id,
       });
@@ -262,16 +282,17 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
       expect(history.every((m) => owned.some((row) => row.id === m.id))).toBe(true);
       expect(history.some((m) => m.body === `only ${label === 'A' ? 'B' : 'A'}`)).toBe(false);
     }
-  });
+    }));
 
-  it('outgoing replies use their conversation line and retain independent histories', async () => {
+  it('outgoing replies use their conversation line and retain independent histories', () =>
+    runWithTenant(tenantId, async () => {
     const user = await prisma.user.create({
       data: { email: `${randomUUID()}@audit.test`, fullName: 'Audit', hashedPassword: 'test' },
     });
     try {
       const enqueue = jest.fn(async (..._args: unknown[]) => undefined);
       const service = new MessageService(messages, { enqueue } as never, undefined, db);
-      const citizen = await prisma.citizen.findUniqueOrThrow({ where: { phone } });
+      const citizen = await prisma.citizen.findUniqueOrThrow({ where: { tenantId_phone: { tenantId, phone } } });
       for (const line of [a, b]) {
         const conversation = await repo.findOrCreateCanonical(citizen.id, {
           communicationLineId: line.id,
@@ -295,5 +316,5 @@ describe('WhatsApp line isolation — real PostgreSQL', () => {
     } finally {
       await prisma.user.delete({ where: { id: user.id } });
     }
-  });
+    }));
 });

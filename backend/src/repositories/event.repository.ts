@@ -5,6 +5,7 @@ import {
   RegistrationStatus,
 } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
+import { requireTenantId } from '../database/tenant-context';
 
 const eventSelect = {
   id: true,
@@ -46,11 +47,17 @@ export class EventRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async findBySlug(slug: string): Promise<{ id: string } | null> {
-    return this.prisma.event.findUnique({ where: { slug }, select: { id: true } });
+    return this.prisma.event.findUnique({
+      where: { tenantId_slug: { tenantId: requireTenantId(), slug } },
+      select: { id: true },
+    });
   }
 
-  async create(data: Prisma.EventUncheckedCreateInput): Promise<EventRecord> {
-    return this.prisma.event.create({ data, select: eventSelect });
+  async create(data: Omit<Prisma.EventUncheckedCreateInput, 'tenantId'>): Promise<EventRecord> {
+    return this.prisma.event.create({
+      data: { ...data, tenantId: requireTenantId() },
+      select: eventSelect,
+    });
   }
 
   async list(params: {
@@ -161,6 +168,7 @@ export class EventRepository {
   async createInvitedRegistration(eventId: string, citizenId: string): Promise<void> {
     await this.prisma.eventRegistration.create({
       data: {
+        tenantId: requireTenantId(),
         eventId,
         citizenId,
         registrationStatus: RegistrationStatus.invited,

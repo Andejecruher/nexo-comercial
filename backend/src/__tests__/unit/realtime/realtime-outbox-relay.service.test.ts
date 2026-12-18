@@ -35,6 +35,7 @@ function buildDurableEvent(eventId?: string): RealtimeDurableEvent {
 
 type ClaimedRow = {
   id: string;
+  tenantId: string;
   payload: Record<string, unknown>;
   attempts: number;
 };
@@ -100,6 +101,7 @@ describe('RealtimeOutboxRelay', () => {
     const event = buildDurableEvent();
     const row: ClaimedRow = {
       id: event.eventId,
+      tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event as unknown as Record<string, unknown>,
       attempts: 0,
     };
@@ -139,6 +141,7 @@ describe('RealtimeOutboxRelay', () => {
     const event = buildDurableEvent();
     const row: ClaimedRow = {
       id: event.eventId,
+      tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event as unknown as Record<string, unknown>,
       attempts: 0,
     };
@@ -170,6 +173,7 @@ describe('RealtimeOutboxRelay', () => {
     const event = buildDurableEvent();
     const row: ClaimedRow = {
       id: event.eventId,
+      tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event as unknown as Record<string, unknown>,
       attempts: QUEUE_CONFIG.MAX_RETRIES,
     };
@@ -200,6 +204,7 @@ describe('RealtimeOutboxRelay', () => {
     queryRawMock.mockResolvedValueOnce([
       {
         id: '550e8400-e29b-41d4-a716-446655440030',
+        tenantId: '11111111-1111-4111-8111-111111111111',
         payload: { invalid: true },
         attempts: 2,
       },
@@ -230,6 +235,7 @@ describe('RealtimeOutboxRelay', () => {
     const event = buildDurableEvent();
     const row: ClaimedRow = {
       id: event.eventId,
+      tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event as unknown as Record<string, unknown>,
       attempts: QUEUE_CONFIG.MAX_RETRIES - 1,
     };
@@ -264,8 +270,18 @@ describe('RealtimeOutboxRelay', () => {
     const eventA = buildDurableEvent('550e8400-e29b-41d4-a716-446655440010');
     const eventB = buildDurableEvent('550e8400-e29b-41d4-a716-446655440020');
     queryRawMock.mockResolvedValueOnce([
-      { id: eventA.eventId, payload: eventA as unknown as Record<string, unknown>, attempts: 0 },
-      { id: eventB.eventId, payload: eventB as unknown as Record<string, unknown>, attempts: 0 },
+      {
+        id: eventA.eventId,
+        tenantId: '11111111-1111-4111-8111-111111111111',
+        payload: eventA as unknown as Record<string, unknown>,
+        attempts: 0,
+      },
+      {
+        id: eventB.eventId,
+        tenantId: '11111111-1111-4111-8111-111111111111',
+        payload: eventB as unknown as Record<string, unknown>,
+        attempts: 0,
+      },
     ]);
     publishMock.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('boom'));
 

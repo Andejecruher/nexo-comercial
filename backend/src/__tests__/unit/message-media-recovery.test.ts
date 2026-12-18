@@ -4,6 +4,7 @@ import { pipeline } from 'stream/promises';
 import { MediaValidationStream } from '../../services/media/media-validation-stream';
 import { MessageMediaService } from '../../services/media/message-media.service';
 import { GoogleProviderError } from '../../services/ine/google-auth';
+import { runWithTenant } from '../../database/tenant-context';
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=',
   'base64',
@@ -11,6 +12,7 @@ const png = Buffer.from(
 function setup() {
   const row: any = {
     id: 'att',
+    tenantId: TEST_TENANT_ID,
     messageId: 'msg',
     providerMediaId: 'media',
     communicationLineId: 'original-line',
@@ -93,7 +95,15 @@ function setup() {
     service: new MessageMediaService(prisma, provider, notifier, storage, cache),
   };
 }
-it('stores a GCS path only after stream validation and emits a fresh update event', async () => {
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
+itTenant('stores a GCS path only after stream validation and emits a fresh update event', async () => {
   const { service, storage, row, notifier, provider, cache } = setup();
   await service.reconcile();
   expect(row.processingState).toBe('stored');
@@ -112,7 +122,7 @@ it('stores a GCS path only after stream validation and emits a fresh update even
   expect(event.notificationPatch).toBeUndefined();
   expect(event.eventType).toBe('conversation.updated');
 });
-it('recovers a successful upload after database failure without downloading expired provider media or duplicating GCS objects', async () => {
+itTenant('recovers a successful upload after database failure without downloading expired provider media or duplicating GCS objects', async () => {
   const { service, prisma, provider, storage, row } = setup();
   prisma.$transaction.mockRejectedValueOnce(new Error('database unavailable'));
   await service.reconcile();
@@ -123,7 +133,7 @@ it('recovers a successful upload after database failure without downloading expi
   expect(provider.downloadMediaStream).toHaveBeenCalledTimes(1);
   expect(storage.put).toHaveBeenCalledTimes(1);
 });
-it('leaves the message intact and retries a temporary storage failure', async () => {
+itTenant('leaves the message intact and retries a temporary storage failure', async () => {
   const { service, row, storage } = setup();
   storage.put.mockRejectedValueOnce(new GoogleProviderError('GCS_UPLOAD_429', true));
   await service.reconcile();
@@ -131,7 +141,7 @@ it('leaves the message intact and retries a temporary storage failure', async ()
   expect(row.messageId).toBe('msg');
   expect(row.lastErrorCode).toBe('GCS_UPLOAD_429');
 });
-it('fails closed for a permanent format error without uploading or publishing readiness', async () => {
+itTenant('fails closed for a permanent format error without uploading or publishing readiness', async () => {
   const { service, row, provider, storage, notifier } = setup();
   provider.downloadMediaStream.mockResolvedValue(Readable.from([Buffer.from('not an image')]));
   await service.reconcile();
@@ -139,7 +149,7 @@ it('fails closed for a permanent format error without uploading or publishing re
   expect(row.storageKey).toBeUndefined();
   expect(notifier.notifyCritical).not.toHaveBeenCalled();
 });
-it('does no provider or storage work when another worker wins the claim', async () => {
+itTenant('does no provider or storage work when another worker wins the claim', async () => {
   const { service, prisma, provider, storage, cache } = setup();
   prisma.attachment.updateMany.mockImplementation(async ({ data }: any) => ({
     count: data.processingState === 'processing' ? 0 : 1,

@@ -3,6 +3,7 @@ import { env } from '../../config/env.config';
 import { InboxProcessorService } from '../../services/events/inbox-processor.service';
 import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
 import { withEnvConfig } from '../helpers/with-env';
+import { runWithTenant } from '../../database/tenant-context';
 
 function buildInboxProcessor(overrides: {
   findUnique?: unknown;
@@ -96,15 +97,18 @@ describe('Events processors — request-driven idempotency', () => {
     };
     const processor = new OutboxProcessorService(prisma as never, { send: jest.fn() } as never);
 
+    const tenantId = '11111111-1111-4111-8111-111111111111';
     await expect(
-      processor.enqueue(
-        '521100000000',
-        { type: 'text', text: { body: 'hola' } } as never,
-        'idem-key-1',
+      runWithTenant(tenantId, () =>
+        processor.enqueue(
+          '521100000000',
+          { type: 'text', text: { body: 'hola' } } as never,
+          'idem-key-1',
+        ),
       ),
     ).resolves.toBeUndefined();
     expect(prisma.outboxEvent.findUnique).toHaveBeenCalledWith({
-      where: { idempotencyKey: 'idem-key-1' },
+      where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: 'idem-key-1' } },
     });
     expect(captured?.data).toEqual(
       expect.objectContaining({

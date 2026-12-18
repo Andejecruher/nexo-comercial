@@ -83,6 +83,7 @@ app.use(
       'Authorization',
       'X-Hub-Signature-256',
       'X-Device-Id',
+      'X-Tenant-Id',
       'Idempotency-Key',
     ],
   }),

@@ -5,14 +5,16 @@ import { CampaignStatusService } from '../../services/campaigns/campaign-status.
 import { CampaignWorkerService } from '../../services/campaigns/campaign-worker.service';
 import { CampaignService } from '../../services/campaigns/campaign.service';
 import { WhatsAppLineConfigResolver } from '../../services/whatsapp/whatsapp-line-config.resolver';
+import { runWithTenant } from '../../database/tenant-context';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
+import { createPostgresTestTenant } from './support/test-tenant';
 
 // Isolated temporary schema: never migrates or deletes application tables.
 describe('campaigns — real PostgreSQL', () => {
   const database = `campaign_test_${randomUUID().replace(/-/g, '')}`;
   const userId = randomUUID(),
     lineId = randomUUID();
-  let admin: PrismaClient, prisma: PrismaClient;
+  let admin: PrismaClient, prisma: PrismaClient, tenantId: string;
   beforeEach(() => {
     jest.spyOn(CampaignMessageService.prototype, 'sync').mockResolvedValue(undefined);
   });
@@ -20,11 +22,14 @@ describe('campaigns — real PostgreSQL', () => {
     admin = new PrismaClient();
     const url = await migrateIsolatedDatabase(admin, database);
     prisma = new PrismaClient({ datasources: { db: { url: url.toString() } } });
-    await prisma.user.create({
-      data: { id: userId, email: `${userId}@example.invalid`, hashedPassword: 'test-only' },
-    });
-    await prisma.communicationLine.create({
-      data: { id: lineId, externalIdentifier: '12345', displayName: 'Test line' },
+    tenantId = (await createPostgresTestTenant(prisma, 'jest-campaigns')).id;
+    await runWithTenant(tenantId, async () => {
+      await prisma.user.create({
+        data: { id: userId, email: `${userId}@example.invalid`, hashedPassword: 'test-only' },
+      });
+      await prisma.communicationLine.create({
+        data: { id: lineId, tenantId, externalIdentifier: '12345', displayName: 'Test line' },
+      });
     });
   }, 60000);
   afterAll(async () => {
@@ -36,8 +41,10 @@ describe('campaigns — real PostgreSQL', () => {
     }
   });
   async function fixture() {
+    return runWithTenant(tenantId, async () => {
     const campaign = await prisma.campaign.create({
       data: {
+        tenantId,
         name: 'Test',
         purpose: 'Test',
         lineId,
@@ -58,11 +65,12 @@ describe('campaigns — real PostgreSQL', () => {
         idempotencyKey: randomUUID(),
         requestHash: 'test',
         consentConfirmedAt: new Date(),
-        recipients: { create: { phone: '525512345678', variables: {} } },
+        recipients: { create: { tenantId, phone: '525512345678', variables: {} } },
       },
       include: { recipients: true },
     });
     return { campaign, recipient: campaign.recipients[0] };
+    });
   }
   const payload = (recipientId: string, wamid: string, status: string) => ({
     object: 'whatsapp_business_account',
@@ -88,7 +96,8 @@ describe('campaigns — real PostgreSQL', () => {
       },
     ],
   });
-  it('handles early, duplicate and concurrent out-of-order statuses without regression', async () => {
+  it('handles early, duplicate and concurrent out-of-order statuses without regression', () =>
+    runWithTenant(tenantId, async () => {
     const { campaign, recipient } = await fixture();
     await prisma.campaignRecipient.update({
       where: { id: recipient.id },
@@ -109,8 +118,9 @@ describe('campaigns — real PostgreSQL', () => {
     const metrics = await new CampaignService(prisma as never).detail(campaign.id, 1);
     expect(metrics.counts).toEqual({ pending: 0, sent: 0, delivered: 0, read: 1, failed: 0 });
     expect(metrics.deliveredTotal).toBe(1);
-  });
-  it('claims one recipient across two workers and avoids replay after acceptance', async () => {
+    }));
+  it('claims one recipient across two workers and avoids replay after acceptance', () =>
+    runWithTenant(tenantId, async () => {
     const { campaign } = await fixture();
     jest.spyOn(WhatsAppLineConfigResolver.prototype, 'resolve').mockResolvedValue({
       messagesUrl: 'https://example.invalid',
@@ -129,11 +139,13 @@ describe('campaigns — real PostgreSQL', () => {
     await new CampaignWorkerService(prisma as never).processBatch(campaign.id);
     expect(send).toHaveBeenCalledTimes(1);
     jest.restoreAllMocks();
-  });
-  it('allows only one concurrent campaign to claim a draft attachment', async () => {
+    }));
+  it('allows only one concurrent campaign to claim a draft attachment', () =>
+    runWithTenant(tenantId, async () => {
     const [first, second] = await Promise.all([fixture(), fixture()]);
     const attachment = await prisma.campaignAttachment.create({
       data: {
+        tenantId,
         createdBy: userId,
         lineId,
         templateId: '123',
@@ -155,8 +167,9 @@ describe('campaigns — real PostgreSQL', () => {
       ),
     );
     expect(claims.reduce((total, claim) => total + claim.count, 0)).toBe(1);
-  });
-  it('moves a stale in-flight send to review and never resends it', async () => {
+    }));
+  it('moves a stale in-flight send to review and never resends it', () =>
+    runWithTenant(tenantId, async () => {
     const { campaign, recipient } = await fixture();
     await prisma.campaignRecipient.update({
       where: { id: recipient.id },
@@ -169,5 +182,5 @@ describe('campaigns — real PostgreSQL', () => {
       'needs_review',
     );
     jest.restoreAllMocks();
-  });
+    }));
 });

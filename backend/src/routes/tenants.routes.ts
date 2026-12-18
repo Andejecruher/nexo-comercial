@@ -1,6 +1,8 @@
 import { raw, Router, type ErrorRequestHandler, type RequestHandler } from 'express';
 import { paginate } from '../middlewares/pagination';
 import { authMiddleware } from '../middlewares/auth.middleware';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
+import type { PrismaService } from '../services/prisma.service';
 import { createIpWindowRateLimitMiddleware } from '../middlewares/public-ip-rate-limit.middleware';
 import { requireRole } from '../middlewares/rbac';
 import { env } from '../config/env.config';
@@ -29,6 +31,7 @@ const MULTIPART_OPTIONS = {
 } as const;
 
 type TenantModule = {
+  prisma: PrismaService;
   tenantService: TenantService;
   provisioningService: TenantProvisioningService;
   brandingService: TenantBrandingService;
@@ -153,6 +156,7 @@ export function createOwnerTenantsRouter(options: TenantModule): Router {
     options.audit,
   );
   router.use(authMiddleware);
+  router.use(createTenantContextMiddleware(options.prisma));
   router.get('/tenant', controller.getOwnerContext);
   return router;
 }
@@ -196,6 +200,9 @@ export function createTenantsRouter(options: TenantModule): Router {
   );
 
   router.use(authMiddleware, requireRole(['SUPER_ADMIN']));
+  router.use(
+    createTenantContextMiddleware(options.prisma, { allowPlatformAdminSystem: true }),
+  );
   router.get('/', paginate(), controller.list);
   router.post('/', raw(MULTIPART_OPTIONS), controller.create);
   router.get('/:id', controller.get);

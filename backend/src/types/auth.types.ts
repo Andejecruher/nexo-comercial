@@ -34,6 +34,8 @@ export interface AccessTokenPayload extends JwtLibPayload {
   fullName: string | null;
   /** Roles asignados al usuario */
   roles: PanelRole[];
+  /** Tenant activo opcional (claim de contexto multi-tenant) */
+  tenantId?: string;
   /** Tipo de token — para distinguir access vs refresh */
   type: 'access';
 }
@@ -75,6 +77,8 @@ export interface AuthenticatedUser {
   permissionsByModule?: Record<string, string[]>;
   isActive?: boolean;
   scope?: ScopeContext;
+  /** Tenant opcional transportado en el access token (claim) */
+  tenantId?: string;
 }
 
 declare global {
@@ -83,6 +87,8 @@ declare global {
     interface Request {
       user?: AuthenticatedUser;
       scope?: ScopeContext;
+      /** Tenant resuelto por tenant-context.middleware para la request actual */
+      tenantId?: string;
     }
   }
 }

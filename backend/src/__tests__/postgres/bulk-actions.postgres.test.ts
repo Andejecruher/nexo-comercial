@@ -6,12 +6,15 @@ import { BulkActionQueue } from '../../services/bulk/bulk-action-queue.service';
 import { BulkActionWorker } from '../../services/bulk/bulk-action-worker.service';
 import { BULK_PERMISSIONS } from '../../services/bulk/bulk-action.schema';
 import type { PrismaService } from '../../services/prisma.service';
+import { runWithTenant } from '../../database/tenant-context';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
+import { createPostgresTestTenant } from './support/test-tenant';
 
 // Each suite owns a fresh database; the caller database is untouched.
 const database = `bulk_test_${randomUUID().replaceAll('-', '')}`;
 const admin = new PrismaClient();
 let prisma: PrismaClient;
+let tenantId: string;
 let db: PrismaService;
 let queue: BulkActionQueue;
 const actor = randomUUID();
@@ -23,9 +26,12 @@ beforeAll(async () => {
   prisma = new PrismaClient({ datasources: { db: { url: url.toString() } } });
   db = prisma as PrismaService;
   queue = new BulkActionQueue(db);
+  tenantId = (await createPostgresTestTenant(prisma, 'jest-bulk')).id;
 }, 60000);
 beforeEach(async () => {
-  await prisma.conversationBulkJob.deleteMany({ where: { actorId: actor } });
+  await runWithTenant(tenantId, () =>
+    prisma.conversationBulkJob.deleteMany({ where: { tenantId, actorId: actor } }),
+  );
   transfer.mockReset();
   transfer.mockResolvedValue(undefined as never);
   jest
@@ -40,7 +46,8 @@ afterAll(async () => {
 });
 
 describe('durable bulk queue with PostgreSQL', () => {
-  it('persists a single job on concurrent retries and scopes results to its owner', async () => {
+  it('persists a single job on concurrent retries and scopes results to its owner', () =>
+    runWithTenant(tenantId, async () => {
     const key = randomUUID();
     const payload = { action: 'activate_bot' as const, conversation_ids: [randomUUID()] };
     const [a, b] = await Promise.all([
@@ -50,8 +57,9 @@ describe('durable bulk queue with PostgreSQL', () => {
     expect(a.job_id).toBe(b.job_id);
     expect(await prisma.conversationBulkItem.count()).toBe(1);
     await expect(queue.status(randomUUID(), a.job_id)).rejects.toThrow('no encontrado');
-  });
-  it('limits concurrent replicas to one chunk and isolates item failures', async () => {
+    }));
+  it('limits concurrent replicas to one chunk and isolates item failures', () =>
+    runWithTenant(tenantId, async () => {
     transfer.mockRejectedValueOnce(new Error('provider unavailable'));
     const job = await queue.enqueue(actor, randomUUID(), {
       action: 'activate_bot',
@@ -68,8 +76,9 @@ describe('durable bulk queue with PostgreSQL', () => {
     await makeWorker().tick();
     expect((await queue.status(actor, job.job_id)).done).toBe(true);
     expect(transfer).toHaveBeenCalledTimes(12);
-  });
-  it('marks abandoned claims uncertain without replaying their side effects', async () => {
+    }));
+  it('marks abandoned claims uncertain without replaying their side effects', () =>
+    runWithTenant(tenantId, async () => {
     await queue.enqueue(actor, randomUUID(), {
       action: 'activate_bot',
       conversation_ids: [randomUUID()],
@@ -80,5 +89,5 @@ describe('durable bulk queue with PostgreSQL', () => {
     await makeWorker().tick();
     expect(transfer).not.toHaveBeenCalled();
     expect(await prisma.conversationBulkItem.count({ where: { status: 'uncertain' } })).toBe(1);
-  });
+    }));
 });

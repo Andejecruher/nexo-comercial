@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { PrismaService } from '../services/prisma.service';
 import { AppError } from '../utils/app-error';
+import { requireTenantId } from '../database/tenant-context';
 
 export const userWithRolesSelect = {
   id: true,
@@ -62,7 +63,9 @@ export interface UpdateUserFieldsInput {
 /**
  * Repository de usuarios y roles de panel.
  *
- * Nota: en este commit solo se incorpora como base para migración gradual.
+ * Identidad global: `User`, `Role` y `PasswordReset` no llevan tenantId.
+ * Tenant-scoped: `UserRole` y `UserInvitation` se escriben con el tenant activo
+ * (`requireTenantId()`).
  */
 export class UserRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -141,15 +144,17 @@ export class UserRepository {
       });
 
       const roleIds = input.roleIds ?? [];
+      const tenantId = requireTenantId();
       if (roleIds.length > 0) {
         await tx.userRole.createMany({
-          data: roleIds.map((roleId) => ({ userId: user.id, roleId })),
+          data: roleIds.map((roleId) => ({ tenantId, userId: user.id, roleId })),
           skipDuplicates: true,
         });
       }
 
       const invitation = await tx.userInvitation.create({
         data: {
+          tenantId,
           userId: user.id,
           tokenHash: input.tokenHash,
           expiresAt: input.expiresAt,
@@ -186,6 +191,7 @@ export class UserRepository {
       });
       return tx.userInvitation.create({
         data: {
+          tenantId: requireTenantId(),
           userId: input.userId,
           tokenHash: input.tokenHash,
           expiresAt: input.expiresAt,
@@ -336,6 +342,7 @@ export class UserRepository {
 
   async createWithRoleIds(input: CreateUserWithRolesInput): Promise<UserWithRoles> {
     const created = await this.prisma.$transaction(async (tx) => {
+      const tenantId = requireTenantId();
       const user = await tx.user.create({
         data: {
           email: input.email,
@@ -349,7 +356,7 @@ export class UserRepository {
       const roleIds = input.roleIds ?? [];
       if (roleIds.length > 0) {
         await tx.userRole.createMany({
-          data: roleIds.map((roleId) => ({ userId: user.id, roleId })),
+          data: roleIds.map((roleId) => ({ tenantId, userId: user.id, roleId })),
           skipDuplicates: true,
         });
       }
@@ -381,7 +388,7 @@ export class UserRepository {
 
   async assignRole(userId: string, roleId: string) {
     return this.prisma.userRole.create({
-      data: { userId, roleId },
+      data: { tenantId: requireTenantId(), userId, roleId },
     });
   }
 
@@ -403,8 +410,9 @@ export class UserRepository {
       await tx.userRole.deleteMany({ where: { userId } });
 
       if (roleIds.length > 0) {
+        const tenantId = requireTenantId();
         await tx.userRole.createMany({
-          data: roleIds.map((roleId) => ({ userId, roleId })),
+          data: roleIds.map((roleId) => ({ tenantId, userId, roleId })),
         });
       }
     });

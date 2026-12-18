@@ -31,6 +31,14 @@ jest.mock('../../services/authorization.service', () => ({
 
 function makePrismaMock() {
   return {
+    tenantMembership: {
+      findFirst: jest.fn(async () => ({ id: 'membership-1' })),
+      findMany: jest.fn(async () => [
+        { tenantId: '11111111-1111-4111-8111-111111111111' },
+      ]),
+    },
+    tenant: { findUnique: jest.fn(async () => null) },
+    communicationLine: { findUnique: jest.fn(async () => null) },
     aiAgent: {
       findMany: jest.fn(async (): Promise<unknown[]> => [
         {

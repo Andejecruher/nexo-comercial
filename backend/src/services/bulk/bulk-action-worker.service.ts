@@ -1,4 +1,5 @@
 import { MessageType } from '@prisma/client';
+import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 import { PrismaService } from '../prisma.service';
 import { ConversationsService } from '../conversations.service';
 import { MessageService } from '../message.service';
@@ -60,75 +61,83 @@ export class BulkActionWorker {
   }
 
   async tick(chunkSize = BULK_CHUNK_SIZE): Promise<void> {
-    const claimed = await this.prisma.$transaction(async (tx) => {
-      // Serialize claims across worker replicas. Never hold this lock during domain actions.
-      const [lock] = await tx.$queryRaw<
-        { acquired: boolean }[]
-      >`SELECT pg_try_advisory_xact_lock(74623981) AS acquired`;
-      if (!lock?.acquired) return [];
-      await tx.conversationBulkItem.updateMany({
-        where: { status: 'running', claimedAt: { lt: new Date(Date.now() - 5 * 60_000) } },
-        data: {
-          status: 'uncertain',
-          error: 'Ejecución interrumpida: verificar el resultado antes de repetir',
-        },
-      });
-      if (await tx.conversationBulkItem.count({ where: { status: 'running' } })) return [];
-      // A global cooldown also bounds throughput when several worker replicas poll.
-      const latest = await tx.conversationBulkItem.findFirst({
-        where: { claimedAt: { not: null } },
-        orderBy: { claimedAt: 'desc' },
-      });
-      if (latest?.claimedAt && Date.now() - latest.claimedAt.getTime() < BULK_INTERVAL_MS)
-        return [];
-      const items = await tx.conversationBulkItem.findMany({
-        where: { status: 'pending' },
-        orderBy: [{ job: { createdAt: 'asc' } }, { id: 'asc' }],
-        take: chunkSize,
-        include: { job: true },
-      });
-      await tx.conversationBulkItem.updateMany({
-        where: { id: { in: items.map((item) => item.id) } },
-        data: { status: 'running', claimedAt: new Date() },
-      });
-      return items;
-    });
+    const claimed = await runAsSystem(
+      () =>
+        this.prisma.$transaction(async (tx) => {
+          // Serialize claims across worker replicas. Never hold this lock during domain actions.
+          const [lock] = await tx.$queryRaw<
+            { acquired: boolean }[]
+          >`SELECT pg_try_advisory_xact_lock(74623981) AS acquired`;
+          if (!lock?.acquired) return [];
+          await tx.conversationBulkItem.updateMany({
+            where: { status: 'running', claimedAt: { lt: new Date(Date.now() - 5 * 60_000) } },
+            data: {
+              status: 'uncertain',
+              error: 'Ejecución interrumpida: verificar el resultado antes de repetir',
+            },
+          });
+          if (await tx.conversationBulkItem.count({ where: { status: 'running' } })) return [];
+          // A global cooldown also bounds throughput when several worker replicas poll.
+          const latest = await tx.conversationBulkItem.findFirst({
+            where: { claimedAt: { not: null } },
+            orderBy: { claimedAt: 'desc' },
+          });
+          if (latest?.claimedAt && Date.now() - latest.claimedAt.getTime() < BULK_INTERVAL_MS)
+            return [];
+          const items = await tx.conversationBulkItem.findMany({
+            where: { status: 'pending' },
+            orderBy: [{ job: { createdAt: 'asc' } }, { id: 'asc' }],
+            take: chunkSize,
+            include: { job: true },
+          });
+          await tx.conversationBulkItem.updateMany({
+            where: { id: { in: items.map((item) => item.id) } },
+            data: { status: 'running', claimedAt: new Date() },
+          });
+          return items;
+        }),
+      'bulk-actions:claim-next-batch',
+    );
     for (const item of claimed) {
-      // Refresh the entire batch lease while progressing through slow domain services.
-      await this.prisma.conversationBulkItem.updateMany({
-        where: { id: { in: claimed.map((entry) => entry.id) }, status: 'running' },
-        data: { claimedAt: new Date() },
+      await runWithTenant(item.tenantId, async () => {
+        // Refresh the entire batch lease while progressing through slow domain services.
+        await this.prisma.conversationBulkItem.updateMany({
+          where: { id: { in: claimed.map((entry) => entry.id) }, status: 'running' },
+          data: { claimedAt: new Date() },
+        });
+        const current = await this.prisma.conversationBulkItem.findUnique({
+          where: { id: item.id },
+        });
+        if (current?.status !== 'running') return;
+        try {
+          const permissions = await new AuthorizationService(this.prisma).getUserPermissionSlugs(
+            item.job.actorId,
+          );
+          if (!BULK_PERMISSIONS.every((permission) => permissions.includes(permission)))
+            throw AppError.forbidden('Permisos revocados');
+          await this.execute(
+            BulkActionSchema.parse(item.job.payload),
+            item.conversationId,
+            item.job.actorId,
+            item.id,
+          );
+          await this.prisma.conversationBulkItem.update({
+            where: { id: item.id },
+            data: { status: 'succeeded', error: null },
+          });
+        } catch (error) {
+          await this.prisma.conversationBulkItem.update({
+            where: { id: item.id },
+            data: {
+              status: error instanceof AppError && error.statusCode < 500 ? 'failed' : 'uncertain',
+              error:
+                error instanceof AppError
+                  ? error.message
+                  : 'No se pudo confirmar el resultado; revisar antes de repetir',
+            },
+          });
+        }
       });
-      const current = await this.prisma.conversationBulkItem.findUnique({ where: { id: item.id } });
-      if (current?.status !== 'running') continue;
-      try {
-        const permissions = await new AuthorizationService(this.prisma).getUserPermissionSlugs(
-          item.job.actorId,
-        );
-        if (!BULK_PERMISSIONS.every((permission) => permissions.includes(permission)))
-          throw AppError.forbidden('Permisos revocados');
-        await this.execute(
-          BulkActionSchema.parse(item.job.payload),
-          item.conversationId,
-          item.job.actorId,
-          item.id,
-        );
-        await this.prisma.conversationBulkItem.update({
-          where: { id: item.id },
-          data: { status: 'succeeded', error: null },
-        });
-      } catch (error) {
-        await this.prisma.conversationBulkItem.update({
-          where: { id: item.id },
-          data: {
-            status: error instanceof AppError && error.statusCode < 500 ? 'failed' : 'uncertain',
-            error:
-              error instanceof AppError
-                ? error.message
-                : 'No se pudo confirmar el resultado; revisar antes de repetir',
-          },
-        });
-      }
     }
   }
 

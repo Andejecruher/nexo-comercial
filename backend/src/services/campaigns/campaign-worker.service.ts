@@ -10,6 +10,7 @@ import {
 import type { MetaTemplate } from '../templates/template-management.service';
 import { WhatsAppLineConfigResolver } from '../whatsapp/whatsapp-line-config.resolver';
 import { buildCampaignPayload } from './campaign-contract';
+import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 
 const BATCH_SIZE = 25;
 const CONCURRENCY = 5;
@@ -42,8 +43,23 @@ export class CampaignWorkerService {
   }
 
   async processBatch(id: string): Promise<BackgroundTaskResult> {
-    const campaign = await this.prisma.campaign.findUnique({ where: { id } });
+    // La tarea llega solo con el id: se resuelve el tenant de la campaña bajo
+    // contexto de sistema y luego todo el lote corre aislado por tenant.
+    const campaign = await runAsSystem(
+      () => this.prisma.campaign.findUnique({ where: { id } }),
+      'campaign-worker:load-campaign',
+    );
     if (!campaign) return 'not_found';
+    return runWithTenant(campaign.tenantId, () => this.processCampaign(campaign));
+  }
+
+  private async processCampaign(campaign: {
+    id: string;
+    lineId: string;
+    phoneNumberId: string;
+    templateSnapshot: unknown;
+  }): Promise<BackgroundTaskResult> {
+    const id = campaign.id;
     // Never replay an HTTP call whose outcome may already exist at Meta.
     await this.prisma.campaignRecipient.updateMany({
       where: {
@@ -210,12 +226,16 @@ export class CampaignWorkerService {
     let timer: NodeJS.Timeout;
     const tick = async () => {
       try {
-        const campaigns = await this.prisma.campaign.findMany({
-          where: { status: { in: ['queued', 'running', 'needs_review'] } },
-          orderBy: { updatedAt: 'asc' },
-          take: 10,
-          select: { id: true },
-        });
+        const campaigns = await runAsSystem(
+          () =>
+            this.prisma.campaign.findMany({
+              where: { status: { in: ['queued', 'running', 'needs_review'] } },
+              orderBy: { updatedAt: 'asc' },
+              take: 10,
+              select: { id: true },
+            }),
+          'campaign-worker:poll',
+        );
         for (const c of campaigns) {
           if (stopped) break;
           try {

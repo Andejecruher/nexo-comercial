@@ -204,7 +204,9 @@ function readTenantRegistrationMultipart(req: Request): {
   fields: Record<string, string>;
   logo: TenantLogoUpload | undefined;
 } {
-  const form = parseMultipartForm(req, { maxParts: 9 });
+  // 9 campos de texto + logo; holgura para que el schema estricto rechace
+  // campos desconocidos en lugar del límite del envelope.
+  const form = parseMultipartForm(req, { maxParts: 12 });
   return { fields: form.fields, logo: readLogoPart(form.files) };
 }
 

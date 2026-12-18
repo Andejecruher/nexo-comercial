@@ -21,6 +21,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
+import { requireTenantId } from '../database/tenant-context';
 
 export interface CreateMessageInput {
   conversationId: string;
@@ -171,6 +172,7 @@ export class MessageRepository {
     tx: Prisma.TransactionClient,
     input: CreateMessageInput,
   ): Promise<MessageWithSender> {
+    const tenantId = requireTenantId();
     const media = input.meta?.media as
       | {
           id?: string;
@@ -189,6 +191,7 @@ export class MessageRepository {
       : undefined;
     return tx.message.create({
       data: {
+        tenantId,
         conversationId: input.conversationId,
         ticketId: input.ticketId,
         body: input.body,
@@ -207,6 +210,7 @@ export class MessageRepository {
           ? {
               attachmentsViaMessageId: {
                 create: {
+                  tenantId,
                   storageKey: inboundMedia.id,
                   providerMediaId: inboundMedia.id,
                   communicationLineId: line?.communicationLineId,
@@ -241,6 +245,7 @@ export class MessageRepository {
     if (params.cdnUrl) assertObjectPath(params.cdnUrl);
     return this.prisma.attachment.create({
       data: {
+        tenantId: requireTenantId(),
         messageId: params.messageId,
         storageKey: params.storageKey,
         mimeType: params.mimeType,
@@ -260,7 +265,12 @@ export class MessageRepository {
 
   async findByIdempotencyKey(idempotencyKey: string): Promise<MessageWithSender | null> {
     return this.prisma.message.findUnique({
-      where: { idempotencyKey },
+      where: {
+        tenantId_idempotencyKey: {
+          tenantId: requireTenantId(),
+          idempotencyKey,
+        },
+      },
       include: { sender: { select: senderSelect } },
     });
   }
@@ -343,6 +353,7 @@ export class MessageRepository {
 
     await tx.messageStatus.create({
       data: {
+        tenantId: requireTenantId(),
         messageId: msg.id,
         wamid: params.wamid,
         status: params.status,

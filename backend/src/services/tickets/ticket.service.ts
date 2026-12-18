@@ -11,6 +11,7 @@ import { withRealtimeTransaction } from '../realtime/realtime-transaction';
  * - No se permiten duplicados en TicketMessage (idempotencia por (ticketId, messageId)).
  */
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
+import { requireTenantId } from '../../database/tenant-context';
 import {
   TicketPrismaLike,
   TicketRepository,
@@ -160,7 +161,7 @@ export class TicketService {
 
     return (
       code === 'P2002' &&
-      (message.includes('uq_tickets_folio') ||
+      (message.includes('uq_tickets_tenant_folio') ||
         message.includes('folio') ||
         targetStr.toLowerCase().includes('folio'))
     );
@@ -205,9 +206,12 @@ export class TicketService {
       // A known collision must be skipped before INSERT in an existing PG
       // transaction: a unique violation would abort the whole transaction.
       // The unique index still handles races; ingress retries the whole TX.
+      // `folio` is unique per tenant (uq_tickets_tenant_folio), never globally.
       if (
         this.inExistingTransaction &&
-        (await this.repository.transactionClient().ticket.findUnique({ where: { folio } }))
+        (await this.repository.transactionClient().ticket.findUnique({
+          where: { tenantId_folio: { tenantId: requireTenantId(), folio } },
+        }))
       ) {
         continue;
       }

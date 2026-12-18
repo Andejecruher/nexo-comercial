@@ -27,6 +27,7 @@ import { createConversationsRouter } from '../../routes/conversations.routes';
 import { createHandoverRouter } from '../../routes/handover.routes';
 import { createMessagesRouter } from '../../routes/messages.routes';
 import { createTestApp } from '../setup/test-app';
+import { createTenantResolverStub } from '../setup/tenant-stub';
 // El catálogo de permisos vive bajo prisma/seed (fuera de rootDir `src`).
 // Lo importamos a propósito para construir la matriz role→permiso sin drift.
 import {
@@ -174,7 +175,7 @@ const analyticsStub: AnalyticsController = {
   departments: okHandler,
 } as unknown as AnalyticsController;
 
-const prismaStub = {} as never;
+const prismaStub = createTenantResolverStub() as never;
 
 const app = createTestApp((_, router) => {
   router.use('/api/v1/conversations', createConversationsRouter(controllerStub, prismaStub));

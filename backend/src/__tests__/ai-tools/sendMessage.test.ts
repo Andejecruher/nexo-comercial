@@ -17,6 +17,8 @@ import { MessageDirection, MessageType } from '@prisma/client';
 import { SendMessageTool } from '../../ai/tools/send-message.tool';
 import { TicketStatus } from '../../services/tickets/ticket.types';
 import { withEnv } from '../helpers/with-env';
+import { runWithTenant } from '../../database/tenant-context';
+import { TEST_TENANT_ID } from '../../__tests__/setup/tenant-stub';
 
 function makeTicketServiceMock() {
   return {
@@ -121,25 +123,29 @@ describe('SendMessageTool', () => {
     );
   });
 
-  it('devuelve INVALID_INPUT cuando phone está ausente', async () => {
+  it('devuelve INVALID_INPUT cuando phone está ausente', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const result = await tool.execute({ body: 'Hola' });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
-  });
+    }));
 
-  it('devuelve INVALID_INPUT cuando body está vacío', async () => {
+  it('devuelve INVALID_INPUT cuando body está vacío', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const result = await tool.execute({ phone: '521234567890', body: '' });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
-  });
+    }));
 
-  it('devuelve CITIZEN_NOT_FOUND cuando no existe el ciudadano', async () => {
+  it('devuelve CITIZEN_NOT_FOUND cuando no existe el ciudadano', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     citizenRepo.findByPhone.mockResolvedValue(null);
 
     const result = await tool.execute({ phone: '521234567890', body: 'Hola' });
 
     expect(result).toMatchObject({ error: 'CITIZEN_NOT_FOUND', phone: '521234567890' });
-  });
+    }));
 
-  it('rechaza ciudadanos sin teléfono antes de crear el mensaje', async () => {
+  it('rechaza ciudadanos sin teléfono antes de crear el mensaje', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     citizenRepo.findByPhone.mockResolvedValue({ ...BASE_CITIZEN, phone: null });
 
@@ -149,9 +155,10 @@ describe('SendMessageTool', () => {
     expect(conversationRepo.findOrCreateCanonical).not.toHaveBeenCalled();
     expect(prisma.__tx.message.create).not.toHaveBeenCalled();
     expect(outboxProcessor.enqueue).not.toHaveBeenCalled();
-  });
+    }));
 
-  it('envío exitoso: crea mensaje y encola en outbox', async () => {
+  it('envío exitoso: crea mensaje y encola en outbox', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockResolvedValue(BASE_CONVERSATION);
@@ -197,9 +204,10 @@ describe('SendMessageTool', () => {
       conversationId: 'conv-001',
       isReplay: false,
     });
-  });
+    }));
 
-  it('does not expose phone or message body in debug logs', async () => {
+  it('does not expose phone or message body in debug logs', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const restore = withEnv({ LOG_LEVEL: 'debug' });
     const debugSpy = jest.spyOn(console, 'debug').mockImplementation(() => undefined);
     // @ts-ignore
@@ -224,9 +232,10 @@ describe('SendMessageTool', () => {
       debugSpy.mockRestore();
       restore();
     }
-  });
+    }));
 
-  it('usa conversationId provisto sin llamar findOrCreateCanonical', async () => {
+  it('usa conversationId provisto sin llamar findOrCreateCanonical', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     // @ts-ignore
@@ -251,9 +260,10 @@ describe('SendMessageTool', () => {
         data: expect.objectContaining({ conversationId: existingConvId }),
       }),
     );
-  });
+    }));
 
-  it('idempotencia: replay con mismo idempotencyKey no crea duplicados', async () => {
+  it('idempotencia: replay con mismo idempotencyKey no crea duplicados', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockResolvedValue(BASE_CONVERSATION);
@@ -282,9 +292,10 @@ describe('SendMessageTool', () => {
     );
 
     expect(result).toMatchObject({ isReplay: true, idempotencyKey: myKey, messageId: 'msg-001' });
-  });
+    }));
 
-  it('replay legado encuentra el mensaje por externalMessageId', async () => {
+  it('replay legado encuentra el mensaje por externalMessageId', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockResolvedValue(BASE_CONVERSATION);
@@ -314,9 +325,10 @@ describe('SendMessageTool', () => {
     );
     expect(prisma.__tx.message.create).not.toHaveBeenCalled();
     expect(result).toMatchObject({ isReplay: true, idempotencyKey: myKey, messageId: 'msg-001' });
-  });
+    }));
 
-  it('devuelve UNSUPPORTED_MESSAGE_TYPE para tipos aún no implementados', async () => {
+  it('devuelve UNSUPPORTED_MESSAGE_TYPE para tipos aún no implementados', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockResolvedValue(BASE_CONVERSATION);
@@ -328,9 +340,10 @@ describe('SendMessageTool', () => {
     });
 
     expect(result).toMatchObject({ error: 'UNSUPPORTED_MESSAGE_TYPE', messageType: 'template' });
-  });
+    }));
 
-  it('devuelve EXECUTION_ERROR si el repo falla', async () => {
+  it('devuelve EXECUTION_ERROR si el repo falla', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     citizenRepo.findByPhone.mockResolvedValue(BASE_CITIZEN);
     conversationRepo.findOrCreateCanonical.mockRejectedValue(new Error('DB timeout'));
@@ -338,7 +351,7 @@ describe('SendMessageTool', () => {
     const result = await tool.execute({ phone: '521234567890', body: 'Hola' });
 
     expect(result).toMatchObject({ error: 'EXECUTION_ERROR', message: 'DB timeout' });
-  });
+    }));
 
   describe('[Ticket] attachMessageToTicket', () => {
     function makeToolWithTicket(ticketService: ReturnType<typeof makeTicketServiceMock>) {
@@ -373,7 +386,8 @@ describe('SendMessageTool', () => {
       outboxProcessor.enqueue.mockResolvedValue(undefined);
     });
 
-    it('llama attachMessageToTicket cuando hay ticket activo y no es replay', async () => {
+    it('llama attachMessageToTicket cuando hay ticket activo y no es replay', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const ticketService = makeTicketServiceMock();
       ticketService.getActiveTicketByConversation.mockResolvedValue({
         id: 'ticket-1',
@@ -390,9 +404,10 @@ describe('SendMessageTool', () => {
       expect(ticketService.getActiveTicketByConversation).toHaveBeenCalledWith('conv-001');
       expect(ticketService.attachMessageToTicket).toHaveBeenCalledWith('ticket-1', 'msg-001');
       expect(result).toMatchObject({ isReplay: false });
-    });
+      }));
 
-    it('NO llama attachMessageToTicket cuando isReplay=true', async () => {
+    it('NO llama attachMessageToTicket cuando isReplay=true', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const ticketService = makeTicketServiceMock();
 
       // Simular outbox existente → replay path
@@ -410,9 +425,10 @@ describe('SendMessageTool', () => {
 
       expect(ticketService.attachMessageToTicket).not.toHaveBeenCalled();
       expect(result).toMatchObject({ isReplay: true });
-    });
+      }));
 
-    it('no aborta el send si attachMessageToTicket falla (best-effort)', async () => {
+    it('no aborta el send si attachMessageToTicket falla (best-effort)', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const ticketService = makeTicketServiceMock();
       ticketService.getActiveTicketByConversation.mockResolvedValue({
         id: 'ticket-1',
@@ -428,6 +444,6 @@ describe('SendMessageTool', () => {
 
       // El send debe completarse exitosamente a pesar del error de ticket
       expect(result).toMatchObject({ messageId: 'msg-001', isReplay: false });
-    });
+      }));
   });
 });

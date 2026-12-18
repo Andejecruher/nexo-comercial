@@ -5,9 +5,18 @@ import {
   type MessageWithStatuses,
   serializeMessageForJson,
 } from '../../repositories/message.repository';
+import { runWithTenant } from '../../database/tenant-context';
+
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
 
 describe('serializeMessageForJson', () => {
-  it('serializa fileSizeBytes como string sin perder precisión', () => {
+  itTenant('serializa fileSizeBytes como string sin perder precisión', () => {
     const fileSizeBytes = 9_007_199_254_740_993n;
     const message = {
       id: 'msg-1',
@@ -22,7 +31,7 @@ describe('serializeMessageForJson', () => {
 });
 
 describe('MessageRepository.bindProviderMessageId', () => {
-  it('actualiza por idempotencyKey y no usa el fallback legado', async () => {
+  itTenant('actualiza por idempotencyKey y no usa el fallback legado', async () => {
     const tx = {
       message: {
         updateMany: jest.fn(async () => ({ count: 1 })),
@@ -41,31 +50,37 @@ describe('MessageRepository.bindProviderMessageId', () => {
     });
   });
 
-  it('cae al patrón legado cuando el mensaje guardó la clave en externalMessageId', async () => {
-    const tx = {
-      message: {
-        updateMany: jest
-          .fn<() => Promise<{ count: number }>>()
-          .mockResolvedValueOnce({ count: 0 })
-          .mockResolvedValueOnce({ count: 1 }),
-      },
-    };
-    const repo = new MessageRepository({} as never);
+  itTenant(
+    'cae al patrón legado cuando el mensaje guardó la clave en externalMessageId',
+    async () => {
+      const tx = {
+        message: {
+          updateMany: jest
+            .fn<() => Promise<{ count: number }>>()
+            .mockResolvedValueOnce({ count: 0 })
+            .mockResolvedValueOnce({ count: 1 }),
+        },
+      };
+      const repo = new MessageRepository({} as never);
 
-    await expect(
-      repo.bindProviderMessageId(tx as never, { idempotencyKey: 'idem-legacy', wamid: 'wamid.2' }),
-    ).resolves.toBe(1);
+      await expect(
+        repo.bindProviderMessageId(tx as never, {
+          idempotencyKey: 'idem-legacy',
+          wamid: 'wamid.2',
+        }),
+      ).resolves.toBe(1);
 
-    expect(tx.message.updateMany).toHaveBeenNthCalledWith(2, {
-      where: {
-        direction: MessageDirection.outbound,
-        externalMessageId: 'idem-legacy',
-      },
-      data: { externalMessageId: 'wamid.2' },
-    });
-  });
+      expect(tx.message.updateMany).toHaveBeenNthCalledWith(2, {
+        where: {
+          direction: MessageDirection.outbound,
+          externalMessageId: 'idem-legacy',
+        },
+        data: { externalMessageId: 'wamid.2' },
+      });
+    },
+  );
 
-  it('devuelve 0 si no hay mensaje correlacionado', async () => {
+  itTenant('devuelve 0 si no hay mensaje correlacionado', async () => {
     const tx = {
       message: {
         updateMany: jest.fn(async () => ({ count: 0 })),
@@ -80,7 +95,7 @@ describe('MessageRepository.bindProviderMessageId', () => {
 });
 
 describe('MessageRepository.upsertStatus', () => {
-  it('crea el timeline cuando el mensaje ya tiene el wamid del proveedor', async () => {
+  itTenant('crea el timeline cuando el mensaje ya tiene el wamid del proveedor', async () => {
     const created = { id: 'status-1' };
     const prisma: any = {
       $executeRaw: jest.fn(async () => 1),
@@ -129,7 +144,7 @@ describe('MessageRepository.upsertStatus', () => {
     );
   });
 
-  it('no inserta ni marca created si el status entrante es anterior o igual', async () => {
+  itTenant('no inserta ni marca created si el status entrante es anterior o igual', async () => {
     const prisma: any = {
       $executeRaw: jest.fn(async () => 1),
       $transaction: jest.fn(async (fn: any): Promise<unknown> => fn(prisma)),
@@ -162,7 +177,7 @@ describe('MessageRepository.upsertStatus', () => {
     expect(prisma.messageStatus.create).not.toHaveBeenCalled();
   });
 
-  it('ignora el status si no hay mensaje con ese externalMessageId', async () => {
+  itTenant('ignora el status si no hay mensaje con ese externalMessageId', async () => {
     const prisma: any = {
       $executeRaw: jest.fn(async () => 1),
       $transaction: jest.fn(async (fn: any): Promise<unknown> => fn(prisma)),

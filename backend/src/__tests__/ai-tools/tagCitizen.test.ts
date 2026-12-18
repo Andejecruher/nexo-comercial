@@ -12,6 +12,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { TagCitizenTool } from '../../ai/tools/tag-citizen.tool';
+import { runWithTenant } from '../../database/tenant-context';
+import { TEST_TENANT_ID } from '../../__tests__/setup/tenant-stub';
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -84,63 +86,72 @@ describe('TagCitizenTool', () => {
 
   // ── Input validation ─────────────────────────────────────────────────────────
 
-  it('devuelve INVALID_INPUT cuando citizenId no es UUID', async () => {
+  it('devuelve INVALID_INPUT cuando citizenId no es UUID', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const result = await tool.execute({ citizenId: 'not-a-uuid', tags: ['vecino'] });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
-  });
+    }));
 
-  it('devuelve INVALID_INPUT cuando tags es array vacío', async () => {
+  it('devuelve INVALID_INPUT cuando tags es array vacío', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: [] });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
-  });
+    }));
 
-  it('devuelve INVALID_INPUT cuando tags está ausente', async () => {
+  it('devuelve INVALID_INPUT cuando tags está ausente', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const result = await tool.execute({ citizenId: CITIZEN_ID });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
-  });
+    }));
 
-  it('devuelve INVALID_INPUT cuando input es null', async () => {
+  it('devuelve INVALID_INPUT cuando input es null', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     const result = await tool.execute(null);
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
-  });
+    }));
 
-  it('devuelve INVALID_INPUT cuando un tag es string vacío (contrato de schema)', async () => {
+  it('devuelve INVALID_INPUT cuando un tag es string vacío (contrato de schema)', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // Empty string fails z.string().min(1) at schema level — before citizen lookup
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: [''] });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
     // Citizen lookup must NOT be called — validation is pre-DB
     expect(prisma.citizen.findUnique).not.toHaveBeenCalled();
-  });
+    }));
 
-  it('emite warn estructurado al fallar validación', async () => {
+  it('emite warn estructurado al fallar validación', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     await tool.execute({ citizenId: 'bad', tags: ['ok'] });
     expect(consoleWarnSpy).toHaveBeenCalledWith(
       '[TagCitizenTool]',
       expect.stringContaining('"event":"validation_failed"'),
     );
-  });
+    }));
 
-  it('devuelve INVALID_INPUT cuando todos los tags quedan vacíos tras normalización', async () => {
+  it('devuelve INVALID_INPUT cuando todos los tags quedan vacíos tras normalización', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // '   ' passes z.string().min(1) (length = 3) but normalizes to '' → ALL_TAGS_EMPTY
     // @ts-ignore
     prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
 
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: ['   ', '  '] });
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
-  });
+    }));
 
   // ── Citizen not found ────────────────────────────────────────────────────────
 
-  it('devuelve CITIZEN_NOT_FOUND cuando el ciudadano no existe', async () => {
+  it('devuelve CITIZEN_NOT_FOUND cuando el ciudadano no existe', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     prisma.citizen.findUnique.mockResolvedValue(null);
 
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: ['vecino'] });
 
     expect(result).toMatchObject({ error: 'CITIZEN_NOT_FOUND', citizenId: CITIZEN_ID });
     expect(prisma.$transaction).not.toHaveBeenCalled();
-  });
+    }));
 
-  it('emite warn estructurado cuando el ciudadano no existe', async () => {
+  it('emite warn estructurado cuando el ciudadano no existe', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     prisma.citizen.findUnique.mockResolvedValue(null);
     await tool.execute({ citizenId: CITIZEN_ID, tags: ['vecino'] });
 
@@ -148,11 +159,12 @@ describe('TagCitizenTool', () => {
       '[TagCitizenTool]',
       expect.stringContaining('"event":"citizen_not_found"'),
     );
-  });
+    }));
 
   // ── Assign new tags ──────────────────────────────────────────────────────────
 
-  it('asigna tags nuevas correctamente (assigned lleno, skipped vacío)', async () => {
+  it('asigna tags nuevas correctamente (assigned lleno, skipped vacío)', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
     // Tags already in DB
@@ -198,9 +210,10 @@ describe('TagCitizenTool', () => {
         metadata: expect.objectContaining({ source: 'ai' }),
       }),
     );
-  });
+    }));
 
-  it('emite info con campos de métricas tras éxito', async () => {
+  it('emite info con campos de métricas tras éxito', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
@@ -224,11 +237,12 @@ describe('TagCitizenTool', () => {
       skipped_count: 0,
     });
     expect(typeof payload.duration_ms).toBe('number');
-  });
+    }));
 
   // ── All tags already assigned (skipped) ──────────────────────────────────────
 
-  it('marca todos como skipped cuando todas las tags ya están asignadas', async () => {
+  it('marca todos como skipped cuando todas las tags ya están asignadas', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO, TAG_ACTIVO]);
@@ -250,11 +264,12 @@ describe('TagCitizenTool', () => {
     });
 
     expect(prisma.__tx.citizenTag.createMany).not.toHaveBeenCalled();
-  });
+    }));
 
   // ── Mixed: some new, some existing ───────────────────────────────────────────
 
-  it('resultado mixto: algunas nuevas y algunas ya asignadas', async () => {
+  it('resultado mixto: algunas nuevas y algunas ya asignadas', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
     // 'vecino' exists in DB; 'nuevo' does not
@@ -275,11 +290,12 @@ describe('TagCitizenTool', () => {
       assigned: ['nuevo'],
       skipped: ['vecino'],
     });
-  });
+    }));
 
   // ── Normalization: trim, lowercase, dedupe ────────────────────────────────────
 
-  it('normaliza tags antes de procesarlas (trim, lowercase, dedupe)', async () => {
+  it('normaliza tags antes de procesarlas (trim, lowercase, dedupe)', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
@@ -307,11 +323,12 @@ describe('TagCitizenTool', () => {
         }),
       }),
     );
-  });
+    }));
 
   // ── Source override ───────────────────────────────────────────────────────────
 
-  it('registra source custom en audit log cuando se provee', async () => {
+  it('registra source custom en audit log cuando se provee', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
@@ -330,9 +347,10 @@ describe('TagCitizenTool', () => {
         metadata: expect.objectContaining({ source: 'admin-import' }),
       }),
     );
-  });
+    }));
 
-  it('incluye source custom en métricas de éxito', async () => {
+  it('incluye source custom en métricas de éxito', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     // @ts-ignore
     prisma.citizen.findUnique.mockResolvedValue({ id: CITIZEN_ID });
     prisma.__tx.tag.findMany.mockResolvedValue([TAG_VECINO]);
@@ -348,19 +366,21 @@ describe('TagCitizenTool', () => {
     );
     const payload = JSON.parse(infoCall![1] as string);
     expect(payload.source).toBe('webhook');
-  });
+    }));
 
   // ── Error handling ────────────────────────────────────────────────────────────
 
-  it('devuelve EXECUTION_ERROR si prisma falla', async () => {
+  it('devuelve EXECUTION_ERROR si prisma falla', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     prisma.citizen.findUnique.mockRejectedValue(new Error('DB timeout'));
 
     const result = await tool.execute({ citizenId: CITIZEN_ID, tags: ['vecino'] });
 
     expect(result).toMatchObject({ error: 'EXECUTION_ERROR', message: 'DB timeout' });
-  });
+    }));
 
-  it('emite error estructurado con duration_ms cuando prisma falla', async () => {
+  it('emite error estructurado con duration_ms cuando prisma falla', () =>
+    runWithTenant(TEST_TENANT_ID, async () => {
     prisma.citizen.findUnique.mockRejectedValue(new Error('DB timeout'));
     await tool.execute({ citizenId: CITIZEN_ID, tags: ['vecino'] });
 
@@ -376,5 +396,5 @@ describe('TagCitizenTool', () => {
     expect(typeof payload.duration_ms).toBe('number');
     expect(payload.error_code).toBe('EXECUTION_ERROR');
     expect(payload.error_message).toBe('DB timeout');
-  });
+    }));
 });

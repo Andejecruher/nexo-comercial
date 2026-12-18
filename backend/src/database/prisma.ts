@@ -8,13 +8,20 @@
 import { PrismaClient } from '@prisma/client';
 import { env } from '../config/env.config';
 import { prismaClientOptions } from './prisma-client-options';
+import { tenantIsolationExtension } from './prisma-tenant.extension';
 
-const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined;
+export function createExtendedPrismaClient() {
+  return new PrismaClient(prismaClientOptions()).$extends(tenantIsolationExtension);
+}
+
+export type ExtendedPrismaClient = ReturnType<typeof createExtendedPrismaClient>;
+
+const globalForPrisma = globalThis as typeof globalThis & {
+  prisma: ExtendedPrismaClient | undefined;
 };
 
-export const prismaClient: PrismaClient =
-  globalForPrisma.prisma ?? new PrismaClient(prismaClientOptions());
+export const prismaClient: ExtendedPrismaClient =
+  globalForPrisma.prisma ?? createExtendedPrismaClient();
 
 if (env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = prismaClient;

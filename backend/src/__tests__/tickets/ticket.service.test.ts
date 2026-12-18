@@ -15,6 +15,8 @@
 
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
+import { runWithTenant } from '../../database/tenant-context';
+import { TEST_TENANT_ID } from '../setup/tenant-stub';
 import { TicketService } from '../../services/tickets/ticket.service';
 import {
   CreateTicketInput,
@@ -96,7 +98,8 @@ describe('TicketService', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('createTicket', () => {
-    it('salta un folio ocupado sin abortar la transacción de ingreso', async () => {
+    it('salta un folio ocupado sin abortar la transacción de ingreso', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       jest.useFakeTimers({ now: new Date('2026-10-13T12:00:00Z') });
       try {
         prisma.conversation.findUnique.mockResolvedValue({
@@ -126,9 +129,10 @@ describe('TicketService', () => {
       } finally {
         jest.useRealTimers();
       }
-    });
+      }));
 
-    it('crea un ticket cuando la conversación y citizen existen y no hay ticket activo', async () => {
+    it('crea un ticket cuando la conversación y citizen existen y no hay ticket activo', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const input: CreateTicketInput = {
         conversationId: CONVERSATION_ID,
         citizenId: 'citizen-uuid-1',
@@ -162,18 +166,20 @@ describe('TicketService', () => {
       expect(prisma.ticket.findFirst.mock.invocationCallOrder[0]).toBeLessThan(
         prisma.$transaction.mock.invocationCallOrder[0],
       );
-    });
+      }));
 
-    it('lanza error cuando la conversación no existe', async () => {
+    it('lanza error cuando la conversación no existe', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.conversation.findUnique.mockResolvedValue(null as never);
 
       await expect(
         service.createTicket({ conversationId: CONVERSATION_ID, citizenId: 'citizen-1' }),
       ).rejects.toThrow('Conversación no encontrada');
       expect(prisma.$transaction).not.toHaveBeenCalled();
-    });
+      }));
 
-    it('lanza error cuando el citizen no existe', async () => {
+    it('lanza error cuando el citizen no existe', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.conversation.findUnique.mockResolvedValue({
         id: CONVERSATION_ID,
         citizenId: 'citizen-1',
@@ -184,9 +190,10 @@ describe('TicketService', () => {
         service.createTicket({ conversationId: CONVERSATION_ID, citizenId: 'citizen-invalid' }),
       ).rejects.toThrow('Ciudadano no encontrado');
       expect(prisma.$transaction).not.toHaveBeenCalled();
-    });
+      }));
 
-    it('lanza error cuando ya existe un ticket activo en la conversación', async () => {
+    it('lanza error cuando ya existe un ticket activo en la conversación', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.conversation.findUnique.mockResolvedValue({
         id: CONVERSATION_ID,
         citizenId: 'citizen-1',
@@ -198,7 +205,7 @@ describe('TicketService', () => {
         service.createTicket({ conversationId: CONVERSATION_ID, citizenId: 'citizen-1' }),
       ).rejects.toThrow('Ya existe un ticket activo');
       expect(prisma.$transaction).not.toHaveBeenCalled();
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -206,7 +213,8 @@ describe('TicketService', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('getActiveTicketByConversation', () => {
-    it('retorna el ticket activo cuando existe', async () => {
+    it('retorna el ticket activo cuando existe', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const ticket = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
       prisma.ticket.findFirst.mockResolvedValue(ticket as never);
 
@@ -214,15 +222,16 @@ describe('TicketService', () => {
 
       expect(result).not.toBeUndefined();
       expect(result?.status).toBe(TicketStatus.IN_PROGRESS);
-    });
+      }));
 
-    it('retorna undefined cuando no hay ticket activo', async () => {
+    it('retorna undefined cuando no hay ticket activo', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.ticket.findFirst.mockResolvedValue(null as never);
 
       const result = await service.getActiveTicketByConversation(CONVERSATION_ID);
 
       expect(result).toBeUndefined();
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -230,7 +239,8 @@ describe('TicketService', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('getOrCreateActiveTicket', () => {
-    it('retorna el ticket existente si ya hay uno activo', async () => {
+    it('retorna el ticket existente si ya hay uno activo', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const existingTicket = makeTicketMock();
       prisma.ticket.findFirst.mockResolvedValue(existingTicket as never);
 
@@ -239,9 +249,10 @@ describe('TicketService', () => {
       expect(result.ticket.id).toBe('ticket-uuid-1');
       expect(result.created).toBe(false);
       expect(prisma.ticket.create).not.toHaveBeenCalled();
-    });
+      }));
 
-    it('crea un nuevo ticket si no existe ninguno activo', async () => {
+    it('crea un nuevo ticket si no existe ninguno activo', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.ticket.findFirst.mockResolvedValue(null as never);
       prisma.conversation.findUnique.mockResolvedValue({
         id: CONVERSATION_ID,
@@ -256,9 +267,10 @@ describe('TicketService', () => {
       expect(result.ticket.id).toBe('ticket-uuid-1');
       expect(result.created).toBe(true);
       expect(prisma.ticket.create).toHaveBeenCalledTimes(1);
-    });
+      }));
 
-    it('si hay carrera y create falla por unique activo, recupera el ticket existente', async () => {
+    it('si hay carrera y create falla por unique activo, recupera el ticket existente', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.ticket.findFirst
         .mockResolvedValueOnce(null as never)
         .mockResolvedValueOnce(null as never)
@@ -278,7 +290,7 @@ describe('TicketService', () => {
 
       expect(result.ticket.id).toBe('ticket-race-1');
       expect(result.created).toBe(false);
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -286,7 +298,8 @@ describe('TicketService', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('attachMessageToTicket', () => {
-    it('asocia un mensaje al ticket correctamente', async () => {
+    it('asocia un mensaje al ticket correctamente', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
       prisma.ticket.findUnique.mockResolvedValue(makeTicketMock() as never);
       const ticketMessage = {
@@ -302,9 +315,10 @@ describe('TicketService', () => {
 
       expect(result.ticketId).toBe('ticket-uuid-1');
       expect(result.messageId).toBe('msg-uuid-1');
-    });
+      }));
 
-    it('no duplica el TicketMessage si ya existe la asociación', async () => {
+    it('no duplica el TicketMessage si ya existe la asociación', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const existing = {
         id: 'tm-uuid-1',
         ticketId: 'ticket-uuid-1',
@@ -318,16 +332,17 @@ describe('TicketService', () => {
 
       expect(result.id).toBe('tm-uuid-1');
       expect(prisma.ticketMessage.create).not.toHaveBeenCalled();
-    });
+      }));
 
-    it('lanza error si el ticket no existe', async () => {
+    it('lanza error si el ticket no existe', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
       prisma.ticket.findUnique.mockResolvedValue(null as never);
 
       await expect(service.attachMessageToTicket('invalid-ticket', 'msg-uuid-1')).rejects.toThrow(
         'Ticket no encontrado',
       );
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -335,7 +350,8 @@ describe('TicketService', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('assignTicket', () => {
-    it('asigna usuario y departamento al ticket', async () => {
+    it('asigna usuario y departamento al ticket', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const updated = makeTicketMock({ assignedUserId: 'user-uuid-1', departmentSlug: 'obras' });
       prisma.ticket.update.mockResolvedValue(updated as never);
 
@@ -346,16 +362,17 @@ describe('TicketService', () => {
 
       expect(result.assignedUserId).toBe('user-uuid-1');
       expect(result.departmentSlug).toBe('obras');
-    });
+      }));
 
-    it('asigna solo departamento si no se provee userId', async () => {
+    it('asigna solo departamento si no se provee userId', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const updated = makeTicketMock({ departmentSlug: 'salud' });
       prisma.ticket.update.mockResolvedValue(updated as never);
 
       const result = await service.assignTicket('ticket-uuid-1', { departmentSlug: 'salud' });
 
       expect(result.departmentSlug).toBe('salud');
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -363,7 +380,8 @@ describe('TicketService', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('closeTicket', () => {
-    it('cierra un ticket activo correctamente', async () => {
+    it('cierra un ticket activo correctamente', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const closed = makeTicketMock({ status: TicketStatus.CLOSED, closedAt: new Date() });
       prisma.ticket.update.mockResolvedValue(closed as never);
 
@@ -371,7 +389,7 @@ describe('TicketService', () => {
 
       expect(result.status).toBe(TicketStatus.CLOSED);
       expect(result.closedAt).not.toBeUndefined();
-    });
+      }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -379,7 +397,8 @@ describe('TicketService', () => {
   // ──────────────────────────────────────────────────────────────────────────
 
   describe('updateStatus', () => {
-    it('transiciona OPEN → IN_PROGRESS correctamente', async () => {
+    it('transiciona OPEN → IN_PROGRESS correctamente', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const current = makeTicketMock({ status: TicketStatus.OPEN });
       prisma.ticket.findUnique.mockResolvedValue(current as never);
       const updated = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
@@ -388,9 +407,10 @@ describe('TicketService', () => {
       const result = await service.updateStatus('ticket-uuid-1', TicketStatus.IN_PROGRESS);
 
       expect(result.status).toBe(TicketStatus.IN_PROGRESS);
-    });
+      }));
 
-    it('transiciona IN_PROGRESS → RESOLVED correctamente', async () => {
+    it('transiciona IN_PROGRESS → RESOLVED correctamente', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const current = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
       prisma.ticket.findUnique.mockResolvedValue(current as never);
       const updated = makeTicketMock({ status: TicketStatus.RESOLVED });
@@ -399,9 +419,10 @@ describe('TicketService', () => {
       const result = await service.updateStatus('ticket-uuid-1', TicketStatus.RESOLVED);
 
       expect(result.status).toBe(TicketStatus.RESOLVED);
-    });
+      }));
 
-    it('transiciona RESOLVED → CLOSED correctamente', async () => {
+    it('transiciona RESOLVED → CLOSED correctamente', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const current = makeTicketMock({ status: TicketStatus.RESOLVED });
       prisma.ticket.findUnique.mockResolvedValue(current as never);
       const updated = makeTicketMock({ status: TicketStatus.CLOSED, closedAt: new Date() });
@@ -410,32 +431,35 @@ describe('TicketService', () => {
       const result = await service.updateStatus('ticket-uuid-1', TicketStatus.CLOSED);
 
       expect(result.status).toBe(TicketStatus.CLOSED);
-    });
+      }));
 
-    it('lanza error en transición inválida OPEN → CLOSED (saltear pasos)', async () => {
+    it('lanza error en transición inválida OPEN → CLOSED (saltear pasos)', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const current = makeTicketMock({ status: TicketStatus.OPEN });
       prisma.ticket.findUnique.mockResolvedValue(current as never);
 
       await expect(service.updateStatus('ticket-uuid-1', TicketStatus.CLOSED)).rejects.toThrow(
         'Transición de estado inválida',
       );
-    });
+      }));
 
-    it('lanza error en transición inválida CLOSED → OPEN (regresión)', async () => {
+    it('lanza error en transición inválida CLOSED → OPEN (regresión)', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       const current = makeTicketMock({ status: TicketStatus.CLOSED });
       prisma.ticket.findUnique.mockResolvedValue(current as never);
 
       await expect(service.updateStatus('ticket-uuid-1', TicketStatus.OPEN)).rejects.toThrow(
         'Transición de estado inválida',
       );
-    });
+      }));
 
-    it('lanza error si el ticket no existe', async () => {
+    it('lanza error si el ticket no existe', () =>
+      runWithTenant(TEST_TENANT_ID, async () => {
       prisma.ticket.findUnique.mockResolvedValue(null as never);
 
       await expect(service.updateStatus('nonexistent', TicketStatus.IN_PROGRESS)).rejects.toThrow(
         'Ticket no encontrado',
       );
-    });
+      }));
   });
 });

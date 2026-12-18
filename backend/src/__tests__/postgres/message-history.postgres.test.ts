@@ -11,6 +11,8 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
 import { TicketService } from '../../services/tickets/ticket.service';
 import type { PrismaService } from '../../services/prisma.service';
 import { TemplateManagementService } from '../../services/templates/template-management.service';
+import { runWithTenant } from '../../database/tenant-context';
+import { createPostgresTestTenant } from './support/test-tenant';
 
 const prisma = new PrismaClient();
 const db = prisma as PrismaService;
@@ -20,43 +22,58 @@ const inboxIds: string[] = [];
 const userIds: string[] = [];
 const lineIds: string[] = [];
 const campaignIds: string[] = [];
+let tenantId: string;
 beforeAll(async () => {
   await prisma.$connect();
+  tenantId = (await createPostgresTestTenant(prisma, 'jest-message-history')).id;
 });
 afterEach(async () => {
   jest.restoreAllMocks();
-  await prisma.inboxEvent.deleteMany({ where: { wamid: { in: inboxIds.splice(0) } } });
-  const conversations = await prisma.conversation.findMany({
-    where: { citizenId: { in: citizenIds } },
-    select: { id: true },
+  await runWithTenant(tenantId, async () => {
+    await prisma.inboxEvent.deleteMany({
+      where: { tenantId, wamid: { in: inboxIds.splice(0) } },
+    });
+    const conversations = await prisma.conversation.findMany({
+      where: { tenantId, citizenId: { in: citizenIds } },
+      select: { id: true },
+    });
+    await prisma.outboxEvent.deleteMany({
+      where: { tenantId, conversationId: { in: conversations.map((c) => c.id) } },
+    });
+    await prisma.citizen.deleteMany({ where: { tenantId, id: { in: citizenIds.splice(0) } } });
+    await prisma.campaignRecipient.deleteMany({
+      where: { tenantId, campaignId: { in: campaignIds } },
+    });
+    await prisma.campaign.deleteMany({ where: { tenantId, id: { in: campaignIds.splice(0) } } });
+    await prisma.communicationLine.deleteMany({
+      where: { tenantId, id: { in: lineIds.splice(0) } },
+    });
   });
-  await prisma.outboxEvent.deleteMany({
-    where: { conversationId: { in: conversations.map((c) => c.id) } },
-  });
-  await prisma.citizen.deleteMany({ where: { id: { in: citizenIds.splice(0) } } });
-  await prisma.campaignRecipient.deleteMany({ where: { campaignId: { in: campaignIds } } });
-  await prisma.campaign.deleteMany({ where: { id: { in: campaignIds.splice(0) } } });
   await prisma.user.deleteMany({ where: { id: { in: userIds.splice(0) } } });
-  await prisma.communicationLine.deleteMany({ where: { id: { in: lineIds.splice(0) } } });
 });
 afterAll(async () => {
+  await prisma.tenant.deleteMany({ where: { id: tenantId } });
   await prisma.$disconnect();
 });
 async function conversation() {
-  const citizen = await prisma.citizen.create({
-    data: { phone: `52${Date.now()}${Math.floor(Math.random() * 100)}` },
+  return runWithTenant(tenantId, async () => {
+    const citizen = await prisma.citizen.create({
+      data: { tenantId, phone: `52${Date.now()}${Math.floor(Math.random() * 100)}` },
+    });
+    citizenIds.push(citizen.id);
+    return prisma.conversation.create({ data: { tenantId, citizenId: citizen.id } });
   });
-  citizenIds.push(citizen.id);
-  return prisma.conversation.create({ data: { citizenId: citizen.id } });
 }
 
 describe('Message history: real PostgreSQL', () => {
-  it('returns latest 20, then older pages without duplicates even with tied timestamps and a new insert', async () => {
+  it('returns latest 20, then older pages without duplicates even with tied timestamps and a new insert', () =>
+    runWithTenant(tenantId, async () => {
     const conv = await conversation();
     const date = new Date('2026-10-01T10:00:00Z');
     for (let i = 0; i < 45; i++)
       await prisma.message.create({
         data: {
+          tenantId,
           conversationId: conv.id,
           direction: 'outbound',
           body: String(i),
@@ -72,7 +89,7 @@ describe('Message history: real PostgreSQL', () => {
     expect(first.items.map((m) => m.id)).toEqual(all.slice(-20).map((m) => m.id));
     expect(first.hasNextPage).toBe(true);
     await prisma.message.create({
-      data: { conversationId: conv.id, direction: 'outbound', body: 'new' },
+      data: { tenantId, conversationId: conv.id, direction: 'outbound', body: 'new' },
     });
     const second = await repo.listByConversation({
       conversationId: conv.id,
@@ -92,14 +109,16 @@ describe('Message history: real PostgreSQL', () => {
     await expect(
       repo.listByConversation({ conversationId: another.id, limit: 20, cursor: first.items[0].id }),
     ).rejects.toMatchObject({ statusCode: 400 });
-  });
+    }));
 
-  it('recovers legacy media from inbox payload and includes attachmentId-only relationships', async () => {
+  it('recovers legacy media from inbox payload and includes attachmentId-only relationships', () =>
+    runWithTenant(tenantId, async () => {
     const conv = await conversation();
     const wamid = `wamid.${randomUUID()}`;
     inboxIds.push(wamid);
     await prisma.inboxEvent.create({
       data: {
+        tenantId,
         wamid,
         phone: '521234567890',
         idempotencyKey: wamid,
@@ -115,6 +134,7 @@ describe('Message history: real PostgreSQL', () => {
     });
     const attachment = await prisma.attachment.create({
       data: {
+        tenantId,
         storageKey: '67890',
         mimeType: 'application/pdf',
         fileSizeBytes: 12n,
@@ -124,6 +144,7 @@ describe('Message history: real PostgreSQL', () => {
     try {
       await prisma.message.create({
         data: {
+          tenantId,
           conversationId: conv.id,
           direction: 'inbound',
           body: '',
@@ -148,13 +169,15 @@ describe('Message history: real PostgreSQL', () => {
     } finally {
       await prisma.attachment.delete({ where: { id: attachment.id } });
     }
-  });
+    }));
 
-  it('uses event time across inbound media, never outbound or processing time, and rejects expired free sends', async () => {
+  it('uses event time across inbound media, never outbound or processing time, and rejects expired free sends', () =>
+    runWithTenant(tenantId, async () => {
     const conv = await conversation();
     const stale = Math.floor((Date.now() - 25 * 3600000) / 1000);
     await prisma.message.create({
       data: {
+        tenantId,
         conversationId: conv.id,
         direction: 'inbound',
         body: '',
@@ -163,7 +186,7 @@ describe('Message history: real PostgreSQL', () => {
       },
     });
     await prisma.message.create({
-      data: { conversationId: conv.id, direction: 'outbound', body: 'recent' },
+      data: { tenantId, conversationId: conv.id, direction: 'outbound', body: 'recent' },
     });
     expect((await repo.customerWindow(conv.id)).isOpen).toBe(false);
     const service = new MessageService(repo, { enqueue: jest.fn() } as never, undefined, db);
@@ -178,6 +201,7 @@ describe('Message history: real PostgreSQL', () => {
     ).rejects.toMatchObject({ code: 'WHATSAPP_WINDOW_CLOSED' });
     await prisma.message.create({
       data: {
+        tenantId,
         conversationId: conv.id,
         direction: 'inbound',
         body: '',
@@ -194,6 +218,7 @@ describe('Message history: real PostgreSQL', () => {
     // Late processing of an older event must not shrink or reopen the window.
     await prisma.message.create({
       data: {
+        tenantId,
         conversationId: conv.id,
         direction: 'inbound',
         body: '',
@@ -204,14 +229,15 @@ describe('Message history: real PostgreSQL', () => {
     const window = await repo.customerWindow(conv.id);
     expect(window.isOpen).toBe(true);
     expect((await repo.customerWindow(conv.id, new Date(window.expiresAt!))).isOpen).toBe(false);
-  });
+    }));
 
-  it('persists duplicate multimedia webhooks once, with media and a ticket', async () => {
+  it('persists duplicate multimedia webhooks once, with media and a ticket', () =>
+    runWithTenant(tenantId, async () => {
     const wamid = `wamid.${randomUUID()}`;
     inboxIds.push(wamid);
     const phone = `529${Date.now()}`;
     const receiver = await prisma.communicationLine.create({
-      data: { displayName: 'Media fixture', externalIdentifier: randomUUID() },
+      data: { tenantId, displayName: 'Media fixture', externalIdentifier: randomUUID() },
     });
     lineIds.push(receiver.id);
     const input = {
@@ -243,9 +269,10 @@ describe('Message history: real PostgreSQL', () => {
     expect(message.messageType).toBe('sticker');
     expect(message.ticketId).toBeTruthy();
     expect(message.meta).toMatchObject({ media: { id: '123', animated: true } });
-  });
+    }));
 
-  it('atomically persists template snapshot and outbox, and replays concurrent retries', async () => {
+  it('atomically persists template snapshot and outbox, and replays concurrent retries', () =>
+    runWithTenant(tenantId, async () => {
     const conv = await conversation();
     const user = await prisma.user.create({
       data: {
@@ -256,7 +283,7 @@ describe('Message history: real PostgreSQL', () => {
     });
     userIds.push(user.id);
     const line = await prisma.communicationLine.create({
-      data: { displayName: 'Test', channel: 'whatsapp', externalIdentifier: randomUUID() },
+      data: { tenantId, displayName: 'Test', channel: 'whatsapp', externalIdentifier: randomUUID() },
     });
     lineIds.push(line.id);
     const template = {
@@ -303,8 +330,9 @@ describe('Message history: real PostgreSQL', () => {
     });
     expect(result[0].message.body).toBe('Hola Ana');
     expect((await repo.customerWindow(conv.id)).isOpen).toBe(false);
-  });
-  it('projects accepted campaigns with their immutable snapshot and delivery state exactly once', async () => {
+    }));
+  it('projects accepted campaigns with their immutable snapshot and delivery state exactly once', () =>
+    runWithTenant(tenantId, async () => {
     const conv = await conversation();
     const user = await prisma.user.create({
       data: {
@@ -315,11 +343,12 @@ describe('Message history: real PostgreSQL', () => {
     });
     userIds.push(user.id);
     const line = await prisma.communicationLine.create({
-      data: { displayName: 'Campaign test', channel: 'whatsapp', externalIdentifier: randomUUID() },
+      data: { tenantId, displayName: 'Campaign test', channel: 'whatsapp', externalIdentifier: randomUUID() },
     });
     lineIds.push(line.id);
     const campaign = await prisma.campaign.create({
       data: {
+        tenantId,
         name: 'Test',
         purpose: 'Test',
         lineId: line.id,
@@ -342,6 +371,7 @@ describe('Message history: real PostgreSQL', () => {
     campaignIds.push(campaign.id);
     const recipient = await prisma.campaignRecipient.create({
       data: {
+        tenantId,
         campaignId: campaign.id,
         citizenId: conv.citizenId,
         phone: '525500000000',
@@ -366,5 +396,5 @@ describe('Message history: real PostgreSQL', () => {
       templateSnapshot: { name: 'original', values: { 'body.1': 'Ana' } },
     });
     expect(messages.items[0].statuses.map((s) => s.status)).toEqual(['read']);
-  });
+    }));
 });

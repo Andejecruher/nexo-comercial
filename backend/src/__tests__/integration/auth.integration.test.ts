@@ -4,6 +4,7 @@ import { createAuthRouter } from '../../routes/auth.routes';
 import { createUsersRouter } from '../../routes/users.routes';
 import { AppError } from '../../utils/app-error';
 import { createTestApp } from '../setup/test-app';
+import { createTenantResolverStub } from '../setup/tenant-stub';
 
 jest.mock('../../config/env.config', () => ({
   env: {
@@ -146,6 +147,7 @@ const permissionsByRole: Record<string, string[]> = {
 };
 
 const prismaService = {
+  ...createTenantResolverStub(),
   user: {
     findUnique: jest.fn(async () => ({
       id: '550e8400-e29b-41d4-a716-446655440001',

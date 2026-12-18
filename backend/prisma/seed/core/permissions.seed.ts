@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import type { SeedPrisma } from '../shared/utils';
 
 /**
  * RBAC Permission Seed — Nexo Comercial
@@ -204,7 +204,7 @@ export function slugsForModuleActions(
  * Persiste el catálogo de permisos del sistema.
  * Usa `upsert` por `slug` dentro de una transacción para atomicidad.
  */
-export async function seedPermissions(prisma: PrismaClient): Promise<void> {
+export async function seedPermissions(prisma: SeedPrisma): Promise<void> {
   await prisma.$transaction(
     PERMISSIONS.map((permission) =>
       prisma.permission.upsert({

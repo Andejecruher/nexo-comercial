@@ -1,5 +1,6 @@
 import { AttendanceStatus, EventStatus, Prisma, RegistrationStatus } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
+import { requireTenantId } from '../database/tenant-context';
 
 const registrationSelect = {
   id: true,
@@ -104,7 +105,7 @@ export class AttendanceRepository {
     sourceChannel: 'web' | 'whatsapp' | 'event' | 'referral' | 'other';
   }): Promise<RegistrationRecord> {
     return this.prisma.eventRegistration.create({
-      data,
+      data: { ...data, tenantId: requireTenantId() },
       select: registrationSelect,
     });
   }
@@ -129,6 +130,7 @@ export class AttendanceRepository {
       }),
       this.prisma.eventCheckin.create({
         data: {
+          tenantId: requireTenantId(),
           eventId: params.eventId,
           registrationId,
           checkedInBy: params.checkedInByUserId,

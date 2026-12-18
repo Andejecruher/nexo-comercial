@@ -8,6 +8,7 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import { NextFunction, Request, Response } from 'express';
+import { runAsSystem } from '../database/tenant-context';
 import { WaWebhookPayload } from '../types/whatsapp.types';
 
 interface RequestWithPrisma extends Request {
@@ -63,10 +64,14 @@ export function createIdempotencyMiddleware(prisma: PrismaClient) {
       }
 
       // Verificar si TODOS ya fueron recibidos
-      const existing = await prisma.inboxEvent.findMany({
-        where: { wamid: { in: wamids } },
-        select: { wamid: true, status: true },
-      });
+      const existing = await runAsSystem(
+        () =>
+          prisma.inboxEvent.findMany({
+            where: { wamid: { in: wamids } },
+            select: { wamid: true, status: true },
+          }),
+        'webhook:idempotency-check',
+      );
       const found = new Set(
         existing
           .filter((e) => e.status === 'processed' || e.status === 'dead_lettered')

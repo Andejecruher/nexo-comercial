@@ -1,3 +1,4 @@
+import { requireTenantId } from '../../database/tenant-context';
 import { PrismaService } from '../../services/prisma.service';
 
 export interface CreateRunInput {
@@ -21,6 +22,7 @@ export class AILogger {
   async startRun(input: CreateRunInput): Promise<string> {
     const run = await this.prisma.aiRun.create({
       data: {
+        tenantId: requireTenantId(),
         conversationId: input.conversationId,
         citizenId: input.citizenId,
         communicationLineId: input.communicationLineId,
@@ -104,6 +106,7 @@ export class AILogger {
   ): Promise<string> {
     const call = await this.prisma.aiToolCall.create({
       data: {
+        tenantId: requireTenantId(),
         runId,
         toolId,
         toolName,

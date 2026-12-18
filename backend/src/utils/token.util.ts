@@ -33,6 +33,7 @@ export function signAccessToken(user: AuthenticatedUser): string {
     fullName: user.fullName,
     roles: user.roles,
     type: 'access',
+    ...(user.tenantId ? { tenantId: user.tenantId } : {}),
   };
 
   const accessToken = sign(payload, env.JWT_SECRET, {

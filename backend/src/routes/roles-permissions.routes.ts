@@ -6,6 +6,7 @@ import { requirePermissions } from '../middlewares/permission.middleware';
 import type { AuditService } from '../services/audit.service';
 import type { PrismaService } from '../services/prisma.service';
 import type { RolesPermissionsService } from '../services/roles-permissions.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createRolesPermissionsRouter(
   prisma: PrismaService,
@@ -16,6 +17,7 @@ export function createRolesPermissionsRouter(
   const ctrl = new RolesPermissionsController(service, audit);
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 

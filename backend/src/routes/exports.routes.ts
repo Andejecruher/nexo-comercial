@@ -7,6 +7,7 @@ import { GoogleDriveFileStorageProvider } from '../services/ine/google-drive-fil
 import type { PrismaService } from '../services/prisma.service';
 import type { ScopeService } from '../services/scope.service';
 import type { BackgroundTaskDispatcher } from '../services/tasks/cloud-tasks-dispatcher.service';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
 export function createExportsRouter(
   prisma: PrismaService,
@@ -21,6 +22,7 @@ export function createExportsRouter(
   });
 
   router.use(authMiddleware, requirePanelRole());
+  router.use(createTenantContextMiddleware(prisma));
   router.use(scopeMiddleware(scopeService));
   router.use(requireScope('admin'));
   router.get('/feature-flag', controller.featureFlag);

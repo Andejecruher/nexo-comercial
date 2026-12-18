@@ -1,4 +1,5 @@
 import { DEFAULT_META_HTTP_TIMEOUT_MS } from '../../config/meta.config';
+import { requireTenantId } from '../../database/tenant-context';
 import { AppError } from '../../utils/app-error';
 import type { MultipartFilePart } from '../../utils/multipart';
 import { createStructuredLogger } from '../../utils/structured-logger';
@@ -187,6 +188,7 @@ export class TemplateManagementService {
     await this.prisma.managedTemplate.upsert({
       where: { templateId: result.id },
       create: {
+        tenantId: requireTenantId(),
         templateId: result.id,
         wabaId: c.businessAccountId!,
         createdAt: new Date(),
@@ -223,7 +225,12 @@ export class TemplateManagementService {
     });
     await this.prisma.managedTemplate.upsert({
       where: { templateId },
-      create: { templateId, wabaId: c.businessAccountId!, updatedAt: new Date() },
+      create: {
+        tenantId: requireTenantId(),
+        templateId,
+        wabaId: c.businessAccountId!,
+        updatedAt: new Date(),
+      },
       update: { updatedAt: new Date() },
     });
     return result;

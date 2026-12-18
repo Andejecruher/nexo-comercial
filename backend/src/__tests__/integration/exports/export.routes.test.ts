@@ -9,6 +9,7 @@ import { createExportsRouter } from '../../../routes/exports.routes';
 import { resolveExportModule } from '../../../services/exports/module-export-config';
 import { GoogleDriveFileStorageProvider } from '../../../services/ine/google-drive-file-storage.provider';
 import { createTestApp } from '../../setup/test-app';
+import { createTenantResolverStub } from '../../setup/tenant-stub';
 
 type AsyncFn<TArgs extends unknown[], TResult> = (...args: TArgs) => Promise<TResult>;
 
@@ -86,6 +87,7 @@ const readyJob = {
 
 function buildHarness(options: { dispatcher?: { dispatchExportJob: jest.Mock } } = {}) {
   const prisma = {
+    ...createTenantResolverStub(),
     exportJob: {
       create: jest.fn(async () => ({
         ...readyJob,

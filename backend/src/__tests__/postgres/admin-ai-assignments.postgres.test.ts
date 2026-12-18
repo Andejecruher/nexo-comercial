@@ -7,11 +7,14 @@ import { AgentRegistry } from '../../ai/registry/agent.registry';
 import { TopicRegistry } from '../../ai/registry/topic.registry';
 import { errorHandler } from '../../middlewares/errorHandler';
 import { createAdminAiRouter } from '../../routes/admin-ai.routes';
+import { runWithTenant } from '../../database/tenant-context';
 import type { PrismaService } from '../../services/prisma.service';
+import { createPostgresTestTenant } from './support/test-tenant';
 
+let adminUserId: string;
 jest.mock('../../middlewares/auth.middleware', () => ({
   authMiddleware: (req: { user?: object }, _res: unknown, next: () => void) => {
-    req.user = { id: 'test-admin', roles: [] };
+    req.user = { id: adminUserId, roles: [] };
     next();
   },
 }));
@@ -36,6 +39,7 @@ describe('AI admin assignments → runtime — real PostgreSQL', () => {
   let agentId: string;
   let otherAgentId: string;
   let lineId: string;
+  let tenantId: string;
   const externalIdentifier = randomUUID();
   const resolve = (messageText = 'hola') => registry.resolve({ agentId, messageText });
   const assignment = (index = 0, isDefault = true, priority = 100) => ({
@@ -48,65 +52,95 @@ describe('AI admin assignments → runtime — real PostgreSQL', () => {
     request(app).put(`/admin/ai/agents/${target}/topics`).send({ assignments });
 
   beforeAll(async () => {
-    for (const label of ['new', 'existing']) {
-      const agent = await prisma.aiAgent.create({
-        data: {
-          slug: `assignments-${randomUUID()}`,
-          name: label,
-          provider: 'openai',
-          model: 'test-model',
-        },
-      });
-      agentIds.push(agent.id);
-    }
-    [agentId, otherAgentId] = agentIds;
-    for (const label of ['general', 'eventos']) {
-      const topic = await prisma.aiTopic.create({
-        data: {
-          slug: `assignments-${randomUUID()}`,
-          name: label,
-          matcherKeywords: label === 'eventos' ? ['evento'] : [],
-        },
-      });
-      topicIds.push(topic.id);
-      const prompt = await prisma.aiPrompt.create({
-        data: {
-          topicId: topic.id,
-          name: `Prompt ${label}`,
-          content: `Responde sobre ${label}`,
-        },
-      });
-      promptIds.push(prompt.id);
-    }
-    await prisma.aiAgentTopic.create({ data: { agentId: otherAgentId, ...assignment() } });
-    const line = await prisma.communicationLine.create({
+    tenantId = (await createPostgresTestTenant(prisma, 'jest-admin-ai')).id;
+    adminUserId = randomUUID();
+    await prisma.user.create({
       data: {
-        externalIdentifier,
-        displayName: 'Assignment test',
-        aiEnabled: true,
-        agentId,
+        id: adminUserId,
+        email: `admin-${adminUserId}@example.test`,
+        hashedPassword: 'x',
       },
     });
-    lineId = line.id;
+    await prisma.tenantMembership.create({
+      data: { tenantId, userId: adminUserId, status: 'active' },
+    });
+    await runWithTenant(tenantId, async () => {
+      for (const label of ['new', 'existing']) {
+        const agent = await prisma.aiAgent.create({
+          data: {
+            tenantId,
+            slug: `assignments-${randomUUID()}`,
+            name: label,
+            provider: 'openai',
+            model: 'test-model',
+          },
+        });
+        agentIds.push(agent.id);
+      }
+      [agentId, otherAgentId] = agentIds;
+      for (const label of ['general', 'eventos']) {
+        const topic = await prisma.aiTopic.create({
+          data: {
+            tenantId,
+            slug: `assignments-${randomUUID()}`,
+            name: label,
+            matcherKeywords: label === 'eventos' ? ['evento'] : [],
+          },
+        });
+        topicIds.push(topic.id);
+        const prompt = await prisma.aiPrompt.create({
+          data: {
+            tenantId,
+            topicId: topic.id,
+            name: `Prompt ${label}`,
+            content: `Responde sobre ${label}`,
+          },
+        });
+        promptIds.push(prompt.id);
+      }
+      await prisma.aiAgentTopic.create({
+        data: { tenantId, agentId: otherAgentId, ...assignment() },
+      });
+      const line = await prisma.communicationLine.create({
+        data: {
+          tenantId,
+          externalIdentifier,
+          displayName: 'Assignment test',
+          aiEnabled: true,
+          agentId,
+        },
+      });
+      lineId = line.id;
+    });
   });
   beforeEach(async () => {
     mockPermissions = ['ai.view', 'ai.create'];
-    await prisma.aiAgentTopic.deleteMany({ where: { agentId } });
-    await prisma.aiTopic.updateMany({ where: { id: { in: topicIds } }, data: { isActive: true } });
-    await prisma.aiPrompt.updateMany({
-      where: { id: { in: promptIds } },
-      data: { isActive: true },
+    await runWithTenant(tenantId, async () => {
+      await prisma.aiAgentTopic.deleteMany({ where: { tenantId, agentId } });
+      await prisma.aiTopic.updateMany({
+        where: { tenantId, id: { in: topicIds } },
+        data: { isActive: true },
+      });
+      await prisma.aiPrompt.updateMany({
+        where: { tenantId, id: { in: promptIds } },
+        data: { isActive: true },
+      });
     });
   });
   afterAll(async () => {
-    await prisma.communicationLine.deleteMany({ where: { id: lineId } });
-    await prisma.aiAgent.deleteMany({ where: { id: { in: agentIds } } });
-    await prisma.aiPrompt.deleteMany({ where: { id: { in: promptIds } } });
-    await prisma.aiTopic.deleteMany({ where: { id: { in: topicIds } } });
+    await runWithTenant(tenantId, async () => {
+      await prisma.communicationLine.deleteMany({ where: { tenantId, id: lineId } });
+      await prisma.aiAgent.deleteMany({ where: { tenantId, id: { in: agentIds } } });
+      await prisma.aiPrompt.deleteMany({ where: { tenantId, id: { in: promptIds } } });
+      await prisma.aiTopic.deleteMany({ where: { tenantId, id: { in: topicIds } } });
+    });
+    await prisma.user.deleteMany({ where: { id: adminUserId } });
+    await prisma.tenant.deleteMany({ where: { id: tenantId } });
     await prisma.$disconnect();
   });
 
-  it('reproduces metadata-only failure and connects line → agent → topic → prompt through the API', async () => {
+  it('reproduces metadata-only failure and connects line → agent → topic → prompt through the API', () =>
+    runWithTenant(tenantId, async () => {
     await prisma.aiAgent.update({
       where: { id: agentId },
       data: {
@@ -139,9 +173,10 @@ describe('AI admin assignments → runtime — real PostgreSQL', () => {
     expect(
       list.body.agents.find((item: { id: string }) => item.id === agentId).topics[0].promptId,
     ).toBe(promptIds[0]);
-  });
+    }));
 
-  it('uses keywords, priority and default, updates prompts, removes links and preserves other agents', async () => {
+  it('uses keywords, priority and default, updates prompts, removes links and preserves other agents', () =>
+    runWithTenant(tenantId, async () => {
     await prisma.aiTopic.update({
       where: { id: topicIds[0] },
       data: { matcherKeywords: ['evento'] },
@@ -161,30 +196,38 @@ describe('AI admin assignments → runtime — real PostgreSQL', () => {
     expect((await registry.resolve({ agentId: otherAgentId, messageText: 'hola' }))?.promptId).toBe(
       promptIds[0],
     );
-  });
+    }));
 
-  it('changes the prompt on an existing topic and supports global conversation prompts', async () => {
+  it('changes the prompt on an existing topic and supports global conversation prompts', () =>
+    runWithTenant(tenantId, async () => {
     expect((await save([assignment()])).status).toBe(200);
     const global = await prisma.aiPrompt.create({
-      data: { name: 'Global test', type: 'system', content: 'Nuevo prompt global' },
+      data: {
+        tenantId,
+        name: 'Global test',
+        type: 'system',
+        content: 'Nuevo prompt global',
+      },
     });
     promptIds.push(global.id);
     expect((await save([{ ...assignment(), promptId: global.id }])).status).toBe(200);
     expect((await resolve())?.promptContent).toBe('Nuevo prompt global');
     await prisma.aiPrompt.update({ where: { id: global.id }, data: { type: 'tool' } });
     expect((await save([{ ...assignment(), promptId: global.id }])).status).toBe(400);
-  });
+    }));
 
-  it('serializes simultaneous replacements so a single default remains', async () => {
+  it('serializes simultaneous replacements so a single default remains', () =>
+    runWithTenant(tenantId, async () => {
     const results = await Promise.all([save([assignment()]), save([assignment(1)])]);
     expect(results.map((result) => result.status)).toEqual([200, 200]);
     const active = await prisma.aiAgentTopic.findMany({ where: { agentId, isActive: true } });
     expect(active).toHaveLength(1);
     expect(active[0].isDefault).toBe(true);
     expect((await resolve())?.promptId).toBe(active[0].promptId);
-  });
+    }));
 
-  it('rejects invalid configurations without altering working assignments', async () => {
+  it('rejects invalid configurations without altering working assignments', () =>
+    runWithTenant(tenantId, async () => {
     expect((await save([assignment()])).status).toBe(200);
     const invalid = [
       [assignment(), assignment()],
@@ -205,13 +248,14 @@ describe('AI admin assignments → runtime — real PostgreSQL', () => {
     await prisma.aiTopic.update({ where: { id: topicIds[1] }, data: { isActive: false } });
     expect((await save([assignment(1)])).status).toBe(400);
     expect((await resolve())?.promptId).toBe(promptIds[0]);
-  });
+    }));
 
-  it('requires the existing admin permissions and reports missing agents', async () => {
+  it('requires the existing admin permissions and reports missing agents', () =>
+    runWithTenant(tenantId, async () => {
     mockPermissions = ['ai.view'];
     expect((await save([assignment()])).status).toBe(403);
     expect(await resolve()).toBeUndefined();
     mockPermissions = ['ai.view', 'ai.create'];
     expect((await save([assignment()], randomUUID())).status).toBe(404);
-  });
+    }));
 });

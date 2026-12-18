@@ -5,6 +5,7 @@ import {
 } from '../database/transaction-options';
 import { PrismaService } from '../services/prisma.service';
 import { assertConversationId } from '../utils/conversation-id';
+import { requireTenantId } from '../database/tenant-context';
 import {
   Ticket,
   TicketActorType,
@@ -274,7 +275,9 @@ export class TicketRepository {
     departmentSlug?: string;
     createdAt?: Date;
   }): Promise<Ticket> {
-    return this.prisma.ticket.create({ data }) as Promise<Ticket>;
+    return this.prisma.ticket.create({
+      data: { ...data, tenantId: requireTenantId() },
+    }) as Promise<Ticket>;
   }
 
   /** Marca el ticket activo de la conversación (o lo limpia con null). */
@@ -319,7 +322,9 @@ export class TicketRepository {
     messageId: string;
     actorType: TicketActorType;
   }): Promise<TicketMessage> {
-    return this.prisma.ticketMessage.create({ data }) as Promise<TicketMessage>;
+    return this.prisma.ticketMessage.create({
+      data: { ...data, tenantId: requireTenantId() },
+    }) as Promise<TicketMessage>;
   }
 
   updateTicket(ticketId: string, data: Record<string, unknown>): Promise<Ticket> {

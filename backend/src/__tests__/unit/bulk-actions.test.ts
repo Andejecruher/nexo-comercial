@@ -8,6 +8,7 @@ import type { ConversationsService } from '../../services/conversations.service'
 import type { MessageService } from '../../services/message.service';
 import type { PrismaService } from '../../services/prisma.service';
 import type { TicketService } from '../../services/tickets/ticket.service';
+import { runWithTenant } from '../../database/tenant-context';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const requestKey = '22222222-2222-4222-8222-222222222222';
@@ -25,8 +26,16 @@ function setup() {
   return { worker, transfer, sendMessage, getActiveTicketByConversation, closeTicket };
 }
 
+const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
+/** Ejecuta el cuerpo del test dentro de un contexto de tenant (extensión Prisma / requireTenantId). */
+const itTenant = (name: string, fn: () => unknown): void => {
+  it(name, async () => {
+    await runWithTenant(TEST_TENANT_ID, async () => fn());
+  });
+};
+
 describe('bulk action validation and existing domain services', () => {
-  it('deduplicates ids and rejects oversized, empty and invalid payloads', () => {
+  itTenant('deduplicates ids and rejects oversized, empty and invalid payloads', () => {
     expect(
       BulkActionSchema.parse({ action: 'activate_bot', conversation_ids: [id, id] })
         .conversation_ids,
@@ -46,7 +55,7 @@ describe('bulk action validation and existing domain services', () => {
       BulkActionSchema.safeParse({ action: 'deactivate_bot', conversation_ids: [id] }).success,
     ).toBe(false);
   });
-  it('delegates both bot destinations to the existing transfer service', async () => {
+  itTenant('delegates both bot destinations to the existing transfer service', async () => {
     const { worker, transfer } = setup();
     await worker.execute({ action: 'activate_bot', conversation_ids: [id] }, id, 'actor', 'item');
     expect(transfer).toHaveBeenCalledWith(id, { type: 'ai' }, { performedBy: 'actor' });
@@ -63,7 +72,7 @@ describe('bulk action validation and existing domain services', () => {
       expect(transfer).toHaveBeenLastCalledWith(id, target, { performedBy: 'actor' });
     }
   });
-  it('closes only the current ticket through TicketService', async () => {
+  itTenant('closes only the current ticket through TicketService', async () => {
     const { worker, getActiveTicketByConversation, closeTicket } = setup();
     getActiveTicketByConversation
       .mockResolvedValueOnce({ id: 'ticket' } as never)
@@ -73,7 +82,7 @@ describe('bulk action validation and existing domain services', () => {
     expect(closeTicket).toHaveBeenCalledTimes(1);
     expect(closeTicket).toHaveBeenCalledWith('ticket', { reason: 'user_request' });
   });
-  it('rechecks inactive conversations and supplies a stable message idempotency key', async () => {
+  itTenant('rechecks inactive conversations and supplies a stable message idempotency key', async () => {
     const { worker, getActiveTicketByConversation, sendMessage } = setup();
     const payload = { action: 'send_message' as const, conversation_ids: [id], message: 'Hola' };
     getActiveTicketByConversation
@@ -91,7 +100,7 @@ describe('bulk action validation and existing domain services', () => {
       }),
     );
   });
-  it('rejects reuse of a request key with another payload', async () => {
+  itTenant('rejects reuse of a request key with another payload', async () => {
     const upsert = jest
       .fn<() => Promise<unknown>>()
       .mockResolvedValue({ id, payloadHash: 'different' });
@@ -102,7 +111,7 @@ describe('bulk action validation and existing domain services', () => {
       queue.enqueue(id, requestKey, { action: 'activate_bot', conversation_ids: [id] }),
     ).rejects.toThrow('otra acción');
   });
-  it('returns 202 only after durable enqueue and rejects invalid data before enqueue', async () => {
+  itTenant('returns 202 only after durable enqueue and rejects invalid data before enqueue', async () => {
     const enqueue = jest
       .fn<BulkActionQueue['enqueue']>()
       .mockResolvedValue({ job_id: id, total: 1 });

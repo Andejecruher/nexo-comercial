@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { PrismaService } from '../services/prisma.service';
+import { requireTenantId } from '../database/tenant-context';
 
 export type NewsletterSubscriberRecord = {
   id: string;
@@ -27,7 +28,7 @@ export class NewsletterRepository {
 
   findByEmail(email: string): Promise<NewsletterSubscriberRecord | null> {
     return this.prisma.newsletterSubscriber.findUnique({
-      where: { email },
+      where: { tenantId_email: { tenantId: requireTenantId(), email } },
     }) as Promise<NewsletterSubscriberRecord | null>;
   }
 
@@ -60,7 +61,7 @@ export class NewsletterRepository {
 
   findStatusByEmail(email: string): Promise<{ status: string } | null> {
     return this.prisma.newsletterSubscriber.findUnique({
-      where: { email },
+      where: { tenantId_email: { tenantId: requireTenantId(), email } },
       select: { status: true },
     }) as Promise<{ status: string } | null>;
   }

@@ -10,6 +10,7 @@ const requestedAt = new Date('2026-09-07T10:00:00Z');
 function job(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id: 'job-1',
+    tenantId: '11111111-1111-4111-8111-111111111111',
     module: 'citizens',
     filtersJson: { search: 'ana' },
     scopeSnapshot: { kind: 'admin' },

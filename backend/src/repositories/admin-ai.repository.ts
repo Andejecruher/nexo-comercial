@@ -3,6 +3,7 @@
 import { PrismaService } from '../services/prisma.service';
 import type { Prisma } from '@prisma/client';
 import { AppError } from '../utils/app-error';
+import { requireTenantId } from '../database/tenant-context';
 
 export interface AgentTopicAssignment {
   topicId: string;
@@ -23,7 +24,9 @@ export class AdminAiRepository {
   }
 
   findAgentBySlug(slug: string) {
-    return this.prisma.aiAgent.findUnique({ where: { slug } });
+    return this.prisma.aiAgent.findUnique({
+      where: { tenantId_slug: { tenantId: requireTenantId(), slug } },
+    });
   }
 
   createAgent(data: Record<string, unknown>) {
@@ -82,7 +85,7 @@ export class AdminAiRepository {
       for (const assignment of assignments) {
         await tx.aiAgentTopic.upsert({
           where: { agentId_topicId: { agentId, topicId: assignment.topicId } },
-          create: { agentId, ...assignment, isActive: true },
+          create: { tenantId: requireTenantId(), agentId, ...assignment, isActive: true },
           update: { ...assignment, isActive: true },
         });
       }
@@ -130,7 +133,8 @@ export class AdminAiRepository {
   }
 
   findToolByName(name: string) {
-    return this.prisma.aiTool.findUnique({ where: { name } });
+    // ai_tools es híbrido: nombre único por tenant + nombre único global (tenantId null).
+    return this.prisma.aiTool.findFirst({ where: { name } });
   }
 
   createTool(data: Record<string, unknown>) {
@@ -168,7 +172,9 @@ export class AdminAiRepository {
   }
 
   findTopicBySlug(slug: string) {
-    return this.prisma.aiTopic.findUnique({ where: { slug } });
+    return this.prisma.aiTopic.findUnique({
+      where: { tenantId_slug: { tenantId: requireTenantId(), slug } },
+    });
   }
 
   createTopic(data: Record<string, unknown>) {
@@ -212,8 +218,10 @@ export class AdminAiRepository {
     if (toolIds.length === 0) {
       return Promise.resolve({ count: 0 });
     }
+    const tenantId = requireTenantId();
     return this.prisma.aiTopicTool.createMany({
       data: toolIds.map((toolId, idx) => ({
+        tenantId,
         topicId,
         toolId,
         sortOrder: (idx + 1) * 10,
