@@ -37,6 +37,10 @@ import {
 } from './services/realtime/realtime-runtime.factory';
 import { NotificationProjector } from './services/notifications/notification-projector.service';
 import { canSubscribeToConversation } from './services/realtime/socket-subscribe-auth';
+import {
+  createTenantMembershipLookup,
+  resolveAdminSocketTenant,
+} from './services/realtime/socket-tenant-auth';
 import { WebsocketGatewayService } from './services/realtime/websocket-gateway.service';
 import { reconcilePendingBackgroundTasks } from './services/tasks/background-task-reconciler.service';
 
@@ -167,13 +171,18 @@ async function start(): Promise<void> {
     });
   });
 
+  const adminSocketTenantLookup = createTenantMembershipLookup(prisma);
   const websocketGateway = env.WS_ENABLED
     ? await WebsocketGatewayService.create(httpServer, {
         corsOrigin: env.WS_CORS_ORIGIN || env.CORS_ORIGIN,
         path: env.WS_PATH,
         legacyCriticalEventBusBridgeEnabled: !env.REALTIME_DURABLE_ENABLED,
-        authorizeSubscribe: (user: { userId: string }, conversationId: string) =>
-          canSubscribeToConversation(prisma, user.userId, conversationId),
+        authorizeSubscribe: (
+          user: { userId: string; tenantId?: string },
+          conversationId: string,
+        ) => canSubscribeToConversation(prisma, user.userId, conversationId, user.tenantId),
+        resolveTenant: (userId: string, requestedTenantId: string | undefined) =>
+          resolveAdminSocketTenant(adminSocketTenantLookup, userId, requestedTenantId),
         metrics: createRealtimeMetrics('api'),
         pubsubAdapter: {
           enabled: env.SOCKETIO_PUBSUB_ADAPTER_ENABLED,

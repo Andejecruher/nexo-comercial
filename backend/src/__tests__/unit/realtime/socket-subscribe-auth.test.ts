@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { getCurrentTenantId } from '../../../database/tenant-context';
 import { canSubscribeToConversation } from '../../../services/realtime/socket-subscribe-auth';
 
 jest.mock('../../../services/authorization.service', () => ({
@@ -39,6 +40,32 @@ describe('canSubscribeToConversation', () => {
     await expect(
       canSubscribeToConversation(prisma, 'user-1', '550e8400-e29b-41d4-a716-446655440001'),
     ).resolves.toBe(true);
+  });
+
+  it('runs conversation and permission lookups inside the socket tenant context', async () => {
+    const tenantId = '11111111-1111-4111-8111-111111111111';
+    const contexts: Array<string | null> = [];
+    conversationFindUnique.mockImplementationOnce(async () => {
+      contexts.push(getCurrentTenantId());
+      return { id: '550e8400-e29b-41d4-a716-446655440001' };
+    });
+    (AuthorizationService as unknown as jest.Mock).mockImplementation(() => ({
+      getUserPermissionSlugs: jest.fn(async () => {
+        contexts.push(getCurrentTenantId());
+        return ['conversaciones.view'];
+      }),
+    }));
+
+    await expect(
+      canSubscribeToConversation(
+        prisma,
+        'user-1',
+        '550e8400-e29b-41d4-a716-446655440001',
+        tenantId,
+      ),
+    ).resolves.toBe(true);
+
+    expect(contexts).toEqual([tenantId, tenantId]);
   });
 
   it('rejects when the user lacks view permissions', async () => {
