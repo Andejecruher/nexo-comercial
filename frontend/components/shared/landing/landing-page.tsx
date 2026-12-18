@@ -44,6 +44,7 @@ const productLinks = [
   { label: 'Funcionalidades', href: '#funcionalidades' },
   { label: 'Multi-empresa', href: '#multiempresa' },
   { label: 'Casos de uso', href: '#casos-de-uso' },
+  { label: 'Precios', href: '#precios' },
   { label: 'FAQ', href: '#faq' },
 ];
 
@@ -1002,18 +1003,14 @@ function ProductSection() {
 
 function TrustBar() {
   const trustItems = [
+    { label: '+99.9% uptime', detail: 'Disponibilidad de plataforma', Icon: Zap },
+    { label: '3× velocidad de respuesta', detail: 'Atención más ágil', Icon: MessageCircle },
+    { label: 'Datos 100% aislados', detail: 'Por espacio de trabajo', Icon: ShieldCheck },
     {
-      label: 'Arquitectura multi-tenant aislada',
-      detail: 'Espacios independientes',
+      label: 'Integración oficial Meta',
+      detail: 'WhatsApp Cloud API',
       Icon: Layers3,
     },
-    {
-      label: 'Integración oficial WhatsApp Cloud API',
-      detail: 'Conexión empresarial',
-      Icon: MessageCircle,
-    },
-    { label: 'Roles y permisos granulares', detail: 'Accesos por equipo', Icon: ShieldCheck },
-    { label: 'Cifrado y respaldo continuo', detail: 'Protección de datos', Icon: ClipboardList },
   ];
 
   return (
@@ -2053,6 +2050,130 @@ function UseCases() {
   );
 }
 
+function PricingSection() {
+  const [billing, setBilling] = useState<'monthly' | 'annual'>('monthly');
+  const plans = [
+    {
+      name: 'Starter',
+      price: billing === 'monthly' ? '$49' : '$39',
+      period: '/ mes',
+      description: 'Todo lo esencial para ordenar tu operación comercial.',
+      features: [
+        '1 espacio de trabajo',
+        '1 número de WhatsApp Cloud API',
+        'Hasta 3 agentes',
+        'CRM y embudo básico',
+        'Catálogo de productos',
+      ],
+      action: 'Comenzar prueba gratis',
+      featured: false,
+    },
+    {
+      name: 'Crecimiento',
+      price: billing === 'monthly' ? '$119' : '$95',
+      period: '/ mes',
+      description: 'Más capacidad y automatización para equipos en expansión.',
+      features: [
+        'Hasta 10 agentes',
+        'Automatización con IA incluida',
+        'Campañas y segmentación',
+        'Inventario avanzado',
+        'Analítica en tiempo real',
+        'Personalización de marca',
+      ],
+      action: 'Crear mi espacio de trabajo',
+      featured: true,
+    },
+    {
+      name: 'Enterprise / Multi-empresa',
+      price: billing === 'monthly' ? 'Desde $299' : 'Personalizado',
+      period: billing === 'monthly' ? '/ mes' : '',
+      description: 'Control central para operaciones con varias empresas.',
+      features: [
+        'Múltiples espacios aislados',
+        'Arquitectura multi-tenant completa',
+        'Agentes ilimitados',
+        'Roles y permisos avanzados',
+        'Soporte dedicado',
+        'Onboarding guiado',
+      ],
+      action: 'Hablar con ventas',
+      featured: false,
+    },
+  ];
+
+  return (
+    <section
+      className="lc-pricing-section lc-shell"
+      id="precios"
+      aria-labelledby="lc-pricing-title"
+    >
+      <div className="lc-section-heading lc-section-heading--center">
+        <span className="lc-eyebrow lc-eyebrow--center">
+          <span className="lc-eyebrow-dot" aria-hidden="true" /> Planes transparentes
+        </span>
+        <h2 id="lc-pricing-title">Escala tu operación sin sorpresas.</h2>
+        <p>Empieza con lo esencial y suma capacidad cuando tu equipo esté listo.</p>
+      </div>
+
+      <div className="lc-pricing-toggle" role="group" aria-label="Frecuencia de facturación">
+        <button
+          type="button"
+          aria-pressed={billing === 'monthly'}
+          className={billing === 'monthly' ? 'is-selected' : ''}
+          onClick={() => setBilling('monthly')}
+        >
+          Mensual
+        </button>
+        <button
+          type="button"
+          aria-pressed={billing === 'annual'}
+          className={billing === 'annual' ? 'is-selected' : ''}
+          onClick={() => setBilling('annual')}
+        >
+          Anual <span className="lc-pricing-savings">Ahorra 20%</span>
+        </button>
+      </div>
+
+      <div className="lc-pricing-grid">
+        {plans.map((plan) => (
+          <article
+            className={`lc-pricing-card${plan.featured ? ' is-featured' : ''}`}
+            key={plan.name}
+          >
+            {plan.featured && <span className="lc-pricing-popular">Más popular</span>}
+            <div className="lc-pricing-plan-heading">
+              <h3>{plan.name}</h3>
+              <p>{plan.description}</p>
+            </div>
+            <div className="lc-pricing-amount" aria-live="polite">
+              <strong>{plan.price}</strong>
+              <span>{plan.period}</span>
+            </div>
+            <ul>
+              {plan.features.map((feature) => (
+                <li key={feature}>
+                  <Check aria-hidden="true" /> {feature}
+                </li>
+              ))}
+            </ul>
+            <Link
+              className={`lc-button ${plan.featured ? 'lc-button--primary' : 'lc-button--outline'} lc-pricing-action`}
+              href="/register"
+            >
+              {plan.action} <ArrowRight aria-hidden="true" />
+            </Link>
+          </article>
+        ))}
+      </div>
+      <p className="lc-pricing-note">
+        Todos los planes incluyen 14 días de prueba gratis · Sin tarjeta de crédito · Cancela cuando
+        quieras
+      </p>
+    </section>
+  );
+}
+
 function FAQSection() {
   return (
     <section className="lc-faq-section lc-shell" id="faq" aria-labelledby="lc-faq-title">
@@ -2146,6 +2267,7 @@ export function LandingPage() {
         <TenantDemo />
         <HowItWorks />
         <UseCases />
+        <PricingSection />
         <FAQSection />
         <FinalCTA />
       </main>
