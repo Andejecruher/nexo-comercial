@@ -1775,7 +1775,43 @@
   border-bottom: 1px solid var(--lc-line);
   padding-bottom: 10px;
   scrollbar-width: thin;
-  scrollbar-color: rgba(110, 231, 183, 0.35) transparent;
+  scrollbar-color: rgba(110, 231, 183, 0.62) rgba(255, 255, 255, 0.07);
+}
+.lc-usecase-tabs::-webkit-scrollbar {
+  width: 8px;
+  height: 7px;
+}
+.lc-usecase-tabs::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.lc-usecase-tabs::-webkit-scrollbar-thumb {
+  border: 1px solid rgba(17, 23, 25, 0.7);
+  border-radius: 999px;
+  background: rgba(110, 231, 183, 0.62);
+}
+.lc-usecase-tabs::-webkit-scrollbar-thumb:hover {
+  background: rgba(110, 231, 183, 0.9);
+}
+html:has(.nexo-landing) {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(110, 231, 183, 0.68) rgba(255, 255, 255, 0.08);
+}
+html:has(.nexo-landing)::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+html:has(.nexo-landing)::-webkit-scrollbar-track {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+html:has(.nexo-landing)::-webkit-scrollbar-thumb {
+  border: 2px solid rgba(12, 18, 20, 0.8);
+  border-radius: 999px;
+  background: rgba(110, 231, 183, 0.68);
+}
+html:has(.nexo-landing)::-webkit-scrollbar-thumb:hover {
+  background: #6ee7b7;
 }
 .lc-usecase-tab {
   display: inline-flex;
@@ -1861,59 +1897,167 @@
   margin-top: 1px;
   color: var(--lc-emerald-light);
 }
+.lc-usecase-visual-transition {
+  min-width: 0;
+  animation: lc-panel-appear 300ms ease both;
+}
 .lc-impact-card {
+  overflow: hidden;
+  min-height: 280px;
+  border: 1px solid var(--lc-line);
+  border-radius: 13px;
+  background: var(--lc-surface);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.2);
+}
+.lc-preview-topline {
   display: flex;
-  min-height: 220px;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  border: 1px solid rgba(16, 185, 129, 0.2);
-  border-radius: 12px;
-  background:
-    radial-gradient(ellipse at 15% 5%, rgba(16, 185, 129, 0.1), transparent 67%), var(--lc-surface);
-  padding: 20px;
-}
-.lc-impact-icon {
-  display: grid;
-  width: 35px;
-  height: 35px;
-  place-items: center;
-  border: 1px solid rgba(16, 185, 129, 0.23);
-  border-radius: 9px;
-  background: rgba(16, 185, 129, 0.1);
-  color: var(--lc-emerald-light);
-}
-.lc-impact-icon svg {
-  width: 17px;
-  height: 17px;
-}
-.lc-impact-label {
-  margin-top: 16px;
+  height: 38px;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--lc-line-soft);
+  padding-inline: 12px;
   color: #81908b;
-  font-size: 14px;
-  font-weight: 750;
-  letter-spacing: 0.11em;
-}
-.lc-impact-card > strong {
-  margin-top: 4px;
-  color: #edf3f1;
-  font-size: 19px;
-  font-weight: 650;
-  letter-spacing: -0.04em;
-}
-.lc-impact-card > p {
-  margin: 4px 0 15px;
-  color: #9aa6a2;
+  font-family: var(--font-mono), monospace;
   font-size: 14px;
 }
-.lc-impact-note {
+.lc-preview-dots {
+  display: flex;
+  gap: 4px;
+}
+.lc-preview-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #46534f;
+}
+.lc-preview-dots i:first-child {
+  background: #d97870;
+}
+.lc-preview-live {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  margin-left: auto;
+  color: #a9b4af;
+  font-family: var(--font-sans), sans-serif;
+}
+.lc-preview-live i,
+.lc-preview-footer i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lc-emerald-light);
+}
+.lc-preview-content {
+  padding: 17px 16px 13px;
+}
+.lc-preview-heading,
+.lc-preview-summary,
+.lc-preview-row,
+.lc-preview-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+}
+.lc-impact-label {
+  color: #84918c;
+  font-size: 14px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+}
+.lc-preview-menu {
+  color: #9ba7a3;
+  font-size: 20px;
+  line-height: 1;
+}
+.lc-preview-summary {
+  align-items: baseline;
+  margin-top: 9px;
+}
+.lc-preview-summary strong {
+  color: #edf3f1;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+.lc-preview-summary > span {
   color: var(--lc-emerald-light);
   font-size: 14px;
 }
-.lc-impact-note svg {
+.lc-preview-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 11px;
+}
+.lc-preview-row {
+  min-height: 47px;
+  justify-content: flex-start;
+  border-bottom: 1px solid var(--lc-line-soft);
+}
+.lc-preview-avatar {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(110, 231, 183, 0.2);
+  border-radius: 8px;
+  background: rgba(110, 231, 183, 0.09);
+  color: var(--lc-emerald-light);
+  font-size: 14px;
+  font-weight: 700;
+}
+.lc-preview-row-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+.lc-preview-row-copy strong {
+  overflow: hidden;
+  color: #dce5e1;
+  font-size: 14px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lc-preview-row-copy small {
+  overflow: hidden;
+  color: #84918c;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lc-preview-status {
+  flex: 0 0 auto;
+  border: 1px solid rgba(110, 231, 183, 0.16);
+  border-radius: 999px;
+  background: rgba(110, 231, 183, 0.07);
+  padding: 3px 6px;
+  color: #a7d8c3;
+  font-size: 14px;
+}
+.lc-preview-rows--ventas .lc-preview-status {
+  min-width: 29px;
+  text-align: center;
+}
+.lc-preview-footer {
+  margin-top: 11px;
+  color: #84918c;
+  font-size: 14px;
+}
+.lc-preview-footer > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lc-preview-footer > span:last-child {
+  color: #b9c4bf;
+}
+.lc-preview-footer svg {
   width: 12px;
   height: 12px;
 }
@@ -2460,11 +2604,13 @@
     font-size: 21px;
   }
   .lc-impact-card {
-    min-height: 205px;
-    padding: 15px;
+    min-height: 260px;
   }
-  .lc-impact-card > strong {
-    font-size: 16px;
+  .lc-preview-content {
+    padding: 15px 13px 12px;
+  }
+  .lc-preview-row {
+    min-height: 44px;
   }
   .lc-faq-section {
     grid-template-columns: 1fr;
@@ -2728,7 +2874,7 @@
     font-size: 20px;
   }
   .lc-impact-card {
-    min-height: auto;
+    min-height: 260px;
   }
   .lc-final-banner {
     min-height: 300px;

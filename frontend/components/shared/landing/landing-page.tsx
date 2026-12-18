@@ -1862,10 +1862,115 @@ function UseCaseSimulation({ id }: { id: string }) {
   return <ServiciosCaseSim />;
 }
 
+function UseCaseVisual({ id }: { id: (typeof useCases)[number]['id'] }) {
+  const previews = {
+    pymes: {
+      eyebrow: 'EMBUDO COMERCIAL',
+      title: 'Oportunidades',
+      value: '24 activas',
+      rows: [
+        ['María López', 'Seguimiento hoy', '68%'],
+        ['Casa Olivo', 'Propuesta enviada', '42%'],
+        ['Norte Estudio', 'Primera llamada', '24%'],
+      ],
+    },
+    retail: {
+      eyebrow: 'CATÁLOGO',
+      title: 'Productos destacados',
+      value: '12 disponibles',
+      rows: [
+        ['Lámpara Aura', 'En existencia', '18'],
+        ['Silla Roble', 'Últimas piezas', '04'],
+        ['Mesa Nido', 'En existencia', '11'],
+      ],
+    },
+    agencias: {
+      eyebrow: 'ESPACIOS DE MARCA',
+      title: 'Cuentas activas',
+      value: '3 equipos',
+      rows: [
+        ['Casa Olivo', 'Campaña de temporada', 'Activa'],
+        ['Norte Estudio', 'Lanzamiento Q3', 'En revisión'],
+        ['Lumen Co.', 'Audiencia nueva', 'Borrador'],
+      ],
+    },
+    ventas: {
+      eyebrow: 'PIPELINE',
+      title: 'Oportunidades por etapa',
+      value: 'Hoy · 9 tareas',
+      rows: [
+        ['Nuevo contacto', '4 oportunidades', '04'],
+        ['En negociación', '7 oportunidades', '07'],
+        ['Por cerrar', '3 oportunidades', '03'],
+      ],
+    },
+    servicios: {
+      eyebrow: 'BANDEJA DE SERVICIO',
+      title: 'Solicitudes recientes',
+      value: '5 por atender',
+      rows: [
+        ['Instalación', 'Asignada a Ana', 'Abierta'],
+        ['Soporte técnico', 'Respuesta pendiente', 'En curso'],
+        ['Garantía', 'Historial actualizado', 'Nueva'],
+      ],
+    },
+  } as const;
+  const preview = previews[id];
+
+  return (
+    <aside className="lc-impact-card" aria-label={`Vista previa: ${preview.title}`}>
+      <div className="lc-preview-topline">
+        <span className="lc-preview-dots" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span>nexo / equipo</span>
+        <span className="lc-preview-live">
+          <i /> En vivo
+        </span>
+      </div>
+      <div className="lc-preview-content">
+        <div className="lc-preview-heading">
+          <span className="lc-impact-label">{preview.eyebrow}</span>
+          <span className="lc-preview-menu" aria-hidden="true">
+            ···
+          </span>
+        </div>
+        <div className="lc-preview-summary">
+          <strong>{preview.title}</strong>
+          <span>{preview.value}</span>
+        </div>
+        <div className={`lc-preview-rows lc-preview-rows--${id}`}>
+          {preview.rows.map(([name, detail, status]) => (
+            <div className="lc-preview-row" key={name}>
+              <span className="lc-preview-avatar" aria-hidden="true">
+                {name.slice(0, 1)}
+              </span>
+              <span className="lc-preview-row-copy">
+                <strong>{name}</strong>
+                <small>{detail}</small>
+              </span>
+              <span className="lc-preview-status">{status}</span>
+            </div>
+          ))}
+        </div>
+        <div className="lc-preview-footer">
+          <span>
+            <i /> Actividad del equipo
+          </span>
+          <span>
+            Ver detalles <ChevronRight aria-hidden="true" />
+          </span>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
 function UseCases() {
   const [activeCase, setActiveCase] = useState(0);
   const selectedCase = useCases[activeCase];
-  const CaseIcon = selectedCase.Icon;
 
   function handleCaseKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
@@ -1939,17 +2044,9 @@ function UseCases() {
             </ul>
             <UseCaseSimulation id={selectedCase.id} />
           </div>
-          <aside className="lc-impact-card" aria-label={`Impacto para ${selectedCase.label}`}>
-            <span className="lc-impact-icon">
-              <CaseIcon aria-hidden="true" />
-            </span>
-            <span className="lc-impact-label">FOCO OPERATIVO</span>
-            <strong>{selectedCase.metric}</strong>
-            <p>{selectedCase.impact}</p>
-            <span className="lc-impact-note">
-              <Sparkles aria-hidden="true" /> Diseñado para dar claridad al equipo
-            </span>
-          </aside>
+          <div key={selectedCase.id} className="lc-usecase-visual-transition">
+            <UseCaseVisual id={selectedCase.id} />
+          </div>
         </div>
       </div>
     </section>

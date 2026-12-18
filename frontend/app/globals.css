@@ -275,41 +275,38 @@
   display: none;
 }
 
-/* ── Custom page scrollbar ─────────────────────────────────────────────────
-   Uses the brand guinda palette so the scrollbar feels part of the design.
-   Firefox: scrollbar-color / scrollbar-width.
-   Chrome / Edge / Safari: ::-webkit-scrollbar-* pseudo-elements.
-────────────────────────────────────────────────────────────────────────── */
-
-/* Firefox */
+/* Keep native browser scrollbars neutral unless a tenant accent passes contrast checks. */
 html {
-  scrollbar-color: #711b2c #e5e7eb;
+  scrollbar-color: auto;
   scrollbar-width: thin;
 }
 
-/* Chromium / Safari */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+html[data-tenant-scrollbar='brand'] {
+  scrollbar-color: var(--tenant-scrollbar-thumb) transparent;
 }
 
-::-webkit-scrollbar-track {
-  background: #f3f4f6;
+html[data-tenant-scrollbar='brand']::-webkit-scrollbar-thumb {
+  background-color: var(--tenant-scrollbar-thumb);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+html[data-tenant-scrollbar='brand']::-webkit-scrollbar-thumb:hover {
+  background-color: var(--tenant-scrollbar-thumb-hover);
+}
+
+html[data-tenant-scrollbar='brand']::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html[data-tenant-scrollbar='brand']::-webkit-scrollbar-track,
+html[data-tenant-scrollbar='brand']::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+html[data-tenant-scrollbar='brand']::-webkit-scrollbar-thumb {
   border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb {
-  background-color: #711b2c;
-  border-radius: 9999px;
-  border: 2px solid #f3f4f6; /* creates padding effect around thumb */
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background-color: #5a1522;
-}
-
-::-webkit-scrollbar-corner {
-  background: #f3f4f6;
 }
 
 /* ── Brand toasts (Sonner) ─────────────────────────────────────────────────
