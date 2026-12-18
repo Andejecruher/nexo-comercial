@@ -62,14 +62,25 @@
 }
 
 .nexo-public {
-  --primary: #047857;
-  --primary-hover: #065f46;
+  --background: #ffffff;
+  --foreground: #0b322b;
+  --card: #ffffff;
+  --card-foreground: #0b322b;
+  --primary: #10b981;
+  --primary-hover: #059669;
   --primary-light: #6ee7b7;
+  --primary-foreground: #0b322b;
+  --secondary: #0b322b;
+  --secondary-foreground: #ffffff;
+  --muted: #f1f5f3;
+  --muted-foreground: #5f6f69;
   --accent: var(--primary);
   --ring: var(--primary);
-  --sidebar: #080c0e;
-  --sidebar-accent: #192824;
-  --sidebar-border: #30413c;
+  --border: color-mix(in srgb, var(--muted-foreground) 18%, white);
+  --input: var(--border);
+  --sidebar: #0b322b;
+  --sidebar-accent: #164a40;
+  --sidebar-border: #315e53;
 }
 
 .nexo-auth {

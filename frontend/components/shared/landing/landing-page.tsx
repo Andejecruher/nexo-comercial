@@ -1886,7 +1886,7 @@ function UseCases() {
               equipos
             </span>
             <h2 id="lc-usecase-title">
-              Hecha para la forma <span>en que vendes.</span>
+              Un solo espacio. <span>Hecho para cada equipo.</span>
             </h2>
             <p>
               Selecciona tu tipo de operación para explorar cómo Nexo puede acompañar a tu equipo.
