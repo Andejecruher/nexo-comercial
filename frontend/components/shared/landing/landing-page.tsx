@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import Link from 'next/link';
 import {
   ArrowDown,
@@ -126,7 +127,7 @@ const useCases = [
       'Asigna responsables y da seguimiento a cada oportunidad.',
       'Consulta el avance del equipo sin consolidar reportes manuales.',
     ],
-    impact: 'Una operación diaria más ordenada',
+    impact: '12 de 20 ventas cerradas · demo en vivo',
     metric: 'Un solo espacio',
     Icon: LayoutDashboard,
   },
@@ -141,7 +142,7 @@ const useCases = [
       'Mantén productos y existencias dentro de la operación.',
       'Da continuidad a consultas, cotizaciones y pedidos.',
     ],
-    impact: 'Del catálogo al seguimiento comercial',
+    impact: '8 unidades en stock · ajustables en vivo',
     metric: 'Ventas conectadas',
     Icon: PackageCheck,
   },
@@ -156,7 +157,7 @@ const useCases = [
       'Coordina contactos, campañas y responsables desde un mismo lugar.',
       'Revisa actividad y seguimiento sin mezclar operaciones.',
     ],
-    impact: 'Operaciones por marca, con contexto propio',
+    impact: '3 marcas · espacios de trabajo separados',
     metric: 'Cada marca, su espacio',
     Icon: Megaphone,
   },
@@ -171,7 +172,7 @@ const useCases = [
       'Visualiza etapas y próximos pasos del embudo.',
       'Automatiza recordatorios y tareas repetitivas.',
     ],
-    impact: 'Seguimiento constante, sin perder contexto',
+    impact: 'Meta de 20 ventas · progreso interactivo',
     metric: 'Más continuidad',
     Icon: TrendingUp,
   },
@@ -186,7 +187,7 @@ const useCases = [
       'Asigna solicitudes según equipo o responsabilidad.',
       'Da seguimiento hasta resolver cada requerimiento.',
     ],
-    impact: 'Atención con contexto de principio a fin',
+    impact: '3 solicitudes · estados actualizables',
     metric: 'Historial compartido',
     Icon: Headset,
   },
@@ -723,6 +724,12 @@ function ProductDashboard() {
                         <span key={i}>{d}</span>
                       ))}
                   </div>
+                  <div className="lc-chart-x-axis lc-chart-x-axis--mobile" aria-hidden="true">
+                    <span>Lun</span>
+                    <span>Mié</span>
+                    <span>Vie</span>
+                    <span>Dom</span>
+                  </div>
                 </section>
                 <section className="lc-conversation-card" aria-labelledby="lc-conversation-title">
                   <div className="lc-panel-heading">
@@ -1093,17 +1100,24 @@ function FeatureCardPreview({ kind }: { kind: FeaturePreviewKind }) {
   );
 }
 
-function FeatureCard({ feature, wide = false }: { feature: Feature; wide?: boolean }) {
+function FeatureCard({ feature, index = 0 }: { feature: Feature; index?: number }) {
   const { Icon } = feature;
   return (
-    <article className={`lc-feature-card${wide ? ' lc-feature-card--wide' : ''}`}>
+    <motion.article
+      className="lc-feature-card lc-feature-card--compact"
+      initial={{ opacity: 0, y: 16 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.2 }}
+      transition={{ duration: 0.45, delay: index * 0.06 }}
+      whileHover={{ y: -4 }}
+    >
       <span className="lc-feature-icon">
         <Icon aria-hidden="true" />
       </span>
       <h3>{feature.title}</h3>
       <p>{feature.description}</p>
       <FeatureCardPreview kind={feature.preview} />
-    </article>
+    </motion.article>
   );
 }
 
@@ -1315,7 +1329,14 @@ function FeaturesSection() {
         <DemoBadge className="lc-demo-pill--section" />
       </div>
       <div className="lc-feature-grid">
-        <article className="lc-feature-card lc-feature-card--wide lc-feature-card--showcase">
+        <motion.article
+          className="lc-feature-card lc-feature-card--wide lc-feature-card--showcase"
+          initial={{ opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.45 }}
+          whileHover={{ y: -4 }}
+        >
           <span className="lc-feature-icon">
             <MessageCircle aria-hidden="true" />
           </span>
@@ -1325,8 +1346,15 @@ function FeaturesSection() {
             Centraliza conversaciones, asigna responsables y mantén el contexto de cada cliente.
           </p>
           <WhatsAppFeatureVisual />
-        </article>
-        <article className="lc-feature-card lc-feature-card--wide lc-feature-card--showcase">
+        </motion.article>
+        <motion.article
+          className="lc-feature-card lc-feature-card--wide lc-feature-card--showcase"
+          initial={{ opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.2 }}
+          transition={{ duration: 0.45, delay: 0.08 }}
+          whileHover={{ y: -4 }}
+        >
           <span className="lc-feature-icon">
             <Bot aria-hidden="true" />
           </span>
@@ -1337,19 +1365,27 @@ function FeaturesSection() {
             oportunidades.
           </p>
           <AutomationFeatureVisual />
-        </article>
-        {features.map((feature) =>
+        </motion.article>
+        {features.map((feature, index) =>
           feature.preview === 'inventory' ? (
-            <article className={`lc-feature-card`} key={feature.title}>
+            <motion.article
+              className="lc-feature-card lc-feature-card--compact"
+              key={feature.title}
+              initial={{ opacity: 0, y: 16 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.45, delay: index * 0.06 }}
+              whileHover={{ y: -4 }}
+            >
               <span className="lc-feature-icon">
                 <feature.Icon aria-hidden="true" />
               </span>
               <h3>{feature.title}</h3>
               <p>{feature.description}</p>
               <InventoryFeatureVisual />
-            </article>
+            </motion.article>
           ) : (
-            <FeatureCard feature={feature} key={feature.title} />
+            <FeatureCard feature={feature} index={index} key={feature.title} />
           ),
         )}
       </div>
@@ -1628,15 +1664,40 @@ function HowItWorks() {
         <p>Un proceso guiado para que cada empresa prepare su entorno y su equipo.</p>
       </div>
       <ol className="lc-steps">
-        {steps.map((step) => (
-          <li className="lc-step" key={step.number}>
+        {steps.map((step, index) => (
+          <motion.li
+            className="lc-step"
+            key={step.number}
+            initial={{ opacity: 0, y: 14 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.45, delay: index * 0.08 }}
+            whileHover={{ y: -4 }}
+          >
             <span className="lc-step-number">{step.number}</span>
             <h3>{step.title}</h3>
             <p>{step.text}</p>
-          </li>
+          </motion.li>
         ))}
       </ol>
     </section>
+  );
+}
+
+function AnimatedValue({ value }: { value: string | number }) {
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.span
+        key={String(value)}
+        initial={{ opacity: 0, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -4 }}
+        transition={{ duration: 0.16 }}
+        className="lc-animated-value"
+      >
+        {value}
+      </motion.span>
+    </AnimatePresence>
   );
 }
 
@@ -1671,10 +1732,14 @@ function PymesCaseSim() {
           </div>
         ))}
       </div>
-      <div className="lc-case-result">
-        {step >= steps.length
-          ? '✅ Oportunidad cerrada y registrada.'
-          : `Siguiente: ${steps[step] ?? steps[0]}`}
+      <div className="lc-case-result" aria-live="polite">
+        <AnimatedValue
+          value={
+            step >= steps.length
+              ? 'Oportunidad cerrada y registrada.'
+              : `Siguiente: ${steps[step] ?? steps[0]}`
+          }
+        />
       </div>
     </div>
   );
@@ -1692,7 +1757,9 @@ function RetailCaseSim() {
       <div className="lc-case-cart">
         <div className="lc-case-cart-row">
           <span>🛍️ Pedido #1842</span>
-          <strong>{status}</strong>
+          <strong>
+            <AnimatedValue value={status} />
+          </strong>
         </div>
         <p className="lc-case-cart-msg">
           “Hola, vimos que dejaste productos en tu carrito. ¿Te ayudo a completar tu compra?”
@@ -1722,10 +1789,16 @@ function RetailCaseSim() {
         </div>
         <div className="lc-case-cart-meta">
           <span>
-            Stock: <strong>{stock}</strong>
+            Stock:{' '}
+            <strong>
+              <AnimatedValue value={stock} />
+            </strong>
           </span>
           <span>
-            Estado: <strong>{status}</strong>
+            Estado:{' '}
+            <strong>
+              <AnimatedValue value={status} />
+            </strong>
           </span>
         </div>
       </div>
@@ -1760,15 +1833,21 @@ function AgenciasCaseSim() {
       </div>
       <div className="lc-case-metrics">
         <span>
-          <strong>{d.leads}</strong>
+          <strong>
+            <AnimatedValue value={d.leads} />
+          </strong>
           <small>Leads</small>
         </span>
         <span>
-          <strong>{d.resp}</strong>
+          <strong>
+            <AnimatedValue value={d.resp} />
+          </strong>
           <small>Respuesta</small>
         </span>
         <span>
-          <strong>{d.camp}</strong>
+          <strong>
+            <AnimatedValue value={d.camp} />
+          </strong>
           <small>Campaña activa</small>
         </span>
       </div>
@@ -1798,7 +1877,7 @@ function VentasCaseSim() {
         <div className="lc-case-funnel-row">
           <span>Meta mensual</span>
           <strong>
-            {won}/{goal}
+            <AnimatedValue value={won} />/{goal}
           </strong>
         </div>
         <div className="lc-case-progress">
@@ -1807,7 +1886,9 @@ function VentasCaseSim() {
         <div className="lc-case-funnel-stages">
           <span>Prospectos 48</span>
           <span>Negociación 9</span>
-          <span className="is-won">Ganadas {won}</span>
+          <span className="is-won">
+            Ganadas <AnimatedValue value={won} />
+          </span>
         </div>
       </div>
     </div>
@@ -1828,7 +1909,10 @@ function ServiciosCaseSim() {
       <div className="lc-case-sim-head">
         <span className="lc-demo-mini-label">● Solicitudes de servicio</span>
         <span className="lc-case-cart-meta">
-          <strong>{tickets.filter((tk) => tk.s !== 'Resuelto').length}</strong> pendientes
+          <strong>
+            <AnimatedValue value={tickets.filter((tk) => tk.s !== 'Resuelto').length} />
+          </strong>{' '}
+          pendientes
         </span>
       </div>
       <div className="lc-case-tickets">
@@ -2016,35 +2100,51 @@ function UseCases() {
                 tabIndex={activeCase === index ? 0 : -1}
                 type="button"
               >
-                <Icon aria-hidden="true" /> {useCase.label}
+                {activeCase === index && (
+                  <motion.span className="lc-usecase-active-pill" layoutId="usecase-active-pill" />
+                )}
+                <Icon aria-hidden="true" /> <span>{useCase.label}</span>
               </button>
             );
           })}
         </div>
-        <div
-          className="lc-usecase-panel"
-          id="lc-usecase-panel"
-          role="tabpanel"
-          aria-labelledby={`use-case-tab-${selectedCase.id}`}
-        >
-          <div className="lc-usecase-copy">
-            <span className="lc-usecase-panel-label">{selectedCase.label}</span>
-            <h3>{selectedCase.title}</h3>
-            <p className="lc-usecase-problem">{selectedCase.problem}</p>
-            <ul>
-              {selectedCase.benefits.map((benefit) => (
-                <li key={benefit}>
-                  <Check aria-hidden="true" />
-                  {benefit}
-                </li>
-              ))}
-            </ul>
-            <UseCaseSimulation id={selectedCase.id} />
-          </div>
-          <div key={selectedCase.id} className="lc-usecase-visual-transition">
-            <UseCaseVisual id={selectedCase.id} />
-          </div>
-        </div>
+        <motion.div className="lc-usecase-panel-shell" layout="size">
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.div
+              className="lc-usecase-panel"
+              layout
+              id="lc-usecase-panel"
+              key={selectedCase.id}
+              role="tabpanel"
+              aria-labelledby={`use-case-tab-${selectedCase.id}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.24 }}
+            >
+              <div className="lc-usecase-copy">
+                <span className="lc-usecase-panel-label">{selectedCase.label}</span>
+                <h3>{selectedCase.title}</h3>
+                <p className="lc-usecase-problem">{selectedCase.problem}</p>
+                <ul>
+                  {selectedCase.benefits.map((benefit) => (
+                    <li key={benefit}>
+                      <Check aria-hidden="true" />
+                      {benefit}
+                    </li>
+                  ))}
+                </ul>
+                <span className="lc-usecase-impact-pill">
+                  <TrendingUp aria-hidden="true" /> {selectedCase.impact}
+                </span>
+              </div>
+              <div className="lc-usecase-visual-transition">
+                <UseCaseVisual id={selectedCase.id} />
+                <UseCaseSimulation id={selectedCase.id} />
+              </div>
+            </motion.div>
+          </AnimatePresence>
+        </motion.div>
       </div>
     </section>
   );
@@ -2123,7 +2223,10 @@ function PricingSection() {
           className={billing === 'monthly' ? 'is-selected' : ''}
           onClick={() => setBilling('monthly')}
         >
-          Mensual
+          {billing === 'monthly' && (
+            <motion.span className="lc-pricing-active-pill" layoutId="pricing-active-pill" />
+          )}
+          <span>Mensual</span>
         </button>
         <button
           type="button"
@@ -2131,23 +2234,41 @@ function PricingSection() {
           className={billing === 'annual' ? 'is-selected' : ''}
           onClick={() => setBilling('annual')}
         >
-          Anual <span className="lc-pricing-savings">Ahorra 20%</span>
+          {billing === 'annual' && (
+            <motion.span className="lc-pricing-active-pill" layoutId="pricing-active-pill" />
+          )}
+          <span>Anual</span> <span className="lc-pricing-savings">Ahorra 20%</span>
         </button>
       </div>
 
       <div className="lc-pricing-grid">
-        {plans.map((plan) => (
-          <article
+        {plans.map((plan, index) => (
+          <motion.article
             className={`lc-pricing-card${plan.featured ? ' is-featured' : ''}`}
             key={plan.name}
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.45, delay: index * 0.07 }}
+            whileHover={{ y: -4 }}
           >
             {plan.featured && <span className="lc-pricing-popular">Más popular</span>}
             <div className="lc-pricing-plan-heading">
               <h3>{plan.name}</h3>
               <p>{plan.description}</p>
             </div>
-            <div className="lc-pricing-amount" aria-live="polite">
-              <strong>{plan.price}</strong>
+            <div className="lc-pricing-amount" aria-live="polite" aria-atomic="true">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.strong
+                  key={`${billing}-${plan.price}`}
+                  initial={{ opacity: 0, y: 7 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -7 }}
+                  transition={{ duration: 0.18 }}
+                >
+                  {plan.price}
+                </motion.strong>
+              </AnimatePresence>
               <span>{plan.period}</span>
             </div>
             <ul>
@@ -2163,7 +2284,7 @@ function PricingSection() {
             >
               {plan.action} <ArrowRight aria-hidden="true" />
             </Link>
-          </article>
+          </motion.article>
         ))}
       </div>
       <p className="lc-pricing-note">
@@ -2255,23 +2376,58 @@ function LandingFooter() {
   );
 }
 
+function LandingReveal({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.2 }}
+      transition={{ duration: 0.45, delay }}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 export function LandingPage() {
   return (
-    <div className="nexo-landing">
-      <LandingNavigation />
-      <main>
-        <HeroSection />
-        <ProductSection />
-        <TrustBar />
-        <FeaturesSection />
-        <TenantDemo />
-        <HowItWorks />
-        <UseCases />
-        <PricingSection />
-        <FAQSection />
-        <FinalCTA />
-      </main>
-      <LandingFooter />
-    </div>
+    <MotionConfig reducedMotion="user">
+      <div className="nexo-landing">
+        <LandingNavigation />
+        <main>
+          <LandingReveal>
+            <HeroSection />
+          </LandingReveal>
+          <LandingReveal delay={0.04}>
+            <ProductSection />
+          </LandingReveal>
+          <LandingReveal delay={0.08}>
+            <TrustBar />
+          </LandingReveal>
+          <LandingReveal delay={0.12}>
+            <FeaturesSection />
+          </LandingReveal>
+          <LandingReveal delay={0.16}>
+            <TenantDemo />
+          </LandingReveal>
+          <LandingReveal delay={0.2}>
+            <HowItWorks />
+          </LandingReveal>
+          <LandingReveal delay={0.24}>
+            <UseCases />
+          </LandingReveal>
+          <LandingReveal delay={0.28}>
+            <PricingSection />
+          </LandingReveal>
+          <LandingReveal delay={0.32}>
+            <FAQSection />
+          </LandingReveal>
+          <LandingReveal delay={0.36}>
+            <FinalCTA />
+          </LandingReveal>
+        </main>
+        <LandingFooter />
+      </div>
+    </MotionConfig>
   );
 }
