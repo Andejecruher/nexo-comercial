@@ -2,6 +2,7 @@ import { AdminLayout } from '@/components/shared/admin-layout';
 import { ProtectedRoute } from '@/components/shared/ProtectedRoute';
 import { RealtimeNotificationsLayer } from '@/components/shared/providers/realtime-notifications-layer';
 import { RealtimeProvider } from '@/components/shared/providers/realtime-provider';
+import { TenantGate, TenantScope } from '@/components/shared/tenant-gate';
 import { createPageMetadata } from '@/lib/shared/seo';
 import type { Metadata } from 'next';
 
@@ -26,10 +27,14 @@ export const metadata: Metadata = {
 export default function AdminLayoutWrapper({ children }: { children: React.ReactNode }) {
   return (
     <ProtectedRoute>
-      <RealtimeProvider>
-        <AdminLayout>{children}</AdminLayout>
-        <RealtimeNotificationsLayer />
-      </RealtimeProvider>
+      <TenantGate>
+        <RealtimeProvider>
+          <TenantScope>
+            <AdminLayout>{children}</AdminLayout>
+          </TenantScope>
+          <RealtimeNotificationsLayer />
+        </RealtimeProvider>
+      </TenantGate>
     </ProtectedRoute>
   );
 }
