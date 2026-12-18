@@ -4,7 +4,15 @@ import type { UpdateTenantData } from '../services/tenants/tenant.contract';
 
 const tenantInclude = { branding: true } as const;
 
+const membershipInclude = {
+  tenant: { include: tenantInclude },
+  role: { select: { name: true } },
+} as const;
+
 export type TenantWithBranding = Prisma.TenantGetPayload<{ include: typeof tenantInclude }>;
+export type TenantMembershipWithTenant = Prisma.TenantMembershipGetPayload<{
+  include: typeof membershipInclude;
+}>;
 export type TenantTx = Prisma.TransactionClient;
 /** Anything that exposes the tenant model: the client itself or an open transaction. */
 export type TenantClient = PrismaService | TenantTx;
@@ -103,6 +111,18 @@ export class TenantRepository {
         data: { tenantId: data.id, ...branding },
       });
 
+      // The owner is an active member from the start. Ownership is represented
+      // by isOwner: the RBAC catalog only contains panel roles, so there is no
+      // owner role to reference in roleId.
+      await tx.tenantMembership.create({
+        data: {
+          tenantId: data.id,
+          userId: owner.id,
+          isOwner: true,
+          status: 'active',
+        },
+      });
+
       const created = await tx.tenant.findUnique({
         where: { id: data.id },
         include: tenantInclude,
@@ -115,6 +135,20 @@ export class TenantRepository {
 
   async findById(id: string): Promise<TenantWithBranding | null> {
     return this.prisma.tenant.findUnique({ where: { id }, include: tenantInclude });
+  }
+
+  /**
+   * Active memberships of a user with their tenant and branding.
+   *
+   * MUST be called inside `runAsSystem`: `TenantMembership` is tenant-scoped and
+   * this lookup happens before any tenant context exists.
+   */
+  async findActiveMembershipsForUser(userId: string): Promise<TenantMembershipWithTenant[]> {
+    return this.prisma.tenantMembership.findMany({
+      where: { userId, status: 'active' },
+      orderBy: [{ isOwner: 'desc' }, { createdAt: 'asc' }],
+      include: membershipInclude,
+    });
   }
 
   /** Most recent tenant owned by the user (owner context for the welcome screen). */
