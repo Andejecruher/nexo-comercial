@@ -17,6 +17,7 @@
 
 import { apiClient, tryRefreshToken } from '@/lib/shared/api-client';
 import { authStorage, type StoredUser } from '@/lib/shared/auth-storage';
+import { clearActiveTenant } from '@/lib/shared/tenant-storage';
 import { useRouter } from 'next/navigation';
 import {
   createContext,
@@ -81,6 +82,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const clearSession = useCallback(() => {
     authStorage.clear();
+    // Never let a workspace leak into the next session in this browser.
+    clearActiveTenant();
     setUser(undefined);
     setStatus('unauthenticated');
   }, []);
