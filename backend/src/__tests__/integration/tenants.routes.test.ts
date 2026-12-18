@@ -14,6 +14,7 @@ import type { TenantService } from '../../services/tenants/tenant.service';
 import { LocalTenantLogoStorage } from '../../services/tenants/tenant-logo.storage';
 import { NotFoundError } from '../../utils/app-error';
 import {
+  createMyTenantsRouter,
   createOwnerTenantsRouter,
   createPublicTenantsRouter,
   createTenantLogoPublicRouter,
@@ -106,6 +107,14 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
       accountStatus: 'active',
     })),
     resendOwnerInvitation: jest.fn(async () => undefined),
+    listUserTenants: jest.fn(async () => [
+      {
+        tenant: { id: TENANT_ID, name: 'Acme', slug: 'acme', status: 'pending' },
+        branding: receipt.branding,
+        isOwner: true,
+        role: 'Super Admin',
+      },
+    ]),
   };
   const brandingService = {
     hasLogo: jest.fn(
@@ -134,14 +143,15 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
     remainingSeconds: jest.fn(() => 60),
   };
 
-  const admin = createTenantsRouter({
+  const tenantModule = {
     tenantService: tenantService as unknown as TenantService,
     provisioningService: provisioningService as unknown as TenantProvisioningService,
     brandingService: brandingService as unknown as TenantBrandingService,
     logoService: logoService as unknown as TenantLogoService,
     audit: audit as unknown as AuditService,
     prisma: createTenantResolverStub() as never,
-  });
+  };
+  const admin = createTenantsRouter(tenantModule);
   const publicRouter = createPublicTenantsRouter({
     tenantService: tenantService as unknown as TenantService,
     provisioningService: provisioningService as unknown as TenantProvisioningService,
@@ -166,6 +176,8 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
     brandingService,
   );
   const app = createTestApp((_app, router) => {
+    // Same order as production: membership discovery before the admin router.
+    router.use('/api/v1/tenants', createMyTenantsRouter(tenantModule));
     router.use('/api/v1/tenants', admin);
     router.use('/api/v1/public/tenants', publicRouter);
     router.use('/api/v1/owner', createOwnerTenantsRouter({
@@ -218,6 +230,39 @@ const validFields = {
   primaryColor: '#2563EB',
   secondaryColor: '#0F172A',
 };
+
+describe('authenticated tenant discovery', () => {
+  it('lists the memberships of the authenticated user without a tenant header', async () => {
+    const { app, provisioningService } = buildModule();
+
+    const res = await request(app)
+      .get('/api/v1/tenants/mine')
+      .set('Authorization', roleToken('SUPER_ADMIN'));
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      memberships: [
+        {
+          tenant: { id: TENANT_ID, name: 'Acme', slug: 'acme', status: 'pending' },
+          branding: receipt.branding,
+          isOwner: true,
+          role: 'Super Admin',
+        },
+      ],
+    });
+    expect(provisioningService.listUserTenants).toHaveBeenCalledWith(
+      '550e8400-e29b-41d4-a716-446655440001',
+    );
+  });
+
+  it('requires a valid access token', async () => {
+    const { app } = buildModule();
+
+    const res = await request(app).get('/api/v1/tenants/mine');
+
+    expect(res.status).toBe(401);
+  });
+});
 
 describe('public tenant registration', () => {
   it('responds 503 PUBLIC_REGISTRATION_DISABLED when the feature flag is off', async () => {

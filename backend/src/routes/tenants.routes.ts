@@ -39,6 +39,28 @@ type TenantModule = {
   audit: AuditService;
 };
 
+// ── Authenticated: workspace discovery ──────────────────────────────────────
+
+/**
+ * Lists the tenants of the authenticated user.
+ *
+ * Mounted before the admin router and without `tenant-context` middleware:
+ * when the user has several memberships the tenant is still ambiguous, and
+ * this list is exactly what lets the client pick one and send `X-Tenant-Id`.
+ */
+export function createMyTenantsRouter(options: TenantModule): Router {
+  const router = Router();
+  const controller = new TenantsController(
+    options.tenantService,
+    options.provisioningService,
+    options.brandingService,
+    options.logoService,
+    options.audit,
+  );
+  router.get('/mine', authMiddleware, controller.listMyTenants);
+  return router;
+}
+
 // ── Public: tenant registration ──────────────────────────────────────────────
 
 export interface PublicTenantsRouterOptions extends TenantModule {

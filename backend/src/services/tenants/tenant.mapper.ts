@@ -1,12 +1,16 @@
+import type { TenantStatus } from '@prisma/client';
 import { AppError } from '../../utils/app-error';
 import type { TenantWithBranding } from '../../repositories/tenant.repository';
 import { toTenantBrandingDto } from './tenant-branding.service';
 import type { TenantLogoService } from './tenant-logo.service';
-import type {
-  TenantBaseDto,
-  TenantDto,
-  TenantOnboardingSummary,
-  TenantRegistrationReceipt,
+import {
+  TENANT_DEFAULT_PRIMARY_COLOR,
+  TENANT_DEFAULT_SECONDARY_COLOR,
+  type TenantBaseDto,
+  type TenantDto,
+  type TenantOnboardingSummary,
+  type TenantRegistrationReceipt,
+  type UserTenantMembershipDto,
 } from './tenant.contract';
 
 type LogoUrlResolver = Pick<TenantLogoService, 'publicUrl'>;
@@ -48,6 +52,49 @@ export function toTenantDto(
     timezone: tenant.timezone,
     currency: tenant.currency,
     updatedAt: tenant.updatedAt,
+  };
+}
+
+/** Input shape needed to project a membership; avoids leaking Prisma payload details. */
+export interface MembershipProjectionSource {
+  tenant: {
+    id: string;
+    name: string;
+    slug: string;
+    status: TenantStatus;
+    branding: {
+      primaryColor: string;
+      secondaryColor: string;
+      logoStorageKey: string | null;
+    } | null;
+  };
+  isOwner: boolean;
+  role: { name: string } | null;
+}
+
+/**
+ * Safe projection of a tenant membership for the authenticated user.
+ * Historical tenants may lack branding, so platform defaults are applied.
+ */
+export function toUserTenantMembershipDto(
+  membership: MembershipProjectionSource,
+  logo: LogoUrlResolver,
+): UserTenantMembershipDto {
+  const branding = membership.tenant.branding;
+  return {
+    tenant: {
+      id: membership.tenant.id,
+      name: membership.tenant.name,
+      slug: membership.tenant.slug,
+      status: membership.tenant.status,
+    },
+    branding: {
+      primaryColor: branding?.primaryColor ?? TENANT_DEFAULT_PRIMARY_COLOR,
+      secondaryColor: branding?.secondaryColor ?? TENANT_DEFAULT_SECONDARY_COLOR,
+      ...(branding?.logoStorageKey ? { logoUrl: logo.publicUrl(branding.logoStorageKey) } : {}),
+    },
+    isOwner: membership.isOwner,
+    role: membership.role?.name ?? null,
   };
 }
 
