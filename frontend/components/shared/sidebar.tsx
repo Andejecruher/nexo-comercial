@@ -2,6 +2,7 @@
 
 import { BrandLogo } from '@/components/shared/brand/brand-logo';
 import { usePermissions } from '@/hooks/shared/usePermissions';
+import { useTenant } from '@/hooks/shared/useTenant';
 import type { Permission } from '@/lib/shared/auth-guards';
 import type { UserRole } from '@/lib/shared/auth-storage';
 import { cn } from '@/lib/shared/utils';
@@ -192,6 +193,7 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
   const { can, roles } = usePermissions();
+  const { activeTenant } = useTenant();
 
   useEffect(
     () => () => {
@@ -361,7 +363,16 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
           disabled={!collapsed}
           aria-label={collapsed ? 'Expandir sidebar' : undefined}
         >
-          <BrandLogo size="md" variant="onDark" label="" />
+          {activeTenant?.branding.logoUrl ? (
+            <span
+              role="img"
+              aria-label={`Logotipo de ${activeTenant.tenant.name}`}
+              className="size-8 shrink-0 rounded-lg bg-contain bg-center bg-no-repeat"
+              style={{ backgroundImage: `url(${activeTenant.branding.logoUrl})` }}
+            />
+          ) : (
+            <BrandLogo size="md" variant="onDark" label="" />
+          )}
           <AnimatePresence>
             {!collapsed && (
               <motion.div
@@ -372,10 +383,10 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
                 className="min-w-0 overflow-hidden"
               >
                 <div className="text-sidebar-foreground font-black text-sm tracking-tight whitespace-nowrap leading-none">
-                  Nexo Comercial
+                  {activeTenant?.tenant.name ?? 'Nexo Comercial'}
                 </div>
                 <div className="text-sidebar-foreground/40 text-[9px] font-semibold uppercase tracking-widest leading-none mt-0.5">
-                  Gestión social · Cintalapa
+                  {activeTenant ? activeTenant.tenant.slug : 'Panel administrativo'}
                 </div>
               </motion.div>
             )}

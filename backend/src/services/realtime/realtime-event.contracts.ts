@@ -187,6 +187,8 @@ const NotificationPatchSchema = z.object({
 });
 
 export const RealtimeDurableEventSchema = z.object({
+  /** Owning tenant. Added by RealtimeNotifier; optional for legacy events. */
+  tenantId: z.string().uuid().optional(),
   communicationLineId: z.string().uuid().optional(),
   eventId: z.string().uuid(),
   notificationPersisted: z.boolean().optional(),

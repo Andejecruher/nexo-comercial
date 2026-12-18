@@ -8,6 +8,7 @@
  */
 
 import { authStorage } from '@/lib/shared/auth-storage';
+import { dispatchTenantError, resolveActiveTenantId } from '@/lib/shared/tenant-storage';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000';
 const API_PREFIX = '/api/v1';
@@ -22,6 +23,8 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
   /** Skips Authorization header (login, refresh) */
   skipAuth?: boolean;
+  /** Skips X-Tenant-Id for platform-level endpoints that must run outside a tenant. */
+  skipTenant?: boolean;
   responseType?: 'json' | 'blob';
 }
 
@@ -50,7 +53,14 @@ async function request<T>(
   options: RequestOptions = {},
   hasRetriedAuth = false,
 ): Promise<ApiResponse<T>> {
-  const { body, skipAuth = false, responseType = 'json', headers: extraHeaders, ...init } = options;
+  const {
+    body,
+    skipAuth = false,
+    skipTenant = false,
+    responseType = 'json',
+    headers: extraHeaders,
+    ...init
+  } = options;
 
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const headers: Record<string, string> = {
@@ -62,6 +72,13 @@ async function request<T>(
     const token = authStorage.getAccessToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
+
+      // Workspace context for every authenticated request. Public endpoints
+      // already use skipAuth; platform-level calls can opt out with skipTenant.
+      if (!skipTenant) {
+        const tenantId = resolveActiveTenantId(authStorage.getUser()?.id);
+        if (tenantId) headers['X-Tenant-Id'] = tenantId;
+      }
     }
   }
 
@@ -98,13 +115,32 @@ async function request<T>(
 
     if (!res.ok) {
       let message = 'Error inesperado del servidor.';
+      let code: string | undefined;
       try {
-        const err = await res.json();
-        message = err?.message ?? err?.error ?? message;
-        if (err?.code === 'WHATSAPP_WINDOW_CLOSED') dispatchAuthEvent('vc:whatsapp-window-closed');
+        const err: unknown = await res.json();
+        if (typeof err === 'object' && err !== null) {
+          if ('message' in err && typeof err.message === 'string') {
+            message = err.message;
+          } else if ('error' in err && typeof err.error === 'string') {
+            message = err.error;
+          }
+          if ('code' in err && typeof err.code === 'string') code = err.code;
+        }
+        if (code === 'WHATSAPP_WINDOW_CLOSED') dispatchAuthEvent('vc:whatsapp-window-closed');
       } catch {
         // ignorar error de parseo
       }
+
+      // Tenant failures (invalid tenant, missing membership, ambiguity) are
+      // recoverable: the tenant provider refreshes the workspace list.
+      if (
+        code !== undefined &&
+        code.startsWith('TENANT_') &&
+        (res.status === 400 || res.status === 403)
+      ) {
+        dispatchTenantError({ code, message, status: res.status });
+      }
+
       return { ok: false, status: res.status, message };
     }
 

@@ -1,3 +1,4 @@
+import { isSystemContext } from '../../database/tenant-context';
 import type {
   ProvisionTenantData,
   TenantRepository,
@@ -52,6 +53,7 @@ function build(options: { email?: EmailService | undefined } = {}) {
     })),
     findById: jest.fn(),
     findByOwnerId: jest.fn(),
+    findActiveMembershipsForUser: jest.fn(),
   };
   const users = {
     findByEmail: jest.fn(),
@@ -198,6 +200,50 @@ describe('TenantProvisioningService.provision', () => {
     expect(result.tenant.id).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/));
     expect(result.onboarding.invitationStatus).toBe('sent');
     expect(users.updateInvitationDelivery).not.toHaveBeenCalled();
+  });
+});
+
+describe('TenantProvisioningService membership discovery', () => {
+  beforeEach(() => {
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('lists the user active tenants in system context with their branding', async () => {
+    const { service, tenants } = build();
+    tenants.findActiveMembershipsForUser.mockImplementation(async () => {
+      expect(isSystemContext()).toBe(true);
+      return [
+        {
+          tenant: tenantRecord({
+            branding: brandingRecord({
+              logoStorageKey: `tenants/${TENANT_ID}/branding/asset.webp`,
+            }),
+          }),
+          isOwner: true,
+          role: { name: 'Super Admin' },
+        },
+      ];
+    });
+
+    const result = await service.listUserTenants(OWNER_ID);
+
+    expect(tenants.findActiveMembershipsForUser).toHaveBeenCalledWith(OWNER_ID);
+    expect(result).toEqual([
+      {
+        tenant: { id: TENANT_ID, name: 'Acme S.A.', slug: 'acme', status: 'pending' },
+        branding: {
+          primaryColor: '#2563EB',
+          secondaryColor: '#0F172A',
+          logoUrl: 'http://api/logo.webp',
+        },
+        isOwner: true,
+        role: 'Super Admin',
+      },
+    ]);
   });
 });
 

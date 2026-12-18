@@ -106,7 +106,7 @@ describe('RealtimeNotifier', () => {
     expect(data.socketEventName).toBe(event.socketEventName);
     expect(data.status).toBe(RealtimeOutboxStatus.pending);
     expect(data.attempts).toBe(0);
-    expect(data.payload).toEqual(event);
+    expect(data.payload).toEqual({ ...event, tenantId: TEST_TENANT_ID });
     expect(publishMock).not.toHaveBeenCalled();
     expect(incrementCounterMock).toHaveBeenCalledWith('outbox_written', {
       eventType: event.eventType,

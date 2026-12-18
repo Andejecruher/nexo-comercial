@@ -66,7 +66,9 @@ export class RealtimeNotifier {
         : undefined;
     const communicationLineId =
       event.communicationLineId ?? version?.meta?.communicationLineId ?? undefined;
+    const tenantId = requireTenantId();
     const envelope = {
+      tenantId,
       ...(communicationLineId ? { communicationLineId } : {}),
       ...event,
       ...(event.notificationPatch && communicationLineId
@@ -79,7 +81,7 @@ export class RealtimeNotifier {
     };
     await tx.realtimeOutboxEvent.create({
       data: {
-        tenantId: requireTenantId(),
+        tenantId,
         id: event.eventId,
         eventType: event.eventType,
         socketEventName: event.socketEventName,

@@ -154,6 +154,17 @@ export class TenantsController {
     res.status(204).send();
   });
 
+  /**
+   * Tenants of the authenticated user. Mounted without tenant-context
+   * middleware: the client needs this list to choose the tenant it will send
+   * afterwards as `X-Tenant-Id`.
+   */
+  listMyTenants: RequestHandler = handle(async (req, res) => {
+    if (!req.user) throw AppError.unauthorized();
+    const memberships = await this.provisioning.listUserTenants(req.user.id);
+    res.json({ memberships });
+  });
+
   /** Owner's own tenant + branding for the welcome screen. Never accepts a tenant id. */
   getOwnerContext: RequestHandler = handle(async (req, res) => {
     if (!req.user) throw AppError.unauthorized();

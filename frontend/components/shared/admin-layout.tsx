@@ -2,6 +2,7 @@
 
 import { NotificationsBell } from '@/components/shared/notifications-bell';
 import { AdminSidebar } from '@/components/shared/sidebar';
+import { TenantSwitcher } from '@/components/shared/tenant-switcher';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -226,6 +227,9 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
             <h1 className="text-sm font-semibold text-foreground truncate">{page.title}</h1>
           </div>
 
+          {/* Mobile: active tenant */}
+          <TenantSwitcher compact />
+
           {/* Mobile: status dot compacto */}
           <div className="relative shrink-0">
             <button
@@ -345,6 +349,9 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            {/* Active tenant / workspace selector */}
+            <TenantSwitcher />
+
             {/* Online status selector */}
             <div className="relative">
               <button

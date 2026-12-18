@@ -163,6 +163,24 @@ export class UserRepository {
         select: { id: true, status: true, expiresAt: true },
       });
 
+      // Membership mirrors the pending invitation; activation flips it to active.
+      const primaryRoleId = roleIds[0];
+      await tx.tenantMembership.upsert({
+        where: { tenantId_userId: { tenantId, userId: user.id } },
+        update: {
+          status: 'invited',
+          isOwner: false,
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+        create: {
+          tenantId,
+          userId: user.id,
+          status: 'invited',
+          isOwner: false,
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+      });
+
       const createdUser = await tx.user.findUnique({
         where: { id: user.id },
         select: userWithRolesSelect,
@@ -185,13 +203,14 @@ export class UserRepository {
     createdById?: string;
   }) {
     return this.prisma.$transaction(async (tx) => {
+      const tenantId = requireTenantId();
       await tx.userInvitation.updateMany({
         where: { userId: input.userId, status: { in: ['pending', 'sent', 'failed'] } },
         data: { status: 'revoked', revokedAt: new Date() },
       });
-      return tx.userInvitation.create({
+      const invitation = await tx.userInvitation.create({
         data: {
-          tenantId: requireTenantId(),
+          tenantId,
           userId: input.userId,
           tokenHash: input.tokenHash,
           expiresAt: input.expiresAt,
@@ -199,6 +218,30 @@ export class UserRepository {
         },
         select: { id: true, status: true, expiresAt: true },
       });
+
+      // Re-invited users keep their membership row but return to 'invited'
+      // until they activate the account.
+      const userRole = await tx.userRole.findFirst({
+        where: { tenantId, userId: input.userId },
+        select: { roleId: true },
+        orderBy: { assignedAt: 'asc' },
+      });
+      await tx.tenantMembership.upsert({
+        where: { tenantId_userId: { tenantId, userId: input.userId } },
+        update: {
+          status: 'invited',
+          ...(userRole !== null ? { roleId: userRole.roleId } : {}),
+        },
+        create: {
+          tenantId,
+          userId: input.userId,
+          status: 'invited',
+          isOwner: false,
+          ...(userRole !== null ? { roleId: userRole.roleId } : {}),
+        },
+      });
+
+      return invitation;
     });
   }
 
@@ -247,6 +290,7 @@ export class UserRepository {
     hashedPassword: string,
   ): Promise<UserWithRoles> {
     const result = await this.prisma.$transaction(async (tx) => {
+      const tenantId = requireTenantId();
       const acceptedAt = new Date();
       const claimed = await tx.userInvitation.updateMany({
         where: {
@@ -262,6 +306,26 @@ export class UserRepository {
         throw new AppError('La invitación ya no está disponible', 409, 'INVITATION_USED');
       }
       await tx.user.update({ where: { id: userId }, data: { hashedPassword, isActive: true } });
+
+      // Activation enables the membership created when the user was invited.
+      // Legacy invitations without one get it created here from their role.
+      const userRole = await tx.userRole.findFirst({
+        where: { tenantId, userId },
+        select: { roleId: true },
+        orderBy: { assignedAt: 'asc' },
+      });
+      await tx.tenantMembership.upsert({
+        where: { tenantId_userId: { tenantId, userId } },
+        update: { status: 'active' },
+        create: {
+          tenantId,
+          userId,
+          status: 'active',
+          isOwner: false,
+          ...(userRole !== null ? { roleId: userRole.roleId } : {}),
+        },
+      });
+
       return tx.user.findUnique({ where: { id: userId }, select: userWithRolesSelect });
     });
     if (!result) throw new Error('No se pudo activar el usuario');
@@ -360,6 +424,24 @@ export class UserRepository {
           skipDuplicates: true,
         });
       }
+
+      // Direct active creation (email delivery disabled): same membership row
+      // as the invitation flow, already active.
+      const primaryRoleId = roleIds[0];
+      await tx.tenantMembership.upsert({
+        where: { tenantId_userId: { tenantId, userId: user.id } },
+        update: {
+          status: 'active',
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+        create: {
+          tenantId,
+          userId: user.id,
+          status: 'active',
+          isOwner: false,
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+      });
 
       return tx.user.findUnique({
         where: { id: user.id },

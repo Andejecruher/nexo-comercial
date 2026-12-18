@@ -42,6 +42,7 @@ import {
 import { TenantService } from '../services/tenants/tenant.service';
 import { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
 import {
+  createMyTenantsRouter,
   createOwnerTenantsRouter,
   createPublicTenantsRouter,
   createTenantLogoPublicRouter,
@@ -157,6 +158,8 @@ export function registerRoutes(
     logoService: tenantLogo,
     audit: auditService,
   };
+  // `/tenants/mine` must be matched before the SUPER_ADMIN admin router.
+  apiRouter.use('/tenants', createMyTenantsRouter(tenantModule));
   apiRouter.use('/tenants', createTenantsRouter(tenantModule));
   apiRouter.use('/public/tenants', createPublicTenantsRouter({ ...tenantModule, rateLimiter }));
   apiRouter.use('/owner', createOwnerTenantsRouter(tenantModule));

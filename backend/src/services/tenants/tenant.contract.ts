@@ -242,6 +242,26 @@ export interface OwnerTenantContextDto {
   accountStatus: 'pending_activation' | 'active';
 }
 
+/**
+ * Tenant the authenticated user can access, with the branding needed by the
+ * workspace selector. Returned before any tenant context exists.
+ */
+export interface UserTenantMembershipDto {
+  tenant: {
+    id: string;
+    name: string;
+    slug: string;
+    status: TenantStatus;
+  };
+  branding: {
+    primaryColor: string;
+    secondaryColor: string;
+    logoUrl?: string;
+  };
+  isOwner: boolean;
+  role: string | null;
+}
+
 export const ResendOwnerInvitationSchema = z.strictObject({
   email: TenantEmailSchema,
 });

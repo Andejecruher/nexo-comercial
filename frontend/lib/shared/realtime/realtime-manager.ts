@@ -1,5 +1,6 @@
 import { apiClient, tryRefreshToken } from '@/lib/shared/api-client';
 import { authStorage } from '@/lib/shared/auth-storage';
+import { resolveActiveTenantId } from '@/lib/shared/tenant-storage';
 import { useActiveConversationStore } from '@/store/shared/use-active-conversation-store';
 import { useConnectionStore } from '@/store/shared/use-connection-store';
 import {
@@ -135,7 +136,11 @@ function defaultSocketFactory(): Socket | undefined {
     // Dynamic callback: evaluated before every connection attempt (including
     // reconnects) so a refreshed access token is always sent to the server.
     auth: (cb: (data: object) => void) => {
-      cb({ token: authStorage.getAccessToken() ?? '' });
+      const tenantId = resolveActiveTenantId(authStorage.getUser()?.id);
+      cb({
+        token: authStorage.getAccessToken() ?? '',
+        ...(tenantId ? { tenantId } : {}),
+      });
     },
   });
 }
@@ -182,6 +187,30 @@ export class RealtimeManager {
 
     useConnectionStore.getState().setStatus('connecting');
     this.socket.connect();
+  }
+
+  /**
+   * Drops every tenant-scoped in-memory value and reconnects so the Socket.IO
+   * handshake carries the new `tenantId`.
+   */
+  handleTenantChange(): void {
+    this.clearTenantScopedState();
+    if (!this.socket) return;
+    this.socket.disconnect();
+    this.socket.connect();
+  }
+
+  /** Notifications, presence, open conversation, rooms and dedupe caches. */
+  private clearTenantScopedState(): void {
+    for (const timer of this.joinTimers.values()) clearTimeout(timer);
+    this.joinTimers.clear();
+    useSubscriptionStore.getState().clearRooms();
+    useNotificationStore.setState({ notifications: [] });
+    usePresenceStore.setState({ users: {} });
+    useActiveConversationStore.setState({ activeConversationId: undefined });
+    this.seenDurableEventIds.clear();
+    this.seenDurableEventIdQueue.length = 0;
+    this.conversationVersions.clear();
   }
 
   disconnect(): void {
@@ -448,7 +477,8 @@ export class RealtimeManager {
     if (typeof window === 'undefined') return;
     const userId = authStorage.getUser()?.id;
     if (!userId) return;
-    const storageKey = NOTIFICATIONS_LAST_SEEN_KEY + ':v2:' + userId;
+    const tenantId = resolveActiveTenantId(userId);
+    const storageKey = `${NOTIFICATIONS_LAST_SEEN_KEY}:v2:${userId}${tenantId ? `:${tenantId}` : ''}`;
     try {
       const saved = window.localStorage.getItem(storageKey) ?? undefined;
       let after: string | undefined;

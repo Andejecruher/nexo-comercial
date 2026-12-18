@@ -24,7 +24,9 @@ import {
   type TenantInvitationStatus,
   type TenantLogoUpload,
   type TenantOnboardingSummary,
+  type UserTenantMembershipDto,
 } from './tenant.contract';
+import { toUserTenantMembershipDto } from './tenant.mapper';
 import type { TenantLogoService } from './tenant-logo.service';
 import type { TenantWithBranding } from '../../repositories/tenant.repository';
 
@@ -171,6 +173,22 @@ export class TenantProvisioningService {
       },
       accountStatus: tenant.owner.isActive ? 'active' : 'pending_activation',
     };
+  }
+
+  /**
+   * Active tenants of the authenticated user, for the workspace selector.
+   *
+   * Runs in system context on purpose: `TenantMembership`/`TenantBranding` are
+   * tenant-scoped, and this is the call the client makes *before* choosing a
+   * tenant. It only ever reads memberships of `userId`.
+   */
+  async listUserTenants(userId: string): Promise<UserTenantMembershipDto[]> {
+    const memberships = await runAsSystem(
+      () => this.tenants.findActiveMembershipsForUser(userId),
+      'tenant-context:list-user-memberships',
+    );
+
+    return memberships.map((membership) => toUserTenantMembershipDto(membership, this.logo));
   }
 
   /**
