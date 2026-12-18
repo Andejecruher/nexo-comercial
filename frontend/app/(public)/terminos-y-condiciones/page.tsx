@@ -7,7 +7,7 @@ import type { Metadata } from 'next';
 export const metadata: Metadata = createPageMetadata({
   title: 'Términos y Condiciones de Uso',
   description:
-    'Términos y Condiciones de Uso de la plataforma Nexo Comercial: registro, requisitos de edad, uso de la información, propiedad intelectual, responsabilidad y legislación aplicable.',
+    'Términos y Condiciones de Uso de la plataforma Nexo Comercial: cuentas de empresa, permisos del equipo, gestión de contactos, mensajería comercial y uso de canales conectados.',
   path: legalRoutes.terms,
   openGraphTitle: 'Términos y Condiciones — Nexo Comercial',
 });

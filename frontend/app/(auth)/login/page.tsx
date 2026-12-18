@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 function LoginFallback() {
-  return <div className="h-64 animate-pulse rounded-2xl border border-white/10 bg-white/[0.03]" />;
+  return <div className="h-64 animate-pulse rounded-2xl border border-border bg-muted" />;
 }
 
 export default function LoginPage() {
@@ -20,26 +20,29 @@ export default function LoginPage() {
       eyebrow="Acceso seguro"
       title="Inicia sesión"
       description="Entra a tu espacio de trabajo para gestionar conversaciones, clientes y operación comercial."
-      sideTitle="Tu operación comercial, en un solo lugar."
-      sideDescription="Conecta WhatsApp, CRM y automatización en un entorno aislado por empresa, con visibilidad clara para tu equipo."
+      sideTitle="Tu operación comercial, conectada de principio a fin."
+      sideDescription="Vuelve a tus conversaciones, clientes y oportunidades con todo el contexto de tu equipo."
       sideItems={[
         {
-          title: 'Entorno Multi-Tenant 100% aislado',
-          description: 'Los datos, usuarios y operación de cada empresa viven en su propio espacio de trabajo.',
+          title: 'Conversaciones con contexto',
+          description: 'WhatsApp y la información de tus clientes, en el mismo lugar.',
         },
         {
-          title: 'Conexión directa con WhatsApp Cloud API',
-          description: 'Centraliza conversaciones y da seguimiento comercial sin perder contexto.',
+          title: 'Seguimiento sin perder el hilo',
+          description: 'Ten claros los responsables y próximos pasos de cada oportunidad.',
         },
         {
-          title: 'Personalización de marca y subdominio propio',
-          description: 'Cada empresa opera con su identidad visual y su propia URL de acceso.',
+          title: 'Un espacio para tu equipo',
+          description: 'Accede al entorno de tu empresa de forma segura.',
         },
       ]}
       footnote={
         <p>
           ¿Aún no tienes un espacio?{' '}
-          <Link href="/register" className="font-semibold text-emerald-400 transition-colors hover:text-emerald-300">
+          <Link
+            href="/register"
+            className="font-semibold text-foreground transition-colors hover:text-primary"
+          >
             Crea tu espacio de trabajo
           </Link>
         </p>

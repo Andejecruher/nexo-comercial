@@ -5,7 +5,7 @@ import './nexo-landing.css';
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  themeColor: '#080C0E',
+  themeColor: '#03110E',
   colorScheme: 'dark',
 };
 

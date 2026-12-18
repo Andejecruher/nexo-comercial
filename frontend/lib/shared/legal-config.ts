@@ -1,33 +1,14 @@
-/**
- * Datos configurables de los documentos legales (Aviso de Privacidad y
- * Términos y Condiciones). Centralizados aquí para poder actualizarlos sin
- * tocar el contenido de las páginas.
- *
- * LFPDPPP: el domicilio del responsable debe ser lo más completo posible.
- * Mientras no se cuente con calle y número, se publica la localidad.
- */
 export const legalConfig = {
-  /** Fecha visible de última actualización de ambos documentos. */
-  lastUpdated: '21 de agosto de 2026',
-
-  /** Responsable del tratamiento. */
-  responsibleName: 'Nexo Comercial',
-
-  /** Domicilio del responsable. Completar con calle y número cuando exista. */
-  address: 'Domicilio pendiente de registro',
-
-  /** Correo para el ejercicio de derechos ARCO. */
-  arcoEmail: 'datos@nexo-comercial.example',
+  lastUpdated: '17 de diciembre de 2026',
+  responsibleName: process.env.LEGAL_RESPONSIBLE_NAME || 'Nexo Comercial',
+  address: process.env.LEGAL_ADDRESS,
+  arcoEmail: process.env.LEGAL_PRIVACY_EMAIL,
 } as const;
 
-/** Rutas públicas de los documentos legales. */
 export const legalRoutes = {
+  notice: '/aviso-de-privacidad',
   privacy: '/politica-y-privacidad',
   terms: '/terminos-y-condiciones',
 } as const;
 
-/** Entrada de la tabla de contenidos: ancla + título de la sección. */
-export type LegalTocItem = {
-  id: string;
-  label: string;
-};
+export type LegalTocItem = { id: string; label: string };

@@ -7,7 +7,8 @@ import Link from 'next/link';
 import { useState } from 'react';
 
 const NAV_LINKS = [
-  { label: 'Aviso de privacidad', href: '/politica-y-privacidad' },
+  { label: 'Aviso de privacidad', href: '/aviso-de-privacidad' },
+  { label: 'Política de privacidad', href: '/politica-y-privacidad' },
   { label: 'Términos y condiciones', href: '/terminos-y-condiciones' },
 ];
 

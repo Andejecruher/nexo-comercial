@@ -44,6 +44,7 @@ const productLinks = [
   { label: 'Funcionalidades', href: '#funcionalidades' },
   { label: 'Multi-empresa', href: '#multiempresa' },
   { label: 'Casos de uso', href: '#casos-de-uso' },
+  { label: 'Precios', href: '#precios' },
   { label: 'FAQ', href: '#faq' },
 ];
 
@@ -1002,18 +1003,14 @@ function ProductSection() {
 
 function TrustBar() {
   const trustItems = [
+    { label: '+99.9% uptime', detail: 'Disponibilidad de plataforma', Icon: Zap },
+    { label: '3× velocidad de respuesta', detail: 'Atención más ágil', Icon: MessageCircle },
+    { label: 'Datos 100% aislados', detail: 'Por espacio de trabajo', Icon: ShieldCheck },
     {
-      label: 'Arquitectura multi-tenant aislada',
-      detail: 'Espacios independientes',
+      label: 'Integración oficial Meta',
+      detail: 'WhatsApp Cloud API',
       Icon: Layers3,
     },
-    {
-      label: 'Integración oficial WhatsApp Cloud API',
-      detail: 'Conexión empresarial',
-      Icon: MessageCircle,
-    },
-    { label: 'Roles y permisos granulares', detail: 'Accesos por equipo', Icon: ShieldCheck },
-    { label: 'Cifrado y respaldo continuo', detail: 'Protección de datos', Icon: ClipboardList },
   ];
 
   return (
@@ -1862,10 +1859,115 @@ function UseCaseSimulation({ id }: { id: string }) {
   return <ServiciosCaseSim />;
 }
 
+function UseCaseVisual({ id }: { id: (typeof useCases)[number]['id'] }) {
+  const previews = {
+    pymes: {
+      eyebrow: 'EMBUDO COMERCIAL',
+      title: 'Oportunidades',
+      value: '24 activas',
+      rows: [
+        ['María López', 'Seguimiento hoy', '68%'],
+        ['Casa Olivo', 'Propuesta enviada', '42%'],
+        ['Norte Estudio', 'Primera llamada', '24%'],
+      ],
+    },
+    retail: {
+      eyebrow: 'CATÁLOGO',
+      title: 'Productos destacados',
+      value: '12 disponibles',
+      rows: [
+        ['Lámpara Aura', 'En existencia', '18'],
+        ['Silla Roble', 'Últimas piezas', '04'],
+        ['Mesa Nido', 'En existencia', '11'],
+      ],
+    },
+    agencias: {
+      eyebrow: 'ESPACIOS DE MARCA',
+      title: 'Cuentas activas',
+      value: '3 equipos',
+      rows: [
+        ['Casa Olivo', 'Campaña de temporada', 'Activa'],
+        ['Norte Estudio', 'Lanzamiento Q3', 'En revisión'],
+        ['Lumen Co.', 'Audiencia nueva', 'Borrador'],
+      ],
+    },
+    ventas: {
+      eyebrow: 'PIPELINE',
+      title: 'Oportunidades por etapa',
+      value: 'Hoy · 9 tareas',
+      rows: [
+        ['Nuevo contacto', '4 oportunidades', '04'],
+        ['En negociación', '7 oportunidades', '07'],
+        ['Por cerrar', '3 oportunidades', '03'],
+      ],
+    },
+    servicios: {
+      eyebrow: 'BANDEJA DE SERVICIO',
+      title: 'Solicitudes recientes',
+      value: '5 por atender',
+      rows: [
+        ['Instalación', 'Asignada a Ana', 'Abierta'],
+        ['Soporte técnico', 'Respuesta pendiente', 'En curso'],
+        ['Garantía', 'Historial actualizado', 'Nueva'],
+      ],
+    },
+  } as const;
+  const preview = previews[id];
+
+  return (
+    <aside className="lc-impact-card" aria-label={`Vista previa: ${preview.title}`}>
+      <div className="lc-preview-topline">
+        <span className="lc-preview-dots" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span>nexo / equipo</span>
+        <span className="lc-preview-live">
+          <i /> En vivo
+        </span>
+      </div>
+      <div className="lc-preview-content">
+        <div className="lc-preview-heading">
+          <span className="lc-impact-label">{preview.eyebrow}</span>
+          <span className="lc-preview-menu" aria-hidden="true">
+            ···
+          </span>
+        </div>
+        <div className="lc-preview-summary">
+          <strong>{preview.title}</strong>
+          <span>{preview.value}</span>
+        </div>
+        <div className={`lc-preview-rows lc-preview-rows--${id}`}>
+          {preview.rows.map(([name, detail, status]) => (
+            <div className="lc-preview-row" key={name}>
+              <span className="lc-preview-avatar" aria-hidden="true">
+                {name.slice(0, 1)}
+              </span>
+              <span className="lc-preview-row-copy">
+                <strong>{name}</strong>
+                <small>{detail}</small>
+              </span>
+              <span className="lc-preview-status">{status}</span>
+            </div>
+          ))}
+        </div>
+        <div className="lc-preview-footer">
+          <span>
+            <i /> Actividad del equipo
+          </span>
+          <span>
+            Ver detalles <ChevronRight aria-hidden="true" />
+          </span>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
 function UseCases() {
   const [activeCase, setActiveCase] = useState(0);
   const selectedCase = useCases[activeCase];
-  const CaseIcon = selectedCase.Icon;
 
   function handleCaseKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
@@ -1886,7 +1988,7 @@ function UseCases() {
               equipos
             </span>
             <h2 id="lc-usecase-title">
-              Hecha para la forma <span>en que vendes.</span>
+              Un solo espacio. <span>Hecho para cada equipo.</span>
             </h2>
             <p>
               Selecciona tu tipo de operación para explorar cómo Nexo puede acompañar a tu equipo.
@@ -1939,19 +2041,135 @@ function UseCases() {
             </ul>
             <UseCaseSimulation id={selectedCase.id} />
           </div>
-          <aside className="lc-impact-card" aria-label={`Impacto para ${selectedCase.label}`}>
-            <span className="lc-impact-icon">
-              <CaseIcon aria-hidden="true" />
-            </span>
-            <span className="lc-impact-label">FOCO OPERATIVO</span>
-            <strong>{selectedCase.metric}</strong>
-            <p>{selectedCase.impact}</p>
-            <span className="lc-impact-note">
-              <Sparkles aria-hidden="true" /> Diseñado para dar claridad al equipo
-            </span>
-          </aside>
+          <div key={selectedCase.id} className="lc-usecase-visual-transition">
+            <UseCaseVisual id={selectedCase.id} />
+          </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function PricingSection() {
+  const [billing, setBilling] = useState<'monthly' | 'annual'>('monthly');
+  const plans = [
+    {
+      name: 'Starter',
+      price: billing === 'monthly' ? '$49' : '$39',
+      period: '/ mes',
+      description: 'Todo lo esencial para ordenar tu operación comercial.',
+      features: [
+        '1 espacio de trabajo',
+        '1 número de WhatsApp Cloud API',
+        'Hasta 3 agentes',
+        'CRM y embudo básico',
+        'Catálogo de productos',
+      ],
+      action: 'Comenzar prueba gratis',
+      featured: false,
+    },
+    {
+      name: 'Crecimiento',
+      price: billing === 'monthly' ? '$119' : '$95',
+      period: '/ mes',
+      description: 'Más capacidad y automatización para equipos en expansión.',
+      features: [
+        'Hasta 10 agentes',
+        'Automatización con IA incluida',
+        'Campañas y segmentación',
+        'Inventario avanzado',
+        'Analítica en tiempo real',
+        'Personalización de marca',
+      ],
+      action: 'Crear mi espacio de trabajo',
+      featured: true,
+    },
+    {
+      name: 'Enterprise / Multi-empresa',
+      price: billing === 'monthly' ? 'Desde $299' : 'Personalizado',
+      period: billing === 'monthly' ? '/ mes' : '',
+      description: 'Control central para operaciones con varias empresas.',
+      features: [
+        'Múltiples espacios aislados',
+        'Arquitectura multi-tenant completa',
+        'Agentes ilimitados',
+        'Roles y permisos avanzados',
+        'Soporte dedicado',
+        'Onboarding guiado',
+      ],
+      action: 'Hablar con ventas',
+      featured: false,
+    },
+  ];
+
+  return (
+    <section
+      className="lc-pricing-section lc-shell"
+      id="precios"
+      aria-labelledby="lc-pricing-title"
+    >
+      <div className="lc-section-heading lc-section-heading--center">
+        <span className="lc-eyebrow lc-eyebrow--center">
+          <span className="lc-eyebrow-dot" aria-hidden="true" /> Planes transparentes
+        </span>
+        <h2 id="lc-pricing-title">Escala tu operación sin sorpresas.</h2>
+        <p>Empieza con lo esencial y suma capacidad cuando tu equipo esté listo.</p>
+      </div>
+
+      <div className="lc-pricing-toggle" role="group" aria-label="Frecuencia de facturación">
+        <button
+          type="button"
+          aria-pressed={billing === 'monthly'}
+          className={billing === 'monthly' ? 'is-selected' : ''}
+          onClick={() => setBilling('monthly')}
+        >
+          Mensual
+        </button>
+        <button
+          type="button"
+          aria-pressed={billing === 'annual'}
+          className={billing === 'annual' ? 'is-selected' : ''}
+          onClick={() => setBilling('annual')}
+        >
+          Anual <span className="lc-pricing-savings">Ahorra 20%</span>
+        </button>
+      </div>
+
+      <div className="lc-pricing-grid">
+        {plans.map((plan) => (
+          <article
+            className={`lc-pricing-card${plan.featured ? ' is-featured' : ''}`}
+            key={plan.name}
+          >
+            {plan.featured && <span className="lc-pricing-popular">Más popular</span>}
+            <div className="lc-pricing-plan-heading">
+              <h3>{plan.name}</h3>
+              <p>{plan.description}</p>
+            </div>
+            <div className="lc-pricing-amount" aria-live="polite">
+              <strong>{plan.price}</strong>
+              <span>{plan.period}</span>
+            </div>
+            <ul>
+              {plan.features.map((feature) => (
+                <li key={feature}>
+                  <Check aria-hidden="true" /> {feature}
+                </li>
+              ))}
+            </ul>
+            <Link
+              className={`lc-button ${plan.featured ? 'lc-button--primary' : 'lc-button--outline'} lc-pricing-action`}
+              href="/register"
+            >
+              {plan.action} <ArrowRight aria-hidden="true" />
+            </Link>
+          </article>
+        ))}
+      </div>
+      <p className="lc-pricing-note">
+        Todos los planes incluyen 14 días de prueba gratis · Sin tarjeta de crédito · Cancela cuando
+        quieras
+      </p>
     </section>
   );
 }
@@ -2049,6 +2267,7 @@ export function LandingPage() {
         <TenantDemo />
         <HowItWorks />
         <UseCases />
+        <PricingSection />
         <FAQSection />
         <FinalCTA />
       </main>

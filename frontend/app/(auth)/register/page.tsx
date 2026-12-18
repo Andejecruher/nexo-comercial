@@ -11,29 +11,32 @@ export const metadata: Metadata = {
 export default function RegisterPage() {
   return (
     <AuthPageShell
-      eyebrow="Get started"
+      eyebrow="Empieza con Nexo"
       title="Crea tu espacio de trabajo"
-      description="Configura el entorno operativo de tu empresa en menos de 3 minutos."
-      sideTitle="Todo lo que tu empresa necesita para vender mejor."
-      sideDescription="Un espacio aislado, seguro y listo para conectar tu operación comercial desde el primer día."
+      description="Reúne tus conversaciones y oportunidades en un solo lugar, con el nombre de tu empresa."
+      sideTitle="Cada conversación puede convertirse en una oportunidad."
+      sideDescription="Organiza tus contactos, responde a tiempo y da seguimiento a cada venta desde Nexo Comercial."
       sideItems={[
         {
-          title: 'Entorno Multi-Tenant 100% aislado',
-          description: 'Los datos de cada empresa quedan separados por diseño, con acceso controlado por equipo.',
+          title: 'WhatsApp y clientes conectados',
+          description: 'Mantén conversaciones y datos comerciales en el mismo espacio.',
         },
         {
-          title: 'Conexión directa con WhatsApp Cloud API',
-          description: 'Conecta conversaciones, seguimiento y automatización con IA en un solo flujo.',
+          title: 'Tu equipo, alineado',
+          description: 'Comparte el contexto y los próximos pasos de cada oportunidad.',
         },
         {
-          title: 'Personalización de marca y subdominio propio',
-          description: 'Tu espacio de trabajo usa tu identidad y una URL propia para tu operación.',
+          title: 'Un espacio para tu empresa',
+          description: 'Empieza con tu propia dirección y configura el equipo a tu ritmo.',
         },
       ]}
       footnote={
         <p>
           ¿Ya tienes un espacio de trabajo?{' '}
-          <Link href="/login" className="font-semibold text-emerald-400 transition-colors hover:text-emerald-300">
+          <Link
+            href="/login"
+            className="font-semibold text-foreground transition-colors hover:text-primary"
+          >
             Inicia sesión
           </Link>
         </p>

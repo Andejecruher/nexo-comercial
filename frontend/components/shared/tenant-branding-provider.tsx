@@ -37,6 +37,12 @@ export function foregroundFor(color: string): string {
   return relativeLuminance(color) > 0.179 ? '#000000' : '#FFFFFF';
 }
 
+function contrastRatio(first: string, second: string): number {
+  const lighter = Math.max(relativeLuminance(first), relativeLuminance(second));
+  const darker = Math.min(relativeLuminance(first), relativeLuminance(second));
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 export interface TenantBrandingProviderProps {
   primaryColor?: string;
   secondaryColor?: string;
@@ -83,6 +89,18 @@ export function TenantBrandingProvider({
     };
 
     const previous = new Map<string, string>();
+    const previousScrollbarMode = root.getAttribute('data-tenant-scrollbar');
+    const usesBrandedScrollbar = Boolean(
+      primaryColor && HEX.test(primaryColor) && contrastRatio(primary, '#FFFFFF') >= 3,
+    );
+    if (usesBrandedScrollbar) {
+      root.dataset.tenantScrollbar = 'brand';
+      values['--tenant-scrollbar-thumb'] = primary;
+      values['--tenant-scrollbar-thumb-hover'] = `color-mix(in srgb, ${primary} 78%, black)`;
+    } else {
+      root.removeAttribute('data-tenant-scrollbar');
+    }
+
     for (const [name, value] of Object.entries(values)) {
       previous.set(name, root.style.getPropertyValue(name));
       root.style.setProperty(name, value);
@@ -93,8 +111,10 @@ export function TenantBrandingProvider({
         if (value) root.style.setProperty(name, value);
         else root.style.removeProperty(name);
       }
+      if (previousScrollbarMode) root.setAttribute('data-tenant-scrollbar', previousScrollbarMode);
+      else root.removeAttribute('data-tenant-scrollbar');
     };
-  }, [applyToDocument, primary, secondary]);
+  }, [applyToDocument, primary, primaryColor, secondary]);
 
   const style = {
     '--tenant-primary': primary,
