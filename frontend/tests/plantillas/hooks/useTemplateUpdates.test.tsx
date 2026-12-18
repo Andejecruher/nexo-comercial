@@ -4,7 +4,7 @@ import { TextEncoder, TextDecoder } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTemplateUpdates } from '@/hooks/plantillas/useTemplateUpdates';
 vi.mock('@/lib/shared/auth-storage', () => ({
-  authStorage: { getAccessToken: () => 'test-token' },
+  authStorage: { getAccessToken: () => 'test-token', getUser: () => undefined },
 }));
 vi.mock('@/lib/shared/api-client', () => ({ tryRefreshToken: vi.fn().mockResolvedValue(false) }));
 const event = {

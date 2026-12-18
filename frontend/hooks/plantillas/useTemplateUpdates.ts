@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { tryRefreshToken } from '@/lib/shared/api-client';
 import { authStorage } from '@/lib/shared/auth-storage';
+import { resolveActiveTenantId } from '@/lib/shared/tenant-storage';
 import { createTemplateSseParser } from '@/lib/plantillas/template-sse';
 import type { TemplateStatusUpdate } from '@/lib/shared/templates-api';
 
@@ -25,12 +26,14 @@ export function useTemplateUpdates(
       setConnection(attempts ? 'reconnecting' : 'connecting');
       try {
         const query = new URLSearchParams({ lineId, cursor: lastId });
+        const tenantId = resolveActiveTenantId(authStorage.getUser()?.id);
         const response = await fetch(
           `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'}/api/v1/templates/stream?${query}`,
           {
             headers: {
               Authorization: `Bearer ${authStorage.getAccessToken() ?? ''}`,
               Accept: 'text/event-stream',
+              ...(tenantId ? { 'X-Tenant-Id': tenantId } : {}),
             },
             signal: controller.signal,
           },

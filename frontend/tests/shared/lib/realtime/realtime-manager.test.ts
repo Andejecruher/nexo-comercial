@@ -457,6 +457,31 @@ describe('RealtimeManager', () => {
     expect(manager.getConnectionStatus()).toBe('disconnected');
   });
 
+  it('clears tenant-scoped state and reconnects when the tenant changes', () => {
+    const mockSocket = createMockSocket();
+    const manager = new RealtimeManager(() => mockSocket as unknown as Socket);
+
+    manager.connect();
+    useNotificationStore.getState().addNotification({
+      id: 'notification-1',
+      type: 'message.received',
+      conversationId: 'conv-1',
+      occurredAt: new Date().toISOString(),
+      read: false,
+    });
+    useSubscriptionStore.getState().subscribe('conv-1');
+    useActiveConversationStore.getState().setActiveConversation('conv-1');
+    mockSocket.connect.mockClear();
+
+    manager.handleTenantChange();
+
+    expect(useNotificationStore.getState().notifications).toHaveLength(0);
+    expect(useSubscriptionStore.getState().getActiveRooms()).toHaveLength(0);
+    expect(useActiveConversationStore.getState().activeConversationId).toBeUndefined();
+    expect(mockSocket.disconnect).toHaveBeenCalledTimes(1);
+    expect(mockSocket.connect).toHaveBeenCalledTimes(1);
+  });
+
   it('onStatusChange notifies when status changes', () => {
     const mockSocket = createMockSocket();
     const manager = new RealtimeManager(() => mockSocket as unknown as Socket);
