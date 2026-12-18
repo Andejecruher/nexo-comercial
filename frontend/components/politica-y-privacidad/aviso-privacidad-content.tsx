@@ -14,7 +14,8 @@ export function AvisoPrivacidadContent() {
     <>
       <h2 id="responsable">Quién trata tus datos</h2>
       <p>
-        {legalConfig.responsibleName} gestiona los datos de las cuentas de Nexo Comercial.
+        {legalConfig.responsibleName} gestiona las cuentas y los datos asociados al uso de la
+        plataforma.
         {legalConfig.address && ` Su domicilio es ${legalConfig.address}.`} Si conversas con una
         empresa que utiliza la plataforma, esa empresa decide qué información solicita y para qué la
         usa. Consulta también su propio aviso.
