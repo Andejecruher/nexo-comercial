@@ -32,7 +32,7 @@ export function NewsletterWelcomeEmail(props: NewsletterWelcomeProps): React.Rea
         ¿Ya no quieres recibir el boletín? Puedes{' '}
         <Link
           href={props.unsubscribeUrl}
-          style={{ color: brand.primary, textDecoration: 'underline' }}
+          style={{ color: brand.text, textDecoration: 'underline' }}
         >
           darte de baja
         </Link>{' '}

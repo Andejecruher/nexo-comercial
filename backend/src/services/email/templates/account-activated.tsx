@@ -8,7 +8,8 @@ export type AccountActivatedProps = {
   loginUrl: string;
 };
 
-export const accountActivatedSubject = (): string => 'Tu cuenta de Nexo Comercial está activa';
+export const accountActivatedSubject = (props: AccountActivatedProps): string =>
+  `Tu cuenta de ${props.platformName} está activa`;
 
 export function AccountActivatedEmail(props: AccountActivatedProps): React.ReactElement {
   const recipientName = props.recipientName || 'integrante del equipo';

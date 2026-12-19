@@ -13,6 +13,7 @@ function makePrismaNewsletterMock() {
   const rowsById: Record<string, any> = {};
 
   function indexRow(row: any) {
+    row.tenantId ??= TEST_TENANT_ID;
     rowsByEmail[row.email] = row;
     rowsById[row.id] = row;
   }
@@ -274,7 +275,7 @@ describe('NewsletterService — correos de double opt-in', () => {
     expect(emailService.send).not.toHaveBeenCalled();
   });
 
-  itTenant('envía la bienvenida con enlace de baja al confirmar', async () => {
+  it('envía la bienvenida del tenant del token al confirmar sin sesión', async () => {
     const prisma = makePrismaNewsletterMock();
     const emailService = makeEmailService();
     const rawToken = 'a'.repeat(64);
@@ -293,7 +294,7 @@ describe('NewsletterService — correos de double opt-in', () => {
     await svc.confirmSubscription(rawToken);
 
     const call = emailService.send.mock.calls[0]?.[0] as SentEmail;
-    expect(call.template).toBe('newsletter-welcome');
+    expect(call).toMatchObject({ template: 'newsletter-welcome', tenantId: TEST_TENANT_ID });
     const rawUnsub = new URL(call.props.unsubscribeUrl).searchParams.get('token') ?? '';
     expect(prisma._rowsByEmail['u@example.com'].unsubscribeTokenHash).toBe(
       hashNewsletterToken(rawUnsub),

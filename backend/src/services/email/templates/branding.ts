@@ -1,3 +1,4 @@
+import { createContext } from 'react';
 import { env } from '../../../config/env.config';
 
 /**
@@ -47,3 +48,23 @@ export function frontendUrl(path = '/'): string {
 export function logoHttpUrl(): string {
   return env.MAIL_LOGO_URL ?? frontendUrl('/images/email-logo.png');
 }
+
+export type EmailBranding = {
+  name: string;
+  primary: string;
+  secondary: string;
+  onPrimary: string;
+  logo?: { src: string; width: number; height: number };
+  isTenant: boolean;
+};
+
+export const platformEmailBranding: EmailBranding = {
+  name: env.MAIL_PLATFORM_NAME,
+  primary: brand.primary,
+  secondary: brand.secondary,
+  onPrimary: brand.onPrimary,
+  logo: { src: `cid:${LOGO_CID}`, width: LOGO_SIZE, height: LOGO_SIZE },
+  isTenant: false,
+};
+
+export const EmailBrandingContext = createContext(platformEmailBranding);

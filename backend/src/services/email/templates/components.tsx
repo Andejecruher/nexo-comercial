@@ -1,6 +1,6 @@
 import { Button, Heading, Link, Section, Text } from '@react-email/components';
 import * as React from 'react';
-import { brand } from './branding';
+import { brand, EmailBrandingContext } from './branding';
 
 export function Title({ children }: { children: React.ReactNode }): React.ReactElement {
   return (
@@ -45,13 +45,14 @@ export function Paragraph({
  * y padding explícito en lugar de una pastilla.
  */
 export function CallToAction({ href, label }: { href: string; label: string }): React.ReactElement {
+  const { primary, onPrimary } = React.useContext(EmailBrandingContext);
   return (
     <Section style={{ textAlign: 'center', margin: '28px 0' }}>
       <Button
         href={href}
         style={{
-          backgroundColor: brand.primary,
-          color: brand.onPrimary,
+          backgroundColor: primary,
+          color: onPrimary,
           fontSize: '16px',
           fontWeight: 'bold',
           textDecoration: 'none',
@@ -85,7 +86,7 @@ export function LinkFallback({ href }: { href: string }): React.ReactElement {
           borderRadius: '8px',
         }}
       >
-        <Link href={href} style={{ color: brand.primary, textDecoration: 'none' }}>
+        <Link href={href} style={{ color: brand.text, textDecoration: 'underline' }}>
           {href}
         </Link>
       </Text>
@@ -95,13 +96,14 @@ export function LinkFallback({ href }: { href: string }): React.ReactElement {
 
 /** Bloque destacado para expiraciones y advertencias de seguridad. */
 export function Callout({ children }: { children: React.ReactNode }): React.ReactElement {
+  const { secondary } = React.useContext(EmailBrandingContext);
   return (
     <Section
       style={{
         margin: '0 0 20px',
         padding: '14px 16px',
-        backgroundColor: '#FBF4F5',
-        borderLeft: `4px solid ${brand.primary}`,
+        backgroundColor: brand.mutedSurface,
+        borderLeft: `4px solid ${secondary}`,
         borderRadius: '6px',
       }}
     >

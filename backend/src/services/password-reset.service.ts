@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { env } from '../config/env.config';
 import type { UserRepository } from '../repositories';
+import type { TenantRepository } from '../repositories/tenant.repository';
+import { runAsSystem } from '../database/tenant-context';
 import { AppError } from '../utils/app-error';
 import { hashPassword } from '../utils/password.util';
 import {
@@ -48,6 +50,7 @@ export class PasswordResetService {
   constructor(
     private readonly users: UserRepository,
     private readonly emailService?: EmailService,
+    private readonly tenants?: Pick<TenantRepository, 'findActiveMembershipsForUser'>,
   ) {}
 
   async requestReset(
@@ -71,6 +74,11 @@ export class PasswordResetService {
       }
     }
 
+    const memberships = await runAsSystem(
+      () => this.tenants?.findActiveMembershipsForUser(user.id),
+      'password-reset:resolve-email-tenant',
+    );
+    const tenantId = memberships?.length === 1 ? memberships[0]!.tenantId : null;
     const rawToken = generatePasswordResetToken();
     const expiresAt = new Date(Date.now() + env.PASSWORD_RESET_EXPIRATION_MINUTES * 60_000);
 
@@ -83,6 +91,7 @@ export class PasswordResetService {
 
     const delivery = await this.emailService.send({
       to: { email: user.email, name: user.fullName ?? undefined },
+      tenantId,
       template: 'password-reset',
       props: {
         recipientName: user.fullName ?? 'integrante del equipo',

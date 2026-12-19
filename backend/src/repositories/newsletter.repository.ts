@@ -4,6 +4,7 @@ import { requireTenantId } from '../database/tenant-context';
 
 export type NewsletterSubscriberRecord = {
   id: string;
+  tenantId: string;
   email: string;
   name?: string | null;
   status: string;

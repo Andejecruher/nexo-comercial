@@ -16,8 +16,7 @@ import {
   BRAND_LOCATION,
   BRAND_NAME,
   CONTENT_WIDTH,
-  LOGO_CID,
-  LOGO_SIZE,
+  EmailBrandingContext,
   brand,
   fontStack,
   frontendUrl,
@@ -26,7 +25,7 @@ import {
 export type BrandLayoutProps = {
   /** Texto de vista previa en la bandeja de entrada. */
   preview: string;
-  /** Bajada que acompaña al logo en el encabezado guinda. */
+  /** Bajada que acompaña al logo en el encabezado. */
   eyebrow: string;
   children: React.ReactNode;
 };
@@ -50,7 +49,6 @@ const containerStyle: React.CSSProperties = {
 };
 
 const headerStyle: React.CSSProperties = {
-  backgroundColor: brand.primary,
   padding: '24px 32px',
 };
 
@@ -71,18 +69,15 @@ const footerTextStyle: React.CSSProperties = {
   color: brand.muted,
 };
 
-const footerLinkStyle: React.CSSProperties = {
-  color: brand.primary,
-  textDecoration: 'underline',
-};
-
-/**
- * Cromo compartido por todos los correos transaccionales: encabezado guinda con
- * el logo, cuerpo de 600px y pie legal. Las plantillas solo aportan contenido.
- */
 export function BrandLayout({ preview, eyebrow, children }: BrandLayoutProps): React.ReactElement {
   const year = new Date().getFullYear();
   const supportEmail = env.MAIL_SUPPORT_EMAIL;
+  const { name, primary, secondary, onPrimary, logo, isTenant } =
+    React.useContext(EmailBrandingContext);
+  const footerLinkStyle: React.CSSProperties = {
+    color: brand.text,
+    textDecoration: 'underline',
+  };
 
   return (
     <Html lang="es">
@@ -90,31 +85,32 @@ export function BrandLayout({ preview, eyebrow, children }: BrandLayoutProps): R
       <Preview>{preview}</Preview>
       <Body style={bodyStyle}>
         <Container style={containerStyle}>
-          <Section style={headerStyle}>
-            <Img
-              src={`cid:${LOGO_CID}`}
-              alt={BRAND_NAME}
-              width={LOGO_SIZE}
-              height={LOGO_SIZE}
-              style={{
-                width: `${LOGO_SIZE}px`,
-                height: `${LOGO_SIZE}px`,
-                display: 'block',
-                border: 0,
-                outline: 'none',
-                textDecoration: 'none',
-              }}
-            />
+          <Section style={{ ...headerStyle, backgroundColor: primary }}>
+            {logo ? (
+              <Img
+                src={logo.src}
+                alt={name}
+                width={logo.width}
+                height={logo.height}
+                style={{
+                  marginBottom: '14px',
+                  display: 'block',
+                  border: 0,
+                  outline: 'none',
+                  textDecoration: 'none',
+                }}
+              />
+            ) : null}
             <Text
               style={{
-                margin: '14px 0 0',
+                margin: 0,
                 fontSize: '18px',
                 lineHeight: '24px',
                 fontWeight: 'bold',
-                color: brand.onPrimary,
+                color: onPrimary,
               }}
             >
-              {env.MAIL_PLATFORM_NAME}
+              {name}
             </Text>
             <Text
               style={{
@@ -124,7 +120,7 @@ export function BrandLayout({ preview, eyebrow, children }: BrandLayoutProps): R
                 letterSpacing: '1.6px',
                 textTransform: 'uppercase',
                 fontWeight: 'bold',
-                color: '#F0D9DE',
+                color: onPrimary,
               }}
             >
               {eyebrow}
@@ -133,9 +129,10 @@ export function BrandLayout({ preview, eyebrow, children }: BrandLayoutProps): R
 
           <Section style={contentStyle}>{children}</Section>
 
-          <Section style={footerStyle}>
-            <Text style={{ ...footerTextStyle, fontWeight: 'bold', color: brand.secondary }}>
-              {env.MAIL_PLATFORM_NAME} — {BRAND_LOCATION}
+          <Section style={{ ...footerStyle, borderTopColor: secondary }}>
+            <Text style={{ ...footerTextStyle, fontWeight: 'bold', color: brand.text }}>
+              {name}
+              {isTenant ? '' : ` — ${BRAND_LOCATION}`}
             </Text>
             {supportEmail ? (
               <Text style={footerTextStyle}>
@@ -155,9 +152,12 @@ export function BrandLayout({ preview, eyebrow, children }: BrandLayoutProps): R
               </Link>
             </Text>
             <Hr style={{ borderColor: brand.border, margin: '14px 0 10px' }} />
-            <Text style={{ ...footerTextStyle, margin: 0 }}>
-              © {year} {env.MAIL_PLATFORM_NAME}. Todos los derechos reservados.
+            <Text style={footerTextStyle}>
+              © {year} {name}. Todos los derechos reservados.
             </Text>
+            <Text
+              style={{ ...footerTextStyle, margin: 0 }}
+            >{`Con tecnología de ${BRAND_NAME}`}</Text>
           </Section>
         </Container>
       </Body>

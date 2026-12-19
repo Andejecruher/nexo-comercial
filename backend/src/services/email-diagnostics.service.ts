@@ -3,7 +3,6 @@ import { AppError } from '../utils/app-error';
 import type { EmailDeliveryResult } from './email.types';
 import { EmailService } from './email/email.service';
 import { formatExpiration } from './email/format';
-import { userInvitationSubject } from './email/templates/user-invitation';
 import type { PostgresRateLimiter } from './postgres-rate-limiter.service';
 
 export type EmailDiagnosticsCode =
@@ -198,7 +197,7 @@ export class EmailDiagnosticsService {
       to: { email: input.to, name: input.recipientName },
       template: 'user-invitation',
       props,
-      subject: `[PRUEBA] ${userInvitationSubject(props)}`,
+      subjectPrefix: '[PRUEBA] ',
       category: 'email-diagnostics-invitation',
     });
     return this.normalizeSendResult(result, input.to);

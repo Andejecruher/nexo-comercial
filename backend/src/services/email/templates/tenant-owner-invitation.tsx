@@ -2,14 +2,6 @@ import * as React from 'react';
 import { BrandLayout } from './BrandLayout';
 import { CallToAction, Callout, LinkFallback, Paragraph, Title } from './components';
 
-/**
- * Owner-specific variant of the existing invitation email.
- *
- * Reuses the same activation token and screen as the team invitation; the only
- * differences are the copy and the tenant name. Brand colors and the uploaded
- * logo are intentionally not injected as arbitrary HTML/CSS: email clients
- * block remote assets and tenant CSS would not be safe to embed.
- */
 export type TenantOwnerInvitationProps = {
   recipientName: string;
   tenantName: string;
@@ -26,9 +18,7 @@ export const tenantOwnerInvitationSubject = (props: TenantOwnerInvitationProps):
     ? `Nueva invitación para activar ${props.tenantName}`
     : `Activa tu espacio ${props.tenantName} en ${props.platformName}`;
 
-export function TenantOwnerInvitationEmail(
-  props: TenantOwnerInvitationProps,
-): React.ReactElement {
+export function TenantOwnerInvitationEmail(props: TenantOwnerInvitationProps): React.ReactElement {
   const recipientName = props.recipientName || 'propietario';
 
   return (

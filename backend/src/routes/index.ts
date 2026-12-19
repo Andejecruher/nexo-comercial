@@ -62,6 +62,7 @@ import { ConversationsService } from '../services/conversations.service';
 import { DepartmentsService } from '../services/departments.service';
 import { EmailDiagnosticsService } from '../services/email-diagnostics.service';
 import { EmailService } from '../services/email/email.service';
+import { TenantEmailBrandingService } from '../services/email/tenant-email-branding.service';
 import { FakeEmailProvider } from '../services/email/fake-email.provider';
 import { MailtrapEmailProvider } from '../services/email/mailtrap-email.provider';
 import { EventService } from '../services/event.service';
@@ -142,17 +143,21 @@ export function registerRoutes(
   const tenantLogo = new TenantLogoService(tenantLogoStorage, tenantBranding);
   const emailProvider =
     env.MAIL_PROVIDER === 'fake' ? new FakeEmailProvider() : new MailtrapEmailProvider();
-  const emailService = new EmailService(emailProvider);
+  const tenants = new TenantRepository(deps.prisma);
+  const emailService = new EmailService(
+    emailProvider,
+    new TenantEmailBrandingService(tenants, tenantLogoStorage),
+  );
   const userRepository = new UserRepository(deps.prisma);
   const tenantProvisioning = new TenantProvisioningService(
-    new TenantRepository(deps.prisma),
+    tenants,
     userRepository,
     tenantLogo,
     emailService,
   );
   const tenantModule = {
     prisma: deps.prisma,
-    tenantService: new TenantService(new TenantRepository(deps.prisma), tenantLogo),
+    tenantService: new TenantService(tenants, tenantLogo),
     provisioningService: tenantProvisioning,
     brandingService: new TenantBrandingService(tenantBranding, tenantLogo),
     logoService: tenantLogo,
@@ -182,7 +187,7 @@ export function registerRoutes(
   const rolesPermissionsService = new RolesPermissionsService(authorizationRepository);
   const emailDiagnosticsService = new EmailDiagnosticsService(emailService, rateLimiter);
   const userService = new UserService(userRepository, emailService);
-  const passwordResetService = new PasswordResetService(userRepository, emailService);
+  const passwordResetService = new PasswordResetService(userRepository, emailService, tenants);
   const authService = new AuthService(
     userRepository,
     deps.prisma,
@@ -320,6 +325,7 @@ export function registerRoutes(
       rateLimiter,
       newsletterService,
       publicEventosService,
+      deps.prisma,
     ),
   );
   apiRouter.use(

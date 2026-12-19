@@ -15,8 +15,8 @@ export type UserInvitationProps = {
 
 export const userInvitationSubject = (props: UserInvitationProps): string =>
   props.isResend
-    ? 'Nueva invitación para acceder a Nexo Comercial'
-    : 'Te invitaron a formar parte de Nexo Comercial';
+    ? `Nueva invitación para acceder a ${props.platformName}`
+    : `Te invitaron a formar parte de ${props.platformName}`;
 
 export function UserInvitationEmail(props: UserInvitationProps): React.ReactElement {
   const recipientName = props.recipientName || 'integrante del equipo';

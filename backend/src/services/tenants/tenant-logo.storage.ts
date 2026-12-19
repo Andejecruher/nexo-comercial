@@ -14,6 +14,7 @@ import type { FileStorageProvider } from '../ine/file-storage.provider';
  * persisted in PostgreSQL; URLs are always derived and never signed.
  */
 export interface TenantLogoStorage {
+  read(key: string): Promise<Buffer | undefined>;
   /** Writes the object. Fails if the key is outside the tenant branding namespace. */
   put(key: string, contents: Buffer): Promise<void>;
   /** Removes the object. Succeeds when the object no longer exists. */
@@ -109,9 +110,13 @@ export class LocalTenantLogoStorage implements TenantLogoStorage {
 
 export class GcsTenantLogoStorage implements TenantLogoStorage {
   constructor(
-    private readonly provider: Pick<FileStorageProvider, 'put' | 'delete'>,
+    private readonly provider: Pick<FileStorageProvider, 'get' | 'put' | 'delete'>,
     private readonly bucketName: string,
   ) {}
+
+  read(key: string): Promise<Buffer> {
+    return this.provider.get(assertTenantLogoKey(key));
+  }
 
   async put(key: string, contents: Buffer): Promise<void> {
     const objectName = assertTenantLogoKey(key);
