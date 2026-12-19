@@ -167,10 +167,18 @@ export type UpdateTenantBrandingInput = z.input<typeof UpdateTenantBrandingSchem
 export const SaveOwnerBrandingSchema = z.strictObject({
   primaryColor: TenantHexColorSchema,
   secondaryColor: TenantHexColorSchema,
+  /**
+   * Multipart/JSON clients send this as the string 'true'. An uploaded logo
+   * (when present) always wins over removal.
+   */
+  removeLogo: z
+    .literal('true')
+    .transform(() => true)
+    .optional(),
 });
 export type SaveOwnerBrandingData = z.output<typeof SaveOwnerBrandingSchema>;
 
-export interface OwnerBrandingDto extends SaveOwnerBrandingData {
+export interface OwnerBrandingDto extends Omit<SaveOwnerBrandingData, 'removeLogo'> {
   logoUrl?: string;
   onboardingCompletedAt: Date | null;
 }

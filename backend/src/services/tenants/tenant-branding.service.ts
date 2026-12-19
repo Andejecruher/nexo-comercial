@@ -1,7 +1,6 @@
 import { ForbiddenError, NotFoundError } from '../../utils/app-error';
 import type { TenantBrandingRepository } from '../../repositories/tenant-branding.repository';
 import type { TenantLogoService } from './tenant-logo.service';
-import { TENANT_LOGO_KEY_PATTERN } from './tenant-logo.storage';
 import {
   UpdateTenantBrandingSchema,
   type OwnerBrandingDto,
@@ -9,7 +8,6 @@ import {
   type TenantBrandingDto,
   type TenantLogoUpload,
 } from './tenant.contract';
-import { runAsSystem } from '../../database/tenant-context';
 
 export function toTenantBrandingDto(
   branding: {
@@ -42,29 +40,36 @@ export class TenantBrandingService {
     colors: SaveOwnerBrandingData,
     file?: TenantLogoUpload,
   ): Promise<OwnerBrandingDto> {
-    const logoStorageKey = file ? await this.logo.uploadForNewTenant(tenantId, file) : undefined;
+    const { removeLogo, ...colorData } = colors;
+    const uploadedKey = file ? await this.logo.uploadForNewTenant(tenantId, file) : undefined;
+    // undefined keeps the current logo; null clears it; a key replaces it.
+    const logoStorageKey = uploadedKey ?? (removeLogo ? null : undefined);
     let saved: Awaited<ReturnType<TenantBrandingRepository['saveForOwner']>>;
     try {
       saved = await this.branding.saveForOwner(tenantId, ownerId, {
-        ...colors,
+        ...colorData,
         ...(logoStorageKey !== undefined ? { logoStorageKey } : {}),
       });
     } catch (error) {
-      if (logoStorageKey !== undefined) {
+      if (uploadedKey !== undefined) {
         // A read cannot distinguish rollback from a commit that is not visible yet.
         // Leave the object for reconciliation instead of invalidating a possible reference.
         console.warn('[TenantBranding] Save outcome unknown; retaining object for reconciliation', {
           tenantId,
-          logoStorageKey,
+          logoStorageKey: uploadedKey,
         });
       }
       throw error;
     }
     if (saved === null) {
-      if (logoStorageKey !== undefined) await this.logo.discard(logoStorageKey);
+      if (uploadedKey !== undefined) await this.logo.discard(uploadedKey);
       throw new ForbiddenError('Tenant ownership required');
     }
-    if (logoStorageKey !== undefined && saved.previousKey !== null) {
+    if (
+      logoStorageKey !== undefined &&
+      saved.previousKey !== null &&
+      saved.previousKey !== logoStorageKey
+    ) {
       await this.logo.discard(saved.previousKey);
     }
     const { record } = saved;
@@ -74,17 +79,6 @@ export class TenantBrandingService {
       onboardingCompletedAt: record.onboardingCompletedAt,
       ...(record.logoStorageKey ? { logoUrl: this.logo.publicUrl(record.logoStorageKey) } : {}),
     };
-  }
-
-  async hasLogo(tenantId: string, key: string): Promise<boolean> {
-    if (!TENANT_LOGO_KEY_PATTERN.test(key)) return false;
-    // El logo público se sirve sin sesión: el tenant viene del path y la
-    // lectura de branding se hace en modo sistema, no fail-closed.
-    const branding = await runAsSystem(
-      () => this.branding.findByTenantId(tenantId),
-      'tenant-logo:public-lookup',
-    );
-    return branding?.logoStorageKey === key;
   }
 
   async getByTenantId(tenantId: string): Promise<TenantBrandingDto> {

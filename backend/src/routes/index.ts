@@ -35,17 +35,13 @@ import {
 } from '../repositories';
 import { TenantBrandingService } from '../services/tenants/tenant-branding.service';
 import { TenantLogoService } from '../services/tenants/tenant-logo.service';
-import {
-  createTenantLogoStorageFromEnv,
-  TENANT_LOGO_PUBLIC_ROUTE,
-} from '../services/tenants/tenant-logo.storage';
+import { createTenantLogoStorageFromEnv } from '../services/tenants/tenant-logo.storage';
 import { TenantService } from '../services/tenants/tenant.service';
 import { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
 import {
   createMyTenantsRouter,
   createOwnerTenantsRouter,
   createPublicTenantsRouter,
-  createTenantLogoPublicRouter,
   createTenantsRouter,
 } from './tenants.routes';
 import { AuthorizationRepository } from '../repositories/authorization.repository';
@@ -168,10 +164,6 @@ export function registerRoutes(
   apiRouter.use('/tenants', createTenantsRouter(tenantModule));
   apiRouter.use('/public/tenants', createPublicTenantsRouter({ ...tenantModule, rateLimiter }));
   apiRouter.use('/owner', createOwnerTenantsRouter(tenantModule));
-  app.use(
-    TENANT_LOGO_PUBLIC_ROUTE,
-    createTenantLogoPublicRouter(tenantLogoStorage, tenantModule.brandingService),
-  );
   const attendanceRepository = new AttendanceRepository(deps.prisma);
   const analyticsRepository = new AnalyticsRepository(deps.prisma);
   const citizenRepository = new CitizenRepository(deps.prisma);

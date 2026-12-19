@@ -157,7 +157,7 @@ describe('TenantProvisioningService.provision', () => {
   it('stores the logo before the transaction and compensates it when the database fails', async () => {
     const { service, tenants, users, logo } = build();
     users.findByEmail.mockResolvedValue(null);
-    logo.uploadForNewTenant.mockResolvedValue(`tenants/${TENANT_ID}/branding/a.webp`);
+    logo.uploadForNewTenant.mockResolvedValue(`${TENANT_ID}/branding/a.webp`);
     tenants.createProvisionedTenant.mockRejectedValue(new Error('db down'));
     tenants.findById.mockResolvedValue(null);
 
@@ -170,7 +170,7 @@ describe('TenantProvisioningService.provision', () => {
     ).rejects.toThrow('db down');
 
     expect(logo.uploadForNewTenant).toHaveBeenCalled();
-    expect(logo.discard).toHaveBeenCalledWith(`tenants/${TENANT_ID}/branding/a.webp`);
+    expect(logo.discard).toHaveBeenCalledWith(`${TENANT_ID}/branding/a.webp`);
   });
 
   it('activates the owner directly at registration without sending an invitation email', async () => {
@@ -221,7 +221,7 @@ describe('TenantProvisioningService membership discovery', () => {
         {
           tenant: tenantRecord({
             branding: brandingRecord({
-              logoStorageKey: `tenants/${TENANT_ID}/branding/asset.webp`,
+              logoStorageKey: `${TENANT_ID}/branding/asset.webp`,
             }),
           }),
           isOwner: true,

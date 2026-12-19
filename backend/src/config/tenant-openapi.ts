@@ -161,7 +161,7 @@ const tenant = jsonResponse('Tenant', ref('Tenant'));
 const branding = jsonResponse('Tenant branding', ref('TenantBranding'));
 
 export const tenantPaths = {
-  '/api/v1/public/tenant-logos/tenants/{id}/branding/{asset}.webp': {
+  '/api/v1/public/tenant-logos/{id}/branding/{asset}.webp': {
     get: {
       ...publicOperation,
       summary: 'Read a currently referenced logo (local storage only)',

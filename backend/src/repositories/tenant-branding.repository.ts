@@ -19,10 +19,18 @@ export interface UpdateTenantBrandingData {
   logoStorageKey?: string | null;
 }
 
+/** Mirrors `prisma/seed/core/roles.seed.ts`; upserted so the grant never depends on seed order. */
+const OWNER_SUPER_ADMIN_ROLE = {
+  slug: 'super-admin',
+  name: 'SUPER_ADMIN',
+  description: 'Acceso total al sistema. Gestión de usuarios, roles y configuración.',
+} as const;
+
 interface OwnerBrandingData {
   primaryColor: string;
   secondaryColor: string;
-  logoStorageKey?: string;
+  /** `null` clears the stored reference; `undefined` leaves it untouched. */
+  logoStorageKey?: string | null;
 }
 
 export class TenantBrandingRepository {
@@ -70,6 +78,29 @@ export class TenantBrandingRepository {
         create: { tenantId, ...saved },
         update: saved,
       });
+
+      // Consolidating the branding also consolidates the Owner's access: the
+      // creator of the workspace becomes its SUPER_ADMIN in the same
+      // transaction, so a saved branding can never exist without the
+      // `user_roles` grant (nor the grant without the branding). Idempotent.
+      const role = await tx.role.upsert({
+        where: { slug: OWNER_SUPER_ADMIN_ROLE.slug },
+        update: {},
+        create: { ...OWNER_SUPER_ADMIN_ROLE },
+        select: { id: true },
+      });
+      await tx.userRole.upsert({
+        where: {
+          tenantId_userId_roleId: { tenantId, userId: ownerId, roleId: role.id },
+        },
+        create: { tenantId, userId: ownerId, roleId: role.id },
+        update: {},
+      });
+      await tx.tenantMembership.update({
+        where: { tenantId_userId: { tenantId, userId: ownerId } },
+        data: { roleId: role.id },
+      });
+
       return { record, previousKey: current?.logo_storage_key ?? null };
     });
   }

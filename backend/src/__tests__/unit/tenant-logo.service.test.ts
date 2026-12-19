@@ -6,8 +6,8 @@ import * as image from '../../services/tenants/tenant-logo.image';
 jest.mock('../../services/tenants/tenant-logo.image', () => ({ processTenantLogo: jest.fn() }));
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
-const OLD_KEY = `tenants/${TENANT_ID}/branding/00000000-0000-4000-8000-000000000001.webp`;
-const NEW_KEY = `tenants/${TENANT_ID}/branding/00000000-0000-4000-8000-000000000002.webp`;
+const OLD_KEY = `${TENANT_ID}/branding/00000000-0000-4000-8000-000000000001.webp`;
+const NEW_KEY = `${TENANT_ID}/branding/00000000-0000-4000-8000-000000000002.webp`;
 const file = { filename: 'logo.png', mimeType: 'image/png', buffer: Buffer.from('png') };
 
 function branding(logoStorageKey?: string) {
@@ -47,7 +47,7 @@ describe('TenantLogoService.upload', () => {
     const result = await service.upload(TENANT_ID, file);
 
     const key = storage.put.mock.calls[0][0] as string;
-    expect(key).toMatch(new RegExp(`^tenants/${TENANT_ID}/branding/[0-9a-f-]{36}\\.webp$`));
+    expect(key).toMatch(new RegExp(`^${TENANT_ID}/branding/[0-9a-f-]{36}\\.webp$`));
     expect(storage.put.mock.calls[0][1]).toEqual(Buffer.from('webp'));
     expect(brandingRepo.swapLogo).toHaveBeenCalledWith(TENANT_ID, key);
     expect(result).toBe(`http://api/${key}`);

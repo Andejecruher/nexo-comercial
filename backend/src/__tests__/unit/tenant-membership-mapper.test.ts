@@ -11,7 +11,7 @@ import {
 import type { TenantLogoService } from '../../services/tenants/tenant-logo.service';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
-const LOGO_KEY = `tenants/${TENANT}/branding/22222222-2222-4222-8222-222222222222.webp`;
+const LOGO_KEY = `${TENANT}/branding/22222222-2222-4222-8222-222222222222.webp`;
 
 const logo: Pick<TenantLogoService, 'publicUrl'> = {
   publicUrl: (key) => `https://cdn.test/${key}`,

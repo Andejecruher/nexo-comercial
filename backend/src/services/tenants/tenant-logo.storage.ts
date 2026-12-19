@@ -1,17 +1,21 @@
-import { constants as fsConstants } from 'fs';
-import { mkdir, open, realpath, unlink } from 'fs/promises';
 import path from 'path';
 import { env } from '../../config/env.config';
 import { GCSFileStorageProvider } from '../ine/gcs-file-storage.provider';
+import {
+  assertTenantObjectPath,
+  buildTenantObjectPath,
+  publicObjectUrl,
+} from '../storage/object-path';
 import type { FileStorageProvider } from '../ine/file-storage.provider';
+import { TENANT_LOGO_MIME_TYPE } from './tenant-logo.image';
 
 /**
  * Minimal object storage port for tenant logos.
  *
- * The backend already has a generic GCS primitive (`GCSFileStorageProvider`) but no
- * adapter that also covers local development, so this port wraps that primitive for
- * production and adds a filesystem adapter for development. Only the object key is
- * persisted in PostgreSQL; URLs are always derived and never signed.
+ * Tenant logos always live in the public GCS bucket: object names are
+ * `{tenant_id}/branding/<asset_id>.webp`, the same multi-tenant convention as
+ * campaign and conversation media. Only the object key is persisted in
+ * PostgreSQL; URLs are derived from the bucket and never signed.
  */
 export interface TenantLogoStorage {
   read(key: string): Promise<Buffer | undefined>;
@@ -23,89 +27,39 @@ export interface TenantLogoStorage {
   publicUrl(key: string): string;
 }
 
-export const TENANT_LOGO_MIME_TYPE = 'image/webp';
-export const TENANT_LOGO_PUBLIC_ROUTE = '/api/v1/public/tenant-logos';
-
 const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export const TENANT_LOGO_KEY_PATTERN = new RegExp(
-  `^tenants/${UUID_PATTERN}/branding/${UUID_PATTERN}\\.webp$`,
+  `^${UUID_PATTERN}/branding/${UUID_PATTERN}\\.webp$`,
+);
+/** Pre-GCS keys: `tenants/<tenantId>/branding/<assetId>.webp` (local disk era). */
+const LEGACY_TENANT_LOGO_KEY_PATTERN = new RegExp(
+  `^tenants/(${UUID_PATTERN})/branding/(${UUID_PATTERN})\\.webp$`,
 );
 
 /** Builds the storage key from server-generated identifiers only. */
 export function tenantLogoKey(tenantId: string, assetId: string): string {
-  return `tenants/${tenantId}/branding/${assetId}.webp`;
+  return buildTenantObjectPath(tenantId, 'branding', `${assetId}.webp`);
 }
 
-/** Validates a key before it reaches the filesystem or GCS. */
+/** Validates a key before it reaches GCS, including its tenant/section isolation. */
 export function assertTenantLogoKey(key: string): string {
   if (!TENANT_LOGO_KEY_PATTERN.test(key)) {
     throw new Error('TENANT_LOGO_KEY_INVALID');
   }
-  return key;
+  return assertTenantObjectPath(key.split('/')[0]!, key, 'branding');
 }
 
-export class LocalTenantLogoStorage implements TenantLogoStorage {
-  private readonly rootDir: string;
-
-  constructor(
-    rootDir: string,
-    private readonly publicBaseUrl: string,
-  ) {
-    this.rootDir = path.resolve(rootDir);
-  }
-
-  private resolve(key: string): string {
-    return path.resolve(this.rootDir, assertTenantLogoKey(key));
-  }
-
-  async read(key: string): Promise<Buffer | undefined> {
-    const filePath = this.resolve(key);
-    try {
-      const [root, parent] = await Promise.all([
-        realpath(this.rootDir),
-        realpath(path.dirname(filePath)),
-      ]);
-      if (parent !== path.join(root, path.dirname(key))) return undefined;
-      const handle = await open(filePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-      try {
-        if (!(await handle.stat()).isFile()) return undefined;
-        return await handle.readFile();
-      } finally {
-        await handle.close();
-      }
-    } catch (error) {
-      if (['ENOENT', 'ELOOP', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
-        return undefined;
-      throw error;
-    }
-  }
-
-  async put(key: string, contents: Buffer): Promise<void> {
-    const filePath = this.resolve(key);
-    await mkdir(path.dirname(filePath), { recursive: true });
-    // O_EXCL refuses to follow a symlink planted at the target path.
-    const handle = await open(
-      filePath,
-      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
-      0o644,
-    );
-    try {
-      await handle.writeFile(contents);
-    } finally {
-      await handle.close();
-    }
-  }
-
-  async delete(key: string): Promise<void> {
-    await unlink(this.resolve(key)).catch((error: unknown) => {
-      if ((error as { code?: string }).code !== 'ENOENT') throw error;
-    });
-  }
-
-  publicUrl(key: string): string {
-    const base = this.publicBaseUrl.replace(/\/+$/, '');
-    return `${base}${TENANT_LOGO_PUBLIC_ROUTE}/${assertTenantLogoKey(key)}`;
-  }
+/**
+ * Resolves the object name used to derive a public URL.
+ *
+ * Legacy local keys are deterministically mapped to the GCS object the
+ * migration script uploads, so a not-yet-migrated row degrades to a broken
+ * image instead of failing the whole branding response.
+ */
+export function normalizeTenantLogoKey(key: string): string {
+  const legacy = LEGACY_TENANT_LOGO_KEY_PATTERN.exec(key);
+  if (legacy) return `${legacy[1]}/branding/${legacy[2]}.webp`;
+  return assertTenantLogoKey(key);
 }
 
 export class GcsTenantLogoStorage implements TenantLogoStorage {
@@ -124,6 +78,9 @@ export class GcsTenantLogoStorage implements TenantLogoStorage {
       path: objectName,
       mimeType: TENANT_LOGO_MIME_TYPE,
       filename: path.posix.basename(objectName),
+      // Object names are immutable (a new uuid per upload), so the public
+      // bucket entry can be cached indefinitely.
+      cacheControl: 'public, max-age=31536000, immutable',
       contents,
     });
   }
@@ -133,47 +90,14 @@ export class GcsTenantLogoStorage implements TenantLogoStorage {
   }
 
   publicUrl(key: string): string {
-    const encodedPath = assertTenantLogoKey(key).split('/').map(encodeURIComponent).join('/');
-    return `https://storage.googleapis.com/${this.bucketName}/${encodedPath}`;
+    return publicObjectUrl(this.bucketName, normalizeTenantLogoKey(key));
   }
 }
 
-export type TenantLogoStorageDriver = 'local' | 'gcs';
-
-export interface TenantLogoStorageOptions {
-  driver: TenantLogoStorageDriver;
-  /** Local filesystem root, used by the `local` driver. */
-  localDir: string;
-  /** Public origin of the API, used by the `local` driver to build logo URLs. */
-  publicBaseUrl: string;
-  /** Public bucket, used by the `gcs` driver. */
-  gcsPublicBucket: string;
-}
-
-export function createTenantLogoStorage(options: TenantLogoStorageOptions): TenantLogoStorage {
-  switch (options.driver) {
-    case 'local':
-      return new LocalTenantLogoStorage(options.localDir, options.publicBaseUrl);
-    case 'gcs':
-      return new GcsTenantLogoStorage(
-        new GCSFileStorageProvider(undefined, options.gcsPublicBucket),
-        options.gcsPublicBucket,
-      );
-    default:
-      throw new Error(`TENANT_LOGO_STORAGE_DRIVER_INVALID:${String(options.driver)}`);
-  }
-}
-
-/** Builds the storage from the validated environment configuration. */
+/** Builds the GCS-only storage from the validated environment configuration. */
 export function createTenantLogoStorageFromEnv(): TenantLogoStorage {
-  const bucket = env.TENANT_LOGO_GCS_BUCKET;
-  if (env.TENANT_LOGO_STORAGE_DRIVER === 'gcs' && bucket === undefined) {
-    throw new Error('TENANT_LOGO_GCS_BUCKET is required when using the gcs driver');
-  }
-  return createTenantLogoStorage({
-    driver: env.TENANT_LOGO_STORAGE_DRIVER,
-    localDir: env.TENANT_LOGO_LOCAL_DIR,
-    publicBaseUrl: env.TENANT_LOGO_PUBLIC_ORIGIN ?? `http://localhost:${env.PORT}`,
-    gcsPublicBucket: bucket ?? '',
-  });
+  return new GcsTenantLogoStorage(
+    new GCSFileStorageProvider(undefined, env.GCS_PUBLIC_BUCKET),
+    env.GCS_PUBLIC_BUCKET,
+  );
 }

@@ -45,10 +45,10 @@ describe('TenantBrandingService', () => {
   it('exposes the logo only as a public URL', async () => {
     const { service, repo } = build();
     repo.findByTenantId.mockResolvedValue(
-      record({ logoStorageKey: `tenants/${TENANT_ID}/branding/x.webp` }),
+      record({ logoStorageKey: `${TENANT_ID}/branding/x.webp` }),
     );
     const result = await service.getByTenantId(TENANT_ID);
-    expect(result.logoUrl).toBe(`http://api/tenants/${TENANT_ID}/branding/x.webp`);
+    expect(result.logoUrl).toBe(`http://api/${TENANT_ID}/branding/x.webp`);
     expect(JSON.stringify(result)).not.toContain('StorageKey');
   });
 

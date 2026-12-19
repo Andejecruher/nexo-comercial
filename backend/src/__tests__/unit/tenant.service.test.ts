@@ -156,7 +156,7 @@ describe('TenantService.list / get / update', () => {
     const { service, tenants, logo } = build();
     tenants.findById.mockResolvedValue(
       tenantRecord({
-        branding: brandingRecord({ logoStorageKey: `tenants/${TENANT_ID}/branding/a.webp` }),
+        branding: brandingRecord({ logoStorageKey: `${TENANT_ID}/branding/a.webp` }),
       }),
     );
     logo.publicUrl.mockReturnValue('http://api/logo.webp');

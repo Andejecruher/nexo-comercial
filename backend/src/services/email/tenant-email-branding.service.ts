@@ -8,7 +8,8 @@ import {
   TenantHexColorSchema,
 } from '../tenants/tenant.contract';
 import { TENANT_LOGO_OUTPUT_MAX_DIMENSION } from '../tenants/tenant-logo.image';
-import { TENANT_LOGO_KEY_PATTERN, type TenantLogoStorage } from '../tenants/tenant-logo.storage';
+import type { TenantLogoStorage } from '../tenants/tenant-logo.storage';
+import { assertTenantObjectPath } from '../storage/object-path';
 import { LOGO_CID, type EmailBranding } from './templates/branding';
 
 function contrastingText(hex: string): string {
@@ -46,8 +47,12 @@ export class TenantEmailBrandingService {
       onPrimary: contrastingText(primary),
       isTenant: true,
     };
-    const key = tenant.branding?.logoStorageKey;
-    if (!key?.startsWith(`tenants/${tenant.id}/branding/`) || !TENANT_LOGO_KEY_PATTERN.test(key)) {
+    const storedKey = tenant.branding?.logoStorageKey;
+    let key: string;
+    try {
+      // The logo must belong to this tenant and to the branding section.
+      key = assertTenantObjectPath(tenant.id, storedKey ?? '', 'branding');
+    } catch {
       return { branding };
     }
 

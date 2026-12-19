@@ -1,6 +1,3 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'fs/promises';
-import { tmpdir } from 'os';
-import path from 'path';
 import request from 'supertest';
 import {
   CreateTenantSchema,
@@ -11,13 +8,11 @@ import type { TenantBrandingService } from '../../services/tenants/tenant-brandi
 import type { TenantLogoService } from '../../services/tenants/tenant-logo.service';
 import type { TenantProvisioningService } from '../../services/tenants/tenant-provisioning.service';
 import type { TenantService } from '../../services/tenants/tenant.service';
-import { LocalTenantLogoStorage } from '../../services/tenants/tenant-logo.storage';
 import { NotFoundError } from '../../utils/app-error';
 import {
   createMyTenantsRouter,
   createOwnerTenantsRouter,
   createPublicTenantsRouter,
-  createTenantLogoPublicRouter,
   createTenantsRouter,
 } from '../../routes/tenants.routes';
 import type { AuditService } from '../../services/audit.service';
@@ -27,7 +22,6 @@ import type { PanelRole } from '../../types/auth.types';
 import { signAccessToken } from '../../utils/token.util';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
-const ASSET_ID = '22222222-2222-4222-8222-222222222222';
 const NOW = new Date('2026-12-08T10:00:00Z');
 
 const receipt = {
@@ -62,7 +56,7 @@ function roleToken(role: PanelRole): string {
   })}`;
 }
 
-function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
+function buildModule(options: { enabled?: boolean } = {}) {
   const tenantService = {
     checkSlug: jest.fn(async (slug: string) => ({
       slug: TenantSlugShapeSchema.parse(slug),
@@ -88,7 +82,7 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
           ownerId: '33333333-3333-4333-8333-333333333333',
           branding: {
             ...receipt.branding,
-            logoStorageKey: file ? `tenants/${TENANT_ID}/branding/asset.webp` : null,
+            logoStorageKey: file ? `${TENANT_ID}/branding/asset.webp` : null,
           },
         },
         onboarding,
@@ -122,10 +116,6 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
       secondaryColor: '#445566',
       onboardingCompletedAt: NOW,
     })),
-    hasLogo: jest.fn(
-      async (id: string, key: string) =>
-        id === TENANT_ID && key === `tenants/${TENANT_ID}/branding/${ASSET_ID}.webp`,
-    ),
     getByTenantId: jest.fn(async () => ({
       ...brandingDto,
       ...(logoService.upload.mock.calls.length > 0 ? { logoUrl: 'http://api/logo.webp' } : {}),
@@ -173,13 +163,6 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
       slugCheckWindowSeconds: 60,
     },
   });
-  const logos = createTenantLogoPublicRouter(
-    new LocalTenantLogoStorage(
-      options.localRoot ?? path.join(tmpdir(), 'tenant-logos-test'),
-      'http://api',
-    ),
-    brandingService,
-  );
   const app = createTestApp((_app, router) => {
     // Same order as production: membership discovery before the admin router.
     router.use('/api/v1/tenants', createMyTenantsRouter(tenantModule));
@@ -196,7 +179,6 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
         prisma: createTenantResolverStub() as never,
       }),
     );
-    router.use('/api/v1/public/tenant-logos', logos);
   });
   return {
     app,
@@ -429,33 +411,6 @@ describe('public tenant registration', () => {
       '/api/v1/public/tenants/check-slug?slug=' + encodeURIComponent('--'),
     );
     expect(invalid.status).toBe(400);
-  });
-
-  it('serves only referenced local logos as WebP', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'tenant-logos-'));
-    try {
-      const key = `tenants/${TENANT_ID}/branding/${ASSET_ID}.webp`;
-      const storage = new LocalTenantLogoStorage(root, 'http://api');
-      await storage.put(key, Buffer.from('webp'));
-      await mkdir(path.join(root, 'secret'), { recursive: true });
-      await writeFile(path.join(root, 'secret', 'env'), 'TOKEN=1');
-      const { app } = buildModule({ localRoot: root });
-
-      const ok = await request(app).get(`/api/v1/public/tenant-logos/${key}`);
-      expect(ok.status).toBe(200);
-      expect(ok.headers['content-type']).toContain('image/webp');
-      expect(ok.headers['cache-control']).toBe('no-store');
-      expect(ok.body).toEqual(Buffer.from('webp'));
-
-      const hidden = await request(app).get('/api/v1/public/tenant-logos/secret/env');
-      expect(hidden.status).toBe(404);
-      const traversal = await request(app).get(
-        `/api/v1/public/tenant-logos/tenants/${TENANT_ID}/branding/..%2F..%2F..%2F..%2Fsecret%2Fenv`,
-      );
-      expect([403, 404]).toContain(traversal.status);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
   });
 });
 

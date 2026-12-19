@@ -1,8 +1,12 @@
 import { randomUUID } from 'crypto';
-import { AppError, NotFoundError } from '../../utils/app-error';
 import type { TenantBrandingRepository } from '../../repositories/tenant-branding.repository';
+import { AppError, NotFoundError } from '../../utils/app-error';
 import { processTenantLogo } from './tenant-logo.image';
-import { assertTenantLogoKey, tenantLogoKey, type TenantLogoStorage } from './tenant-logo.storage';
+import {
+  normalizeTenantLogoKey,
+  tenantLogoKey,
+  type TenantLogoStorage,
+} from './tenant-logo.storage';
 import type { TenantLogoUpload } from './tenant.contract';
 
 /**
@@ -15,7 +19,7 @@ export class TenantLogoService {
   constructor(
     private readonly storage: TenantLogoStorage,
     private readonly branding: TenantBrandingRepository,
-  ) {}
+  ) { }
 
   /** Validates, optimizes and stores a logo for a tenant that is being created. */
   async uploadForNewTenant(tenantId: string, file: TenantLogoUpload): Promise<string> {
@@ -73,7 +77,8 @@ export class TenantLogoService {
   }
 
   publicUrl(key: string): string {
-    return this.storage.publicUrl(assertTenantLogoKey(key));
+    // Legacy keys are normalized to their GCS object name; invalid ones throw.
+    return this.storage.publicUrl(normalizeTenantLogoKey(key));
   }
 
   private async store(tenantId: string, file: TenantLogoUpload): Promise<string> {
