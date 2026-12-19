@@ -164,6 +164,17 @@ export const UpdateTenantBrandingSchema = z.strictObject({
 
 export type UpdateTenantBrandingInput = z.input<typeof UpdateTenantBrandingSchema>;
 
+export const SaveOwnerBrandingSchema = z.strictObject({
+  primaryColor: TenantHexColorSchema,
+  secondaryColor: TenantHexColorSchema,
+});
+export type SaveOwnerBrandingData = z.output<typeof SaveOwnerBrandingSchema>;
+
+export interface OwnerBrandingDto extends SaveOwnerBrandingData {
+  logoUrl?: string;
+  onboardingCompletedAt: Date | null;
+}
+
 export const TenantListQuerySchema = z.strictObject({
   search: z.string().trim().max(100).optional(),
   status: TenantStatusSchema.optional(),
@@ -230,11 +241,7 @@ export interface OwnerTenantContextDto {
     status: TenantStatus;
     createdAt: Date;
   };
-  branding: {
-    primaryColor: string;
-    secondaryColor: string;
-    logoUrl?: string;
-  };
+  branding: OwnerBrandingDto;
   owner: {
     fullName: string;
     email: string;

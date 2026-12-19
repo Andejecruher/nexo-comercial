@@ -22,7 +22,7 @@ import {
 } from '../../routes/tenants.routes';
 import type { AuditService } from '../../services/audit.service';
 import { createTestApp } from '../setup/test-app';
-import { createTenantResolverStub } from '../setup/tenant-stub';
+import { createTenantResolverStub, TEST_TENANT_ID } from '../setup/tenant-stub';
 import type { PanelRole } from '../../types/auth.types';
 import { signAccessToken } from '../../utils/token.util';
 
@@ -117,6 +117,11 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
     ]),
   };
   const brandingService = {
+    saveForOwner: jest.fn(async () => ({
+      primaryColor: '#112233',
+      secondaryColor: '#445566',
+      onboardingCompletedAt: NOW,
+    })),
     hasLogo: jest.fn(
       async (id: string, key: string) =>
         id === TENANT_ID && key === `tenants/${TENANT_ID}/branding/${ASSET_ID}.webp`,
@@ -180,17 +185,28 @@ function buildModule(options: { enabled?: boolean; localRoot?: string } = {}) {
     router.use('/api/v1/tenants', createMyTenantsRouter(tenantModule));
     router.use('/api/v1/tenants', admin);
     router.use('/api/v1/public/tenants', publicRouter);
-    router.use('/api/v1/owner', createOwnerTenantsRouter({
-      tenantService: tenantService as unknown as TenantService,
-      provisioningService: provisioningService as unknown as TenantProvisioningService,
-      brandingService: brandingService as unknown as TenantBrandingService,
-      logoService: logoService as unknown as TenantLogoService,
-      audit: audit as unknown as AuditService,
-      prisma: createTenantResolverStub() as never,
-    }));
+    router.use(
+      '/api/v1/owner',
+      createOwnerTenantsRouter({
+        tenantService: tenantService as unknown as TenantService,
+        provisioningService: provisioningService as unknown as TenantProvisioningService,
+        brandingService: brandingService as unknown as TenantBrandingService,
+        logoService: logoService as unknown as TenantLogoService,
+        audit: audit as unknown as AuditService,
+        prisma: createTenantResolverStub() as never,
+      }),
+    );
     router.use('/api/v1/public/tenant-logos', logos);
   });
-  return { app, tenantService, provisioningService, brandingService, logoService, audit, rateLimiter };
+  return {
+    app,
+    tenantService,
+    provisioningService,
+    brandingService,
+    logoService,
+    audit,
+    rateLimiter,
+  };
 }
 
 function multipart(
@@ -675,8 +691,51 @@ describe('owner tenant context and public resend', () => {
     expect(res.status).toBe(200);
     expect(provisioningService.getOwnerContext).toHaveBeenCalledWith(
       '550e8400-e29b-41d4-a716-446655440001',
+      TEST_TENANT_ID,
     );
     expect(res.body).toMatchObject({ tenant: { id: TENANT_ID }, accountStatus: 'active' });
+  });
+
+  it('saves validated branding only for the owner of the selected tenant', async () => {
+    const { app, brandingService } = buildModule();
+    const url = '/api/v1/owner/tenant/branding';
+    const colors = { primaryColor: '#112233', secondaryColor: '#445566' };
+    const auth = roleToken('SUPER_ADMIN');
+
+    expect((await request(app).put(url).send(colors)).status).toBe(401);
+    expect(
+      (
+        await request(app)
+          .put(url)
+          .set('Authorization', auth)
+          .send({
+            ...colors,
+            tenantId: TENANT_ID,
+          })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .put(url)
+          .set('Authorization', auth)
+          .send({
+            ...colors,
+            primaryColor: 'red',
+          })
+      ).status,
+    ).toBe(400);
+    expect(brandingService.saveForOwner).not.toHaveBeenCalled();
+
+    const response = await request(app).put(url).set('Authorization', auth).send(colors);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ ...colors, onboardingCompletedAt: NOW.toISOString() });
+    expect(brandingService.saveForOwner).toHaveBeenCalledWith(
+      TEST_TENANT_ID,
+      '550e8400-e29b-41d4-a716-446655440001',
+      colors,
+      undefined,
+    );
   });
 
   it('returns a generic 202 for resend requests without revealing accounts', async () => {

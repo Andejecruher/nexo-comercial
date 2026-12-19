@@ -79,7 +79,9 @@ reads the latest owned tenant.
 
 One row per tenant (`uq_tenant_branding_tenant_id`, cascade on tenant delete). The service always
 creates it with the tenant. `logo_storage_key` stores only the opaque server-generated key, never a
-public URL or client input.
+public URL or client input. Migration `00000000000064_add_branding_onboarding_completion` adds the
+nullable `onboarding_completed_at` timestamp. Registration leaves it unset; the first successful
+owner save sets it. Platform edits do not mark owner onboarding complete.
 
 ## Invitations
 

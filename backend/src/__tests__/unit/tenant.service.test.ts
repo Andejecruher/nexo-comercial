@@ -12,6 +12,7 @@ function brandingRecord(overrides: Partial<TenantWithBranding['branding']> = {})
     primaryColor: '#2563EB',
     secondaryColor: '#0F172A',
     logoStorageKey: null,
+    onboardingCompletedAt: null,
     createdAt: new Date('2026-12-08T10:00:00Z'),
     updatedAt: new Date('2026-12-08T10:00:00Z'),
     ...overrides,

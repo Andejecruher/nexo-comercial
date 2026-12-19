@@ -71,6 +71,7 @@ beforeAll(async () => {
   provisioning = new TenantProvisioningService(repository, new UserRepository(prisma), logo);
   const brandingService = new TenantBrandingService(brandingRepo, logo);
   const options = {
+    prisma,
     tenantService,
     provisioningService: provisioning,
     brandingService,
@@ -221,6 +222,119 @@ test('a failure during provisioning leaves no tenant, owner or stored object', a
   expect(
     (await readdir(root, { recursive: true })).filter((file) => file.endsWith('.webp')),
   ).toEqual(before);
+});
+
+test('owner branding onboarding creates a missing row and cannot write to another membership', async () => {
+  const [{ tenant: a }, { tenant: b }] = await Promise.all(
+    ['owner-a', 'owner-b'].map((suffix) => provisioning.provision(input(`${prefix}-${suffix}`))),
+  );
+  const ownerId = a.ownerId!;
+  const auth = `Bearer ${signAccessToken({
+    id: ownerId,
+    email: a.contactEmail,
+    fullName: 'Ana Pérez',
+    roles: [],
+  })}`;
+  await runAsSystem(async () => {
+    await prisma.tenantBranding.delete({ where: { tenantId: a.id } });
+    await prisma.tenantMembership.create({ data: { tenantId: b.id, userId: ownerId } });
+  }, 'test:setup-owner-branding');
+
+  const ownerPath = '/api/v1/owner/tenant';
+  const asOwner = { Authorization: auth, 'X-Tenant-Id': a.id };
+  const asMember = { Authorization: auth, 'X-Tenant-Id': b.id };
+  const initial = await request(app).get(ownerPath).set(asOwner);
+  expect(initial.status).toBe(200);
+  expect(initial.body.branding).toEqual({
+    primaryColor: '#2563EB',
+    secondaryColor: '#0F172A',
+    onboardingCompletedAt: null,
+  });
+
+  const colors = { primaryColor: '#AA1122', secondaryColor: '#334455' };
+  const url = `${ownerPath}/branding`;
+  expect((await request(app).get(ownerPath).set(asMember)).status).toBe(403);
+  expect((await request(app).put(url).set(asMember).send(colors)).status).toBe(403);
+
+  const saved = await request(app)
+    .put(url)
+    .set(asOwner)
+    .field('primaryColor', '#aa1122')
+    .field('secondaryColor', colors.secondaryColor)
+    .attach('logo', png, { filename: 'logo.png', contentType: 'image/png' });
+  expect(saved.status).toBe(200);
+  expect(saved.body).toEqual({
+    ...colors,
+    logoUrl: expect.stringMatching(/\.webp$/),
+    onboardingCompletedAt: expect.any(String),
+  });
+
+  const updated = await request(app)
+    .put(url)
+    .set(asOwner)
+    .send({ ...colors, secondaryColor: '#778899' });
+  expect(updated.status).toBe(200);
+  expect(updated.body).toEqual({ ...saved.body, secondaryColor: '#778899' });
+  expect((await request(app).get(ownerPath).set(asOwner)).body.branding).toEqual(updated.body);
+  expect((await request(app).get(new URL(saved.body.logoUrl).pathname)).status).toBe(200);
+  expect((await request(app).get('/api/v1/tenants').set(asOwner)).status).toBe(403);
+
+  await runAsSystem(async () => {
+    expect(await prisma.tenantBranding.count({ where: { tenantId: a.id } })).toBe(1);
+    expect(await prisma.tenantBranding.findUnique({ where: { tenantId: b.id } })).toMatchObject({
+      primaryColor: '#2563EB',
+      secondaryColor: '#0F172A',
+      onboardingCompletedAt: null,
+    });
+  }, 'test:read-owner-branding');
+});
+
+test('owner branding rejects non-owners and unsafe fields without mutation', async () => {
+  const { tenant } = await provisioning.provision(input(`${prefix}-boundary`));
+  const owner = `Bearer ${signAccessToken({
+    id: tenant.ownerId!,
+    email: tenant.contactEmail,
+    fullName: 'Ana Pérez',
+    roles: [],
+  })}`;
+  const url = '/api/v1/owner/tenant/branding';
+  const headers = { Authorization: owner, 'X-Tenant-Id': tenant.id };
+  const colors = { primaryColor: '#a1b2c3', secondaryColor: ' #012345 ' };
+  const snapshot = () =>
+    runAsSystem(
+      () => prisma.tenantBranding.findUnique({ where: { tenantId: tenant.id } }),
+      'test:owner-branding-snapshot',
+    );
+  const before = await snapshot();
+
+  expect(
+    (
+      await request(app)
+        .put(url)
+        .set('Authorization', admin)
+        .set('X-Tenant-Id', tenant.id)
+        .send(colors)
+    ).status,
+  ).toBe(403);
+  for (const body of [
+    { ...colors, primaryColor: 'red' },
+    { ...colors, logoStorageKey: 'tenants/untrusted.webp' },
+    { ...colors, logoUrl: 'https://example.test/logo' },
+  ]) {
+    expect((await request(app).put(url).set(headers).send(body)).status).toBe(400);
+    expect(await snapshot()).toEqual(before);
+  }
+  const saved = await request(app).put(url).set(headers).send(colors);
+  expect(saved.status).toBe(200);
+  expect(saved.body).toEqual({
+    primaryColor: '#A1B2C3',
+    secondaryColor: '#012345',
+    onboardingCompletedAt: expect.any(String),
+  });
+  expect((await request(app).get('/api/v1/owner/tenant').set(headers)).body.branding).toEqual(
+    saved.body,
+  );
+  expect((await request(app).get('/api/v1/tenants').set(headers)).status).toBe(403);
 });
 
 test('admin filters across pages, edits details/colors/status and serializes concurrent logo replacements', async () => {

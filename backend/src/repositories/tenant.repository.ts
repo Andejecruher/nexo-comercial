@@ -151,10 +151,18 @@ export class TenantRepository {
     });
   }
 
-  /** Most recent tenant owned by the user (owner context for the welcome screen). */
-  async findByOwnerId(ownerId: string): Promise<TenantWithOwner | null> {
+  /** An explicitly selected tenant requires an active owner membership. */
+  async findByOwnerId(ownerId: string, tenantId?: string): Promise<TenantWithOwner | null> {
     return this.prisma.tenant.findFirst({
-      where: { ownerId },
+      where: {
+        ownerId,
+        ...(tenantId !== undefined
+          ? {
+              id: tenantId,
+              memberships: { some: { userId: ownerId, isOwner: true, status: 'active' } },
+            }
+          : {}),
+      },
       orderBy: { createdAt: 'desc' },
       include: {
         ...tenantInclude,

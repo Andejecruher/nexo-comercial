@@ -20,6 +20,8 @@ import {
 import {
   CreateTenantSchema,
   ResendOwnerInvitationSchema,
+  TENANT_DEFAULT_PRIMARY_COLOR,
+  TENANT_DEFAULT_SECONDARY_COLOR,
   type OwnerTenantContextDto,
   type TenantInvitationStatus,
   type TenantLogoUpload,
@@ -77,10 +79,7 @@ export class TenantProvisioningService {
   constructor(
     private readonly tenants: TenantRepository,
     private readonly users: UserRepository,
-    private readonly logo: Pick<
-      TenantLogoService,
-      'uploadForNewTenant' | 'discard' | 'publicUrl'
-    >,
+    private readonly logo: Pick<TenantLogoService, 'uploadForNewTenant' | 'discard' | 'publicUrl'>,
     private readonly email?: EmailService,
   ) {}
 
@@ -147,10 +146,10 @@ export class TenantProvisioningService {
     };
   }
 
-  /** Latest tenant owned by the authenticated user, for the welcome screen. */
-  async getOwnerContext(userId: string): Promise<OwnerTenantContextDto | null> {
-    const tenant = await this.tenants.findByOwnerId(userId);
-    if (tenant === null || tenant.owner === null || tenant.branding === null) return null;
+  /** The selected tenant owned by the authenticated user, for the welcome screen. */
+  async getOwnerContext(userId: string, tenantId: string): Promise<OwnerTenantContextDto | null> {
+    const tenant = await this.tenants.findByOwnerId(userId, tenantId);
+    if (tenant === null || tenant.owner === null) return null;
 
     return {
       tenant: {
@@ -161,9 +160,10 @@ export class TenantProvisioningService {
         createdAt: tenant.createdAt,
       },
       branding: {
-        primaryColor: tenant.branding.primaryColor,
-        secondaryColor: tenant.branding.secondaryColor,
-        ...(tenant.branding.logoStorageKey !== null
+        primaryColor: tenant.branding?.primaryColor ?? TENANT_DEFAULT_PRIMARY_COLOR,
+        secondaryColor: tenant.branding?.secondaryColor ?? TENANT_DEFAULT_SECONDARY_COLOR,
+        onboardingCompletedAt: tenant.branding?.onboardingCompletedAt ?? null,
+        ...(tenant.branding?.logoStorageKey
           ? { logoUrl: this.logo.publicUrl(tenant.branding.logoStorageKey) }
           : {}),
       },
@@ -233,7 +233,6 @@ export class TenantProvisioningService {
       });
     });
   }
-
 
   private async deliver(input: {
     invitationId: string;

@@ -96,11 +96,13 @@ curl "$API/public/tenants" \
 
 | Method and path | Input | Success |
 |---|---|---|
-| `GET /owner/tenant` | Bearer token only | `200` Owner tenant context |
+| `GET /owner/tenant` | Bearer token and optional `X-Tenant-Id` selector | `200` Owner tenant context |
+| `PUT /owner/tenant/branding` | JSON colors or multipart colors with optional `logo` file | `200` saved branding |
 
-The tenant is resolved from `req.user.id` in PostgreSQL. The endpoint accepts **no** tenant id, so
-an Owner cannot read another tenant. It returns only the Owner's own tenant, branding and account
-status — no operational data.
+The tenant is resolved by the authenticated tenant middleware. Both endpoints require ownership of
+that tenant and an active owner membership; the write also requires an active user account.
+Neither endpoint accepts tenant IDs in the path or body. A member who does not own the selected
+tenant cannot read or change its branding through these routes.
 
 ```json
 {
@@ -111,7 +113,11 @@ status — no operational data.
     "status": "pending",
     "createdAt": "2026-12-08T10:00:00.000Z"
   },
-  "branding": { "primaryColor": "#2563EB", "secondaryColor": "#0F172A" },
+  "branding": {
+    "primaryColor": "#2563EB",
+    "secondaryColor": "#0F172A",
+    "onboardingCompletedAt": null
+  },
   "owner": { "fullName": "Ana Pérez", "email": "owner@example.test" },
   "accountStatus": "active"
 }
@@ -119,6 +125,11 @@ status — no operational data.
 
 `403` means the authenticated user does not own a tenant. Owners have no panel roles, so every
 panel-only endpoint returns `403` (see `SECURITY_BOUNDARIES.md`).
+
+The write requires both six-digit HEX colors. The optional logo is a PNG, JPEG or WebP up to
+2 MiB; the server optimizes it and returns an opaque public URL. Omission keeps the existing logo.
+The first successful save records `onboardingCompletedAt`, even if an initial branding row is
+missing. Saving branding does not activate a tenant or grant operational or platform access.
 
 ## Activation (existing auth system)
 

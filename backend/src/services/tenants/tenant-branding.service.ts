@@ -1,8 +1,14 @@
-import { NotFoundError } from '../../utils/app-error';
+import { ForbiddenError, NotFoundError } from '../../utils/app-error';
 import type { TenantBrandingRepository } from '../../repositories/tenant-branding.repository';
 import type { TenantLogoService } from './tenant-logo.service';
 import { TENANT_LOGO_KEY_PATTERN } from './tenant-logo.storage';
-import { UpdateTenantBrandingSchema, type TenantBrandingDto } from './tenant.contract';
+import {
+  UpdateTenantBrandingSchema,
+  type OwnerBrandingDto,
+  type SaveOwnerBrandingData,
+  type TenantBrandingDto,
+  type TenantLogoUpload,
+} from './tenant.contract';
 import { runAsSystem } from '../../database/tenant-context';
 
 export function toTenantBrandingDto(
@@ -27,8 +33,52 @@ export function toTenantBrandingDto(
 export class TenantBrandingService {
   constructor(
     private readonly branding: TenantBrandingRepository,
-    private readonly logo: Pick<TenantLogoService, 'publicUrl'>,
+    private readonly logo: Pick<TenantLogoService, 'publicUrl' | 'uploadForNewTenant' | 'discard'>,
   ) {}
+
+  async saveForOwner(
+    tenantId: string,
+    ownerId: string,
+    colors: SaveOwnerBrandingData,
+    file?: TenantLogoUpload,
+  ): Promise<OwnerBrandingDto> {
+    const logoStorageKey = file ? await this.logo.uploadForNewTenant(tenantId, file) : undefined;
+    let saved: Awaited<ReturnType<TenantBrandingRepository['saveForOwner']>>;
+    try {
+      saved = await this.branding.saveForOwner(tenantId, ownerId, {
+        ...colors,
+        ...(logoStorageKey !== undefined ? { logoStorageKey } : {}),
+      });
+    } catch (error) {
+      if (logoStorageKey !== undefined) {
+        // Do not delete a logo that may have been committed before a connection failure.
+        try {
+          if ((await this.branding.findByTenantId(tenantId))?.logoStorageKey !== logoStorageKey) {
+            await this.logo.discard(logoStorageKey);
+          }
+        } catch {
+          console.warn(
+            '[TenantBranding] Save outcome unknown; retaining object for reconciliation',
+          );
+        }
+      }
+      throw error;
+    }
+    if (saved === null) {
+      if (logoStorageKey !== undefined) await this.logo.discard(logoStorageKey);
+      throw new ForbiddenError('Tenant ownership required');
+    }
+    if (logoStorageKey !== undefined && saved.previousKey !== null) {
+      await this.logo.discard(saved.previousKey);
+    }
+    const { record } = saved;
+    return {
+      primaryColor: record.primaryColor,
+      secondaryColor: record.secondaryColor,
+      onboardingCompletedAt: record.onboardingCompletedAt,
+      ...(record.logoStorageKey ? { logoUrl: this.logo.publicUrl(record.logoStorageKey) } : {}),
+    };
+  }
 
   async hasLogo(tenantId: string, key: string): Promise<boolean> {
     if (!TENANT_LOGO_KEY_PATTERN.test(key)) return false;

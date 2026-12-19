@@ -180,6 +180,8 @@ export function createOwnerTenantsRouter(options: TenantModule): Router {
   router.use(authMiddleware);
   router.use(createTenantContextMiddleware(options.prisma));
   router.get('/tenant', controller.getOwnerContext);
+  router.put('/tenant/branding', raw(MULTIPART_OPTIONS), controller.saveOwnerBranding);
+  router.use(multipartError);
   return router;
 }
 
@@ -222,9 +224,7 @@ export function createTenantsRouter(options: TenantModule): Router {
   );
 
   router.use(authMiddleware, requireRole(['SUPER_ADMIN']));
-  router.use(
-    createTenantContextMiddleware(options.prisma, { allowPlatformAdminSystem: true }),
-  );
+  router.use(createTenantContextMiddleware(options.prisma, { allowPlatformAdminSystem: true }));
   router.get('/', paginate(), controller.list);
   router.post('/', raw(MULTIPART_OPTIONS), controller.create);
   router.get('/:id', controller.get);
