@@ -21,7 +21,7 @@ import { TenantProvisioningService } from '../../services/tenants/tenant-provisi
 import { TenantService } from '../../services/tenants/tenant.service';
 import { signAccessToken } from '../../utils/token.util';
 import { createTestApp } from '../setup/test-app';
-import { runAsSystem } from '../../database/tenant-context';
+import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 
 const prisma = new PrismaService();
 const prefix = `tenant-proof-${randomUUID()}`;
@@ -335,6 +335,40 @@ test('owner branding rejects non-owners and unsafe fields without mutation', asy
     saved.body,
   );
   expect((await request(app).get('/api/v1/tenants').set(headers)).status).toBe(403);
+});
+
+test('owner branding retains the logo when acknowledgement is lost before a commit is visible', async () => {
+  const { tenant } = await provisioning.provision(input(`${prefix}-uncertain-save`));
+  const owner = `Bearer ${signAccessToken({
+    id: tenant.ownerId!,
+    email: tenant.contactEmail,
+    fullName: 'Ana Pérez',
+    roles: [],
+  })}`;
+  type PendingSave = Parameters<TenantBrandingRepository['saveForOwner']>;
+  let pending: PendingSave | undefined;
+  const save = jest.spyOn(brandingRepo, 'saveForOwner').mockImplementationOnce(async (...args) => {
+    pending = args;
+    throw new Error('Commit acknowledgement lost');
+  });
+  try {
+    const response = await request(app)
+      .put('/api/v1/owner/tenant/branding')
+      .set('Authorization', owner)
+      .field('primaryColor', '#112233')
+      .field('secondaryColor', '#445566')
+      .attach('logo', png, { filename: 'logo.png', contentType: 'image/png' });
+    expect(response.status).toBe(500);
+  } finally {
+    save.mockRestore();
+  }
+  if (!pending) throw new Error('Expected to capture the unacknowledged save');
+  const data = pending;
+  // Simulate the original write becoming visible only after the caller saw an error.
+  const saved = await runWithTenant(tenant.id, () => brandingRepo.saveForOwner(...data));
+  const key = saved?.record.logoStorageKey;
+  if (!key) throw new Error('Expected the delayed write to reference a logo');
+  expect((await request(app).get(new URL(storage.publicUrl(key)).pathname)).status).toBe(200);
 });
 
 test('admin filters across pages, edits details/colors/status and serializes concurrent logo replacements', async () => {

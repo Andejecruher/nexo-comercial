@@ -51,16 +51,12 @@ export class TenantBrandingService {
       });
     } catch (error) {
       if (logoStorageKey !== undefined) {
-        // Do not delete a logo that may have been committed before a connection failure.
-        try {
-          if ((await this.branding.findByTenantId(tenantId))?.logoStorageKey !== logoStorageKey) {
-            await this.logo.discard(logoStorageKey);
-          }
-        } catch {
-          console.warn(
-            '[TenantBranding] Save outcome unknown; retaining object for reconciliation',
-          );
-        }
+        // A read cannot distinguish rollback from a commit that is not visible yet.
+        // Leave the object for reconciliation instead of invalidating a possible reference.
+        console.warn('[TenantBranding] Save outcome unknown; retaining object for reconciliation', {
+          tenantId,
+          logoStorageKey,
+        });
       }
       throw error;
     }
