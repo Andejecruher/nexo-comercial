@@ -155,7 +155,9 @@ export function BrandLayout({ preview, eyebrow, children }: BrandLayoutProps): R
             <Text style={footerTextStyle}>
               © {year} {name}. Todos los derechos reservados.
             </Text>
-            <Text style={{ ...footerTextStyle, margin: 0 }}>Con tecnología de Nexo Comercial</Text>
+            <Text
+              style={{ ...footerTextStyle, margin: 0 }}
+            >{`Con tecnología de ${BRAND_NAME}`}</Text>
           </Section>
         </Container>
       </Body>
