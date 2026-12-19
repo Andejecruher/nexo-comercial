@@ -94,6 +94,61 @@ describe('Owner welcome', () => {
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 
+  it('keeps the saved logo visible in the preview after saving and after replacing it', async () => {
+    const savedLogoUrl = 'https://cdn.example.test/logo-current.webp';
+    const replacementLogoUrl = 'https://cdn.example.test/logo-replacement.webp';
+    mocks.fetchOwnerTenant.mockResolvedValue({
+      ok: true,
+      data: {
+        ...context,
+        branding: { ...context.branding, logoUrl: savedLogoUrl },
+      },
+    });
+    mocks.saveOwnerBranding.mockImplementation(async (_colors: unknown, logo?: File) => ({
+      ok: true,
+      data: {
+        primaryColor: '#112233',
+        secondaryColor: '#0F172A',
+        onboardingCompletedAt: '2026-12-19T10:00:00Z',
+        logoUrl: logo ? replacementLogoUrl : savedLogoUrl,
+      },
+    }));
+    URL.createObjectURL = vi.fn(() => 'blob:logo-preview');
+    URL.revokeObjectURL = vi.fn();
+    const { container } = render(<OwnerWelcome />);
+
+    const logoImg = (src: string) => container.querySelector(`img[src="${src}"]`);
+    await waitFor(() => expect(logoImg(savedLogoUrl)).not.toBeNull());
+
+    // Saving colors only must not drop the stored logo from the preview.
+    fireEvent.change(await screen.findByLabelText('Color principal'), {
+      target: { value: '#112233' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar marca' }));
+    expect(await screen.findByText('Marca guardada')).toBeInTheDocument();
+    expect(logoImg(savedLogoUrl)).not.toBeNull();
+    expect(mocks.saveOwnerBranding).toHaveBeenLastCalledWith(
+      { primaryColor: '#112233', secondaryColor: '#0F172A' },
+      undefined,
+    );
+
+    // Replacing the logo must swap the preview to the newly returned URL once saved.
+    const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Archivo de logotipo'), {
+      target: { files: [file] },
+    });
+    expect(logoImg('blob:logo-preview')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar marca' }));
+    await waitFor(() => expect(logoImg(replacementLogoUrl)).not.toBeNull());
+    expect(logoImg('blob:logo-preview')).toBeNull();
+    // With the branding consolidated and the account active, platform entry is offered.
+    expect(screen.getByRole('button', { name: 'Entrar a la plataforma' })).toBeInTheDocument();
+    expect(mocks.saveOwnerBranding).toHaveBeenLastCalledWith(
+      { primaryColor: '#112233', secondaryColor: '#0F172A' },
+      file,
+    );
+  });
+
   it('sends unauthenticated visitors to login', async () => {
     mocks.status = 'unauthenticated';
 

@@ -1,22 +1,45 @@
 'use client';
 
 import { BrandLogo } from '@/components/shared/brand/brand-logo';
-import { TenantBrandingProvider } from '@/components/shared/tenant-branding-provider';
+import {
+  TenantBrandingProvider,
+  contrastRatio,
+  foregroundFor,
+} from '@/components/shared/tenant-branding-provider';
 import { useAuth } from '@/hooks/shared/useAuth';
 import {
   fetchOwnerTenant,
   saveOwnerBranding,
   type OwnerTenantContext,
 } from '@/lib/onboarding/tenant-api';
-import { hasPanelAccess } from '@/lib/shared/panel-access';
 import {
+  normalizeHexColor,
   OWNER_LOGO_MIME_TYPES,
   ownerBrandingInputSchema,
   ownerLogoError,
 } from '@/lib/shared/tenant/owner-branding-api';
-import { CheckCircle2, Clock, Loader2, LogOut, Mail, ShieldCheck } from 'lucide-react';
+import { tryRefreshToken, apiClient } from '@/lib/shared/api-client';
+import { authStorage, type UserRole } from '@/lib/shared/auth-storage';
+import { hasPanelAccess } from '@/lib/shared/panel-access';
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Clock,
+  LayoutGrid,
+  Loader2,
+  LogOut,
+  Mail,
+  Package,
+  ShieldCheck,
+  ShoppingBag,
+  TriangleAlert,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 
 type ViewState =
   | { kind: 'loading' }
@@ -31,7 +54,7 @@ const tenantStatusCopy: Record<
   pending: {
     label: 'Pendiente de habilitación',
     detail:
-      'Tu espacio ya existe. El equipo de Nexo lo habilitará para operar; no necesitás hacer nada más.',
+      'Tu espacio ya existe. Terminá de configurar tu marca y luego podrás entrar a la plataforma.',
     tone: 'pending',
   },
   active: {
@@ -56,6 +79,29 @@ const toneClass = {
   active: 'border-emerald-300/60 bg-emerald-50 text-emerald-900',
   blocked: 'border-rose-300/60 bg-rose-50 text-rose-900',
 } as const;
+
+/**
+ * Motion budget (Emil Kowalski): onboarding is a rare, first-time flow, so the
+ * delight budget lives here — but only to prevent jarring color/logo changes
+ * and to give press feedback. Cheapest tool wins: named CSS transitions
+ * (background-color/color/border-color), strong ease-out curve, 200ms max,
+ * retargetable mid-flight when the picker is dragged, disabled under
+ * prefers-reduced-motion. No `transition: all`, no `ease-in`, no springs:
+ * nothing here is gesture-driven.
+ */
+const colorTransition =
+  'transition-[background-color,color,border-color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none';
+const pressFeedback =
+  'transition-transform duration-100 ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
+
+const COLOR_PRESETS = [
+  { name: 'Azul confianza', primaryColor: '#2563EB', secondaryColor: '#0F172A' },
+  { name: 'Verde campo', primaryColor: '#15803D', secondaryColor: '#052E16' },
+  { name: 'Terracota', primaryColor: '#C2410C', secondaryColor: '#431407' },
+  { name: 'Ciruela', primaryColor: '#86198F', secondaryColor: '#3B0764' },
+] as const;
+
+const LOGO_ACCEPT = [...OWNER_LOGO_MIME_TYPES, '.png', '.jpg', '.jpeg', '.svg', '.webp'].join(',');
 
 export function OwnerWelcome() {
   const { status, user, logout } = useAuth();
@@ -133,17 +179,32 @@ export function OwnerWelcome() {
   return <OwnerWorkspace key={state.data.tenant.id} data={state.data} logout={logout} />;
 }
 
+function usePreviewColor(raw: string, initial: string): string {
+  const [lastValid, setLastValid] = useState(initial);
+  useEffect(() => {
+    const normalized = normalizeHexColor(raw);
+    if (normalized) setLastValid(normalized);
+  }, [raw]);
+  return normalizeHexColor(raw) ?? lastValid;
+}
+
 function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: () => unknown }) {
+  const router = useRouter();
   const [branding, setBranding] = useState(data.branding);
   const [primaryColor, setPrimaryColor] = useState(branding.primaryColor);
   const [secondaryColor, setSecondaryColor] = useState(branding.secondaryColor);
   const [logo, setLogo] = useState<File>();
+  const [removeLogo, setRemoveLogo] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string>();
+  const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const tenant = tenantStatusCopy[data.tenant.status];
   const initial = data.tenant.name.trim().charAt(0).toUpperCase() || 'N';
-  const displayedLogo = previewUrl ?? branding.logoUrl;
+  const previewPrimary = usePreviewColor(primaryColor, branding.primaryColor);
+  const previewSecondary = usePreviewColor(secondaryColor, branding.secondaryColor);
+  const displayedLogo = previewUrl ?? (removeLogo ? undefined : branding.logoUrl);
   const brandingComplete = Boolean(branding.onboardingCompletedAt);
 
   useEffect(() => {
@@ -156,10 +217,66 @@ function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: ()
     return () => URL.revokeObjectURL(url);
   }, [logo]);
 
+  function handleLogoFile(file: File | undefined) {
+    if (!file) return;
+    const message = ownerLogoError(file);
+    setError(message);
+    if (message) {
+      setLogo(undefined);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    setLogo(file);
+    setRemoveLogo(false);
+  }
+
+  function clearLogo() {
+    if (logo) {
+      setLogo(undefined);
+      setError(undefined);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    setRemoveLogo(true);
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    if (!saving) handleLogoFile(event.dataTransfer.files?.[0]);
+  }
+
+  /**
+   * Saving the branding grants the Owner the SUPER_ADMIN role server-side, but
+   * the current JWT and the stored user still carry the pre-grant roles.
+   * Rotate the tokens (the refresh re-reads `user_roles`) and re-sync the
+   * stored user from `/auth/me`; the `vc:user-updated` event then flips
+   * `panelAccess` in the parent, which redirects to `/admin`. Best-effort:
+   * the explicit platform CTA repeats this before entering.
+   */
+  async function refreshSessionRoles(): Promise<void> {
+    try {
+      if (!(await tryRefreshToken())) return;
+      const me = await apiClient.get<{ user?: { roles?: string[]; fullName?: string | null } }>(
+        '/auth/me',
+      );
+      if (!me.ok || !me.data.user?.roles) return;
+      const stored = authStorage.getUser();
+      if (!stored) return;
+      authStorage.setUser({
+        ...stored,
+        fullName: me.data.user.fullName ?? stored.fullName,
+        roles: me.data.user.roles as UserRole[],
+      });
+      window.dispatchEvent(new CustomEvent('vc:user-updated'));
+    } catch {
+      // The branding is already saved; entering is retried from the CTA.
+    }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    const form = event.currentTarget;
     const parsed = ownerBrandingInputSchema.safeParse({ primaryColor, secondaryColor });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Revisa los colores de la marca.');
@@ -168,16 +285,20 @@ function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: ()
     setError(undefined);
     setSaving(true);
     try {
-      const response = await saveOwnerBranding(parsed.data, logo);
+      const response = removeLogo
+        ? await saveOwnerBranding(parsed.data, logo, true)
+        : await saveOwnerBranding(parsed.data, logo);
       if (!response.ok) {
         setError(response.message);
         return;
       }
-      form.reset();
       setBranding(response.data);
       setPrimaryColor(response.data.primaryColor);
       setSecondaryColor(response.data.secondaryColor);
       setLogo(undefined);
+      setRemoveLogo(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      await refreshSessionRoles();
     } catch {
       setError('No se pudo guardar la marca. Inténtalo de nuevo.');
     } finally {
@@ -186,13 +307,10 @@ function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: ()
   }
 
   return (
-    <TenantBrandingProvider
-      primaryColor={primaryColor.trim()}
-      secondaryColor={secondaryColor.trim()}
-    >
+    <TenantBrandingProvider primaryColor={previewPrimary} secondaryColor={previewSecondary}>
       <main className="min-h-screen bg-background">
         <header className="border-b border-border bg-card">
-          <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-4 py-4">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4">
             <div className="flex items-center gap-2">
               <BrandLogo size="md" label="" />
               <span className="text-sm font-black tracking-tight text-foreground">
@@ -201,7 +319,7 @@ function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: ()
             </div>
             <button
               type="button"
-              className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-xs font-bold text-muted-foreground transition-colors hover:text-foreground"
+              className="inline-flex items-center gap-2 rounded-full border border-border px-4 py-2 text-xs font-bold text-muted-foreground hover:text-foreground"
               onClick={() => void logout()}
             >
               <LogOut className="size-3.5" aria-hidden />
@@ -210,44 +328,16 @@ function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: ()
           </div>
         </header>
 
-        <div className="mx-auto max-w-4xl px-4 py-10">
+        <div className="mx-auto max-w-6xl px-4 py-10">
           <section className="overflow-hidden rounded-3xl border border-border bg-card shadow-sm">
-            <div
-              className="px-6 py-8 text-center sm:px-10"
-              style={{
-                background: 'var(--tenant-secondary)',
-                color: 'var(--tenant-secondary-foreground)',
-              }}
-            >
-              {displayedLogo ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={displayedLogo}
-                  alt={`Logotipo de ${data.tenant.name}`}
-                  width={96}
-                  height={56}
-                  className="mx-auto max-h-16 w-auto rounded-md bg-white/95 object-contain p-1"
-                />
-              ) : (
-                <span
-                  className="mx-auto flex size-16 items-center justify-center rounded-2xl text-2xl font-black"
-                  style={{
-                    background: 'var(--tenant-primary)',
-                    color: 'var(--tenant-primary-foreground)',
-                  }}
-                  aria-hidden
-                >
-                  {initial}
-                </span>
-              )}
-              <p className="mt-4 text-xs font-bold uppercase tracking-[0.2em] opacity-80">
-                Bienvenido a tu espacio
-              </p>
-              <h1 className="mt-1 text-3xl font-black tracking-tight">{data.tenant.name}</h1>
-              <p className="mt-1 text-sm opacity-80">nexo.app/{data.tenant.slug}</p>
+            <div className="px-6 pt-8 sm:px-10">
+              <h1 className="text-3xl font-black tracking-tight text-foreground">
+                {data.tenant.name}
+              </h1>
+              <p className="mt-1 text-sm text-muted-foreground">nexo.app/{data.tenant.slug}</p>
             </div>
 
-            <div className="grid gap-6 p-6 sm:grid-cols-2 sm:p-10">
+            <div className="grid gap-6 px-6 py-6 sm:grid-cols-2 sm:px-10">
               <div className="space-y-1">
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                   Propietario
@@ -279,65 +369,228 @@ function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: ()
               className="border-t border-border p-6 sm:px-10"
               onSubmit={(event) => void save(event)}
             >
-              <h2 className="text-xl font-black tracking-tight text-foreground">
-                Configura tu marca
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                La tarjeta superior muestra cómo se verá tu marca antes de guardar.
-              </p>
-              <fieldset disabled={saving} className="mt-4 grid gap-4 sm:grid-cols-2">
-                <label className="grid gap-1 text-sm font-semibold">
-                  Color principal
-                  <input
-                    value={primaryColor}
-                    onChange={(event) => setPrimaryColor(event.target.value)}
-                    placeholder="#2563EB"
-                    className="rounded-lg border border-border bg-background px-3 py-2 font-mono"
+              <div className="grid gap-10 lg:grid-cols-2">
+                <fieldset disabled={saving} className="min-w-0">
+                  <h2 className="text-xl font-black tracking-tight text-foreground">
+                    Configura tu marca
+                  </h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Elegí los colores y el logo. La vista previa se actualiza al instante.
+                  </p>
+
+                  <div className="mt-5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Combinaciones sugeridas
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {COLOR_PRESETS.map((preset) => {
+                        const active =
+                          previewPrimary === preset.primaryColor &&
+                          previewSecondary === preset.secondaryColor;
+                        return (
+                          <button
+                            key={preset.name}
+                            type="button"
+                            aria-label={`Usar combinación ${preset.name}`}
+                            aria-pressed={active}
+                            onClick={() => {
+                              setPrimaryColor(preset.primaryColor);
+                              setSecondaryColor(preset.secondaryColor);
+                            }}
+                            className={`${pressFeedback} inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold text-foreground hover:border-foreground/30 ${
+                              active
+                                ? 'border-foreground/40 bg-foreground/5'
+                                : 'border-border bg-background'
+                            }`}
+                          >
+                            <span className="flex -space-x-1" aria-hidden>
+                              <span
+                                className={`size-4 rounded-full ring-1 ring-black/10 ${colorTransition}`}
+                                style={{ backgroundColor: preset.primaryColor }}
+                              />
+                              <span
+                                className={`size-4 rounded-full ring-1 ring-black/10 ${colorTransition}`}
+                                style={{ backgroundColor: preset.secondaryColor }}
+                              />
+                            </span>
+                            {preset.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                    <ColorField
+                      label="Color principal"
+                      value={primaryColor}
+                      pickerValue={previewPrimary}
+                      onChange={setPrimaryColor}
+                    />
+                    <ColorField
+                      label="Color secundario"
+                      value={secondaryColor}
+                      pickerValue={previewSecondary}
+                      onChange={setSecondaryColor}
+                    />
+                  </div>
+
+                  <div className="mt-5">
+                    <p className="text-sm font-semibold text-foreground" id="owner-logo-label">
+                      Logotipo <span className="font-normal text-muted-foreground">(opcional)</span>
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="owner-logo-label"
+                      aria-describedby="owner-logo-formats"
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        setDragging(true);
+                      }}
+                      onDragLeave={() => setDragging(false)}
+                      onDrop={onDrop}
+                      className={`mt-2 rounded-2xl border-2 border-dashed p-4 ${colorTransition} ${
+                        dragging
+                          ? 'border-[var(--tenant-primary)] bg-[var(--tenant-primary)]/5'
+                          : 'border-border bg-background hover:border-foreground/25'
+                      }`}
+                    >
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept={LOGO_ACCEPT}
+                        aria-label="Archivo de logotipo"
+                        className="sr-only"
+                        onChange={(event) => handleLogoFile(event.target.files?.[0])}
+                      />
+                      {displayedLogo ? (
+                        <div className="flex flex-wrap items-center gap-4">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={displayedLogo}
+                            alt=""
+                            className="max-h-14 w-auto max-w-40 rounded-lg bg-white object-contain p-1 ring-1 ring-border"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-foreground">
+                              {logo ? logo.name : 'Logo actual'}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {logo
+                                ? `${formatFileSize(logo.size)} · listo para guardar`
+                                : 'Se muestra en tu espacio tal como se verá arriba.'}
+                            </p>
+                            {saving && logo && (
+                              <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                                Subiendo el logo y guardando la marca…
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className={`${pressFeedback} rounded-full border border-border bg-card px-3 py-1.5 text-xs font-bold text-foreground hover:border-foreground/30`}
+                            >
+                              Reemplazar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={clearLogo}
+                              aria-label={logo ? 'Quitar archivo elegido' : 'Quitar logo guardado'}
+                              className={`${pressFeedback} inline-flex items-center gap-1 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-bold text-destructive hover:border-destructive/40`}
+                            >
+                              <X className="size-3.5" aria-hidden />
+                              Quitar
+                            </button>
+                          </div>
+                        </div>
+                      ) : removeLogo ? (
+                        <div className="flex flex-wrap items-center gap-4">
+                          <span
+                            className={`flex size-14 items-center justify-center rounded-xl text-xl font-black ${colorTransition}`}
+                            style={{
+                              backgroundColor: previewPrimary,
+                              color: foregroundFor(previewPrimary),
+                            }}
+                            aria-hidden
+                          >
+                            {initial}
+                          </span>
+                          <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                            El logo se quitará cuando guardes la marca.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setRemoveLogo(false)}
+                            className={`${pressFeedback} rounded-full border border-border bg-card px-3 py-1.5 text-xs font-bold text-foreground hover:border-foreground/30`}
+                          >
+                            Deshacer
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="flex w-full flex-col items-center gap-1.5 rounded-xl px-4 py-3 text-center"
+                          aria-describedby="owner-logo-formats"
+                        >
+                          <Upload className="size-6 text-muted-foreground" aria-hidden />
+                          <span className="text-sm font-semibold text-foreground">
+                            {dragging
+                              ? 'Soltá el logo acá'
+                              : 'Arrastrá tu logo o hacé clic para elegirlo'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                    <span
+                      id="owner-logo-formats"
+                      className="mt-1.5 block text-xs text-muted-foreground"
+                    >
+                      PNG, JPEG, SVG o WebP, hasta 2 MB.
+                    </span>
+                  </div>
+                </fieldset>
+
+                <div className="min-w-0 self-start lg:sticky lg:top-6">
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Vista previa de tu plataforma
+                  </p>
+                  <LivePreview
+                    tenantName={data.tenant.name}
+                    slug={data.tenant.slug}
+                    initial={initial}
+                    logoUrl={displayedLogo}
+                    primaryColor={previewPrimary}
+                    secondaryColor={previewSecondary}
                   />
-                </label>
-                <label className="grid gap-1 text-sm font-semibold">
-                  Color secundario
-                  <input
-                    value={secondaryColor}
-                    onChange={(event) => setSecondaryColor(event.target.value)}
-                    placeholder="#0F172A"
-                    className="rounded-lg border border-border bg-background px-3 py-2 font-mono"
+                  <ContrastNote
+                    label="el color principal"
+                    color={previewPrimary}
+                    foreground={foregroundFor(previewPrimary)}
                   />
-                </label>
-                <label className="grid gap-1 text-sm font-semibold sm:col-span-2">
-                  Logotipo (opcional)
-                  <input
-                    type="file"
-                    accept={OWNER_LOGO_MIME_TYPES.join(',')}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      const message = file ? ownerLogoError(file) : undefined;
-                      setError(message);
-                      setLogo(message ? undefined : file);
-                      if (message) event.target.value = '';
-                    }}
-                    aria-describedby="owner-logo-formats"
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2"
+                  <ContrastNote
+                    label="el color secundario"
+                    color={previewSecondary}
+                    foreground={foregroundFor(previewSecondary)}
                   />
-                  <span
-                    id="owner-logo-formats"
-                    className="text-xs font-normal text-muted-foreground"
-                  >
-                    PNG, JPEG o WebP, hasta 2 MB.
-                  </span>
-                </label>
-              </fieldset>
+                </div>
+              </div>
+
               {error && (
-                <p role="alert" className="mt-3 text-sm font-medium text-destructive">
+                <p role="alert" className="mt-4 text-sm font-medium text-destructive">
                   {error}
                 </p>
               )}
-              <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="mt-5 flex flex-wrap items-center gap-3">
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-full bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground disabled:opacity-60"
+                  className={`${pressFeedback} inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground disabled:opacity-60 ${colorTransition}`}
                 >
+                  {saving && <Loader2 className="size-4 animate-spin" aria-hidden />}
                   {saving ? 'Guardando…' : 'Guardar marca'}
                 </button>
                 {brandingComplete && !error && (
@@ -365,14 +618,262 @@ function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: ()
                 <p className="text-sm font-bold text-foreground">Qué sigue</p>
                 <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                   {brandingComplete
-                    ? 'Tu marca está configurada. La habilitación del panel se gestiona por separado.'
-                    : 'Guarda la marca de tu espacio para completar este paso.'}
+                    ? 'Tu marca está configurada y tu rol de Super Admin quedó asignado. Ya podés entrar a la plataforma.'
+                    : 'Guarda la marca de tu espacio para completar este paso y habilitar tu acceso.'}
                 </p>
+                {brandingComplete && data.accountStatus === 'active' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void refreshSessionRoles().then(() => router.push('/admin'));
+                    }}
+                    className={`${pressFeedback} mt-3 inline-flex items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground`}
+                  >
+                    Entrar a la plataforma
+                    <ArrowRight className="size-4" aria-hidden />
+                  </button>
+                )}
               </div>
             </div>
           </section>
         </div>
       </main>
     </TenantBrandingProvider>
+  );
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+interface ColorFieldProps {
+  label: string;
+  value: string;
+  pickerValue: string;
+  onChange: (value: string) => void;
+}
+
+function ColorField({ label, value, pickerValue, onChange }: ColorFieldProps) {
+  const slug = label.toLowerCase().replace(/[^a-z]+/g, '-');
+  const inputId = `owner-${slug}-hex`;
+  const errorId = `owner-${slug}-hex-error`;
+  const invalid = value.trim() !== '' && normalizeHexColor(value) === undefined;
+  return (
+    <div className="grid gap-1.5">
+      <label htmlFor={inputId} className="text-sm font-semibold text-foreground">
+        {label}
+      </label>
+      <div className="flex items-center gap-2.5">
+        <span className="relative shrink-0 rounded-full focus-within:ring-2 focus-within:ring-foreground/40 focus-within:ring-offset-2 focus-within:ring-offset-card">
+          <span
+            aria-hidden
+            className={`block size-11 rounded-full shadow-inner ring-1 ring-black/10 ${colorTransition}`}
+            style={{ backgroundColor: pickerValue }}
+          />
+          <input
+            type="color"
+            aria-label={`Elegir ${label.toLowerCase()} con el selector`}
+            value={pickerValue}
+            onChange={(event) => onChange(event.target.value.toUpperCase())}
+            className="absolute inset-0 size-11 cursor-pointer opacity-0"
+          />
+        </span>
+        <input
+          id={inputId}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onBlur={(event) => {
+            const normalized = normalizeHexColor(event.target.value);
+            if (normalized) onChange(normalized);
+          }}
+          placeholder="#2563EB"
+          spellCheck={false}
+          autoComplete="off"
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? errorId : undefined}
+          className={`min-w-0 flex-1 rounded-lg border bg-background px-3 py-2.5 font-mono text-sm uppercase text-foreground outline-none focus:border-foreground/40 ${
+            invalid ? 'border-destructive/60' : 'border-border'
+          }`}
+        />
+      </div>
+      {invalid && (
+        <p id={errorId} className="text-xs font-medium text-destructive">
+          Escribe un HEX válido, por ejemplo #2563EB.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ContrastNote({
+  label,
+  color,
+  foreground,
+}: {
+  label: string;
+  color: string;
+  foreground: string;
+}) {
+  const ratio = contrastRatio(color, foreground);
+  const passesAA = ratio >= 4.5;
+  return (
+    <p
+      className={`mt-2 flex items-start gap-1.5 text-xs leading-relaxed ${
+        passesAA ? 'text-muted-foreground' : 'font-medium text-amber-700'
+      }`}
+    >
+      {passesAA ? (
+        <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" aria-hidden />
+      ) : (
+        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      )}
+      <span>
+        Contraste de {label}: {ratio.toFixed(1)}:1.{' '}
+        {passesAA
+          ? 'Cumple WCAG AA para texto.'
+          : 'No alcanza WCAG AA (4.5:1): el texto puede perder legibilidad.'}
+      </span>
+    </p>
+  );
+}
+
+interface LivePreviewProps {
+  tenantName: string;
+  slug: string;
+  initial: string;
+  logoUrl?: string;
+  primaryColor: string;
+  secondaryColor: string;
+}
+
+const PREVIEW_NAV = [
+  { label: 'Panel', Icon: LayoutGrid },
+  { label: 'Ventas', Icon: ShoppingBag },
+  { label: 'Clientes', Icon: Users },
+  { label: 'Productos', Icon: Package },
+] as const;
+
+/** Faithful miniature of the real shell: secondary rail, primary active item and CTA. */
+function LivePreview({
+  tenantName,
+  slug,
+  initial,
+  logoUrl,
+  primaryColor,
+  secondaryColor,
+}: LivePreviewProps) {
+  const primaryForeground = foregroundFor(primaryColor);
+  const secondaryForeground = foregroundFor(secondaryColor);
+  return (
+    <div aria-hidden className="mt-2 overflow-hidden rounded-2xl border border-border shadow-sm">
+      <div className="flex">
+        <div
+          className={`flex w-36 shrink-0 flex-col gap-4 p-3 sm:w-40 ${colorTransition}`}
+          style={{ backgroundColor: secondaryColor, color: secondaryForeground }}
+        >
+          <div className="flex items-center gap-2">
+            {logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={logoUrl}
+                alt=""
+                className="size-8 shrink-0 rounded-lg bg-white object-contain p-0.5"
+              />
+            ) : (
+              <span
+                className={`flex size-8 shrink-0 items-center justify-center rounded-lg text-sm font-black ${colorTransition}`}
+                style={{ backgroundColor: primaryColor, color: primaryForeground }}
+              >
+                {initial}
+              </span>
+            )}
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-black tracking-tight">{tenantName}</span>
+              <span className="block truncate text-[9px] font-semibold uppercase tracking-widest opacity-60">
+                {slug}
+              </span>
+            </span>
+          </div>
+          <nav className="space-y-1">
+            {PREVIEW_NAV.map(({ label, Icon }, index) =>
+              index === 0 ? (
+                <span
+                  key={label}
+                  className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-sm ${colorTransition}`}
+                  style={{ backgroundColor: primaryColor, color: primaryForeground }}
+                >
+                  <Icon className="size-3.5" aria-hidden />
+                  {label}
+                </span>
+              ) : (
+                <span
+                  key={label}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium opacity-70"
+                >
+                  <Icon className="size-3.5" aria-hidden />
+                  {label}
+                </span>
+              ),
+            )}
+          </nav>
+        </div>
+
+        <div className="min-w-0 flex-1 bg-background p-4">
+          <p className="truncate text-sm font-black tracking-tight text-foreground">
+            Hola, {tenantName}
+          </p>
+          <p className="text-xs text-muted-foreground">Esto es lo que verán al entrar.</p>
+          <span
+            className={`mt-3 inline-flex rounded-full px-4 py-2 text-xs font-bold shadow-sm ${colorTransition}`}
+            style={{ backgroundColor: primaryColor, color: primaryForeground }}
+          >
+            Nueva venta
+          </span>
+
+          <div className="mt-4 rounded-xl border border-border bg-card p-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-bold text-foreground">Ventas de hoy</p>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${colorTransition}`}
+                style={{
+                  backgroundColor: `color-mix(in srgb, ${primaryColor} 16%, white)`,
+                  color: primaryColor,
+                }}
+              >
+                En vivo
+              </span>
+            </div>
+            <p className="mt-1 text-lg font-black tracking-tight text-foreground">$ 12.450</p>
+            <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
+              <span
+                className={`flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-black ${colorTransition}`}
+                style={{ backgroundColor: primaryColor, color: primaryForeground }}
+              >
+                {initial}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-semibold text-foreground">
+                  Pedido #1042
+                </span>
+                <span className="block text-[11px] text-muted-foreground">
+                  Mostrador · hace 5 min
+                </span>
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${colorTransition}`}
+                style={{
+                  backgroundColor: secondaryColor,
+                  color: secondaryForeground,
+                }}
+              >
+                Pagado
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -37,7 +37,7 @@ export function foregroundFor(color: string): string {
   return relativeLuminance(color) > 0.179 ? '#000000' : '#FFFFFF';
 }
 
-function contrastRatio(first: string, second: string): number {
+export function contrastRatio(first: string, second: string): number {
   const lighter = Math.max(relativeLuminance(first), relativeLuminance(second));
   const darker = Math.min(relativeLuminance(first), relativeLuminance(second));
   return (lighter + 0.05) / (darker + 0.05);

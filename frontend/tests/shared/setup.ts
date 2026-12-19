@@ -10,8 +10,23 @@ class ResizeObserverMock {
   disconnect = vi.fn();
 }
 
+// jsdom no implementa IntersectionObserver; framer-motion lo usa para whileInView.
+class IntersectionObserverMock implements IntersectionObserver {
+  readonly root: Element | Document | null = null;
+  readonly rootMargin = '';
+  readonly thresholds: readonly number[] = [];
+  constructor(private readonly callback: IntersectionObserverCallback) {}
+  observe = vi.fn((target: Element) => {
+    this.callback([{ isIntersecting: true, target } as IntersectionObserverEntry], this);
+  });
+  unobserve = vi.fn();
+  disconnect = vi.fn();
+  takeRecords = vi.fn(() => [] as IntersectionObserverEntry[]);
+}
+
 if (typeof window !== 'undefined') {
   window.ResizeObserver = ResizeObserverMock;
+  window.IntersectionObserver = IntersectionObserverMock as unknown as typeof IntersectionObserver;
   Element.prototype.scrollIntoView = vi.fn();
   Element.prototype.scrollTo = vi.fn();
   // jsdom no implementa matchMedia y next-themes lo consulta al montar.
