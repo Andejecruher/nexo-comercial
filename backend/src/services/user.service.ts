@@ -12,7 +12,7 @@ import {
   generateInvitationToken,
   hashInvitationToken,
 } from './invitations/invitation-token';
-import { runAsSystem, runWithTenant } from '../database/tenant-context';
+import { requireTenantId, runAsSystem, runWithTenant } from '../database/tenant-context';
 
 export const CreateUserSchema = z.object({
   email: z.string().trim().email(),
@@ -199,12 +199,8 @@ export class UserService {
       invitation?: { id: string; status: string; expiresAt: Date; lastErrorCode?: string | null };
     }
   > {
+    requireTenantId();
     const normalizedEmail = input.email.toLowerCase().trim();
-
-    const existing = await this.users.findByEmail(normalizedEmail);
-    if (existing) {
-      throw AppError.conflict(`El email ${normalizedEmail} ya está registrado`);
-    }
 
     const roleIds = input.roleIds ?? [];
     if (roleIds.length > 0) {
@@ -212,6 +208,56 @@ export class UserService {
       if (rolesCount !== new Set(roleIds).size) {
         throw AppError.badRequest('Uno o más roleIds no existen');
       }
+    }
+
+    const existing = await this.users.findByEmail(normalizedEmail);
+    if (existing) {
+      const membership = await this.users.findMembershipByUserId(existing.id);
+      if (membership) {
+        throw AppError.conflict(`El usuario ${normalizedEmail} ya pertenece a este equipo`);
+      }
+
+      // Global identity already exists (e.g. member of another tenant): attach to current tenant.
+      // If the account is already active, it keeps its global credentials and only gets membership/roles.
+      if (existing.isActive || !this.emailService) {
+        const attached = await this.users.attachExistingActiveUserToTenant({
+          userId: existing.id,
+          roleIds,
+        });
+        return { ...this.toResponse(attached), invitation: undefined };
+      }
+
+      const rawToken = generateInvitationToken();
+      const expiresAt = new Date(Date.now() + env.INVITATION_EXPIRATION_MINUTES * 60_000);
+      const created = await this.users.attachExistingUserToTenant({
+        userId: existing.id,
+        roleIds,
+        tokenHash: hashInvitationToken(rawToken),
+        expiresAt,
+        createdById: context?.actorId,
+      });
+
+      const delivery = await this.emailService.send({
+        to: { email: normalizedEmail, name: existing.fullName ?? input.fullName },
+        template: 'user-invitation',
+        props: {
+          recipientName: existing.fullName ?? input.fullName,
+          platformName: env.MAIL_PLATFORM_NAME,
+          activationUrl: buildActivationUrl(env.FRONTEND_URL, rawToken),
+          ...formatExpiration(expiresAt),
+          supportEmail: env.MAIL_SUPPORT_EMAIL,
+          invitedByName: context?.actorName,
+        },
+      });
+
+      const invitation = await this.users.updateInvitationDelivery(created.invitation.id, {
+        success: delivery.success,
+        provider: delivery.provider,
+        messageId: delivery.messageId,
+        errorCode: delivery.errorCode,
+      });
+
+      return { ...this.toResponse(created.user), invitation };
     }
 
     if (!this.emailService) {
@@ -275,9 +321,13 @@ export class UserService {
     invitation: { id: string; status: string; expiresAt: Date; lastErrorCode?: string | null };
     retryAfter?: number;
   }> {
+    requireTenantId();
     if (!this.emailService) {
       throw AppError.badRequest('El servicio de correo no está configurado');
     }
+
+    const membership = await this.users.findMembershipByUserId(userId);
+    if (!membership) throw AppError.notFound('Usuario no encontrado');
 
     const user = await this.users.findByIdWithRoles(userId);
     if (!user) throw AppError.notFound('Usuario no encontrado');
@@ -396,13 +446,17 @@ export class UserService {
   }
 
   async listUsers(): Promise<UserResponse[]> {
+    requireTenantId();
     const users = await this.users.listWithRoles();
-    // Agregar estado
-
     return users.map((user) => this.toResponse(user));
   }
 
   async getUserById(id: string): Promise<UserResponse> {
+    requireTenantId();
+    const membership = await this.users.findMembershipByUserId(id);
+    if (!membership) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
     const user = await this.users.findByIdWithRoles(id);
 
     if (!user) {
@@ -413,6 +467,11 @@ export class UserService {
   }
 
   async updateUser(id: string, input: UpdateUserInput): Promise<UserResponse> {
+    requireTenantId();
+    const membership = await this.users.findMembershipByUserId(id);
+    if (!membership) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
     const existing = await this.users.findById(id);
     if (!existing) {
       throw AppError.notFound('Usuario no encontrado');
@@ -430,12 +489,20 @@ export class UserService {
   }
 
   async deleteUserById(id: string): Promise<void> {
-    await this.ensureUserExists(id);
-    await this.users.deleteById(id);
+    requireTenantId();
+    const membership = await this.users.findMembershipByUserId(id);
+    if (!membership) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
+    await this.users.removeUserFromTenant(id);
   }
 
   async assignRole(userId: string, roleId: string): Promise<UserResponse> {
-    await this.ensureUserExists(userId);
+    requireTenantId();
+    const membership = await this.users.findMembershipByUserId(userId);
+    if (!membership) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
     await this.ensureRoleExists(roleId);
 
     try {
@@ -451,7 +518,11 @@ export class UserService {
   }
 
   async removeRole(userId: string, roleId: string): Promise<UserResponse> {
-    await this.ensureUserExists(userId);
+    requireTenantId();
+    const membership = await this.users.findMembershipByUserId(userId);
+    if (!membership) {
+      throw AppError.notFound('Usuario no encontrado');
+    }
 
     const existingAssignment = await this.users.findRoleAssignment(userId, roleId);
 
@@ -464,12 +535,6 @@ export class UserService {
     return this.getUserById(userId);
   }
 
-  private async ensureUserExists(userId: string): Promise<void> {
-    const user = await this.users.findById(userId);
-    if (!user) {
-      throw AppError.notFound('Usuario no encontrado');
-    }
-  }
 
   private async ensureRoleExists(roleId: string): Promise<void> {
     const role = await this.users.findRoleById(roleId);

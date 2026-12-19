@@ -108,9 +108,19 @@ export class UserRepository {
   }
 
   async listWithRoles(): Promise<UserWithRoles[]> {
+    const tenantId = requireTenantId();
     return this.prisma.user.findMany({
+      where: { memberships: { some: { tenantId } } },
       select: userWithRolesSelect,
       orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async findMembershipByUserId(userId: string) {
+    const tenantId = requireTenantId();
+    return this.prisma.tenantMembership.findUnique({
+      where: { tenantId_userId: { tenantId, userId } },
+      select: { id: true, status: true, roleId: true, isOwner: true },
     });
   }
 
@@ -133,6 +143,7 @@ export class UserRepository {
     input: CreateUserWithRolesInput & { tokenHash: string; expiresAt: Date; createdById?: string },
   ): Promise<{ user: UserWithRoles; invitation: { id: string; status: string; expiresAt: Date } }> {
     const result = await this.prisma.$transaction(async (tx) => {
+      const tenantId = requireTenantId();
       const user = await tx.user.create({
         data: {
           email: input.email,
@@ -144,7 +155,6 @@ export class UserRepository {
       });
 
       const roleIds = input.roleIds ?? [];
-      const tenantId = requireTenantId();
       if (roleIds.length > 0) {
         await tx.userRole.createMany({
           data: roleIds.map((roleId) => ({ tenantId, userId: user.id, roleId })),
@@ -169,7 +179,6 @@ export class UserRepository {
         where: { tenantId_userId: { tenantId, userId: user.id } },
         update: {
           status: 'invited',
-          isOwner: false,
           ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
         },
         create: {
@@ -194,6 +203,110 @@ export class UserRepository {
     }
 
     return { user: result.user, invitation: result.invitation };
+  }
+
+  async attachExistingUserToTenant(input: {
+    userId: string;
+    roleIds?: string[];
+    tokenHash: string;
+    expiresAt: Date;
+    createdById?: string;
+  }): Promise<{ user: UserWithRoles; invitation: { id: string; status: string; expiresAt: Date } }> {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const tenantId = requireTenantId();
+      const roleIds = input.roleIds ?? [];
+
+      if (roleIds.length > 0) {
+        await tx.userRole.createMany({
+          data: roleIds.map((roleId) => ({ tenantId, userId: input.userId, roleId })),
+          skipDuplicates: true,
+        });
+      }
+
+      const invitation = await tx.userInvitation.create({
+        data: {
+          tenantId,
+          userId: input.userId,
+          tokenHash: input.tokenHash,
+          expiresAt: input.expiresAt,
+          createdById: input.createdById,
+        },
+        select: { id: true, status: true, expiresAt: true },
+      });
+
+      const primaryRoleId = roleIds[0];
+      await tx.tenantMembership.upsert({
+        where: { tenantId_userId: { tenantId, userId: input.userId } },
+        update: {
+          status: 'invited',
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+        create: {
+          tenantId,
+          userId: input.userId,
+          status: 'invited',
+          isOwner: false,
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+      });
+
+      const user = await tx.user.findUnique({
+        where: { id: input.userId },
+        select: userWithRolesSelect,
+      });
+
+      return { user, invitation };
+    });
+
+    if (!result.user) {
+      throw new Error('No se pudo asociar el usuario al tenant');
+    }
+
+    return { user: result.user, invitation: result.invitation };
+  }
+
+  async attachExistingActiveUserToTenant(input: {
+    userId: string;
+    roleIds?: string[];
+  }): Promise<UserWithRoles> {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const tenantId = requireTenantId();
+      const roleIds = input.roleIds ?? [];
+
+      if (roleIds.length > 0) {
+        await tx.userRole.createMany({
+          data: roleIds.map((roleId) => ({ tenantId, userId: input.userId, roleId })),
+          skipDuplicates: true,
+        });
+      }
+
+      const primaryRoleId = roleIds[0];
+      await tx.tenantMembership.upsert({
+        where: { tenantId_userId: { tenantId, userId: input.userId } },
+        update: {
+          status: 'active',
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+        create: {
+          tenantId,
+          userId: input.userId,
+          status: 'active',
+          isOwner: false,
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+      });
+
+      return tx.user.findUnique({
+        where: { id: input.userId },
+        select: userWithRolesSelect,
+      });
+    });
+
+    if (!result) {
+      throw new Error('No se pudo asociar el usuario al tenant');
+    }
+
+    return result;
   }
 
   async createInvitationForExistingUser(input: {
@@ -469,43 +582,93 @@ export class UserRepository {
   }
 
   async assignRole(userId: string, roleId: string) {
-    return this.prisma.userRole.create({
-      data: { tenantId: requireTenantId(), userId, roleId },
+    const tenantId = requireTenantId();
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.userRole.create({
+        data: { tenantId, userId, roleId },
+      });
+
+      await tx.tenantMembership.upsert({
+        where: { tenantId_userId: { tenantId, userId } },
+        update: { roleId },
+        create: {
+          tenantId,
+          userId,
+          status: 'active',
+          isOwner: false,
+          roleId,
+        },
+      });
+
+      return created;
     });
   }
 
   async findRoleAssignment(userId: string, roleId: string) {
+    const tenantId = requireTenantId();
     return this.prisma.userRole.findFirst({
-      where: { userId, roleId },
+      where: { tenantId, userId, roleId },
       select: { id: true },
     });
   }
 
   async removeRoleAssignmentById(assignmentId: string) {
-    return this.prisma.userRole.delete({
-      where: { id: assignmentId },
+    const tenantId = requireTenantId();
+    return this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.userRole.delete({
+        where: { id: assignmentId },
+      });
+
+      const nextRole = await tx.userRole.findFirst({
+        where: { tenantId, userId: deleted.userId },
+        select: { roleId: true },
+        orderBy: { assignedAt: 'asc' },
+      });
+
+      await tx.tenantMembership.updateMany({
+        where: { tenantId, userId: deleted.userId },
+        data: { roleId: nextRole?.roleId ?? null },
+      });
+
+      return deleted;
     });
   }
 
   async replaceRoles(userId: string, roleIds: string[]): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
-      await tx.userRole.deleteMany({ where: { userId } });
+      const tenantId = requireTenantId();
+      await tx.userRole.deleteMany({ where: { tenantId, userId } });
 
       if (roleIds.length > 0) {
-        const tenantId = requireTenantId();
         await tx.userRole.createMany({
           data: roleIds.map((roleId) => ({ tenantId, userId, roleId })),
+          skipDuplicates: true,
         });
       }
+
+      const primaryRoleId = roleIds[0];
+      await tx.tenantMembership.upsert({
+        where: { tenantId_userId: { tenantId, userId } },
+        update: {
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : { roleId: null }),
+        },
+        create: {
+          tenantId,
+          userId,
+          status: 'active',
+          isOwner: false,
+          ...(primaryRoleId !== undefined ? { roleId: primaryRoleId } : {}),
+        },
+      });
     });
   }
 
-  async deleteById(id: string): Promise<void> {
-    await this.prisma.user.delete({ where: { id } });
-    await this.prisma.userRole.deleteMany({ where: { userId: id } });
-    await this.prisma.userInvitation.deleteMany({ where: { userId: id } });
-    await this.prisma.passwordReset.deleteMany({ where: { userId: id } });
-    await this.prisma.userInvitation.deleteMany({ where: { userId: id } });
-    await this.prisma.userInvitation.deleteMany({ where: { userId: id } });
+  async removeUserFromTenant(userId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const tenantId = requireTenantId();
+      await tx.userRole.deleteMany({ where: { tenantId, userId } });
+      await tx.userInvitation.deleteMany({ where: { tenantId, userId } });
+      await tx.tenantMembership.deleteMany({ where: { tenantId, userId } });
+    });
   }
 }
