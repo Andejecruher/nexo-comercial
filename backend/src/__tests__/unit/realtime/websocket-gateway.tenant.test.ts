@@ -146,7 +146,7 @@ describe('WebsocketGatewayService tenant isolation', () => {
   });
 
   it('rejects a malformed tenant id before resolving it', () => {
-    const resolveTenant = jest.fn();
+    const resolveTenant = jest.fn<ResolveSocketTenant>();
     const { middleware } = createGateway(resolveTenant);
     const { socket } = fakeSocket({ token: 'synthetic-jwt', tenantId: 'not-a-uuid' });
     const next = jest.fn();
