@@ -95,6 +95,10 @@ describe('LocalTenantLogoStorage', () => {
 describe('GcsTenantLogoStorage', () => {
   function fakeProvider() {
     return {
+      get: jest.fn<
+        ReturnType<FileStorageProvider['get']>,
+        Parameters<FileStorageProvider['get']>
+      >(),
       put: jest.fn<
         ReturnType<FileStorageProvider['put']>,
         Parameters<FileStorageProvider['put']>

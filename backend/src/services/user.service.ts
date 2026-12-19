@@ -390,6 +390,7 @@ export class UserService {
     );
     await this.emailService?.send({
       to: { email: user.email, name: user.fullName ?? undefined },
+      tenantId: invitation.tenantId,
       template: 'account-activated',
       props: {
         recipientName: user.fullName ?? 'integrante del equipo',

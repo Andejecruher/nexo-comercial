@@ -30,6 +30,7 @@ function setup(
     user?: typeof activeUser | null;
     latestReset?: { createdAt: Date } | null;
     reset?: Record<string, unknown> | null;
+    memberships?: string[];
   } = {},
 ) {
   const users = {
@@ -56,7 +57,10 @@ function setup(
   return {
     users,
     emailService,
-    service: new PasswordResetService(users as never, emailService as never),
+    service: new PasswordResetService(users as never, emailService as never, {
+      findActiveMembershipsForUser: (async () =>
+        (overrides.memberships ?? []).map((tenantId) => ({ tenantId }))) as never,
+    }),
   };
 }
 
@@ -88,6 +92,22 @@ describe('PasswordResetService.requestReset', () => {
     expect(call.template).toBe('password-reset');
     expect(call.props.resetUrl).toContain('/reset-password?token=');
   });
+
+  it.each([
+    { memberships: ['tenant-1'], expectedTenant: 'tenant-1' },
+    { memberships: ['tenant-1', 'tenant-2'], expectedTenant: null },
+    { memberships: [], expectedTenant: null },
+  ])(
+    'resuelve el branding según las membresías disponibles ($memberships)',
+    async ({ memberships, expectedTenant }) => {
+      const { service, emailService } = setup({ memberships });
+      await service.requestReset('ana@example.test');
+
+      expect(emailService.send).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: expectedTenant }),
+      );
+    },
+  );
 
   it('no revela cuentas inexistentes ni envía correo', async () => {
     const { service, users, emailService } = setup({ user: null });

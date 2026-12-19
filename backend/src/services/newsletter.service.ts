@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { env } from '../config/env.config';
+import { getCurrentTenantId, runAsSystem, runWithTenant } from '../database/tenant-context';
 import { NewsletterPrismaLike, NewsletterRepository } from '../repositories/newsletter.repository';
 import { NotFoundError } from '../utils/app-error';
 import type { EmailService } from './email/email.service';
@@ -223,7 +224,9 @@ export class NewsletterService {
     const token = rawToken?.trim();
     if (!token) return { valid: false };
     const hash = hashNewsletterToken(token);
-    const row = await this.repository.findByConfirmTokenHash(hash);
+    const row = await this.resolveSubscriberByToken(() =>
+      this.repository.findByConfirmTokenHash(hash),
+    );
     if (!row || row.status !== NS.pending) {
       return { valid: false };
     }
@@ -239,7 +242,9 @@ export class NewsletterService {
       throw new NotFoundError('Enlace de confirmación inválido o expirado');
     }
     const hash = hashNewsletterToken(token);
-    const row = await this.repository.findByConfirmTokenHash(hash);
+    const row = await this.resolveSubscriberByToken(() =>
+      this.repository.findByConfirmTokenHash(hash),
+    );
     if (!row || row.status !== NS.pending) {
       throw new NotFoundError('Enlace de confirmación inválido o expirado');
     }
@@ -251,17 +256,20 @@ export class NewsletterService {
     const unsubHash = hashNewsletterToken(rawUnsub);
     const now = new Date();
 
-    await this.repository.updateById(row.id, {
-      status: NS.active,
-      subscribedAt: now,
-      confirmTokenHash: null,
-      confirmTokenExpiresAt: null,
-      unsubscribeTokenHash: unsubHash,
-    });
+    await runWithTenant(row.tenantId, () =>
+      this.repository.updateById(row.id, {
+        status: NS.active,
+        subscribedAt: now,
+        confirmTokenHash: null,
+        confirmTokenExpiresAt: null,
+        unsubscribeTokenHash: unsubHash,
+      }),
+    );
 
     await this.sendOrLog('welcome', (emailService) =>
       emailService.send({
         to: { email: row.email, name: row.name ?? undefined },
+        tenantId: row.tenantId,
         template: 'newsletter-welcome',
         props: {
           recipientName: row.name ?? undefined,
@@ -287,19 +295,27 @@ export class NewsletterService {
       throw new NotFoundError('Enlace de baja inválido');
     }
     const hash = hashNewsletterToken(token);
-    const row = await this.repository.findByUnsubscribeTokenHash(hash);
+    const row = await this.resolveSubscriberByToken(() =>
+      this.repository.findByUnsubscribeTokenHash(hash),
+    );
     if (!row || row.status !== NS.active) {
       throw new NotFoundError('Enlace de baja inválido');
     }
 
     const now = new Date();
-    await this.repository.updateById(row.id, {
-      status: NS.unsubscribed,
-      unsubscribedAt: now,
-      confirmTokenHash: null,
-      confirmTokenExpiresAt: null,
-      unsubscribeTokenHash: null,
-    });
+    await runWithTenant(row.tenantId, () =>
+      this.repository.updateById(row.id, {
+        status: NS.unsubscribed,
+        unsubscribedAt: now,
+        confirmTokenHash: null,
+        confirmTokenExpiresAt: null,
+        unsubscribeTokenHash: null,
+      }),
+    );
+  }
+
+  private resolveSubscriberByToken<T>(lookup: () => Promise<T>): Promise<T> {
+    return getCurrentTenantId() ? lookup() : runAsSystem(lookup, 'newsletter:resolve-public-token');
   }
 
   /** Indica si el correo tiene suscripción activa (p. ej. validación interna). */
