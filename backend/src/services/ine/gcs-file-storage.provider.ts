@@ -60,7 +60,12 @@ export class GCSFileStorageProvider implements FileStorageProvider {
 
   async getSignedUrl(path: string, ttlMs = 2 * 60 * 60 * 1000): Promise<string> {
     const objectName = assertObjectPath(path);
-    if (!/^exports\/[^/]+\/[^/]+$/.test(objectName)) throw new Error('GCS_OBJECT_NAME_INVALID');
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/exports\/[^/]+\/[^/]+$/i.test(
+        objectName,
+      )
+    )
+      throw new Error('GCS_OBJECT_NAME_INVALID');
     return this.urlSigner.getSignedUrl({
       bucket: this.bucketName,
       objectName,
@@ -83,6 +88,7 @@ export class GCSFileStorageProvider implements FileStorageProvider {
     folderPath?: string[];
     mimeType: string;
     filename: string;
+    cacheControl?: string;
     contents: Buffer;
   }): Promise<StoredObject> {
     const objectName = this.objectName(input.path);
@@ -98,7 +104,10 @@ export class GCSFileStorageProvider implements FileStorageProvider {
           resumable: false,
           validation: 'crc32c',
           preconditionOpts: { ifGenerationMatch: 0 },
-          metadata: { contentType: input.mimeType },
+          metadata: {
+            contentType: input.mimeType,
+            ...(input.cacheControl ? { cacheControl: input.cacheControl } : {}),
+          },
         });
     } catch (error) {
       throw this.providerError('UPLOAD', error);

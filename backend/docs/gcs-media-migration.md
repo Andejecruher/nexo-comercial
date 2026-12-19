@@ -6,17 +6,21 @@ El bucket predeterminado es `voz_ciudadana`. API y worker utilizan ADC mediante
 
 ## Persistencia y prefijos
 
-| Módulo        | Nombre del objeto                                            | Persistencia                                        |
-| ------------- | ------------------------------------------------------------ | --------------------------------------------------- |
-| INE           | `INE/<upload_id>/<nombre_archivo>`                           | Rutas relativas en `StoredFile`                     |
-| WhatsApp      | `conversations/<line_id>/<conversation_id>/<nombre_archivo>` | Ruta relativa en `storageKey` y `cdnUrl`            |
-| Exportaciones | `exports/<tabla>/<nombre_archivo>`                           | Ruta relativa en `ExportJob.filePath` (`file_path`) |
-| Campañas      | `campanas/<nombre_campana>/<nombre_archivo>`                 | URL pública permanente en `url` y `viewUrl`         |
+| Módulo        | Nombre del objeto                                                        | Persistencia                                        |
+| ------------- | ------------------------------------------------------------------------ | --------------------------------------------------- |
+| INE           | `INE/<upload_id>/<nombre_archivo>`                                       | Rutas relativas en `StoredFile`                     |
+| WhatsApp      | `{tenant_id}/conversations/<line_id>/<conversation_id>/<nombre_archivo>` | Ruta relativa en `storageKey` y `cdnUrl`            |
+| Exportaciones | `{tenant_id}/exports/<tabla>/<nombre_archivo>`                           | Ruta relativa en `ExportJob.filePath` (`file_path`) |
+| Campañas      | `{tenant_id}/campanas/<nombre_campana>/<nombre_archivo>`                 | URL pública permanente en `url` y `viewUrl`         |
+| Branding      | `{tenant_id}/branding/<asset_id>.webp` (bucket público)                  | Ruta relativa en `TenantBranding.logoStorageKey`    |
 
-Los nombres de WhatsApp y campañas incluyen el UUID del adjunto para evitar
-sobrescrituras. Nunca se guardan Signed URLs en la BD. Los IDs de Meta permanecen
-en `providerMediaId`; los registros pendientes pueden conservarlos en `storageKey`
-hasta que el worker complete el archivado.
+Todos los nombres de objeto empiezan con el `tenant_id` (aislamiento obligatorio a
+nivel raíz del bucket) y se construyen con `buildTenantObjectPath()` en
+`backend/src/services/storage/object-path.ts`. Los nombres de WhatsApp y campañas
+incluyen el UUID del adjunto para evitar sobrescrituras. Nunca se guardan Signed
+URLs en la BD. Los IDs de Meta permanecen en `providerMediaId`; los registros
+pendientes pueden conservarlos en `storageKey` hasta que el worker complete el
+archivado.
 
 ## Caché local de media de WhatsApp
 
@@ -45,8 +49,9 @@ Drive. Las respuestas tienen `Cache-Control: private, no-store`.
 
 `GET /api/v1/conversations/:id/attachments/:attachmentId/signed-url` permite renovar
 URLs tras comprobar JWT, permisos, conversación y estado `stored`. Los nombres se
-obtienen de la BD. La ruta de contenido redirige a GCS; las antiguas referencias
-`gs://voz_ciudadana/messages/<id>` y los archivos de Drive siguen legibles.
+obtienen de la BD. La ruta de contenido redirige a GCS; los archivos históricos de Drive siguen
+legibles. Toda clave firmada debe pertenecer al tenant del adjunto
+(`assertTenantObjectPath`).
 
 `GET /api/v1/exports?limit=50` devuelve los trabajos del usuario autenticado,
 filtrados por su alcance vigente. La lista y el estado individual inyectan
@@ -106,3 +111,16 @@ línea se rechazan. Los fallos se registran por ID sin tokens ni URLs; el script
 continúa y termina con código 1 si hubo errores. Puede reintentarse: excluye los
 registros migrados y recupera subidas completadas. Las credenciales de Drive se
 conservan para esta migración y para la lectura histórica.
+
+Los logos de branding que quedaron en disco local se trasladan al bucket público
+con un script independiente (dry run por defecto, idempotente, actualiza la BD
+solo si la key no cambió):
+
+```bash
+node scripts/migrations/tenant-branding-local-to-gcs.mjs            # inspección
+node scripts/migrations/tenant-branding-local-to-gcs.mjs --apply --delete-local
+```
+
+Las keys legacy `tenants/<tenant_id>/branding/<asset>.webp` se normalizan a
+`<tenant_id>/branding/<asset>.webp`; la URL pública se deriva de la nueva key, por
+lo que la aplicación deja de depender de la ruta local tras la migración.

@@ -10,6 +10,7 @@ import type { BackgroundTaskDispatcher } from '../services/tasks/cloud-tasks-dis
 import type { ScopeContext } from '../types/auth.types';
 import { env } from '../config/env.config';
 import { createStructuredLogger } from '../utils/structured-logger';
+import { assertTenantObjectPath } from '../services/storage/object-path';
 
 const log = createStructuredLogger('ExportController');
 
@@ -66,8 +67,10 @@ export class ExportController {
       jobs.map(async (job) => {
         let cdnUrl: string | null = null;
         try {
-          if (job.status === 'ready' && job.expiresAt > new Date() && job.filePath)
+          if (job.status === 'ready' && job.expiresAt > new Date() && job.filePath) {
+            assertTenantObjectPath(job.tenantId, job.filePath, 'exports');
             cdnUrl = await this.storage.getSignedUrl(job.filePath, 2 * 60 * 60 * 1000);
+          }
         } catch {
           log('warn', 'export.signing_failed', job.id);
         }
@@ -199,6 +202,7 @@ export class ExportController {
       }
       try {
         if (job.filePath) {
+          assertTenantObjectPath(job.tenantId, job.filePath, 'exports');
           const url = await this.storage.getSignedUrl(job.filePath, 2 * 60 * 60 * 1000);
           res.setHeader('Cache-Control', 'private, no-store');
           res.redirect(307, url);

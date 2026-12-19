@@ -14,7 +14,7 @@ import { createConversationsRouter } from '../../routes/conversations.routes';
 import { createMessagesRouter } from '../../routes/messages.routes';
 import { AppError } from '../../utils/app-error';
 import { createTestApp } from '../setup/test-app';
-import { createTenantResolverStub } from '../setup/tenant-stub';
+import { createTenantResolverStub, TEST_TENANT_ID } from '../setup/tenant-stub';
 
 // ── Auth mock ─────────────────────────────────────────────────────────────────
 
@@ -406,11 +406,11 @@ describe('POST /api/v1/conversations/:id/messages/audio', () => {
 
 describe('POST /api/v1/messages/:id/attachments', () => {
   const validPayload = {
-    storageKey: 'conversations/line/conversation/doc.pdf',
+    storageKey: `${TEST_TENANT_ID}/conversations/line/conversation/doc.pdf`,
     mimeType: 'application/pdf',
     fileSizeBytes: '98765',
     originalFilename: 'documento.pdf',
-    cdnUrl: 'conversations/line/conversation/doc.pdf',
+    cdnUrl: `${TEST_TENANT_ID}/conversations/line/conversation/doc.pdf`,
   };
 
   beforeEach(() => {
@@ -483,6 +483,17 @@ describe('POST /api/v1/messages/:id/attachments', () => {
       .post(`/api/v1/messages/${MSG_ID}/attachments`)
       .set('Authorization', 'Bearer role:OPERADOR_CHAT')
       .send({ ...validPayload, cdnUrl });
+
+    expect(res.status).toBe(400);
+    expect(messageService.addAttachment).not.toHaveBeenCalled();
+  });
+
+  it('devuelve 400 con storageKey de otro tenant', async () => {
+    const foreign = '550e8400-e29b-41d4-a716-4466554400bb/conversations/line/conversation/doc.pdf';
+    const res = await request(app)
+      .post(`/api/v1/messages/${MSG_ID}/attachments`)
+      .set('Authorization', 'Bearer role:OPERADOR_CHAT')
+      .send({ ...validPayload, storageKey: foreign, cdnUrl: foreign });
 
     expect(res.status).toBe(400);
     expect(messageService.addAttachment).not.toHaveBeenCalled();

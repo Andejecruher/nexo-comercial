@@ -1,6 +1,6 @@
 import type { Attachment } from '@prisma/client';
 import type { MessageWithStatuses } from '../../repositories/message.repository';
-import { isGcsMediaKey } from '../storage/object-path';
+import { assertTenantObjectPath, isGcsMediaKey } from '../storage/object-path';
 import { GcsMediaStorage } from './gcs-media-storage';
 
 export interface MediaUrlFields {
@@ -28,6 +28,7 @@ export async function withSignedMediaUrls(
             if (attachment.processingState !== 'stored' || !isGcsMediaKey(attachment.storageKey))
               return attachment;
             try {
+              assertTenantObjectPath(attachment.tenantId, attachment.storageKey, 'conversations');
               const filename = attachment.originalFilename ?? 'archivo';
               const [inline, download] = await Promise.all([
                 storage.getSignedUrl(attachment.storageKey, filename, attachment.mimeType),

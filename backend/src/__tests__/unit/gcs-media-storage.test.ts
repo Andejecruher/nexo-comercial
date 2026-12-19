@@ -8,7 +8,8 @@ const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=',
   'base64',
 );
-const key = 'conversations/line/conv/att-photo.png';
+const TENANT_ID = '11111111-1111-4111-8111-111111111111';
+const key = `${TENANT_ID}/conversations/line/conv/att-photo.png`;
 function setup() {
   let metadata: any;
   let destination: Writable;
@@ -67,7 +68,7 @@ it('streams, verifies the content and recovers a committed object without anothe
   });
   expect(result.storageKey).toBe(key);
   expect(result.cdnUrl).toBe(key);
-  expect(service.key('line', 'conv', 'att', 'photo.png')).toBe(key);
+  expect(service.key(TENANT_ID, 'line', 'conv', 'att', 'photo.png')).toBe(key);
   expect(result.fileSizeBytes).toBe(BigInt(png.length));
   expect(result.checksumSha256).toBe(createHash('sha256').update(png).digest('hex'));
   expect(file.createWriteStream).toHaveBeenCalledWith(
@@ -140,6 +141,13 @@ it('signs a v4 read URL for exactly 15 minutes and rejects other buckets', async
     );
     await expect(
       serviceWithSigner.getSignedUrl('gs://another-bucket/messages/att', 'file', 'image/png'),
+    ).rejects.toThrow('MEDIA_STORAGE_KEY_REJECTED');
+    await expect(
+      serviceWithSigner.getSignedUrl(
+        'conversations/line/conv/att-photo.png',
+        'file',
+        'image/png',
+      ),
     ).rejects.toThrow('MEDIA_STORAGE_KEY_REJECTED');
   } finally {
     jest.restoreAllMocks();

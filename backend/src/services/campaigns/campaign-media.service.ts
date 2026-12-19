@@ -9,16 +9,12 @@ import { templateVariables, campaignMediaType } from './campaign-contract';
 import type { MultipartFilePart } from '../../utils/multipart';
 import { requireTenantId } from '../../database/tenant-context';
 import { AppError } from '../../utils/app-error';
+import { buildTenantObjectPath, publicObjectUrl } from '../storage/object-path';
 
 const DEFAULT_PUBLIC_BUCKET = 'voz_ciudadana_public';
 
 function publicBucketName(): string {
   return process.env.GCS_PUBLIC_BUCKET?.trim() || DEFAULT_PUBLIC_BUCKET;
-}
-
-function publicObjectUrl(bucket: string, objectPath: string): string {
-  const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
-  return `https://storage.googleapis.com/${bucket}/${encodedPath}`;
 }
 
 export function validateCampaignMedia(file: MultipartFilePart, kind: string): void {
@@ -62,9 +58,14 @@ export class CampaignMediaService {
     if (!kind) throw AppError.badRequest('La plantilla no requiere un adjunto');
     validateCampaignMedia(file, kind);
     const id = randomUUID();
+    const tenantId = requireTenantId();
     let fileId: string | undefined;
     try {
-      const folderId = `campanas/${safeFilename(input.name.trim())}`;
+      const folderId = buildTenantObjectPath(
+        tenantId,
+        'campanas',
+        safeFilename(input.name.trim()),
+      );
       const filename = safeFilename(file.filename);
       const objectPath = `${folderId}/${id}-${filename}`;
       const stored = await this.storage.uploadStream({

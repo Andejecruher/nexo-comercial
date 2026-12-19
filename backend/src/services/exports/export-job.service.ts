@@ -4,7 +4,8 @@ import { env } from '../../config/env.config';
 import type { ScopeContext } from '../../types/auth.types';
 import type { PrismaService } from '../prisma.service';
 import { requireTenantId, runAsSystem, runWithTenant } from '../../database/tenant-context';
-import { assertObjectPath } from '../storage/object-path';
+import { assertTenantObjectPath } from '../storage/object-path';
+import { getCurrentTenantId } from '../../database/tenant-context';
 
 export const EXPORT_JOB_TTL_MS = (): number => env.EXPORT_JOB_TTL_MS;
 export const EXPORT_RECONCILE_BATCH_SIZE = 100;
@@ -65,8 +66,14 @@ export class ExportJobService {
     rowCount: number;
   }): Promise<void> {
     if (input.filePath) {
-      assertObjectPath(input.filePath);
-      if (!/^exports\/[^/]+\/[^/]+$/.test(input.filePath))
+      const tenantId = getCurrentTenantId();
+      if (!tenantId) throw new Error('GCS_OBJECT_NAME_INVALID');
+      try {
+        assertTenantObjectPath(tenantId, input.filePath, 'exports');
+      } catch {
+        throw new Error('GCS_OBJECT_NAME_INVALID');
+      }
+      if (!/^[^/]+\/exports\/[^/]+\/[^/]+$/.test(input.filePath))
         throw new Error('GCS_OBJECT_NAME_INVALID');
     }
     await this.prisma.exportJob.update({

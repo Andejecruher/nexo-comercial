@@ -3,7 +3,7 @@ import { pipeline } from 'stream/promises';
 import { gcsStorage } from '../../config/gcs.client';
 import { safeFilename } from '../whatsapp/media-policy';
 import { MediaValidationStream } from './media-validation-stream';
-import { assertObjectPath } from '../storage/object-path';
+import { assertObjectPath, buildTenantObjectPath } from '../storage/object-path';
 import { gcsUrlSigner, type GcsUrlSigner } from '../storage/gcs-url-signer';
 
 export interface StoredMedia {
@@ -24,16 +24,30 @@ export class GcsMediaStorage {
     private readonly urlSigner: GcsUrlSigner = gcsUrlSigner,
   ) {}
 
-  key(lineId: string, conversationId: string, attachmentId: string, filename: string): string {
-    return assertObjectPath(
-      `conversations/${lineId}/${conversationId}/${attachmentId}-${safeFilename(filename)}`,
+  key(
+    tenantId: string,
+    lineId: string,
+    conversationId: string,
+    attachmentId: string,
+    filename: string,
+  ): string {
+    return buildTenantObjectPath(
+      tenantId,
+      'conversations',
+      lineId,
+      conversationId,
+      `${attachmentId}-${safeFilename(filename)}`,
     );
   }
 
   objectName(key: string): string {
     const prefix = `gs://${this.bucketName}/`;
     const name = key.startsWith(prefix) ? key.slice(prefix.length) : key;
-    if (!name.startsWith('messages/') && !/^conversations\/[^/]+\/[^/]+\/[^/]+$/.test(name))
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/conversations\/[^/]+\/[^/]+\/[^/]+$/i.test(
+        name,
+      )
+    )
       throw new Error('MEDIA_STORAGE_KEY_REJECTED');
     try {
       return assertObjectPath(name);

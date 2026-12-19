@@ -1,4 +1,4 @@
-import { assertObjectPath } from '../services/storage/object-path';
+import { assertObjectPath, assertTenantObjectPath } from '../services/storage/object-path';
 import {
   inboundContent,
   presentationMeta,
@@ -243,9 +243,15 @@ export class MessageRepository {
     // Numeric Meta IDs are valid only for pending provider media, never as CDN URLs.
     assertObjectPath(params.storageKey);
     if (params.cdnUrl) assertObjectPath(params.cdnUrl);
+    const tenantId = requireTenantId();
+    // Slash-bearing keys are GCS object names and must belong to this tenant;
+    // bare numeric IDs are pending Meta media references, not storage keys.
+    if (params.storageKey.includes('/'))
+      assertTenantObjectPath(tenantId, params.storageKey, 'conversations');
+    if (params.cdnUrl) assertTenantObjectPath(tenantId, params.cdnUrl, 'conversations');
     return this.prisma.attachment.create({
       data: {
-        tenantId: requireTenantId(),
+        tenantId,
         messageId: params.messageId,
         storageKey: params.storageKey,
         mimeType: params.mimeType,

@@ -8,7 +8,11 @@
 import * as crypto from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { z, ZodError } from 'zod';
-import { assertObjectPath } from '../services/storage/object-path';
+import {
+  assertObjectPath,
+  assertTenantObjectPath,
+} from '../services/storage/object-path';
+import { requireTenantId } from '../database/tenant-context';
 import { OutboxProcessorService } from '../services/events/outbox-processor.service';
 import { MessageService } from '../services/message.service';
 import { MessageType } from '@prisma/client';
@@ -28,7 +32,7 @@ const RelativeMediaPath = z
   .refine((value) => {
     try {
       assertObjectPath(value);
-      return /^conversations\/[^/]+\/[^/]+\/[^/]+$/.test(value);
+      return /^[^/]+\/conversations\/[^/]+\/[^/]+\/[^/]+$/.test(value);
     } catch {
       return false;
     }
@@ -106,6 +110,14 @@ export class MessagesController {
       }
 
       const data = AddAttachmentBody.parse(req.body);
+
+      const tenantId = requireTenantId();
+      try {
+        assertTenantObjectPath(tenantId, data.storageKey, 'conversations');
+        if (data.cdnUrl) assertTenantObjectPath(tenantId, data.cdnUrl, 'conversations');
+      } catch {
+        throw AppError.badRequest('La ruta del archivo no pertenece al tenant activo');
+      }
 
       const attachment = await this.messageService.addAttachment({
         messageId: id,

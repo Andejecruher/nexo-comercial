@@ -60,7 +60,7 @@ describe('ExportProcessorService', () => {
       .mockResolvedValue({
         objectId: 'drive-file-1',
         folderId: 'folder-citizens',
-        path: 'exports/citizens/citizens-2026-09-07-1000-job-1.xlsx',
+        path: '11111111-1111-4111-8111-111111111111/exports/citizens/citizens-2026-09-07-1000-job-1.xlsx',
       } as never);
     jest.spyOn(XlsxExportWriter.prototype, 'write').mockResolvedValue(3_500);
 
@@ -71,12 +71,12 @@ describe('ExportProcessorService', () => {
     expect(claim.mock.invocationCallOrder[0]).toBeLessThan(markReady.mock.invocationCallOrder[0]);
     expect(uploadStream).toHaveBeenCalledWith(
       expect.objectContaining({
-        path: 'exports/citizens/citizens-2026-09-07-1000-job-1.xlsx',
+        path: '11111111-1111-4111-8111-111111111111/exports/citizens/citizens-2026-09-07-1000-job-1.xlsx',
       }),
     );
     expect(markReady).toHaveBeenCalledWith({
       id: 'job-1',
-      filePath: 'exports/citizens/citizens-2026-09-07-1000-job-1.xlsx',
+      filePath: '11111111-1111-4111-8111-111111111111/exports/citizens/citizens-2026-09-07-1000-job-1.xlsx',
       driveFilename: 'citizens-2026-09-07-1000-job-1.xlsx',
       rowCount: 3_500,
     });
@@ -148,7 +148,7 @@ describe('ExportProcessorService', () => {
     await expect(new ExportProcessorService({} as never).processJobById('job-1')).rejects.toThrow(
       'database unavailable',
     );
-    expect(remove).toHaveBeenCalledWith('exports/citizens/citizens-2026-09-07-1000-job-1.xlsx');
+    expect(remove).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111/exports/citizens/citizens-2026-09-07-1000-job-1.xlsx');
   });
 
   it('observes an early upload failure and marks the job failed without saving a path', async () => {

@@ -168,7 +168,7 @@ model ExportJob {
   scopeSnapshot           Json            @map("scope_snapshot") @db.JsonB
   status                  ExportJobStatus @default(queued)
   driveFileId             String?         @map("drive_file_id") @db.VarChar(255)
-  /// Relative GCS object name. Signed URLs are generated only for HTTP responses.
+  /// Relative GCS object name: {tenantId}/exports/<module>/<file>. Signed URLs are generated only for HTTP responses.
   filePath                String?         @map("file_path") @db.Text
   driveFolderId           String?         @map("drive_folder_id") @db.VarChar(255)
   driveFilename           String?         @map("drive_filename") @db.VarChar(255)
@@ -518,7 +518,7 @@ model Attachment {
   storedAt              DateTime? @map("stored_at") @db.Timestamptz(6)
 
   id               String   @id @default(uuid()) @db.Uuid
-  /// Relative GCS name: conversations/<line>/<conversation>/<filename>. Pending rows may contain a Meta media ID.
+  /// Relative GCS name: {tenantId}/conversations/<line>/<conversation>/<filename>. Pending rows may contain a Meta media ID.
   storageKey       String   @map("storage_key") @db.VarChar(1024)
   mimeType         String   @map("mime_type") @db.VarChar(127)
   fileSizeBytes    BigInt   @map("file_size_bytes")
