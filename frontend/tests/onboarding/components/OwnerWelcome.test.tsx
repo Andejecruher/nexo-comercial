@@ -1,5 +1,5 @@
 import { OwnerWelcome } from '@/components/onboarding/OwnerWelcome';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   status: 'authenticated',
   user: { id: 'owner-1', roles: [] as string[] },
   fetchOwnerTenant: vi.fn(),
+  saveOwnerBranding: vi.fn(),
 }));
 
 const router = { replace: mocks.replace };
@@ -19,6 +20,7 @@ vi.mock('@/hooks/shared/useAuth', () => ({
 }));
 vi.mock('@/lib/onboarding/tenant-api', () => ({
   fetchOwnerTenant: mocks.fetchOwnerTenant,
+  saveOwnerBranding: mocks.saveOwnerBranding,
 }));
 
 const context = {
@@ -61,6 +63,35 @@ describe('Owner welcome', () => {
 
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith('/admin'));
     expect(mocks.fetchOwnerTenant).not.toHaveBeenCalled();
+  });
+
+  it('previews a changed color, reports failed saves, and confirms successful saves', async () => {
+    mocks.fetchOwnerTenant.mockResolvedValue({ ok: true, data: context });
+    const colors = { primaryColor: '#112233', secondaryColor: '#0F172A' };
+    mocks.saveOwnerBranding
+      .mockResolvedValueOnce({ ok: false, status: 500, message: 'No se pudo guardar la marca.' })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { ...colors, onboardingCompletedAt: '2026-12-19T10:00:00Z' },
+      });
+    render(<OwnerWelcome />);
+
+    const primary = await screen.findByLabelText('Color principal');
+    fireEvent.change(primary, { target: { value: 'red' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar marca' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Usa un color HEX de seis dígitos.');
+    expect(mocks.saveOwnerBranding).not.toHaveBeenCalled();
+
+    fireEvent.change(primary, { target: { value: '#112233' } });
+    expect(document.querySelector('[style*="--tenant-primary: #112233"]')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar marca' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo guardar la marca.');
+    expect(screen.queryByText('Marca guardada')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar marca' }));
+    expect(await screen.findByText('Marca guardada')).toBeInTheDocument();
+    expect(mocks.saveOwnerBranding).toHaveBeenLastCalledWith(colors, undefined);
+    expect(mocks.replace).not.toHaveBeenCalled();
   });
 
   it('sends unauthenticated visitors to login', async () => {

@@ -1,6 +1,8 @@
 import { apiClient } from '@/lib/shared/api-client';
 import { receiptSchema, schema, slugSchema, type TenantService } from './model';
 
+export { fetchOwnerTenant, saveOwnerBranding } from '@/lib/shared/tenant/owner-branding-api';
+
 /**
  * Real registration service.
  *

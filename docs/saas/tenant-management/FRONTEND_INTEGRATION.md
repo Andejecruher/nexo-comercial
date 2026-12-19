@@ -64,6 +64,9 @@ as sent when the receipt says `pending` or `failed`.
 - `ProtectedRoute` sends authenticated Owners away from `/admin` to the welcome.
 - The welcome client fetches `GET /owner/tenant` through `apiClient`. It renders only that tenant's
   name, slug, status, logo, colors, Owner name/email and account status.
+- The Owner can preview the two colors and an optional logo, then save them with
+  `PUT /owner/tenant/branding`. The form confirms completion only from the saved response, and
+  reloads the completion state from `GET /owner/tenant`. `/register` is unchanged.
 - It does not call operational endpoints, render other tenants' data or expose a full dashboard.
 - Logout uses the existing `logout()` and returns to `/login`.
 
