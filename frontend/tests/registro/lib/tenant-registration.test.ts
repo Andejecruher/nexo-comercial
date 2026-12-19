@@ -8,6 +8,7 @@ const values = {
   slug: 'acme-norte',
   ownerFullName: 'Ana Pérez',
   contactEmail: 'owner@example.test',
+  password: 'synthetic-password',
   contactPhone: '+52 55 1234 5678',
 };
 
