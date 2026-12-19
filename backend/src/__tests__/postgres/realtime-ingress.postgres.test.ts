@@ -59,7 +59,7 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     lineId = (
       await runWithTenant(tenantId, () =>
         prisma.communicationLine.create({
-          data: { displayName: 'Realtime fixture', externalIdentifier: externalLine },
+          data: { tenantId, displayName: 'Realtime fixture', externalIdentifier: externalLine },
         }),
       )
     ).id;
@@ -96,6 +96,22 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
       if (Date.now() > deadline) throw new Error('AI turn did not start');
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
+  }
+  async function waitFor(condition: () => Promise<boolean>, timeoutMs = 5000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!(await condition())) {
+      if (Date.now() > deadline) throw new Error('Condition not met before timeout');
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  function publishedReplyEvents(idempotencyKey: string): Promise<number> {
+    return prisma.realtimeOutboxEvent.count({
+      where: {
+        tenantId,
+        payload: { path: ['correlationId'], equals: idempotencyKey },
+        status: 'published',
+      },
+    });
   }
 
   beforeEach(() => {
@@ -194,7 +210,12 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
         text: { body: 'Respuesta IA' },
       },
     });
-    expect(committed).toEqual([true]);
+    // A relay worker can share this database (dev compose stack) and win the
+    // claim race for the rows just committed, so wait for the durable outcome
+    // instead of requiring this process to be the publisher.
+    await waitFor(async () => (await publishedReplyEvents(key)) === 2);
+    // Every publish this process observed must have seen the committed rows.
+    expect(committed).not.toContain(false);
     expect(reply.isReplay).toBe(false);
     expect(
       (
@@ -259,6 +280,7 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
     const message = await prisma.message.findUniqueOrThrow({ where: { id: previous.messageId! } });
     const reply = await prisma.message.create({
       data: {
+        tenantId,
         conversationId: message.conversationId,
         body: 'agent reply',
         direction: 'outbound',
@@ -291,6 +313,7 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
       withRealtimeTransaction(prisma, notifier, async (tx) => {
         const message = await tx.message.create({
           data: {
+            tenantId,
             conversationId: original.conversationId,
             body: 'rollback',
             direction: 'inbound',
