@@ -6,10 +6,12 @@ import { MessageService } from '../../services/message.service';
 import { TicketsController } from '../../controllers/tickets.controller';
 import type { NextFunction, Request, Response } from 'express';
 
+const TENANT_ID = '11111111-1111-4111-8111-111111111111';
+
 function message(
   id: string,
   state = 'stored',
-  key = `conversations/line/conv/${id}`,
+  key = `${TENANT_ID}/conversations/line/conv/${id}`,
 ): MessageWithStatuses {
   return {
     id,
@@ -19,6 +21,7 @@ function message(
     attachmentsViaMessageId: [
       {
         id: `att-${id}`,
+        tenantId: TENANT_ID,
         storageKey: key,
         processingState: state,
         mimeType: 'image/png',

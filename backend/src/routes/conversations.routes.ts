@@ -1,4 +1,4 @@
-import { isGcsMediaKey } from '../services/storage/object-path';
+import { assertTenantObjectPath, isGcsMediaKey } from '../services/storage/object-path';
 import { GcsMediaStorage } from '../services/media/gcs-media-storage';
 import express, { Router } from 'express';
 import { pipeline } from 'stream/promises';
@@ -128,6 +128,12 @@ export function createConversationsRouter(
           res.json({ legacy: true });
           return;
         }
+        try {
+          assertTenantObjectPath(attachment.tenantId, attachment.storageKey, 'conversations');
+        } catch {
+          res.status(404).json({ error: 'Archivo no disponible' });
+          return;
+        }
         const storage = new GcsMediaStorage();
         const [signed, download] = await Promise.all([
           storage.getSignedUrl(
@@ -169,6 +175,12 @@ export function createConversationsRouter(
           return;
         }
         if (isGcsMediaKey(attachment.storageKey)) {
+          try {
+            assertTenantObjectPath(attachment.tenantId, attachment.storageKey, 'conversations');
+          } catch {
+            res.status(404).json({ error: 'Archivo no disponible' });
+            return;
+          }
           const signed = await new GcsMediaStorage().getSignedUrl(
             attachment.storageKey,
             attachment.originalFilename ?? 'archivo',

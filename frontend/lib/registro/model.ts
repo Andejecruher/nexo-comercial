@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+export {
+  ownerBrandingInputSchema,
+  ownerBrandingSchema,
+  ownerLogoError,
+  type OwnerBranding,
+  type OwnerBrandingInput,
+} from '@/lib/shared/tenant/owner-branding-api';
+
 export const zones = [
   'America/Bogota',
   'America/Mexico_City',

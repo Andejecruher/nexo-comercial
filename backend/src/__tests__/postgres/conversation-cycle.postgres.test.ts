@@ -50,7 +50,7 @@ describe('conversation-cycle — real PostgreSQL', () => {
   async function createCitizen(): Promise<string> {
     return runWithTenant(tenantId, async () => {
       const citizen = await prisma.citizen.create({
-        data: { tenantId, tenantId, phone: `+54911${randomUUID().slice(0, 8)}` },
+        data: { tenantId, phone: `+54911${randomUUID().slice(0, 8)}` },
       });
       createdCitizenIds.push(citizen.id);
       return citizen.id;
@@ -92,11 +92,11 @@ describe('conversation-cycle — real PostgreSQL', () => {
   it('reutiliza la conversación viva sin reactivar ni crear', () =>
     runWithTenant(tenantId, async () => {
     const citizenId = await createCitizen();
-    const created = await repo.findOrCreateCanonical(citizenId);
+    const created = await repo.findOrCreateCanonical(citizenId, { allowUnbound: true });
     expect(created.created).toBe(true);
     expect(created.reactivated).toBe(false);
 
-    const again = await repo.findOrCreateCanonical(citizenId);
+    const again = await repo.findOrCreateCanonical(citizenId, { allowUnbound: true });
     expect(again.id).toBe(created.id);
     expect(again.status).toBe('open');
     expect(again.created).toBe(false);
@@ -117,7 +117,7 @@ describe('conversation-cycle — real PostgreSQL', () => {
       data: { tenantId, conversationId: conversation.id, citizenId, folio: makeFolio() },
     });
 
-    const result = await repo.findOrCreateCanonical(citizenId);
+    const result = await repo.findOrCreateCanonical(citizenId, { allowUnbound: true });
 
     expect(result.id).toBe(conversation.id);
     expect(result.created).toBe(false);
@@ -149,7 +149,7 @@ describe('conversation-cycle — real PostgreSQL', () => {
       data: { tenantId, conversationId: conversation.id, citizenId, folio: makeFolio() },
     });
 
-    const result = await repo.findOrCreateCanonical(citizenId);
+    const result = await repo.findOrCreateCanonical(citizenId, { allowUnbound: true });
 
     expect(result.id).toBe(conversation.id);
     expect(result.reactivated).toBe(true);
@@ -204,8 +204,8 @@ describe('conversation-cycle — real PostgreSQL', () => {
     await setFlowState(conversation.id, 'CLOSED');
 
     const [a, b] = await Promise.all([
-      repo.findOrCreateCanonical(citizenId),
-      repo.findOrCreateCanonical(citizenId),
+      repo.findOrCreateCanonical(citizenId, { allowUnbound: true }),
+      repo.findOrCreateCanonical(citizenId, { allowUnbound: true }),
     ]);
 
     expect(a.id).toBe(conversation.id);

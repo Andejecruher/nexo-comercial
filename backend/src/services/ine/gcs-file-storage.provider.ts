@@ -11,6 +11,15 @@ import {
 } from './file-storage.provider';
 import { GoogleProviderError } from './google-auth';
 
+/** Filesystem/auth failures that mean credentials are unusable, not transient. */
+const CREDENTIALS_ERROR_CODES = new Set([
+  'EISDIR',
+  'ENOENT',
+  'EACCES',
+  'EPERM',
+  'ERR_INVALID_ARG_TYPE',
+]);
+
 export class GCSFileStorageProvider implements FileStorageProvider {
   constructor(
     private readonly storage: Storage = gcsStorage,
@@ -60,7 +69,12 @@ export class GCSFileStorageProvider implements FileStorageProvider {
 
   async getSignedUrl(path: string, ttlMs = 2 * 60 * 60 * 1000): Promise<string> {
     const objectName = assertObjectPath(path);
-    if (!/^exports\/[^/]+\/[^/]+$/.test(objectName)) throw new Error('GCS_OBJECT_NAME_INVALID');
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/exports\/[^/]+\/[^/]+$/i.test(
+        objectName,
+      )
+    )
+      throw new Error('GCS_OBJECT_NAME_INVALID');
     return this.urlSigner.getSignedUrl({
       bucket: this.bucketName,
       objectName,
@@ -69,12 +83,43 @@ export class GCSFileStorageProvider implements FileStorageProvider {
     });
   }
 
+  /**
+   * Maps a GCS/google-auth failure to a provider error without leaking
+   * credentials or request details.
+   *
+   * google-auth failures (unreadable credentials file, invalid grant) carry
+   * string codes such as EISDIR or no code at all; they are permanent, so they
+   * must never be reported as retryable.
+   */
   private providerError(operation: 'UPLOAD' | 'DOWNLOAD' | 'DELETE', error: unknown) {
-    const status = Number((error as { code?: unknown })?.code);
-    const code = Number.isInteger(status) && status >= 400 ? String(status) : 'FAILED';
+    const details = error as {
+      code?: unknown;
+      status?: unknown;
+      message?: unknown;
+      errors?: Array<{ reason?: unknown }>;
+    };
+    const status = Number(details?.code);
+    const httpCode = Number.isInteger(status) && status >= 400 ? String(status) : 'FAILED';
+    const message = typeof details?.message === 'string' ? details.message : '';
+
+    // Structural metadata only: never headers, tokens or credential contents.
+    console.error('[GCS] provider request failed', {
+      operation,
+      errorName: error instanceof Error ? error.name : typeof error,
+      code: details?.code,
+      httpStatus: details?.status,
+      reason: details?.errors?.[0]?.reason,
+      message: message.slice(0, 300),
+    });
+
+    const credentialsFailure =
+      httpCode === 'FAILED' &&
+      (CREDENTIALS_ERROR_CODES.has(String(details?.code)) || /credential/i.test(message));
+    if (credentialsFailure) return new GoogleProviderError('GCS_CREDENTIALS_UNAVAILABLE', false);
+
     return new GoogleProviderError(
-      `GCS_${operation}_${code}`,
-      code === 'FAILED' || status === 429 || status >= 500,
+      `GCS_${operation}_${httpCode}`,
+      httpCode === 'FAILED' || status === 429 || status >= 500,
     );
   }
 
@@ -83,6 +128,7 @@ export class GCSFileStorageProvider implements FileStorageProvider {
     folderPath?: string[];
     mimeType: string;
     filename: string;
+    cacheControl?: string;
     contents: Buffer;
   }): Promise<StoredObject> {
     const objectName = this.objectName(input.path);
@@ -98,7 +144,10 @@ export class GCSFileStorageProvider implements FileStorageProvider {
           resumable: false,
           validation: 'crc32c',
           preconditionOpts: { ifGenerationMatch: 0 },
-          metadata: { contentType: input.mimeType },
+          metadata: {
+            contentType: input.mimeType,
+            ...(input.cacheControl ? { cacheControl: input.cacheControl } : {}),
+          },
         });
     } catch (error) {
       throw this.providerError('UPLOAD', error);

@@ -1,14 +1,10 @@
 import { randomUUID } from 'crypto';
-import { mkdtemp, readdir, rm } from 'fs/promises';
-import { tmpdir } from 'os';
-import path from 'path';
 import sharp from 'sharp';
 import request from 'supertest';
 import { TenantBrandingRepository, TenantRepository, UserRepository } from '../../repositories';
 import {
   createOwnerTenantsRouter,
   createPublicTenantsRouter,
-  createTenantLogoPublicRouter,
   createTenantsRouter,
 } from '../../routes/tenants.routes';
 import { AuditService } from '../../services/audit.service';
@@ -16,12 +12,52 @@ import { PostgresRateLimiter } from '../../services/postgres-rate-limiter.servic
 import { PrismaService } from '../../services/prisma.service';
 import { TenantBrandingService } from '../../services/tenants/tenant-branding.service';
 import { TenantLogoService } from '../../services/tenants/tenant-logo.service';
-import { LocalTenantLogoStorage } from '../../services/tenants/tenant-logo.storage';
+import {
+  assertTenantLogoKey,
+  normalizeTenantLogoKey,
+  type TenantLogoStorage,
+} from '../../services/tenants/tenant-logo.storage';
+import { publicObjectUrl } from '../../services/storage/object-path';
 import { TenantProvisioningService } from '../../services/tenants/tenant-provisioning.service';
 import { TenantService } from '../../services/tenants/tenant.service';
 import { signAccessToken } from '../../utils/token.util';
 import { createTestApp } from '../setup/test-app';
-import { runAsSystem } from '../../database/tenant-context';
+import { runAsSystem, runWithTenant } from '../../database/tenant-context';
+
+/**
+ * In-memory stand-in for the GCS port: this suite verifies the PostgreSQL
+ * transactions (branding row, key swaps, owner grant), not object storage.
+ */
+class MemoryTenantLogoStorage implements TenantLogoStorage {
+  readonly objects = new Map<string, Buffer>();
+
+  async read(key: string): Promise<Buffer | undefined> {
+    return this.objects.get(assertTenantLogoKey(key));
+  }
+
+  async put(key: string, contents: Buffer): Promise<void> {
+    const name = assertTenantLogoKey(key);
+    if (this.objects.has(name)) throw new Error('OBJECT_ALREADY_EXISTS');
+    this.objects.set(name, contents);
+  }
+
+  async delete(key: string): Promise<void> {
+    this.objects.delete(assertTenantLogoKey(key));
+  }
+
+  publicUrl(key: string): string {
+    return publicObjectUrl('voz_ciudadana_public', normalizeTenantLogoKey(key));
+  }
+
+  keys(): string[] {
+    return [...this.objects.keys()];
+  }
+}
+
+/** Reverses `publicObjectUrl` to the stored object name. */
+function keyOfUrl(url: string): string {
+  return decodeURIComponent(new URL(url).pathname.split('/').slice(2).join('/'));
+}
 
 const prisma = new PrismaService();
 const prefix = `tenant-proof-${randomUUID()}`;
@@ -37,8 +73,7 @@ const admin = `Bearer ${signAccessToken({
 })}`;
 const audit = new AuditService(prisma);
 const logoPath = (id: string) => `/api/v1/tenants/${id}/branding/logo`;
-let root: string;
-let storage: LocalTenantLogoStorage;
+let storage: MemoryTenantLogoStorage;
 let logo: TenantLogoService;
 let tenantService: TenantService;
 let provisioning: TenantProvisioningService;
@@ -64,13 +99,13 @@ beforeAll(async () => {
       isActive: true,
     },
   });
-  root = await mkdtemp(path.join(tmpdir(), 'tenant-management-postgres-'));
-  storage = new LocalTenantLogoStorage(root, 'http://api.test');
+  storage = new MemoryTenantLogoStorage();
   logo = new TenantLogoService(storage, brandingRepo);
   tenantService = new TenantService(repository, logo);
   provisioning = new TenantProvisioningService(repository, new UserRepository(prisma), logo);
   const brandingService = new TenantBrandingService(brandingRepo, logo);
   const options = {
+    prisma,
     tenantService,
     provisioningService: provisioning,
     brandingService,
@@ -93,10 +128,6 @@ beforeAll(async () => {
           slugCheckWindowSeconds: 60,
         },
       }),
-    );
-    router.use(
-      '/api/v1/public/tenant-logos',
-      createTenantLogoPublicRouter(storage, brandingService),
     );
   });
   png = await sharp({ create: { width: 48, height: 24, channels: 4, background: '#FF000080' } })
@@ -125,7 +156,6 @@ afterAll(async () => {
     await prisma.user.deleteMany({ where: { id: adminId } });
   } finally {
     await prisma.$disconnect();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -193,15 +223,12 @@ test('concurrent multipart registrations create one pending tenant, its Owner an
       'test:branding-count',
     ),
   ).toBe(1);
-  const files = await readdir(root, { recursive: true });
-  expect(files.filter((file) => file.endsWith('.webp'))).toHaveLength(1);
+  expect(storage.keys().filter((file) => file.endsWith('.webp'))).toHaveLength(1);
 });
 
 test('a failure during provisioning leaves no tenant, owner or stored object', async () => {
   const slug = `${prefix}-rollback`;
-  const before = (await readdir(root, { recursive: true })).filter((file) =>
-    file.endsWith('.webp'),
-  );
+  const before = storage.keys().filter((file) => file.endsWith('.webp'));
   const fault = jest
     .spyOn(repository, 'createProvisionedTenant')
     .mockRejectedValueOnce(new Error('Injected transaction failure'));
@@ -218,9 +245,183 @@ test('a failure during provisioning leaves no tenant, owner or stored object', a
   }
   expect(await prisma.tenant.findUnique({ where: { slug } })).toBeNull();
   expect(await prisma.user.findUnique({ where: { email: `${slug}@example.test` } })).toBeNull();
+  expect(storage.keys().filter((file) => file.endsWith('.webp'))).toEqual(before);
+});
+
+test('owner branding onboarding creates a missing row and cannot write to another membership', async () => {
+  const [{ tenant: a }, { tenant: b }] = await Promise.all(
+    ['owner-a', 'owner-b'].map((suffix) => provisioning.provision(input(`${prefix}-${suffix}`))),
+  );
+  const ownerId = a.ownerId!;
+  const auth = `Bearer ${signAccessToken({
+    id: ownerId,
+    email: a.contactEmail,
+    fullName: 'Ana Pérez',
+    roles: [],
+  })}`;
+  await runAsSystem(async () => {
+    await prisma.tenantBranding.delete({ where: { tenantId: a.id } });
+    await prisma.tenantMembership.create({ data: { tenantId: b.id, userId: ownerId } });
+  }, 'test:setup-owner-branding');
+
+  const ownerPath = '/api/v1/owner/tenant';
+  const asOwner = { Authorization: auth, 'X-Tenant-Id': a.id };
+  const asMember = { Authorization: auth, 'X-Tenant-Id': b.id };
+  const initial = await request(app).get(ownerPath).set(asOwner);
+  expect(initial.status).toBe(200);
+  expect(initial.body.branding).toEqual({
+    primaryColor: '#2563EB',
+    secondaryColor: '#0F172A',
+    onboardingCompletedAt: null,
+  });
+
+  const colors = { primaryColor: '#AA1122', secondaryColor: '#334455' };
+  const url = `${ownerPath}/branding`;
+  expect((await request(app).get(ownerPath).set(asMember)).status).toBe(403);
+  expect((await request(app).put(url).set(asMember).send(colors)).status).toBe(403);
+
+  const saved = await request(app)
+    .put(url)
+    .set(asOwner)
+    .field('primaryColor', '#aa1122')
+    .field('secondaryColor', colors.secondaryColor)
+    .attach('logo', png, { filename: 'logo.png', contentType: 'image/png' });
+  expect(saved.status).toBe(200);
+  expect(saved.body).toEqual({
+    ...colors,
+    logoUrl: expect.stringMatching(/\.webp$/),
+    onboardingCompletedAt: expect.any(String),
+  });
+
+  const updated = await request(app)
+    .put(url)
+    .set(asOwner)
+    .send({ ...colors, secondaryColor: '#778899' });
+  expect(updated.status).toBe(200);
+  expect(updated.body).toEqual({ ...saved.body, secondaryColor: '#778899' });
+  expect((await request(app).get(ownerPath).set(asOwner)).body.branding).toEqual(updated.body);
+  expect(await storage.read(keyOfUrl(saved.body.logoUrl))).toBeDefined();
+
+  const removed = await request(app)
+    .put(url)
+    .set(asOwner)
+    .field('primaryColor', colors.primaryColor)
+    .field('secondaryColor', '#778899')
+    .field('removeLogo', 'true');
+  expect(removed.status).toBe(200);
+  expect(removed.body).toEqual({
+    primaryColor: colors.primaryColor,
+    secondaryColor: '#778899',
+    onboardingCompletedAt: expect.any(String),
+  });
+  expect(await storage.read(keyOfUrl(saved.body.logoUrl))).toBeUndefined();
+  expect((await request(app).get('/api/v1/tenants').set(asOwner)).status).toBe(403);
+
+  await runAsSystem(async () => {
+    // Consolidating the branding grants the Owner SUPER_ADMIN exactly once,
+    // even after a second save.
+    const superAdmin = await prisma.role.findUnique({ where: { slug: 'super-admin' } });
+    expect(superAdmin).not.toBeNull();
+    expect(
+      await prisma.userRole.count({
+        where: { tenantId: a.id, userId: ownerId, roleId: superAdmin!.id },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.tenantMembership.findUnique({
+        where: { tenantId_userId: { tenantId: a.id, userId: ownerId } },
+      }),
+    ).toMatchObject({ isOwner: true, roleId: superAdmin!.id });
+
+    expect(await prisma.tenantBranding.count({ where: { tenantId: a.id } })).toBe(1);
+    expect(await prisma.tenantBranding.findUnique({ where: { tenantId: b.id } })).toMatchObject({
+      primaryColor: '#2563EB',
+      secondaryColor: '#0F172A',
+      onboardingCompletedAt: null,
+    });
+  }, 'test:read-owner-branding');
+});
+
+test('owner branding rejects non-owners and unsafe fields without mutation', async () => {
+  const { tenant } = await provisioning.provision(input(`${prefix}-boundary`));
+  const owner = `Bearer ${signAccessToken({
+    id: tenant.ownerId!,
+    email: tenant.contactEmail,
+    fullName: 'Ana Pérez',
+    roles: [],
+  })}`;
+  const url = '/api/v1/owner/tenant/branding';
+  const headers = { Authorization: owner, 'X-Tenant-Id': tenant.id };
+  const colors = { primaryColor: '#a1b2c3', secondaryColor: ' #012345 ' };
+  const snapshot = () =>
+    runAsSystem(
+      () => prisma.tenantBranding.findUnique({ where: { tenantId: tenant.id } }),
+      'test:owner-branding-snapshot',
+    );
+  const before = await snapshot();
+
   expect(
-    (await readdir(root, { recursive: true })).filter((file) => file.endsWith('.webp')),
-  ).toEqual(before);
+    (
+      await request(app)
+        .put(url)
+        .set('Authorization', admin)
+        .set('X-Tenant-Id', tenant.id)
+        .send(colors)
+    ).status,
+  ).toBe(403);
+  for (const body of [
+    { ...colors, primaryColor: 'red' },
+    { ...colors, logoStorageKey: 'tenants/untrusted.webp' },
+    { ...colors, logoUrl: 'https://example.test/logo' },
+  ]) {
+    expect((await request(app).put(url).set(headers).send(body)).status).toBe(400);
+    expect(await snapshot()).toEqual(before);
+  }
+  const saved = await request(app).put(url).set(headers).send(colors);
+  expect(saved.status).toBe(200);
+  expect(saved.body).toEqual({
+    primaryColor: '#A1B2C3',
+    secondaryColor: '#012345',
+    onboardingCompletedAt: expect.any(String),
+  });
+  expect((await request(app).get('/api/v1/owner/tenant').set(headers)).body.branding).toEqual(
+    saved.body,
+  );
+  expect((await request(app).get('/api/v1/tenants').set(headers)).status).toBe(403);
+});
+
+test('owner branding retains the logo when acknowledgement is lost before a commit is visible', async () => {
+  const { tenant } = await provisioning.provision(input(`${prefix}-uncertain-save`));
+  const owner = `Bearer ${signAccessToken({
+    id: tenant.ownerId!,
+    email: tenant.contactEmail,
+    fullName: 'Ana Pérez',
+    roles: [],
+  })}`;
+  type PendingSave = Parameters<TenantBrandingRepository['saveForOwner']>;
+  let pending: PendingSave | undefined;
+  const save = jest.spyOn(brandingRepo, 'saveForOwner').mockImplementationOnce(async (...args) => {
+    pending = args;
+    throw new Error('Commit acknowledgement lost');
+  });
+  try {
+    const response = await request(app)
+      .put('/api/v1/owner/tenant/branding')
+      .set('Authorization', owner)
+      .field('primaryColor', '#112233')
+      .field('secondaryColor', '#445566')
+      .attach('logo', png, { filename: 'logo.png', contentType: 'image/png' });
+    expect(response.status).toBe(500);
+  } finally {
+    save.mockRestore();
+  }
+  if (!pending) throw new Error('Expected to capture the unacknowledged save');
+  const data = pending;
+  // Simulate the original write becoming visible only after the caller saw an error.
+  const saved = await runWithTenant(tenant.id, () => brandingRepo.saveForOwner(...data));
+  const key = saved?.record.logoStorageKey;
+  if (!key) throw new Error('Expected the delayed write to reference a logo');
+  expect(await storage.read(key)).toBeDefined();
 });
 
 test('admin filters across pages, edits details/colors/status and serializes concurrent logo replacements', async () => {
@@ -285,15 +486,12 @@ test('admin filters across pages, edits details/colors/status and serializes con
     'test:branding-read',
   );
   const key = stored.logoStorageKey ?? '';
-  expect(await readdir(path.join(root, 'tenants', a.id, 'branding'))).toEqual([path.basename(key)]);
-  const url = new URL(storage.publicUrl(key)).pathname;
-  const image = await request(app).get(url);
-  expect(image.status).toBe(200);
-  expect(image.headers['content-type']).toBe('image/webp');
-  expect((await request(app).get(new URL(initial.body.logoUrl).pathname)).status).toBe(404);
+  expect(storage.keys().filter((name) => name.startsWith(`${a.id}/branding/`))).toEqual([key]);
+  expect(storage.publicUrl(key)).toBe(`https://storage.googleapis.com/voz_ciudadana_public/${key}`);
+  expect(await storage.read(key)).toBeDefined();
+  expect(await storage.read(keyOfUrl(initial.body.logoUrl))).toBeUndefined();
   expect((await request(app).delete(logoPath(a.id)).set('Authorization', admin)).status).toBe(204);
   expect(await storage.read(key)).toBeUndefined();
-  expect((await request(app).get(url)).status).toBe(404);
   expect(
     (
       await runAsSystem(

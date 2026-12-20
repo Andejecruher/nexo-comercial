@@ -59,10 +59,7 @@ async function main() {
           driveFileId: { not: null },
           processingState: { in: ['stored', 'legacy'] },
           NOT: {
-            OR: [
-              { storageKey: { startsWith: 'gs://' } },
-              { storageKey: { startsWith: 'conversations/' } },
-            ],
+            storageKey: { startsWith: 'gs://' },
           },
         },
         orderBy: { id: 'asc' },
@@ -74,6 +71,8 @@ async function main() {
       cursor = rows.at(-1).id;
       for (const row of rows) {
         summary.inspected++;
+        // Already-migrated GCS objects carry the tenant prefix.
+        if (row.storageKey.startsWith(`${row.tenantId}/conversations/`)) continue;
         try {
           const { data: source } = await drive.files.get(
             {
@@ -104,7 +103,7 @@ async function main() {
               .replace(/^\.+/, '')
               .slice(0, 180) || 'archivo';
           const file = bucket.file(
-            `conversations/${lineId}/${conversationId}/${row.id}-${filename}`,
+            `${row.tenantId}/conversations/${lineId}/${conversationId}/${row.id}-${filename}`,
           );
           let existing;
           try {

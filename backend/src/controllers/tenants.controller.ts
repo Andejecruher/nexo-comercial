@@ -5,15 +5,13 @@ import type { TenantLogoService } from '../services/tenants/tenant-logo.service'
 import type { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
 import type { TenantService } from '../services/tenants/tenant.service';
 import {
+  SaveOwnerBrandingSchema,
   TenantIdParamSchema,
   TenantListQuerySchema,
   UpdateTenantStatusSchema,
   type TenantLogoUpload,
 } from '../services/tenants/tenant.contract';
-import {
-  toTenantDto,
-  toTenantRegistrationReceipt,
-} from '../services/tenants/tenant.mapper';
+import { toTenantDto, toTenantRegistrationReceipt } from '../services/tenants/tenant.mapper';
 import type { AuditService } from '../services/audit.service';
 import { AppError, ForbiddenError, ValidationError } from '../utils/app-error';
 import { parseMultipartForm, type MultipartFilePart } from '../utils/multipart';
@@ -44,11 +42,12 @@ export class TenantsController {
       action: 'tenant.register',
       targetType: 'Tenant',
       targetId: result.tenant.id,
-      metadata: { logo: form.logo !== undefined, invitationStatus: result.onboarding.invitationStatus },
+      metadata: {
+        logo: form.logo !== undefined,
+        invitationStatus: result.onboarding.invitationStatus,
+      },
     });
-    res
-      .status(201)
-      .json(toTenantRegistrationReceipt(result.tenant, this.logo, result.onboarding));
+    res.status(201).json(toTenantRegistrationReceipt(result.tenant, this.logo, result.onboarding));
   });
 
   /** Admin creation: JSON or multipart (with optional logo); same provisioning use case. */
@@ -167,10 +166,33 @@ export class TenantsController {
 
   /** Owner's own tenant + branding for the welcome screen. Never accepts a tenant id. */
   getOwnerContext: RequestHandler = handle(async (req, res) => {
-    if (!req.user) throw AppError.unauthorized();
-    const context = await this.provisioning.getOwnerContext(req.user.id);
+    if (!req.user || !req.tenantId) throw AppError.unauthorized();
+    const context = await this.provisioning.getOwnerContext(req.user.id, req.tenantId);
     if (context === null) throw new ForbiddenError('Tenant ownership required');
     res.json(context);
+  });
+
+  saveOwnerBranding: RequestHandler = handle(async (req, res) => {
+    if (!req.user || !req.tenantId) throw AppError.unauthorized();
+    const { id: ownerId } = req.user;
+    const tenantId = req.tenantId;
+    const context = await this.provisioning.getOwnerContext(ownerId, tenantId);
+    if (context?.accountStatus !== 'active') throw new ForbiddenError('Tenant ownership required');
+
+    const form = req.is('multipart/form-data')
+      ? parseMultipartForm(req, { maxParts: 3 })
+      : { fields: req.body as unknown, files: {} };
+    const colors = SaveOwnerBrandingSchema.parse(form.fields);
+    const file = readLogoPart(form.files);
+    const branding = await this.branding.saveForOwner(tenantId, ownerId, colors, file);
+    await this.audit.log({
+      actorId: ownerId,
+      action: 'tenant.branding.update',
+      targetType: 'TenantBranding',
+      targetId: tenantId,
+      metadata: { source: 'onboarding', logo: file !== undefined },
+    });
+    res.json(branding);
   });
 
   /**

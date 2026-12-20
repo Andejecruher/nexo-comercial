@@ -54,7 +54,7 @@ function setup() {
   };
   let uploaded = false;
   const info = {
-    storageKey: 'conversations/original-line/conv/att-sample.png',
+    storageKey: `${TEST_TENANT_ID}/conversations/original-line/conv/att-sample.png`,
     mimeType: 'image/png',
     fileSizeBytes: BigInt(png.length),
     checksumMd5: createHash('md5').update(png).digest('hex'),
@@ -63,8 +63,8 @@ function setup() {
     driveFolderId: null,
   };
   const storage: any = {
-    key: (_line: string, _conv: string, id: string) =>
-      `conversations/original-line/conv/${id}-sample.png`,
+    key: (_tenant: string, _line: string, _conv: string, id: string) =>
+      `${TEST_TENANT_ID}/conversations/original-line/conv/${id}-sample.png`,
     recover: jest.fn().mockImplementation(async () => (uploaded ? info : null)),
     put: jest.fn().mockImplementation(async (input: any) => {
       await pipeline(
@@ -107,7 +107,9 @@ itTenant('stores a GCS path only after stream validation and emits a fresh updat
   const { service, storage, row, notifier, provider, cache } = setup();
   await service.reconcile();
   expect(row.processingState).toBe('stored');
-  expect(row.storageKey).toBe('conversations/original-line/conv/att-sample.png');
+  expect(row.storageKey).toBe(
+    `${TEST_TENANT_ID}/conversations/original-line/conv/att-sample.png`,
+  );
   expect(row.driveFileId).toBeNull();
   expect(cache.delete).toHaveBeenCalledWith('media', 'original-line');
   expect(provider.downloadMediaStream).toHaveBeenCalledWith('media', {

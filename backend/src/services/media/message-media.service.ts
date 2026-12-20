@@ -128,6 +128,7 @@ export class MessageMediaService {
       const lineId = row.communicationLineId ?? message.conversation.meta?.communicationLineId;
       if (!lineId) throw new Error('MEDIA_LINE_MISSING');
       const key = this.storage.key(
+        row.tenantId,
         lineId,
         message.conversationId,
         row.id,

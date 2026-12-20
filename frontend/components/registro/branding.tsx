@@ -10,8 +10,11 @@ export function TenantLogoUpload({ logo, onLogo }: { logo?: File; onLogo: (file?
   async function select(f?: File) {
     if (!f) return;
     let msg = '';
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(f.type) || f.size > 2097152)
-      msg = 'Selecciona un PNG, JPEG o WebP de hasta 2 MB.';
+    if (
+      !['image/png', 'image/jpeg', 'image/svg+xml', 'image/webp'].includes(f.type) ||
+      f.size > 2097152
+    )
+      msg = 'Selecciona un PNG, JPEG, SVG o WebP de hasta 2 MB.';
     else {
       try {
         const bitmap = await createImageBitmap(f);
@@ -41,13 +44,13 @@ export function TenantLogoUpload({ logo, onLogo }: { logo?: File; onLogo: (file?
         <button type="button" onClick={() => input.current?.click()}>
           {logo ? 'Reemplazar logotipo' : 'Seleccionar logotipo'}
         </button>
-        <small>O arrastra un PNG, JPEG o WebP · Máx. 2 MB</small>
+        <small>O arrastra un PNG, JPEG, SVG o WebP · Máx. 2 MB</small>
         <input
           aria-label="Archivo de logotipo"
           hidden
           ref={input}
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept="image/png,image/jpeg,image/svg+xml,image/webp"
           onChange={(e) => {
             void select(e.target.files?.[0]);
             e.target.value = '';

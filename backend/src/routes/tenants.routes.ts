@@ -13,12 +13,6 @@ import { TENANT_LOGO_MAX_BYTES } from '../services/tenants/tenant-logo.image';
 import type { TenantLogoService } from '../services/tenants/tenant-logo.service';
 import type { TenantProvisioningService } from '../services/tenants/tenant-provisioning.service';
 import type { TenantService } from '../services/tenants/tenant.service';
-import {
-  LocalTenantLogoStorage,
-  tenantLogoKey,
-  TENANT_LOGO_MIME_TYPE,
-  type TenantLogoStorage,
-} from '../services/tenants/tenant-logo.storage';
 import type { PostgresRateLimiter } from '../services/postgres-rate-limiter.service';
 import { AppError } from '../utils/app-error';
 
@@ -180,32 +174,8 @@ export function createOwnerTenantsRouter(options: TenantModule): Router {
   router.use(authMiddleware);
   router.use(createTenantContextMiddleware(options.prisma));
   router.get('/tenant', controller.getOwnerContext);
-  return router;
-}
-
-/**
- * Serves locally stored logos (`TENANT_LOGO_STORAGE_DRIVER=local`). With the GCS
- * driver the public URL points at the bucket and this router answers 404.
- */
-export function createTenantLogoPublicRouter(
-  storage: TenantLogoStorage,
-  branding: Pick<TenantBrandingService, 'hasLogo'>,
-): Router {
-  const router = Router();
-  if (!(storage instanceof LocalTenantLogoStorage)) return router;
-  router.get('/tenants/:id/branding/:asset.webp', (req, res, next) => {
-    const key = tenantLogoKey(req.params.id, req.params.asset);
-    void (async () => {
-      if (!(await branding.hasLogo(req.params.id, key))) throw AppError.notFound();
-      const bytes = await storage.read(key);
-      if (bytes === undefined) throw AppError.notFound();
-      res
-        .set('Cache-Control', 'no-store')
-        .set('X-Content-Type-Options', 'nosniff')
-        .type(TENANT_LOGO_MIME_TYPE)
-        .send(bytes);
-    })().catch(next);
-  });
+  router.put('/tenant/branding', raw(MULTIPART_OPTIONS), controller.saveOwnerBranding);
+  router.use(multipartError);
   return router;
 }
 
@@ -222,9 +192,7 @@ export function createTenantsRouter(options: TenantModule): Router {
   );
 
   router.use(authMiddleware, requireRole(['SUPER_ADMIN']));
-  router.use(
-    createTenantContextMiddleware(options.prisma, { allowPlatformAdminSystem: true }),
-  );
+  router.use(createTenantContextMiddleware(options.prisma, { allowPlatformAdminSystem: true }));
   router.get('/', paginate(), controller.list);
   router.post('/', raw(MULTIPART_OPTIONS), controller.create);
   router.get('/:id', controller.get);

@@ -78,7 +78,7 @@ describe('Campaign media', () => {
     const create = jest.fn().mockImplementation(async ({ data }) => data);
     const storage = {
       uploadStream: jest.fn().mockResolvedValue({
-        objectId: 'campanas/Aviso/00000000-0000-4000-8000-000000000001-aviso.pdf',
+        objectId: `${TEST_TENANT_ID}/campanas/Aviso/00000000-0000-4000-8000-000000000001-aviso.pdf`,
       }),
       delete: jest.fn().mockResolvedValue(undefined),
     };
@@ -94,7 +94,7 @@ describe('Campaign media', () => {
     const result = await service.upload({ name: 'Aviso', lineId: id, templateId: '123' }, id, file);
     expect(storage.uploadStream).toHaveBeenCalledWith(
       expect.objectContaining({
-        path: `campanas/Aviso/${result.id}-aviso.pdf`,
+        path: `${TEST_TENANT_ID}/campanas/Aviso/${result.id}-aviso.pdf`,
       }),
     );
     expect(create).toHaveBeenCalledWith(
@@ -102,8 +102,8 @@ describe('Campaign media', () => {
         data: expect.objectContaining({
           createdBy: id,
           lineId: id,
-          url: `https://storage.googleapis.com/nexo_comercial_public/campanas/Aviso/${result.id}-aviso.pdf`,
-          viewUrl: `https://storage.googleapis.com/nexo_comercial_public/campanas/Aviso/${result.id}-aviso.pdf`,
+          url: `https://storage.googleapis.com/nexo_comercial_public/${TEST_TENANT_ID}/campanas/Aviso/${result.id}-aviso.pdf`,
+          viewUrl: `https://storage.googleapis.com/nexo_comercial_public/${TEST_TENANT_ID}/campanas/Aviso/${result.id}-aviso.pdf`,
           mediaType: 'DOCUMENT',
         }),
       }),
@@ -116,7 +116,7 @@ describe('Campaign media', () => {
       service.upload({ name: 'Aviso', lineId: id, templateId: '123' }, id, file),
     ).rejects.toMatchObject({ code: 'CAMPAIGN_GCS_UPLOAD_FAILED' });
     expect(storage.delete).toHaveBeenCalledWith(
-      'campanas/Aviso/00000000-0000-4000-8000-000000000001-aviso.pdf',
+      `${TEST_TENANT_ID}/campanas/Aviso/00000000-0000-4000-8000-000000000001-aviso.pdf`,
     );
   });
 });

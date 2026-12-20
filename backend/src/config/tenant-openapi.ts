@@ -58,10 +58,14 @@ export const tenantSchemas = {
     [...requiredTenant, 'onboarding'],
   ),
   TenantOnboarding: onboarding,
+  OwnerBranding: object(
+    { ...brandProperties, onboardingCompletedAt: { ...dateTime, nullable: true } },
+    ['primaryColor', 'secondaryColor', 'onboardingCompletedAt'],
+  ),
   OwnerTenant: object(
     {
       tenant: object({ ...core, status }, ['id', 'name', 'slug', 'status', 'createdAt']),
-      branding: object(brandProperties, ['primaryColor', 'secondaryColor']),
+      branding: ref('OwnerBranding'),
       owner: object(
         {
           fullName: { type: 'string' },
@@ -157,7 +161,7 @@ const tenant = jsonResponse('Tenant', ref('Tenant'));
 const branding = jsonResponse('Tenant branding', ref('TenantBranding'));
 
 export const tenantPaths = {
-  '/api/v1/public/tenant-logos/tenants/{id}/branding/{asset}.webp': {
+  '/api/v1/public/tenant-logos/{id}/branding/{asset}.webp': {
     get: {
       ...publicOperation,
       summary: 'Read a currently referenced logo (local storage only)',
@@ -228,11 +232,33 @@ export const tenantPaths = {
       security: [{ bearerAuth: [] }],
       summary: "Read the authenticated Owner's own tenant and branding",
       description:
-        'The tenant is resolved from the session user in PostgreSQL. No tenant id is accepted, so a client cannot read another tenant. Owners have no panel roles.',
+        'Reads the selected tenant only when the session user is its owner and has an active owner membership.',
       responses: {
         200: jsonResponse('Owner tenant context', ref('OwnerTenant')),
         401: error('Authentication required'),
         403: error('The session user does not own a tenant'),
+        500: failed,
+      },
+    },
+  },
+  '/api/v1/owner/tenant/branding': {
+    put: {
+      ...admin,
+      summary: 'Save the selected tenant’s branding during owner onboarding',
+      description:
+        'Requires an active owner account and membership in the selected tenant. Clients cannot set tenant IDs, logo URLs, or storage keys in the body. Omitting the logo preserves it. The save does not grant platform roles.',
+      requestBody: body({
+        'application/json': { schema: object(colors, ['primaryColor', 'secondaryColor']) },
+        'multipart/form-data': {
+          schema: object({ ...colors, logo }, ['primaryColor', 'secondaryColor']),
+        },
+      }),
+      responses: {
+        200: jsonResponse('Saved owner branding', ref('OwnerBranding')),
+        400: badRequest,
+        401: error('Authentication required'),
+        403: error('Active tenant ownership required'),
+        ...uploads,
         500: failed,
       },
     },

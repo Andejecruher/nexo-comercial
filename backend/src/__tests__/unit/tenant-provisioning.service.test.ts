@@ -20,6 +20,7 @@ function brandingRecord(overrides: Partial<TenantWithBranding['branding']> = {})
     primaryColor: '#2563EB',
     secondaryColor: '#0F172A',
     logoStorageKey: null,
+    onboardingCompletedAt: null,
     createdAt: new Date('2026-12-08T10:00:00Z'),
     updatedAt: new Date('2026-12-08T10:00:00Z'),
     ...overrides,
@@ -156,7 +157,7 @@ describe('TenantProvisioningService.provision', () => {
   it('stores the logo before the transaction and compensates it when the database fails', async () => {
     const { service, tenants, users, logo } = build();
     users.findByEmail.mockResolvedValue(null);
-    logo.uploadForNewTenant.mockResolvedValue(`tenants/${TENANT_ID}/branding/a.webp`);
+    logo.uploadForNewTenant.mockResolvedValue(`${TENANT_ID}/branding/a.webp`);
     tenants.createProvisionedTenant.mockRejectedValue(new Error('db down'));
     tenants.findById.mockResolvedValue(null);
 
@@ -169,7 +170,7 @@ describe('TenantProvisioningService.provision', () => {
     ).rejects.toThrow('db down');
 
     expect(logo.uploadForNewTenant).toHaveBeenCalled();
-    expect(logo.discard).toHaveBeenCalledWith(`tenants/${TENANT_ID}/branding/a.webp`);
+    expect(logo.discard).toHaveBeenCalledWith(`${TENANT_ID}/branding/a.webp`);
   });
 
   it('activates the owner directly at registration without sending an invitation email', async () => {
@@ -220,7 +221,7 @@ describe('TenantProvisioningService membership discovery', () => {
         {
           tenant: tenantRecord({
             branding: brandingRecord({
-              logoStorageKey: `tenants/${TENANT_ID}/branding/asset.webp`,
+              logoStorageKey: `${TENANT_ID}/branding/asset.webp`,
             }),
           }),
           isOwner: true,
@@ -255,9 +256,9 @@ describe('TenantProvisioningService ownership', () => {
       owner: { id: OWNER_ID, email: 'owner@acme.test', fullName: 'Ana', isActive: true },
     });
 
-    const context = await service.getOwnerContext(OWNER_ID);
+    const context = await service.getOwnerContext(OWNER_ID, TENANT_ID);
 
-    expect(tenants.findByOwnerId).toHaveBeenCalledWith(OWNER_ID);
+    expect(tenants.findByOwnerId).toHaveBeenCalledWith(OWNER_ID, TENANT_ID);
     expect(context?.tenant.id).toBe(TENANT_ID);
     expect(context?.accountStatus).toBe('active');
   });
@@ -265,13 +266,15 @@ describe('TenantProvisioningService ownership', () => {
   it('returns null when the user owns no tenant', async () => {
     const { service, tenants } = build();
     tenants.findByOwnerId.mockResolvedValue(null);
-    await expect(service.getOwnerContext(OWNER_ID)).resolves.toBeNull();
+    await expect(service.getOwnerContext(OWNER_ID, TENANT_ID)).resolves.toBeNull();
   });
 
   it('does not reveal whether an email is registered when resending', async () => {
     const { service, users } = build();
     users.findByEmail.mockResolvedValue(null);
-    await expect(service.resendOwnerInvitation({ email: 'nobody@acme.test' })).resolves.toBeUndefined();
+    await expect(
+      service.resendOwnerInvitation({ email: 'nobody@acme.test' }),
+    ).resolves.toBeUndefined();
     expect(users.createInvitationForExistingUser).not.toHaveBeenCalled();
   });
 

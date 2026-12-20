@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { RegisterForm } from '@/components/register/RegisterForm';
+import { RegisterForm } from '@/components/registro/RegisterForm';
 import { AuthPageShell } from '@/components/shared/auth-page-shell';
 
 export const metadata: Metadata = {

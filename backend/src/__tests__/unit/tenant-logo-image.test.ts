@@ -84,13 +84,33 @@ describe('processTenantLogo', () => {
     });
   });
 
-  it('rejects SVG content with 415', async () => {
+  it('rasterizes a valid SVG into WebP', async () => {
     const svg = Buffer.from(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><rect width="40" height="20" fill="#2563EB"/></svg>',
     );
-    await expect(processTenantLogo(part(svg, 'image/svg+xml'))).rejects.toMatchObject({
-      statusCode: 415,
-      code: 'TENANT_LOGO_UNSUPPORTED_TYPE',
+    const output = await processTenantLogo(part(svg, 'image/svg+xml', 'logo.svg'));
+
+    expect(output.mimeType).toBe('image/webp');
+    const metadata = await sharp(output.contents).metadata();
+    expect(metadata.format).toBe('webp');
+    expect(metadata.width).toBe(40);
+    expect(metadata.height).toBe(20);
+  });
+
+  it('rejects SVG with active or external content with 400', async () => {
+    const script = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" onload="alert(1)"><rect width="10" height="10"/></svg>',
+    );
+    const external = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="https://evil.example/x.png" width="10" height="10"/></svg>',
+    );
+    await expect(processTenantLogo(part(script, 'image/svg+xml'))).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'TENANT_LOGO_INVALID_SVG',
+    });
+    await expect(processTenantLogo(part(external, 'image/svg+xml'))).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'TENANT_LOGO_INVALID_SVG',
     });
   });
 

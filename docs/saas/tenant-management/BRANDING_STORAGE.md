@@ -1,25 +1,25 @@
 # Logo storage, branding and recovery
 
-PostgreSQL stores only a server-generated key `tenants/{tenantId}/branding/{assetId}.webp`. Uploads
-must declare PNG, JPEG or WebP and match the detected format and a successful decode. The file limit
+PostgreSQL stores only a server-generated key `{tenantId}/branding/{assetId}.webp`. Uploads
+must declare PNG, JPEG, SVG or WebP and match the detected format and a successful decode. SVG is
+rasterized after rejecting active or external content (scripts, event handlers, entities, remote
+references) and is never served as-is. The file limit
 is 2 MiB; multipart has 16 KiB additional overhead. Images must be single-frame, no side may exceed
 4096 px, and the longest side cannot exceed five times the shortest. Output is proportional WebP, at
 most 1024 px per side, without upscaling and with transparency preserved. A new key is generated for
 each replacement.
 
-| Variable | Default / meaning |
-|---|---|
-| `TENANT_LOGO_STORAGE_DRIVER` | `local` for development; use `gcs` for a configured production bucket |
-| `TENANT_LOGO_LOCAL_DIR` | `storage/tenants`; restrict filesystem access to the service account and do not share this directory with other modules |
-| `TENANT_LOGO_PUBLIC_ORIGIN` | `http://localhost:<PORT>`; set the actual API origin for client access outside localhost |
-| `TENANT_LOGO_GCS_BUCKET` | Required with `gcs`; dedicated bucket for publicly readable branding assets only |
+| Variable                         | Default / meaning                                                                                                    |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `GCS_PUBLIC_BUCKET`              | `voz_ciudadana_public`; public bucket shared with campaign attachments. Object names always start with the tenant id |
+| `GOOGLE_APPLICATION_CREDENTIALS` | ADC used to write/read the bucket; the runtime identity needs object create/read/delete permissions                  |
 
-Local delivery serves only the WebP matching the current database reference, not the storage
-directory. GCS uses the existing provider and a dedicated bucket whose object-read policy must be
-configured before use. Do not grant anonymous writes, deletes or listing, and do not use this bucket
-for private media. The API's runtime identity needs object create/delete permissions. Credentials
-and signed URLs are not persisted. Bucket provisioning and live verification are outside this local
-change.
+There is no local-disk mode: logos always live in `GCS_PUBLIC_BUCKET` under
+`{tenantId}/branding/{assetId}.webp`, built with `buildTenantObjectPath()` like campaign and
+conversation media. The public URL is
+`https://storage.googleapis.com/<GCS_PUBLIC_BUCKET>/<object>` and is derived on read; it is never
+persisted. Do not grant anonymous writes, deletes or listing, and do not use this bucket for private
+media. Credentials and signed URLs are not persisted.
 
 ## Replacement and failure handling
 
@@ -44,11 +44,11 @@ transaction fails, so a rejected registration does not leave an authorized-looki
 The wizard and the Owner welcome screen consume the same stable variables. The shared
 `TenantBrandingProvider` sets them on a scoped wrapper; components never write global theme values.
 
-| Variable | Source |
-|---|---|
-| `--tenant-primary` | `branding.primaryColor` (validated `#RRGGBB`) |
-| `--tenant-primary-foreground` | Contrast-safe black/white computed from primary |
-| `--tenant-secondary` | `branding.secondaryColor` |
+| Variable                        | Source                                            |
+| ------------------------------- | ------------------------------------------------- |
+| `--tenant-primary`              | `branding.primaryColor` (validated `#RRGGBB`)     |
+| `--tenant-primary-foreground`   | Contrast-safe black/white computed from primary   |
+| `--tenant-secondary`            | `branding.secondaryColor`                         |
 | `--tenant-secondary-foreground` | Contrast-safe black/white computed from secondary |
 
 When the values are missing or malformed, the provider falls back to Nexo defaults (`#2563EB` /

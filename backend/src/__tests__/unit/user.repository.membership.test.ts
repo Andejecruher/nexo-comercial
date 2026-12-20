@@ -75,7 +75,8 @@ describe('UserRepository tenant membership lifecycle', () => {
 
     expect(membershipUpsert).toHaveBeenCalledWith({
       where: { tenantId_userId: { tenantId: TENANT_ID, userId: USER_ID } },
-      update: { status: 'invited', isOwner: false, roleId: ROLE_ID },
+      // Invitation flows never touch isOwner: ownership is only set at provisioning.
+      update: { status: 'invited', roleId: ROLE_ID },
       create: {
         tenantId: TENANT_ID,
         userId: USER_ID,

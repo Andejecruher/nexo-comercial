@@ -35,6 +35,8 @@ export interface FileStorageProvider {
     folderPath?: string[];
     mimeType: string;
     filename: string;
+    /** Optional Cache-Control metadata for publicly served, immutable objects. */
+    cacheControl?: string;
     contents: Buffer;
   }): Promise<StoredObject>;
   get(objectId: string): Promise<Buffer>;

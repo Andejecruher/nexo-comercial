@@ -2,12 +2,15 @@ import type { Request, Response } from 'express';
 import { ExportController } from '../../../controllers/export.controller';
 import { GCSFileStorageProvider } from '../../../services/ine/gcs-file-storage.provider';
 
+const TENANT_ID = '11111111-1111-4111-8111-111111111111';
+
 function job(id: string, extra = {}) {
   return {
     id,
+    tenantId: TENANT_ID,
     module: 'citizens',
     status: 'ready',
-    filePath: `exports/citizens/${id}.xlsx`,
+    filePath: `${TENANT_ID}/exports/citizens/${id}.xlsx`,
     scopeSnapshot: { kind: 'admin' },
     expiresAt: new Date(Date.now() + 86400000),
     ...extra,
@@ -63,7 +66,10 @@ it('starts all export signatures together, isolates a bad object and hides every
   // The database and scope checks precede signing.
   for (let n = 0; n < 10; n++) await Promise.resolve();
   expect(storage.getSignedUrl).toHaveBeenCalledTimes(3);
-  expect(storage.getSignedUrl).toHaveBeenCalledWith('exports/citizens/a.xlsx', 7200000);
+  expect(storage.getSignedUrl).toHaveBeenCalledWith(
+    `${TENANT_ID}/exports/citizens/a.xlsx`,
+    7200000,
+  );
   complete.reverse().forEach((finish) => finish());
   await pending;
   expect(next).not.toHaveBeenCalled();
@@ -111,10 +117,12 @@ it('requests v4 read access for exactly two hours', async () => {
   const provider = new GCSFileStorageProvider(storage as never, 'voz_ciudadana', signer);
   const now = Date.now();
   jest.spyOn(Date, 'now').mockReturnValue(now);
-  await expect(provider.getSignedUrl('exports/citizens/a.xlsx')).resolves.toMatch(/^https:/);
+  await expect(
+    provider.getSignedUrl(`${TENANT_ID}/exports/citizens/a.xlsx`),
+  ).resolves.toMatch(/^https:/);
   expect(signer.getSignedUrl).toHaveBeenCalledWith({
     bucket: 'voz_ciudadana',
-    objectName: 'exports/citizens/a.xlsx',
+    objectName: `${TENANT_ID}/exports/citizens/a.xlsx`,
     method: 'GET',
     expires: new Date(now + 7200000),
   });

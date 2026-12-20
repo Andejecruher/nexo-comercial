@@ -8,6 +8,7 @@ import { createStructuredLogger } from '../../utils/structured-logger';
 import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 import { EXPORT_RECONCILE_BATCH_SIZE, ExportJobService } from './export-job.service';
 import { XlsxExportWriter } from './xlsx-export.writer';
+import { buildTenantObjectPath } from '../storage/object-path';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const log = createStructuredLogger('ExportProcessorService');
@@ -82,7 +83,7 @@ export class ExportProcessorService {
 
   private async process(job: ExportJob): Promise<void> {
     const filename = `${job.module}-${timestamp(job.requestedAt)}-${job.id.slice(0, 8)}.xlsx`;
-    const path = `exports/${job.module}/${filename}`;
+    const path = buildTenantObjectPath(job.tenantId, 'exports', job.module, filename);
     const output = new PassThrough({ highWaterMark: env.EXPORT_STREAM_HIGH_WATER_MARK });
     const upload = this.storage.uploadStream({
       path,

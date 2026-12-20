@@ -119,11 +119,16 @@ it('claims a pending media job once across two real PostgreSQL workers and persi
   runWithTenant(tenantId, async () => {
   const conversationId = await conversation();
   const line = await prisma.communicationLine.create({
-    data: { displayName: 'Media audit', channel: 'whatsapp', externalIdentifier: randomUUID() },
+    data: {
+      tenantId,
+      displayName: 'Media audit',
+      channel: 'whatsapp',
+      externalIdentifier: randomUUID(),
+    },
   });
   lines.push(line.id);
   await prisma.conversationMeta.create({
-    data: { conversationId, communicationLineId: line.id },
+    data: { tenantId, conversationId, communicationLineId: line.id },
   });
   const message = await new MessageRepository(prisma).create({
     conversationId,
@@ -135,8 +140,8 @@ it('claims a pending media job once across two real PostgreSQL workers and persi
   });
   const provider: any = { downloadMediaStream: jest.fn(async () => Readable.from([png])) };
   const storage: any = {
-    key: (_lineId: string, _conversationId: string, attachmentId: string) =>
-      `gs://voz_ciudadana/messages/${attachmentId}`,
+    key: (tenantIdArg: string, lineIdArg: string, conversationIdArg: string, attachmentId: string) =>
+      `${tenantIdArg}/conversations/${lineIdArg}/${conversationIdArg}/${attachmentId}-image.png`,
     recover: jest.fn(async () => null),
     put: jest.fn(async ({ key, stream }: any) => {
       const reference = await prisma.attachment.findFirstOrThrow({
@@ -162,7 +167,9 @@ it('claims a pending media job once across two real PostgreSQL workers and persi
   ]);
   const stored = await prisma.attachment.findFirstOrThrow({ where: { messageId: message.id } });
   expect(stored.processingState).toBe('stored');
-  expect(stored.storageKey).toBe(`gs://voz_ciudadana/messages/${stored.id}`);
+  expect(stored.storageKey).toBe(
+    `${tenantId}/conversations/${line.id}/${conversationId}/${stored.id}-image.png`,
+  );
   expect(stored.fileSizeBytes).toBe(BigInt(png.length));
   expect(provider.downloadMediaStream).toHaveBeenCalledTimes(1);
   expect(storage.put).toHaveBeenCalledTimes(1);

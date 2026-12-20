@@ -4,7 +4,7 @@ import request from 'supertest';
 import { Readable } from 'stream';
 import { createConversationsRouter } from '../../routes/conversations.routes';
 import { createMessagesRouter } from '../../routes/messages.routes';
-import { createTenantResolverStub } from '../setup/tenant-stub';
+import { createTenantResolverStub, TEST_TENANT_ID } from '../setup/tenant-stub';
 import { GoogleDriveFileStorageProvider } from '../../services/ine/google-drive-file-storage.provider';
 
 jest.mock('../../middlewares/jwt.middleware', () => ({
@@ -86,7 +86,8 @@ it('redirects GCS content requests to storage without streaming through the back
   const { app, prisma, download } = setup();
   prisma.attachment.findFirst.mockResolvedValue({
     processingState: 'stored',
-    storageKey: 'gs://voz_ciudadana/messages/att',
+    tenantId: TEST_TENANT_ID,
+    storageKey: `gs://voz_ciudadana/${TEST_TENANT_ID}/conversations/line/conv/att`,
     mimeType: 'image/png',
   });
   const sign = jest
@@ -152,7 +153,8 @@ it('issues signed URLs only for stored GCS objects bound to the authorized conve
   const { app, prisma } = setup();
   prisma.attachment.findFirst.mockResolvedValue({
     processingState: 'stored',
-    storageKey: 'gs://voz_ciudadana/messages/att',
+    tenantId: TEST_TENANT_ID,
+    storageKey: `gs://voz_ciudadana/${TEST_TENANT_ID}/conversations/line/conv/att`,
     mimeType: 'image/png',
     originalFilename: 'photo.png',
   });
