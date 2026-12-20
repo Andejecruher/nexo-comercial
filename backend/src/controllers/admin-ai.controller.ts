@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { AI_AGENT_METADATA_GUIDE, validateAiAgentMetadata } from '../ai/config/agent-metadata';
+import { requireTenantId } from '../database/tenant-context';
 import { AdminAiRepository } from '../repositories/admin-ai.repository';
 import type { PrismaService } from '../services/prisma.service';
 import { AppError } from '../utils/app-error';
@@ -616,7 +617,9 @@ export class AdminAiController {
         if (!prompt) throw AppError.badRequest('systemPromptId no existe');
       }
 
-      const topic = await this.repository.createTopic({
+      const tenantId = requireTenantId();
+      const topicData: Prisma.AiTopicUncheckedCreateInput = {
+        tenantId,
         slug: data.slug,
         name: data.name,
         description: data.description,
@@ -626,13 +629,17 @@ export class AdminAiController {
         ...(data.toolIds &&
           data.toolIds.length > 0 && {
             tools: {
+              // AiTopicTool exige tenantId y la relación tool: se conectan ambas.
               create: data.toolIds.map((toolId, idx) => ({
-                toolId,
+                tool: { connect: { id: toolId } },
+                tenant: { connect: { id: tenantId } },
                 sortOrder: (idx + 1) * 10,
               })),
             },
           }),
-      });
+      };
+
+      const topic = await this.repository.createTopic(topicData);
 
       res.status(201).json({ topic: mapTopic(topic) });
     } catch (err) {

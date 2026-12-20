@@ -177,8 +177,8 @@ export class AdminAiRepository {
     });
   }
 
-  createTopic(data: Record<string, unknown>) {
-    return (this.prisma.aiTopic as any).create({
+  createTopic(data: Prisma.AiTopicUncheckedCreateInput) {
+    return this.prisma.aiTopic.create({
       data,
       include: {
         tools: {
