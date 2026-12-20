@@ -99,7 +99,9 @@ export function BrandLockup({
     <span className={cn('flex items-center gap-2.5', className)}>
       <BrandLogo size={size} variant={variant} label="" />
       <span className="flex flex-col leading-none">
-        <span className={cn('text-[18px] tracking-tight', inverted ? 'text-white' : 'text-foreground')}>
+        <span
+          className={cn('text-[18px] tracking-tight', inverted ? 'text-white' : 'text-foreground')}
+        >
           <span className="font-black">Nexo</span>{' '}
           <span className={cn('font-medium', inverted ? 'text-white/72' : 'text-muted-foreground')}>
             Comercial
