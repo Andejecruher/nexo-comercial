@@ -1,10 +1,14 @@
 import { OwnerWelcome } from '@/components/onboarding/OwnerWelcome';
+import { authStorage } from '@/lib/shared/auth-storage';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   logout: vi.fn(),
+  refreshTenants: vi.fn(),
+  tryRefreshToken: vi.fn(),
+  getMe: vi.fn(),
   status: 'authenticated',
   user: { id: 'owner-1', roles: [] as string[] },
   fetchOwnerTenant: vi.fn(),
@@ -17,6 +21,13 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/hooks/shared/useAuth', () => ({
   useAuth: () => ({ status: mocks.status, user: mocks.user, logout: mocks.logout }),
+}));
+vi.mock('@/hooks/shared/useTenant', () => ({
+  useTenant: () => ({ refreshTenants: mocks.refreshTenants }),
+}));
+vi.mock('@/lib/shared/api-client', () => ({
+  tryRefreshToken: mocks.tryRefreshToken,
+  apiClient: { get: mocks.getMe },
 }));
 vi.mock('@/lib/onboarding/tenant-api', () => ({
   fetchOwnerTenant: mocks.fetchOwnerTenant,
@@ -38,8 +49,11 @@ const context = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   mocks.status = 'authenticated';
   mocks.user = { id: 'owner-1', roles: [] };
+  mocks.tryRefreshToken.mockResolvedValue(false);
+  mocks.refreshTenants.mockResolvedValue(undefined);
 });
 
 describe('Owner welcome', () => {
@@ -147,6 +161,61 @@ describe('Owner welcome', () => {
       { primaryColor: '#112233', secondaryColor: '#0F172A' },
       file,
     );
+  });
+
+  it('re-syncs the full profile and tenant branding before announcing the session update', async () => {
+    mocks.fetchOwnerTenant.mockResolvedValue({ ok: true, data: context });
+    mocks.saveOwnerBranding.mockResolvedValue({
+      ok: true,
+      data: {
+        primaryColor: '#112233',
+        secondaryColor: '#0F172A',
+        onboardingCompletedAt: '2026-12-19T10:00:00Z',
+      },
+    });
+    mocks.tryRefreshToken.mockResolvedValue(true);
+    mocks.getMe.mockResolvedValue({
+      ok: true,
+      data: {
+        user: {
+          roles: ['SUPER_ADMIN'],
+          fullName: 'Ana Pérez',
+          permissions: ['tickets.view', 'users.view'],
+          permissionsByModule: { tickets: ['view'], users: ['view'] },
+          scope: { kind: 'admin' },
+          isActive: true,
+        },
+      },
+    });
+    localStorage.setItem(
+      'vc_user',
+      JSON.stringify({
+        id: 'owner-1',
+        email: 'owner@example.test',
+        fullName: 'Owner',
+        roles: [],
+        permissions: [],
+        isActive: true,
+      }),
+    );
+    const order: string[] = [];
+    mocks.refreshTenants.mockImplementation(async () => {
+      order.push('tenants');
+    });
+    const onUserUpdated = () => order.push('event');
+    window.addEventListener('vc:user-updated', onUserUpdated);
+    render(<OwnerWelcome />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Guardar marca' }));
+
+    await waitFor(() => expect(order).toEqual(['tenants', 'event']));
+    expect(authStorage.getUser()).toMatchObject({
+      roles: ['SUPER_ADMIN'],
+      permissions: ['tickets.view', 'users.view'],
+      permissionsByModule: { tickets: ['view'], users: ['view'] },
+      scope: { kind: 'admin' },
+    });
+    window.removeEventListener('vc:user-updated', onUserUpdated);
   });
 
   it('sends unauthenticated visitors to login', async () => {

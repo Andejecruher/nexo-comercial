@@ -7,6 +7,7 @@ import {
   foregroundFor,
 } from '@/components/shared/tenant-branding-provider';
 import { useAuth } from '@/hooks/shared/useAuth';
+import { useTenant } from '@/hooks/shared/useTenant';
 import {
   fetchOwnerTenant,
   saveOwnerBranding,
@@ -19,7 +20,7 @@ import {
   ownerLogoError,
 } from '@/lib/shared/tenant/owner-branding-api';
 import { tryRefreshToken, apiClient } from '@/lib/shared/api-client';
-import { authStorage, type UserRole } from '@/lib/shared/auth-storage';
+import { authStorage, type StoredUser, type UserRole } from '@/lib/shared/auth-storage';
 import { hasPanelAccess } from '@/lib/shared/panel-access';
 import {
   ArrowRight,
@@ -190,6 +191,7 @@ function usePreviewColor(raw: string, initial: string): string {
 
 function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: () => unknown }) {
   const router = useRouter();
+  const { refreshTenants } = useTenant();
   const [branding, setBranding] = useState(data.branding);
   const [primaryColor, setPrimaryColor] = useState(branding.primaryColor);
   const [secondaryColor, setSecondaryColor] = useState(branding.secondaryColor);
@@ -248,26 +250,45 @@ function OwnerWorkspace({ data, logout }: { data: OwnerTenantContext; logout: ()
 
   /**
    * Saving the branding grants the Owner the SUPER_ADMIN role server-side, but
-   * the current JWT and the stored user still carry the pre-grant roles.
-   * Rotate the tokens (the refresh re-reads `user_roles`) and re-sync the
-   * stored user from `/auth/me`; the `vc:user-updated` event then flips
-   * `panelAccess` in the parent, which redirects to `/admin`. Best-effort:
-   * the explicit platform CTA repeats this before entering.
+   * the current JWT, the stored user and the cached tenant list still carry the
+   * pre-grant state. Rotate the tokens (the refresh re-reads `user_roles`),
+   * re-sync the full profile from `/auth/me` (roles, permissions, scope) and
+   * reload the tenant memberships (branding + role) before announcing the
+   * change: `vc:user-updated` flips `panelAccess` in the parent, which redirects
+   * to `/admin`, so every consumer must already be fresh when it fires.
+   * Best-effort: the explicit platform CTA repeats this before entering.
    */
   async function refreshSessionRoles(): Promise<void> {
     try {
       if (!(await tryRefreshToken())) return;
-      const me = await apiClient.get<{ user?: { roles?: string[]; fullName?: string | null } }>(
-        '/auth/me',
-      );
-      if (!me.ok || !me.data.user?.roles) return;
+      const me = await apiClient.get<{
+        user?: {
+          roles?: string[];
+          fullName?: string | null;
+          permissions?: string[];
+          permissionsByModule?: Record<string, string[]>;
+          scope?: StoredUser['scope'];
+          isActive?: boolean;
+        };
+      }>('/auth/me');
+      if (!me.ok || !me.data.user) return;
       const stored = authStorage.getUser();
       if (!stored) return;
+      const profile = me.data.user;
       authStorage.setUser({
         ...stored,
-        fullName: me.data.user.fullName ?? stored.fullName,
-        roles: me.data.user.roles as UserRole[],
+        fullName: profile.fullName ?? stored.fullName,
+        roles: (profile.roles as UserRole[] | undefined) ?? stored.roles,
+        permissions: profile.permissions ?? stored.permissions ?? [],
+        ...(profile.permissionsByModule !== undefined
+          ? { permissionsByModule: profile.permissionsByModule }
+          : {}),
+        isActive: profile.isActive ?? stored.isActive,
+        ...(profile.scope !== undefined ? { scope: profile.scope } : {}),
       });
+      // Branding and membership role changed with the grant: reload them while
+      // the redirect is still blocked on this await.
+      await refreshTenants();
       window.dispatchEvent(new CustomEvent('vc:user-updated'));
     } catch {
       // The branding is already saved; entering is retried from the CTA.
