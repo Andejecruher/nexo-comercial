@@ -5,12 +5,14 @@ import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { io as createClient, type Socket as ClientSocket } from 'socket.io-client';
 
 // Igual que websocket-gateway.service.test.ts: el namespace /admin valida el
-// token con verifyAccessToken; para el INT basta un token fake.
+// token con verifyAccessToken; para el INT basta un token fake. El rol debe ser
+// de panel (hasPanelAccess) y, sin tenant en el handshake, SUPER_ADMIN es el
+// único que puede conectar en modo sistema.
 jest.mock('../../../utils/token.util', () => ({
   verifyAccessToken: jest.fn(() => ({
     sub: '550e8400-e29b-41d4-a716-446655440010',
     email: 'admin@example.test',
-    roles: ['admin'],
+    roles: ['SUPER_ADMIN'],
     type: 'access',
   })),
 }));
