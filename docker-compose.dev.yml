@@ -102,7 +102,14 @@ services:
       - ./frontend/package.json:/workspace/frontend/package.json:ro
       - backend_workspace_node_modules_dev:/workspace/node_modules
       - backend_pkg_node_modules_dev:/workspace/backend/node_modules
-      - ${HOME}/.config/gcloud/application_default_credentials.json:/tmp/gcp/application_default_credentials.json:ro
+      # create_host_path: false → si el archivo ADC no existe, el arranque falla
+      # en vez de montar silenciosamente un directorio (EISDIR en google-auth).
+      - type: bind
+        source: ${HOME}/.config/gcloud/application_default_credentials.json
+        target: /tmp/gcp/application_default_credentials.json
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       postgres:
         condition: service_healthy
@@ -156,7 +163,14 @@ services:
       - ./frontend/package.json:/workspace/frontend/package.json:ro
       - backend_workspace_node_modules_dev:/workspace/node_modules
       - backend_pkg_node_modules_dev:/workspace/backend/node_modules
-      - ${HOME}/.config/gcloud/application_default_credentials.json:/tmp/gcp/application_default_credentials.json:ro
+      # create_host_path: false → si el archivo ADC no existe, el arranque falla
+      # en vez de montar silenciosamente un directorio (EISDIR en google-auth).
+      - type: bind
+        source: ${HOME}/.config/gcloud/application_default_credentials.json
+        target: /tmp/gcp/application_default_credentials.json
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       postgres:
         condition: service_healthy
