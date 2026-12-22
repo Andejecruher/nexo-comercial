@@ -2,6 +2,8 @@
 
 **En reposo se midieron 1.368 sentencias PostgreSQL en aproximadamente 61 s con un worker y un relay dedicado.** De ellas, 601 correspondieron al claim/medición de backlog realtime y 360 a bulk. Son datos de laboratorio sobre tablas de trabajo vacías, no una extrapolación de tráfico, coste ni latencia en producción.
 
+**W4.1:** sin cambios funcionales ni índices aplicados al repositorio. La línea base W4.0 sigue vigente. Los índices candidatos (inbox claim, realtime pending/failed COUNT, export queued-id) se evaluaron en PostgreSQL desechable y se retiraron; sus beneficios no se contabilizan como entregados. Ver `W4_INDEX_EXPERIMENTS.md`.
+
 **W2-B0/B1 (ver §2 y §3):** con etiquetas explícitas de flags se confirmó que el worker embebido escanea ~120 SQL realtime/min, el relay dedicado ~480/min y ambos juntos ~600/min. En la configuración Docker corregida (worker con `REALTIME_EMBEDDED_RELAY_ENABLED=false` + relay dedicado único) la línea base queda alineada con un solo escáner. El benchmark sigue siendo de tablas vacías, 60 s, 3 repeticiones y no mide tráfico real.
 
 ## Medición observada
@@ -100,3 +102,22 @@ Benchmark de runtime con procesos reales, PostgreSQL 16 aislado y Pub/Sub emulad
 - Extra: reconciliador vacío 581 SQL/min (61 ciclos, latencia mediana 4 ms); multi-tenant 1.921 SQL/min (450 intentos/efectos, 0 pendientes); media inmediata 31 ms (`processed`), duplicada 2 ms (`noop`), recuperación 19 ms.
 - Comparación con W2: W3.5 worker solo 782 vs W2-B1 879; worker + relay con embebido desactivado 1.146 vs 1.243. No se declara mejora ni regresión nueva; la comparación no es estrictamente equivalente por cambios previos de fencing/forma de consulta.
 - Límites: tablas vacías o backlog sintético, sin proveedores reales ni GCP real; no se declaran p50/p95/p99 de producción ni SLA.
+
+## W4.0
+
+Re-medición comparable y reproducible (laboratorio aislado, PostgreSQL 16 + pg_stat_statements, Pub/Sub emulador). Detalle en `W4_BASELINE.md`, `W4_QUERY_COST_ANALYSIS.md`, `W4_WORKLOAD_MATRIX.md`, `W4_OPTIMIZATION_BACKLOG.md`.
+
+- Principal (3 escenarios × 3 repeticiones × 60 s): worker solo 783 SQL/min mediana (783–785); worker + relay con embebido activo 1.267 SQL/min (1.263–1.270, diagnóstico); worker + relay con embebido desactivado 1.143 SQL/min (1.142–1.143). Realtime: 120, 598 y 478 SQL/min respectivamente.
+- Extra: reconciliador vacío 564 SQL/min (60 ciclos, 8,52 ms acumulados); multi-tenant 1.921 SQL/min (450 intentos/efectos, 0 pendientes); media inmediata 33 ms (`processed`), duplicada 3 ms (`noop`), recuperación 28 ms.
+- Comparación con W3.5: worker solo 783 vs 782 (+0,1 %); embebido 1.267 vs 1.266 (+0,1 %); desactivado 1.143 vs 1.146 (−0,3 %); reconciliador vacío 564 vs 581 (−2,9 %); multi-tenant 1.921 vs 1.921 (0 %). Diferencias dentro del ruido (≤3 %); no se declara mejora ni regresión.
+- Atribución: realtime 49,3 % del SQL acumulado, bulk 16,1 %, outbox 8,9 %, campaigns 6,1 %, inbox 4,5 %, export 4,3 %. Consulta más frecuente (realtime discovery, 1.792 calls/9 min) no es la más costosa por ejecución (0,023 ms).
+- No se modificaron consultas, intervalos ni cuotas. Índices candidatos documentados sin implementar.
+
+## W4.3
+
+Experimentos de intervalos e índices en laboratorio aislado `nexo-w43-lab`. Detalle en `W4_INTERVAL_EXPERIMENTS.md`, `W4_INDEX_FINAL_EVALUATION.md`, `W4_OPTIMIZATION_DECISION_GATE.md`.
+
+- Intervalos (reposo, 3 rep × 60 s, worker autónomo): base 783 SQL/min. Candidatos: campañas 1→2 s: 751 (−4,1 %); bulk 1→5 s: 454 (−42,0 %); export 2→5 s: 766 (−2,2 %); media 5→10 s: 759 (−3,1 %); delivery 5→10 s: 777 (−0,8 %, descartado). Combinado: 374 (−52,2 %), realtime intacto (120 SQL/min).
+- W4.3-R3: bulk polling implementado (1→5 s) con cooldown preservado (1 s). Archivo: `backend/src/services/bulk/bulk-action-worker.service.ts`. Validación: typecheck/test/build OK, 11/11 tests PASS. Ver `W4_BULK_OPTIMIZATION_VALIDATION.md`.
+- Índices (10.000 filas, EXPLAIN ANALYZE): inbox claim buffers 29→23, exec 0,350→0,164 ms; realtime COUNT buffers 78→13 (con VACUUM), exec 1,148→0,707 ms; export discovery buffers 4→3, exec 0,116→0,063 ms.
+- No se aplicaron cambios permanentes. Realtime/inbox/outbox conservados.

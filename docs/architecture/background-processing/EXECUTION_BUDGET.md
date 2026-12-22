@@ -137,6 +137,26 @@ Configuración versionada de cron y autenticación de tareas internas documentad
 
 Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/early-signal-capture.ts` + uso temprano de `ProcessLifecycle` en entrypoints. Señales registradas antes de `prisma.connect()`; readiness solo tras `markReady()`; apagado reutiliza el presupuesto monotónico W2-B5. Validación: `W3_LIFECYCLE_VALIDATION.md`.
 
+## W4.0
+
+Medición de línea base en reposo (laboratorio aislado, PostgreSQL 16, Pub/Sub emulador). Detalle en `W4_BASELINE.md`. No se modificaron presupuestos, timeouts ni leases.
+
+- Worker solo (60 s): 783 SQL/min, 9,89 ms acumulados SQL, RSS ~209 MB, CPU ~74 ticks.
+- Worker + relay desactivado (60 s): 1.143 SQL/min, 17,98 ms, RSS worker ~209 MB + relay ~156 MB.
+- Reconciliador vacío: 564 SQL/min, 8,52 ms, 60 ciclos, latencia mediana 4 ms.
+- Multi-tenant (450 eventos): 1.921 SQL/min, 127,20 ms, 450 efectos, 0 pendientes.
+- Media: 37 SQL en 54 ms, señal inmediata 33 ms, recuperación 28 ms.
+- Shutdown/leases: sin cambios; los valores medidos (worker en reposo ~29 ms de apagado) se mantienen coherentes con W3.5.
+- No se fijan SLA numéricos nuevos ni se declara gracia Cloud Run verificada.
+
+## W4.2
+
+Intervalos candidatos presentados para autorización (no aplicados): campañas 1→2 s, bulk 1→5 s, export 2→5 s, media/delivery 5→10 s. Realtime 250 ms, inbox 2 s, outbox 1 s, reconciliador GCP 5 min conservados. Sin cambios de leases ni timeouts. Ver `W4_POLLING_OPTIMIZATION.md`, `W4_LATENCY_TARGETS.md`.
+
+## W4.3
+
+Experimentos ejecutados sin cambios de leases ni timeouts. Intervalos candidatos medidos (ver `W4_INTERVAL_EXPERIMENTS.md`): bulk −42 % SQL/min, campañas −4,1 %, media −3,1 %, export −2,2 %, delivery −0,8 % (descartado). Combinado −52,2 %. Índices validados (ver `W4_INDEX_FINAL_EVALUATION.md`): inbox, realtime (condicionado), export. Ningún cambio permanente aplicado; leases y timeouts intactos.
+
 ## W3.5
 
 - Señales tempranas validadas con procesos reales: SIGTERM durante startup se captura antes de `prisma.connect()` y el proceso sale limpiamente (worker 63 ms, API 89 ms, relay 58 ms).

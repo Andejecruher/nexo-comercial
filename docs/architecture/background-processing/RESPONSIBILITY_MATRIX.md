@@ -69,3 +69,4 @@ Referencias: [inventario con paths](WORKER_AUDIT.md), [declaraciones por entorno
 - `docs/deploy/deploy-gcp.yml` activa y verifica todos los jobs.
 - No se modificó IAM real ni se ejecutó infraestructura GCP.
 - La continuidad del relay dedicado en GCP sigue bloqueada por `min-instances=0` + `--cpu-throttling`; se documenta como decisión pendiente (ver W2_B7).
+- W4.2: inventario de activación y matriz de intervalos antes/después documentados en `W4_POLLING_OPTIMIZATION.md` y `W4_LATENCY_TARGETS.md`. Sin cambios de configuración aplicados.

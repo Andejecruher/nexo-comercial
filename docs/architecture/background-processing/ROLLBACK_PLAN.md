@@ -80,3 +80,31 @@ Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/ea
 - No se modificaron seeders de producción, permisos comerciales, topología Docker/GCP ni Make.
 - Laboratorio aislado retirado al cierre; solo se eliminaron recursos `nexo-w35-9f3a-lab-*`; inventario en `/tmp/opencode/w35lab/inventory-final.txt`.
 - Validación: [W3_RUNTIME_VALIDATION.md](W3_RUNTIME_VALIDATION.md), [W3_DOCKER_SMOKE_VALIDATION.md](W3_DOCKER_SMOKE_VALIDATION.md), [W3_CONCURRENCY_VALIDATION.md](W3_CONCURRENCY_VALIDATION.md), [W3_RUNTIME_BENCHMARK.md](W3_RUNTIME_BENCHMARK.md).
+
+## W4.1
+
+- No se modificó código funcional ni se crearon migraciones. Rollback trivial: no hay cambios que revertir.
+- Índices experimentales (6) creados y eliminados en PostgreSQL desechable; ninguno aplicado a bases existentes. Si se autorizaran P-W4.1-1/2/3, su rollback es `DROP INDEX CONCURRENTLY <nombre>;` (documentado en `W4_INDEX_EXPERIMENTS.md`).
+- Laboratorio aislado `nexo-w41-lab-pg` retirado al cierre (`docker rm -f`). Stack habitual no modificado.
+- Validación: `W4_SQL_VALIDATION.md`.
+
+## W4.2
+
+- No se modificó código funcional ni intervalos. Rollback trivial.
+- Si se autorizaran cambios de intervalo (campañas/bulk/export/media/delivery), su rollback es revertir la constante/configuración; sin migraciones.
+- Laboratorio aislado `nexo-w42-lab-pg` retirado al cierre.
+- Validación: `W4_POLLING_VALIDATION.md`.
+
+## W4.3
+
+- No se modificó código funcional versionado ni se crearon migraciones. Rollback trivial.
+- Intervalos candidatos no aplicados: si se autorizaran, rollback = revertir constante/config (sin migración).
+- Índices experimentales creados y eliminados solo en laboratorio; si se autorizaran P-W4.1-1/2/3, rollback = `DROP INDEX CONCURRENTLY <nombre>;`.
+- Laboratorio aislado `nexo-w43-lab-pg` y `nexo-w43-lab-pubsub` retirados al cierre. Stack habitual no modificado.
+- Validación: `W4_OPTIMIZATION_DECISION_GATE.md`.
+
+## W4.3-R3
+
+- Se modificó código funcional: bulk polling 1→5 s (cooldown preservado a 1 s). Rollback: revertir 2 líneas en `backend/src/services/bulk/bulk-action-worker.service.ts` (restaurar `setTimeout(run, BULK_INTERVAL_MS)`).
+- Sin migraciones, sin cambios de schema.
+- Validación: typecheck, typecheck:test, lint, build OK; tests bulk 11/11 PASS; `git diff --check` OK.

@@ -20,7 +20,7 @@
 | W3.4 · Reconciliación, paginación y recuperación | Completado local/versionado; keyset corregido en W3.5-F | [W3_RECONCILIATION_DESIGN.md](W3_RECONCILIATION_DESIGN.md), [W3_RECONCILIATION_VALIDATION.md](W3_RECONCILIATION_VALIDATION.md), [W3_RECONCILIATION_BENCHMARK.md](W3_RECONCILIATION_BENCHMARK.md) |
 | **W3.5 · Validación integral con procesos reales, Docker, PostgreSQL 16, Pub/Sub y fault injection** | **COMPLETADO en alcance local/versionado** | [W3_VALIDATION.md](W3_VALIDATION.md), [W3_RUNTIME_VALIDATION.md](W3_RUNTIME_VALIDATION.md), [W3_DOCKER_SMOKE_VALIDATION.md](W3_DOCKER_SMOKE_VALIDATION.md), [W3_CONCURRENCY_VALIDATION.md](W3_CONCURRENCY_VALIDATION.md), [W3_RUNTIME_BENCHMARK.md](W3_RUNTIME_BENCHMARK.md) |
 | **W3.6 · Revisión independiente, cierre técnico y checkpoint Git** | **COMPLETADO en alcance local/versionado** | [W3_FINAL_VALIDATION.md](W3_FINAL_VALIDATION.md), [W3_RELEASE_READINESS.md](W3_RELEASE_READINESS.md) |
-
+| **W4.0 · Línea base de rendimiento, coste y atribución** | **COMPLETADO en alcance local/versionado** | [W4_BASELINE.md](W4_BASELINE.md), [W4_QUERY_COST_ANALYSIS.md](W4_QUERY_COST_ANALYSIS.md), [W4_WORKLOAD_MATRIX.md](W4_WORKLOAD_MATRIX.md), [W4_OPTIMIZATION_BACKLOG.md](W4_OPTIMIZATION_BACKLOG.md) |
 ## Reconciliación W3.5
 
 - **Laboratorio aislado:** proyecto Compose `nexo-w35-9f3a-lab`, PostgreSQL 16 en `127.0.0.1:25432`, Pub/Sub en `127.0.0.1:28680`, bases propias y credenciales sintéticas. No se reutilizaron `localhost:5432` ni `localhost:8680`. Retirado al cierre con inventario final en `/tmp/opencode/w35lab/inventory-final.txt`; el stack habitual `nexo-comercial-dev-*` y el contenedor preexistente `nexo-pg` quedaron intactos.
@@ -40,6 +40,41 @@
 - W3.3 auditó adaptadores por ID (export, bulk, media, inbox, outbox, realtime, campaña) y documentó dispatch post-commit.
 - W3.4 implementó dispatch post-commit de media en `sendMedia`, amplió pruebas PostgreSQL y documentó reconciliación/benchmark; W3.5 corrigió el keyset y completó la validación real.
 
+## Avance W4.1
+
+- **W4.1 · Optimización SQL basada en evidencia** — ejecutado. Sin cambios funcionales. Índices experimentales (6) retirados. 3 propuestas de migración pendientes. Documentos: `W4_SQL_OPTIMIZATION.md`, `W4_INDEX_EXPERIMENTS.md`, `W4_SQL_VALIDATION.md`.
+
+## Avance W4.2
+
+- **W4.2 · Intervalos, latencia y cuota por operación** — ejecutado. Sin cambios de defaults ni código funcional. Candidatos de intervalo presentados para autorización. Cuota por operación inventariada. Retención documentada. Documentos: `W4_POLLING_OPTIMIZATION.md`, `W4_LATENCY_TARGETS.md`, `W4_OPERATION_QUOTAS.md`, `W4_POLLING_VALIDATION.md`.
+- Laboratorio aislado (postgres:16 puerto 25442, 68 migraciones) creado y retirado.
+
+## Avance W4.3
+
+- **W4.3 · Validación experimental bajo carga y decisión de optimizaciones** — ejecutado en alcance local/versionado. Laboratorio aislado `nexo-w43-lab` (PostgreSQL 16 `127.0.0.1:25450`, Pub/Sub `127.0.0.1:28700`, 3 tenants, 68 migraciones, `pg_stat_statements`). Stack habitual no modificado.
+- Intervalos: 5 candidatos medidos individualmente + configuración combinada (3 rep × 60 s). Bulk −42 % SQL/min, combinado −52 % (783 → 374), realtime intacto.
+- Índices: 3 candidatos validados con EXPLAIN ANALYZE en 10.000 filas (inbox recomendado, realtime condicionado, export recomendado). Costo de escritura marginal (preflight W4.3-R). DDL propuesto, sin migración.
+- Validación integral: Prisma validate/generate/migrate status OK (68 migraciones); backend typecheck/lint (0 errores, 1 warning preexistente)/build OK; frontend typecheck/lint/format:check OK; Compose config dev/QA/prod OK; `git diff --check` OK.
+- Documentos creados: `W4_MIXED_WORKLOAD_VALIDATION.md`, `W4_INTERVAL_EXPERIMENTS.md`, `W4_INDEX_FINAL_EVALUATION.md`, `W4_OPTIMIZATION_DECISION_GATE.md`, `W4_WORKLOAD_FIXTURE_RECOVERY.md`, `W4_FINAL_DECISION_VALIDATION.md`, `W4_OPTIMIZATION_COMPARISON.md`.
+- W4.3-R: causa raíz de fixtures documentada (payload inválido + falta de CommunicationLine); preflight de inserción OK; carga mixta válida pendiente.
+- Decisión solicitada: autorización específica para aplicar intervalos e índices seleccionados. No se aplicó nada.
+
+## Avance W4.3-R3
+
+- **W4.3-R3 · Implementación mínima y validación de bulk** — COMPLETADO CON OPTIMIZACIÓN. Se implementó el cambio de polling de bulk de 1 s a 5 s (constante `BULK_POLL_INTERVAL_MS`), preservando el cooldown entre lotes a 1 s (`BULK_INTERVAL_MS`). Archivo: `backend/src/services/bulk/bulk-action-worker.service.ts` (2 líneas).
+- Validación: Prisma validate/generate/migrate status OK (68 migraciones); backend typecheck, typecheck:test, lint (0 errores, 1 warning preexistente), build OK; tests bulk 11/11 PASS; `git diff --check` OK.
+- Documento: `W4_BULK_OPTIMIZATION_VALIDATION.md`.
+- Otros intervalos e índices no modificados.
+
+## Avance W4.4
+
+- **W4.4 · Validación definitiva, cierre técnico y checkpoint Git** — COMPLETADO CON OPTIMIZACIÓN.
+- Benchmark definitivo: worker autónomo 454 SQL/min (453,454,455), worker + relay dedicado 818 SQL/min (821,817,817). Realtime 120/480 SQL/min.
+- Regresión integral: backend 204 suites/1992 tests PASS (2 skipped); frontend 111 archivos/675 tests PASS; typecheck/lint/build OK; Compose config OK; `git diff --check` OK.
+- Documentos creados: `W4_FINAL_VALIDATION.md`, `W4_RELEASE_READINESS.md`.
+- Optimización aplicada: bulk polling 1→5 s. Candidatos aplazados documentados.
+- Checkpoint Git local autorizado.
+
 ## Próxima acción
 
-W3 cerrado en alcance local/versionado. Solicitar autorización explícita para **W4** (Coste/señal/métricas). No avanzar automáticamente ni ejecutar acciones de despliegue, merge o push. Ver `W3_RELEASE_READINESS.md` y la sección W3.6-G para el alcance original de W4.
+Solicitar autorización específica para aplicar las optimizaciones seleccionadas (intervalos: bulk, campañas, media; índices: inbox, realtime pending/failed, export queued id) antes de iniciar W4.4. No avanzar automáticamente.
