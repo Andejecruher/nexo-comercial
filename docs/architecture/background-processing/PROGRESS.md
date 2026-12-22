@@ -1,48 +1,45 @@
-# Punto de recuperación · W2 cerrado y checkpoint local creado
+# Punto de recuperación · W3.6 cerrado en alcance local/versionado
 
-**W2-B0–B8 completados en alcance local/versionado. W2 técnicamente completado (local). Checkpoint local creado en `develop`.** Base anterior: `1b3ebdafc7be52abf8bb9eacf5e56860e159e696`; checkpoint: `441a199bc9378183ee5e6b4ba288243a96017feb` (`refactor(worker): implement durable background processing and execution safety`). Sin push, merge, despliegues ni cambios posteriores a W2. W3–W6 no autorizados. Próximo paso: autorización explícita para W3 o resolución de bloqueantes GCP en bloque autorizado (W6).
+**Estado:** W2 técnicamente completado; **W3 COMPLETADO en alcance local/versionado** (W3.0–W3.6). Sin push, merge ni despliegues. **W4 no autorizado.**
+**Rama:** `develop` · **HEAD (pre-checkpoint):** `170116a5fb8a1ecf1f44e6d411d5c687384b22ab` · **Checkpoint W2:** `441a199bc9378183ee5e6b4ba288243a96017feb` · **Checkpoint W3:** ver SHA final tras el commit · **Fecha:** 2026-12-22.
 
 ## Avance por bloque
 
 | Bloque | Estado | Evidencia |
 |---|---|---|
-| W2-A.0 Reconciliación W1 | Completado; totales reconciliados en B0 | [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md), [TESTING.md](TESTING.md) |
-| W2-A.1 Matriz de efectos externos | Completado documentalmente | [EXTERNAL_EFFECTS_MATRIX.md](EXTERNAL_EFFECTS_MATRIX.md) |
-| W2-A.2 Política de incertidumbre | Completado documentalmente; decisiones de negocio pendientes de aprobación | [IDEMPOTENCY_AND_RECOVERY.md](IDEMPOTENCY_AND_RECOVERY.md) |
-| W2-A.3 Fencing | Completado documentalmente; sin migraciones creadas | [FENCING_DESIGN.md](FENCING_DESIGN.md) |
-| W2-A.4 Presupuesto y apagado | Completado documentalmente; B1 alinea solo la gracia Docker, B5 sigue pendiente | [EXECUTION_BUDGET.md](EXECUTION_BUDGET.md) |
-| W2-A.5 Límite WhatsApp | Completado documentalmente; límites oficiales Meta no inventados | [WHATSAPP_RATE_LIMITING.md](WHATSAPP_RATE_LIMITING.md) |
-| W2-A.6 Plan incremental y pruebas | Completado documentalmente | [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), [TESTING.md](TESTING.md), [ROLLBACK_PLAN.md](ROLLBACK_PLAN.md) |
-| W2-B0 Cierre de evidencia W1 | Completado en laboratorio aislado | [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md#2-b0--evidencia-de-laboratorio) |
-| W2-B1 Propiedad, configuración y presupuesto de entorno | Completado; sin desplegar a GCP real | [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md#3-b1--propiedad-realtime-health-y-gracia), [EXECUTION_MODES.md](EXECUTION_MODES.md) |
-| W2-B2 · Fencing con columnas existentes | **Completado en laboratorio aislado** (B2.0–B2.9 validación integral con emulador) | [W2_B2_OWNERSHIP_MATRIX.md](W2_B2_OWNERSHIP_MATRIX.md), [W2_B2_FENCING_VALIDATION.md](W2_B2_FENCING_VALIDATION.md) |
-| W2-B3 · Fencing de Bulk y Exportaciones | **Completado en laboratorio aislado** (migración aditiva 66, fencing implementado y validado) | [W2_B3_FENCING_MIGRATION_VALIDATION.md](W2_B3_FENCING_MIGRATION_VALIDATION.md) |
-| W2-B4 · External Effects & Uncertainty | **B4-R6 validado: fault injection con procesos independientes y reinicios reales, recuperación ante pérdida de PostgreSQL posterior a efecto externo, exclusión concurrente por advisory lock, identidad lógica verificada, recuperación segura de WhatsApp/media/exportaciones/GCS/Drive, benchmark 1.233 SQL/min. Clasificación final: COMPLETADO.** | [W2_B4_R6_FINAL_VALIDATION.md](W2_B4_R6_FINAL_VALIDATION.md), [W2_B4_R5_ARTIFACT_SAFETY_VALIDATION.md](W2_B4_R5_ARTIFACT_SAFETY_VALIDATION.md), [W2_B4_R4_AI_EXECUTION_VALIDATION.md](W2_B4_R4_AI_EXECUTION_VALIDATION.md) |
-| W2-B5 · Graceful shutdown, admission control y drenado | **Completado en laboratorio** (lifecycle, admission gate, /ready draining, presupuesto global, orden de cierre, smoke SIGTERM real) | [W2_B5_GRACEFUL_SHUTDOWN_VALIDATION.md](W2_B5_GRACEFUL_SHUTDOWN_VALIDATION.md) |
-| W2-B6 · Cuota centralizada WhatsApp | **B6.4 implementado en laboratorio: migración aditiva 67 (68 total), cuota durable GCRA/token bucket en PostgreSQL, frontera común en outbox/campañas/typed, reservas atómicas, fairness por tenant, 8 pruebas PostgreSQL nuevas (95 total) + 201 suites unit (1958 tests). Clasificación: COMPLETADO (laboratorio).** | [W2_B6_WHATSAPP_QUOTA_VALIDATION.md](W2_B6_WHATSAPP_QUOTA_VALIDATION.md) |
-| W2-B7 · Scheduled execution & reconciliación durable | **B7 completado en alcance local/versionado: gate B5/B6 focalizado, inventario de rutas programables, matriz de entornos, cron versionados para 6 responsabilidades, autenticación documentada, reconciliación durable verificada, decisión realtime GCP documentada como bloqueo de capacidad. Unit 200 suites/1956 tests (2 omitidos sin emulador), postgres 15/94 (1 omitido), frontend 111/675.** | [W2_B7_SCHEDULED_EXECUTION_VALIDATION.md](W2_B7_SCHEDULED_EXECUTION_VALIDATION.md) |
-| W2-B7 | **Completado** (versionado) | [W2_B7_SCHEDULED_EXECUTION_VALIDATION.md](W2_B7_SCHEDULED_EXECUTION_VALIDATION.md) |
-| W2-B8 | **Completado** (local/versionado) | [W2_FINAL_VALIDATION.md](W2_FINAL_VALIDATION.md), [W2_RELEASE_READINESS.md](W2_RELEASE_READINESS.md) |
+| W2-A.0–A.6 · Diseño, matrices, fencing, presupuesto y límites | Completado documentalmente; detalle histórico en W2 | [W2_FINAL_VALIDATION.md](W2_FINAL_VALIDATION.md), [TESTING.md](TESTING.md) |
+| W2-B0/B1 · Propiedad, configuración y presupuesto de entorno | Completado en laboratorio aislado; sin GCP real | [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md), [EXECUTION_MODES.md](EXECUTION_MODES.md) |
+| W2-B2/B3 · Fencing y migraciones aditivas | Completado en laboratorio aislado | [W2_B2_FENCING_VALIDATION.md](W2_B2_FENCING_VALIDATION.md), [W2_B3_FENCING_MIGRATION_VALIDATION.md](W2_B3_FENCING_MIGRATION_VALIDATION.md) |
+| W2-B4 · External effects, incertidumbre y persistencia | Completado en laboratorio; B4-R6 validado | [W2_B4_R6_FINAL_VALIDATION.md](W2_B4_R6_FINAL_VALIDATION.md) |
+| W2-B5 · Graceful shutdown y admission control | Completado en laboratorio | [W2_B5_GRACEFUL_SHUTDOWN_VALIDATION.md](W2_B5_GRACEFUL_SHUTDOWN_VALIDATION.md) |
+| W2-B6 · Cuota centralizada WhatsApp | Completado en laboratorio | [W2_B6_WHATSAPP_QUOTA_VALIDATION.md](W2_B6_WHATSAPP_QUOTA_VALIDATION.md) |
+| W2-B7/B8 · Scheduled execution, reconciliación y cierre | Completado local/versionado | [W2_FINAL_VALIDATION.md](W2_FINAL_VALIDATION.md), [W2_RELEASE_READINESS.md](W2_RELEASE_READINESS.md) |
+| W3.0/W3.1 · Auditoría de wiring y política central de activación | Completado local/versionado | [W3_WIRING_AUDIT.md](W3_WIRING_AUDIT.md), [W3_ACTIVATION_MATRIX.md](W3_ACTIVATION_MATRIX.md), [W3_VALIDATION.md](W3_VALIDATION.md) |
+| W3.2 · Coordinación de inicialización y ciclo de vida | Completado local/versionado | [W3_LIFECYCLE_COORDINATION.md](W3_LIFECYCLE_COORDINATION.md), [W3_LIFECYCLE_VALIDATION.md](W3_LIFECYCLE_VALIDATION.md) |
+| W3.3 · Adaptadores por ID y dispatch post-commit | Completado local/versionado | [W3_EXECUTION_ADAPTERS.md](W3_EXECUTION_ADAPTERS.md), [W3_POST_COMMIT_DISPATCH.md](W3_POST_COMMIT_DISPATCH.md), [W3_ADAPTER_VALIDATION.md](W3_ADAPTER_VALIDATION.md) |
+| W3.4 · Reconciliación, paginación y recuperación | Completado local/versionado; keyset corregido en W3.5-F | [W3_RECONCILIATION_DESIGN.md](W3_RECONCILIATION_DESIGN.md), [W3_RECONCILIATION_VALIDATION.md](W3_RECONCILIATION_VALIDATION.md), [W3_RECONCILIATION_BENCHMARK.md](W3_RECONCILIATION_BENCHMARK.md) |
+| **W3.5 · Validación integral con procesos reales, Docker, PostgreSQL 16, Pub/Sub y fault injection** | **COMPLETADO en alcance local/versionado** | [W3_VALIDATION.md](W3_VALIDATION.md), [W3_RUNTIME_VALIDATION.md](W3_RUNTIME_VALIDATION.md), [W3_DOCKER_SMOKE_VALIDATION.md](W3_DOCKER_SMOKE_VALIDATION.md), [W3_CONCURRENCY_VALIDATION.md](W3_CONCURRENCY_VALIDATION.md), [W3_RUNTIME_BENCHMARK.md](W3_RUNTIME_BENCHMARK.md) |
+| **W3.6 · Revisión independiente, cierre técnico y checkpoint Git** | **COMPLETADO en alcance local/versionado** | [W3_FINAL_VALIDATION.md](W3_FINAL_VALIDATION.md), [W3_RELEASE_READINESS.md](W3_RELEASE_READINESS.md) |
 
-## Hallazgos reconciliados en B0/B1
+## Reconciliación W3.5
 
-- **Pruebas:** la cifra autoritativa final es **198 suites / 1.931 tests unit** + **14 suites / 87 tests PostgreSQL** = **212 suites / 2.018 tests**, 0 fallos, 0 omitidas con el emulador Pub/Sub activo. B0, antes de sumar los 35 tests unitarios de B1, había medido 197 suites / 1.896 unit + 14 suites / 87 PostgreSQL = 211 suites / 1.983 tests. Las cifras históricas de W1/W1.1 quedan como no consolidadas.
-- **Doble escáner realtime confirmado:** B0 midió 120 SQL/min realtime con el worker autónomo (solo relay embebido), ≈480–481/min con el relay dedicado como único escáner y ≈600/min con ambos activos, consistente con la cifra W1.1 de 602. B1 lo reconfirmó en benchmark post-corrección: worker-only 120/879, doble escáner 602/1.365, embebido desactivado 480/1.243 (mediana SQL/min). La hipótesis deja de ser inferencia.
-- **Propiedad realtime corregida en Docker dev/QA/prod:** el worker consume con `REALTIME_EMBEDDED_RELAY_ENABLED=false`; el relay dedicado queda como único escáner continuo. El modo autónomo conserva el relay embebido por defecto (`true`).
-- **Entrypoint dedicado:** `realtime-relay.ts` rechaza `WORKERS_ENABLED=false` o `REALTIME_DURABLE_ENABLED=false` con salida 1 y log `realtime_relay.incompatible_config`; con flags válidos registra `realtime_relay.started` con puerto e intervalo.
-- **Healthchecks:** Compose dev/QA/prod fijan `PORT=8000` en API, worker y relay, coincidiendo con healthchecks/Caddy. El worker registra el puerto efectivo y el estado real del relay embebido en `worker.started`.
-- **Gracia Docker:** `stop_grace_period: 20s` en API, worker y relay > `SHUTDOWN_TIMEOUT_MS=15s`. Esto no implementa B5: el worker todavía no drena la mayoría de las promesas activas ni `/ready` refleja draining.
-- **GCP:** sin cambios funcionales ni de infraestructura; `docs/deploy/deploy-gcp.yml` y `Makefile` conservan sus flags y el relay dedicado en GCP sigue con `min-instances=0` y `--cpu-throttling`, contradicción documentada que B1 no alteró.
+- **Laboratorio aislado:** proyecto Compose `nexo-w35-9f3a-lab`, PostgreSQL 16 en `127.0.0.1:25432`, Pub/Sub en `127.0.0.1:28680`, bases propias y credenciales sintéticas. No se reutilizaron `localhost:5432` ni `localhost:8680`. Retirado al cierre con inventario final en `/tmp/opencode/w35lab/inventory-final.txt`; el stack habitual `nexo-comercial-dev-*` y el contenedor preexistente `nexo-pg` quedaron intactos.
+- **Docker/Make:** smoke completo en copia aislada con imágenes reales, migraciones (68), reinicios, persistencia, seeders y limpieza. Se confirmó que `make dev-up-first` no ejecuta seeders; los seeders se corren con `make dev-db-seed` / `dev-db-reset-seed`. Sin cambios a Compose versionado, Make, `.env` de origen, migraciones, schema ni seeders de producción.
+- **Activación y lifecycle:** topología efectiva verificada con procesos reales (worker autónomo, worker + relay dedicado, API, relay incompatible fail-fast, worker `cloud_tasks` simulado localmente). Señales tempranas capturadas antes de `prisma.connect()`, `/ready` y `/tasks/*` con admission gate, drenado de operaciones activas y timeout con salida 1.
+- **Media post-commit:** `MessageService.sendMedia` (y `sendLegacyMedia` por delegación) despachan el attachment por ID después del commit cuando hay dispatcher; fallo de dispatch queda registrado y recuperable por reconciliador. `persistMessageWithOutbox` conserva la estrategia reconciliador-only.
+- **Defecto corregido en W3.5-F:** el reconciliador usaba `cursor: { id }, skip: 1`, que podía omitir filas elegibles si el cursor cambiaba de estado durante el dispatch. Se reemplazó por keyset real `id > cursor` en todos los tipos y por tupla keyset `(ready_at, phone, tenant_id, generation)` en batch windows, sin `OFFSET`.
+- **Fault injection real:** trabajo durable no desaparece, efectos inciertos no se reenvían automáticamente, escrituras tardías rechazadas, filas terminales no se reejecutan, trabajo elegible se redescubre y aislamiento multi-tenant preservado. Se documentan dos límites observados: respuesta 500 `processing_failed` en duplicado concurrente de `/tasks/process-outbox` (sin duplicar efecto) y timeout de apagado del relay con Pub/Sub caído (código 1), con recuperación durable posterior.
+- **Benchmark real:** mediana principal 782 SQL/min (worker solo), 1.266 (worker + relay con embebido activo, diagnóstico) y 1.146 (worker + relay con embebido desactivado). Reconciliador vacío 581 SQL/min y multi-tenant 1.921 SQL/min; media inmediata 31 ms y recuperación 19 ms. No se declara mejora ni extrapolación a producción.
+- **Gates finales:** Prisma validate/generate/migrate status OK (68 migraciones); backend typecheck/typecheck:test/lint (0 errores, 1 warning preexistente)/build OK; unit backend 204 suites/1.992 tests; PostgreSQL 17 suites/110 tests; frontend typecheck/lint/format:check/build OK y 111 archivos/675 tests; Compose config dev/QA/prod OK; `git diff --check` OK. Total combinado: **2.777 tests**, 0 fallos, 0 omitidos.
+- **Límites:** no se ejecutó validación real en GCP (IAM, Scheduler, Cloud Tasks, Cloud Run, gracia, Cloud SQL) ni se llamó a proveedores reales; no se declara producción lista. La anomalía de apagado del relay bajo Pub/Sub caído y la falta de fairidad estricta por tenant quedan documentadas como riesgos residuales.
 
-## Hallazgos que siguen abiertos
+## Histórico W3.1–W3.4
 
-- `noop`/`processed` en 200 suprimen reintento de Cloud Tasks, incluido error manejado de media (B4).
-- Escrituras tardías sin token/generación en outbox, inbox individual, campaña, bulk, export y media (B2/B3).
-- Worker sin drenado de promesas activas ni `/ready` draining (B5).
-- Límite WhatsApp sin compuerta común y límites oficiales Meta sin verificar (B6).
-- Cron versionados para 6 responsabilidades en GCP (B7); verificación real pendiente.
-- p50/p95/p99 reales, gracia efectiva Cloud Run/Cloud Tasks deadline y estado real de GCP: **Desconocidos**.
-- Laboratorio B0/B1 con Node en host contra PostgreSQL 16 + emulador en contenedores aislados; no se ejecutó la imagen Docker completa ni Compose en runtime.
-- **W2-B4 correctivo (B4-R):** auditoría y contención HTTP 200 aplicadas; gate de persistencia durable clasifica B4 como BLOQUEADO. Validación: 198 suites / 1933 tests unit (0 fallos, 0 omitidos con emulador), lint/typecheck/build OK, compose config OK, prisma validate/generate OK. Se solicita autorización solo para resolver el bloqueo de B4 (migración mínima propuesta), no para B5.
+- W3.1 centralizó la activación en `backend/src/config/activation-policy.ts` (`resolveActivationPlan`) y eliminó alias sin consumidores.
+- W3.2 añadió `backend/src/utils/early-signal-capture.ts` y alineó entrypoints con `ProcessLifecycle`.
+- W3.3 auditó adaptadores por ID (export, bulk, media, inbox, outbox, realtime, campaña) y documentó dispatch post-commit.
+- W3.4 implementó dispatch post-commit de media en `sendMedia`, amplió pruebas PostgreSQL y documentó reconciliación/benchmark; W3.5 corrigió el keyset y completó la validación real.
 
-Detalle completo, comandos reproducibles, matriz de configuración efectiva y benchmark: [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md).
+## Próxima acción
+
+W3 cerrado en alcance local/versionado. Solicitar autorización explícita para **W4** (Coste/señal/métricas). No avanzar automáticamente ni ejecutar acciones de despliegue, merge o push. Ver `W3_RELEASE_READINESS.md` y la sección W3.6-G para el alcance original de W4.

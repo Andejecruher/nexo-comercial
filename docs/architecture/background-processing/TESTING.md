@@ -140,3 +140,33 @@ Scheduled execution, autenticación de tareas internas y reconciliación durable
 - Compose config dev/QA/prod: OK. `git diff --check`: OK.
 - Migraciones incrementales 65→66→67 en PG 16 aislado: OK.
 - Detalle: [W2_FINAL_VALIDATION.md](W2_FINAL_VALIDATION.md).
+
+## W3.2
+
+Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/early-signal-capture.ts` + uso temprano de `ProcessLifecycle` en entrypoints. Señales registradas antes de `prisma.connect()`; readiness solo tras `markReady()`; apagado reutiliza el presupuesto monotónico W2-B5. Validación: `W3_LIFECYCLE_VALIDATION.md`.
+
+## W3.5
+
+Validación integral con laboratorio aislado y procesos reales. Línea base antes de las nuevas pruebas W3.5: unit 203 suites/1.981 tests, PostgreSQL 15 suites/95 tests, frontend 111 archivos/675 tests (combinado 2.751).
+
+- Pruebas nuevas:
+  - `backend/src/__tests__/unit/activation-policy.test.ts` (21 tests en total tras W3.5).
+  - `backend/src/__tests__/unit/early-signal-capture.test.ts` (4 tests).
+  - `backend/src/__tests__/unit/message-service-media-dispatch.test.ts` (5 tests).
+  - `backend/src/__tests__/unit/worker-app.test.ts` (19 tests).
+  - `backend/src/__tests__/unit/process-lifecycle.test.ts` (14 tests).
+  - `backend/src/__tests__/postgres/background-task-reconciler.postgres.test.ts` (10 tests).
+  - `backend/src/__tests__/postgres/message-media-post-commit.postgres.test.ts` (5 tests).
+- Gates finales:
+  - `prisma validate`, `prisma generate`, `prisma migrate status`: OK (68 migraciones).
+  - Backend typecheck, typecheck:test, lint (0 errores; 1 warning preexistente en `prisma.ts:13`), build: OK.
+  - Unit backend: 204 suites / 1.992 tests, 0 fallos, 0 omitidos con emulador.
+  - PostgreSQL: 17 suites / 110 tests, 0 fallos, 0 omitidos.
+  - Frontend: typecheck, lint, format:check, build y Vitest: 111 archivos / 675 tests, 0 fallos.
+  - Compose config dev/QA/prod: OK.
+  - `git diff --check`: OK.
+  - Total combinado: 2.777 tests.
+- Laboratorio: PostgreSQL 16 aislado en `127.0.0.1:25432`, Pub/Sub en `127.0.0.1:28680`; no se reutilizaron `localhost:5432` ni `localhost:8680`. Retirado al cierre con inventario en `/tmp/opencode/w35lab/inventory-final.txt`.
+- Docker/Make: `make dev-up-first` construye y levanta; no ejecuta seeders. Seeders mediante `make dev-db-seed` / `make dev-db-reset-seed` (`prisma:seed:all`). Smoke completo y limpieza documentados en `W3_DOCKER_SMOKE_VALIDATION.md`.
+- Runtime y fault injection: `W3_RUNTIME_VALIDATION.md` y `W3_CONCURRENCY_VALIDATION.md`.
+- Benchmark: `W3_RUNTIME_BENCHMARK.md`.

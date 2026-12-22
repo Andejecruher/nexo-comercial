@@ -91,3 +91,12 @@ Categorías estables B1 (medianas): bulk 295, transacciones 166, outbox 60, camp
 ## W2-B7
 
 Scheduled execution, autenticación de tareas internas y reconciliación durable documentados en `W2_B7_SCHEDULED_EXECUTION_VALIDATION.md`. Configuración versionada añadida en `deploy-infrastructure.sh` y `docs/deploy/deploy-gcp.yml`.
+
+## W3.5
+
+Benchmark de runtime con procesos reales, PostgreSQL 16 aislado y Pub/Sub emulador. Evidencia completa en `W3_RUNTIME_BENCHMARK.md`.
+
+- Principal (3 escenarios × 3 repeticiones × 60 s): worker solo 782 SQL/min mediana; worker + relay con embebido activo 1.266 SQL/min (diagnóstico); worker + relay con embebido desactivado 1.146 SQL/min. Realtime: 120, 600 y 480 SQL/min respectivamente.
+- Extra: reconciliador vacío 581 SQL/min (61 ciclos, latencia mediana 4 ms); multi-tenant 1.921 SQL/min (450 intentos/efectos, 0 pendientes); media inmediata 31 ms (`processed`), duplicada 2 ms (`noop`), recuperación 19 ms.
+- Comparación con W2: W3.5 worker solo 782 vs W2-B1 879; worker + relay con embebido desactivado 1.146 vs 1.243. No se declara mejora ni regresión nueva; la comparación no es estrictamente equivalente por cambios previos de fencing/forma de consulta.
+- Límites: tablas vacías o backlog sintético, sin proveedores reales ni GCP real; no se declaran p50/p95/p99 de producción ni SLA.

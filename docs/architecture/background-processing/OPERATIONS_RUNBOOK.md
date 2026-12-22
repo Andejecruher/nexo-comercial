@@ -20,3 +20,17 @@
 ## W2-B7
 
 Scheduled execution, autenticación de tareas internas y reconciliación durable documentados en `W2_B7_SCHEDULED_EXECUTION_VALIDATION.md`. Configuración versionada añadida en `deploy-infrastructure.sh` y `docs/deploy/deploy-gcp.yml`.
+
+## W3.2
+
+Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/early-signal-capture.ts` + uso temprano de `ProcessLifecycle` en entrypoints. Señales registradas antes de `prisma.connect()`; readiness solo tras `markReady()`; apagado reutiliza el presupuesto monotónico W2-B5. Validación: `W3_LIFECYCLE_VALIDATION.md`.
+
+## W3.5
+
+- Laboratorio aislado: `nexo-w35-9f3a-lab` (PostgreSQL 16 en `127.0.0.1:25432`, Pub/Sub en `127.0.0.1:28680`), bases y credenciales sintéticas. No reutilizar `localhost:5432` ni `localhost:8680`; verificar propiedad/aislamiento antes de usarlos.
+- Retiro final: solo recursos `nexo-w35-9f3a-lab-*`; inventario en `/tmp/opencode/w35lab/inventory-final.txt`. El stack habitual `nexo-comercial-dev-*` y el contenedor preexistente `nexo-pg` quedaron intactos.
+- Bootstrap Docker/Make: `make dev-up-first` construye y levanta, pero no ejecuta seeders. Seeders mediante `make dev-db-seed` / `make dev-db-reset-seed` (`prisma:seed:all`). `make smoke` valida Compose dev/QA/prod + Caddyfile.
+- Readiness y draining: `/ready` 200 solo tras inicialización; durante draining sobre conexión existente responde 503/`Retry-After: 5`; una conexión nueva puede recibir `ECONNREFUSED` porque `healthServer.close()` deja de escuchar. `/tasks/*` no admite nuevas tareas en draining.
+- SIGTERM: worker en reposo 29 ms, API 37 ms, relay 21 ms; worker con operación activa 4.414 ms y exit 0; timeout forzado sale 1. Señales repetidas registran `worker.shutdown_signal_ignored`.
+- Anomalía documentada: relay dedicado con Pub/Sub caído no completó apagado limpio y salió por timeout (código 1, ~10 s); el trabajo durable se recuperó al volver el broker.
+- Concurrencia/fault injection y benchmark: `W3_CONCURRENCY_VALIDATION.md` y `W3_RUNTIME_BENCHMARK.md`.

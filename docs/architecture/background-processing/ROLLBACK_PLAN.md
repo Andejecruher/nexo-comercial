@@ -66,3 +66,17 @@ Rollback: revertir código primero; conservar columnas nullable y objetos extern
 - Rollback de Scheduler (B7): pausar/eliminar solo jobs creados identificados.
 - Limitación explícita: no se declara seguro el rollback hacia un consumidor que puede repetir efectos inciertos sin conservar las protecciones nuevas (fencing + incertidumbre).
 - Detalle: [W2_FINAL_VALIDATION.md](W2_FINAL_VALIDATION.md) §12–13 y [W2_RELEASE_READINESS.md](W2_RELEASE_READINESS.md).
+
+## W3.2
+
+Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/early-signal-capture.ts` + uso temprano de `ProcessLifecycle` en entrypoints. Señales registradas antes de `prisma.connect()`; readiness solo tras `markReady()`; apagado reutiliza el presupuesto monotónico W2-B5. Validación: `W3_LIFECYCLE_VALIDATION.md`.
+
+## W3.5
+
+- No se crearon migraciones ni se modificó `schema.prisma`; el rollback es de código/configuración primero.
+- Revertir la corrección de keyset (`id > cursor` y batch windows por tupla) solo si se demuestra necesidad, conservando filas durables y sin borrar colas.
+- Revertir el dispatch post-commit de media en `sendMedia` conservando el attachment durable; el reconciliador sigue recuperando trabajo pendiente.
+- Revertir cambios de lifecycle/activación solo con captura temprana y presupuesto conservador; no liberar claims con efectos en vuelo.
+- No se modificaron seeders de producción, permisos comerciales, topología Docker/GCP ni Make.
+- Laboratorio aislado retirado al cierre; solo se eliminaron recursos `nexo-w35-9f3a-lab-*`; inventario en `/tmp/opencode/w35lab/inventory-final.txt`.
+- Validación: [W3_RUNTIME_VALIDATION.md](W3_RUNTIME_VALIDATION.md), [W3_DOCKER_SMOKE_VALIDATION.md](W3_DOCKER_SMOKE_VALIDATION.md), [W3_CONCURRENCY_VALIDATION.md](W3_CONCURRENCY_VALIDATION.md), [W3_RUNTIME_BENCHMARK.md](W3_RUNTIME_BENCHMARK.md).

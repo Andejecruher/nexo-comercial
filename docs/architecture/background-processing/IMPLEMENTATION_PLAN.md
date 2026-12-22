@@ -1,6 +1,6 @@
 # Plan por fases · W2-A diseñado, W2-B0/W2-B1 ejecutados
 
-**Estado:** W0/W1/W1.1/W2-A/W2-B0…W2-B8 completados en alcance local/versionado. W2 técnicamente completado (local). W3–W6 no autorizados.
+**Estado:** W0/W1/W1.1/W2-A/W2-B0…W2-B8 y W3.0–W3.6 completados en alcance local/versionado. W2 y W3 técnicamente completados (local). W4–W6 no autorizados.
 
 ## 1. Estado de fases
 
@@ -11,7 +11,7 @@
 | W2-B0 | Completada en laboratorio aislado | Evidencia de pruebas reconciliada (211 suites / 1.983 tests en B0; final post-B1 212 suites / 2.018 tests) y benchmark base con etiquetas de flags; ver [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md). |
 | W2-B1 | Completada en laboratorio; sin despliegue real | Propiedad realtime única en Docker dev/QA/prod, validación de flags del relay dedicado, puertos health coherentes y gracia Docker 20 s; ver [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md). |
 | W2-B2–B8 | **No autorizados** | Cambios pequeños y verificables de la §2. |
-| W3 · Separar wiring y adaptadores | Futuro | Mantener contratos y procesadores; validar flags. |
+| W3 · Separar wiring y adaptadores | Completado local/versionado | Activación canónica, lifecycle, señales tempranas, adaptadores por ID, despacho post-commit de media, reconciliación/paginación durables, validación integral y cierre. Ver `W3_FINAL_VALIDATION.md`, `W3_RELEASE_READINESS.md`. |
 | W4 · Coste/señal/métricas | Futuro | Optimizar polling/bulk/relay con mediciones comparables. |
 | W5 · SaaS/equidad ampliada | Futuro | Revisar capabilities/scopes y aislamiento entre tenants. |
 | W6 · Integración/despliegue | Futuro | Smoke Docker/seed/GCP con entorno autorizado. |

@@ -132,3 +132,16 @@ Implementación: `backend/src/ai/security/tool-effect-classification.ts` (`maxAd
 ## W2-B7
 
 Configuración versionada de cron y autenticación de tareas internas documentada en `W2_B7_SCHEDULED_EXECUTION_VALIDATION.md`. No se modificaron presupuestos de ejecución ni límites de cuota.
+
+## W3.2
+
+Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/early-signal-capture.ts` + uso temprano de `ProcessLifecycle` en entrypoints. Señales registradas antes de `prisma.connect()`; readiness solo tras `markReady()`; apagado reutiliza el presupuesto monotónico W2-B5. Validación: `W3_LIFECYCLE_VALIDATION.md`.
+
+## W3.5
+
+- Señales tempranas validadas con procesos reales: SIGTERM durante startup se captura antes de `prisma.connect()` y el proceso sale limpiamente (worker 63 ms, API 89 ms, relay 58 ms).
+- Budget efectivo observado: worker en reposo 29 ms, API 37 ms, relay 21 ms; worker con operación activa 4.414 ms y exit 0; agotamiento de presupuesto (`SHUTDOWN_TIMEOUT_MS=2000`) sale 1.
+- Worker con operación activa mantuvo el lock 6.151 ms y la operación terminó en 5.182 ms; `activeFinishedBeforeExit:true`, `worker.stopped` con `activeRemaining:0`.
+- Relay con ciclo activo salió 22 ms después de liberar el lock; `realtime_relay.stopped:true`.
+- Límite observado: relay con Pub/Sub caído no completó apagado limpio dentro del presupuesto y salió por timeout (código 1, ~10.021 ms). El trabajo durable se recuperó al volver el broker.
+- No se fijan SLA numéricos nuevos ni se declara gracia Cloud Run verificada.
