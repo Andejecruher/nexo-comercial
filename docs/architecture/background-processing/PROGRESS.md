@@ -1,7 +1,7 @@
 # Punto de recuperación · W3.6 cerrado en alcance local/versionado
 
 **Estado:** W2 técnicamente completado; **W3 COMPLETADO en alcance local/versionado** (W3.0–W3.6). Sin push, merge ni despliegues. **W4 no autorizado.**
-**Rama:** `develop` · **HEAD (pre-checkpoint):** `170116a5fb8a1ecf1f44e6d411d5c687384b22ab` · **Checkpoint W2:** `441a199bc9378183ee5e6b4ba288243a96017feb` · **Checkpoint W3:** ver SHA final tras el commit · **Fecha:** 2026-12-22.
+**Rama:** `develop` · **HEAD (pre-checkpoint):** `170116a5fb8a1ecf1f44e6d411d5c687384b22ab` · **Checkpoint W2:** `441a199bc9378183ee5e6b4ba288243a96017feb` · **Checkpoint W3:** `55d8f84d1dc2f8ac96c84719933e1fdc29474ff5` · **Fecha:** 2026-12-22.
 
 ## Avance por bloque
 

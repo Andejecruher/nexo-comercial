@@ -1,7 +1,7 @@
 # W3_RELEASE_READINESS.md — Preparación de release W3
 
 **Estado:** W3 COMPLETADO en alcance local/versionado. Sin push, merge ni despliegue.
-**Rama:** `develop` · **HEAD:** `170116a5fb8a1ecf1f44e6d411d5c687384b22ab` (pre-checkpoint) → ver checkpoint final.
+**Rama:** `develop` · **Checkpoint W3:** `55d8f84d1dc2f8ac96c84719933e1fdc29474ff5`.
 **Fecha:** 2026-12-22.
 
 ## 1. Resumen arquitectónico final
@@ -93,7 +93,7 @@ W3 consolidó el wiring, la activación, el ciclo de vida, los adaptadores por I
 - Rama: `develop`.
 - Checkpoint W2: `441a199bc9378183ee5e6b4ba288243a96017feb`.
 - HEAD pre-W3.6: `170116a5fb8a1ecf1f44e6d411d5c687384b22ab`.
-- Checkpoint W3: ver SHA final tras el commit (sección 12 del reporte final).
+- Checkpoint W3: `55d8f84d1dc2f8ac96c84719933e1fdc29474ff5` (commit `docs(background-processing): add W3 validation and release readiness`).
 - 68 migraciones intactas.
 - `schema.prisma` sin cambios.
 
