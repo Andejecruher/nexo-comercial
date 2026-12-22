@@ -15,7 +15,8 @@ import { BulkActionSchema, BULK_PERMISSIONS, type BulkAction } from './bulk-acti
 const log = createStructuredLogger('bulk-worker');
 export const BULK_CHUNK_SIZE = 10;
 export const BULK_CRON_CHUNK_SIZE = 100;
-export const BULK_INTERVAL_MS = 1000;
+export const BULK_INTERVAL_MS = 1000; // cooldown mínimo entre lotes (sin cambios)
+export const BULK_POLL_INTERVAL_MS = 5000; // intervalo de polling en reposo (W4.3-R3)
 
 /** No automatic replay of uncertain side effects after process loss. MessageService
  * also receives a stable per-item idempotency key and dispatches via its existing outbox. */
@@ -190,7 +191,7 @@ export class BulkActionWorker {
           });
         })
         .finally(() => {
-          if (!this.stopped) this.timer = setTimeout(run, BULK_INTERVAL_MS);
+          if (!this.stopped) this.timer = setTimeout(run, BULK_POLL_INTERVAL_MS);
         });
     };
     run();
