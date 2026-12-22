@@ -22,6 +22,9 @@ import type { Socket } from 'net';
 import swaggerUi from 'swagger-ui-express';
 
 import { env } from './config/env.config';
+import { initProcessLifecycle } from './utils/process-lifecycle';
+import { createEarlySignalCapture } from './utils/early-signal-capture';
+import { resolveActivationPlan } from './config/activation-policy';
 import { createSwaggerSpec } from './config/swagger.config';
 import { errorHandler } from './middlewares/errorHandler';
 import { createPubSubPushAuthMiddleware } from './middlewares/pubsub-push-auth.middleware';
@@ -50,8 +53,12 @@ import { registerRoutes } from './routes';
 import { createPubSubRouter } from './routes/pubsub.routes';
 
 // ── Instancias de infraestructura ────────────────────────────────────────────
+const lifecycle = initProcessLifecycle(env.SHUTDOWN_TIMEOUT_MS);
+const earlySignals = createEarlySignalCapture(lifecycle);
+
 const prisma = new PrismaService();
 const port = env.PORT;
+const activation = resolveActivationPlan('api', env);
 
 // ── Aplicación Express ────────────────────────────────────────────────────────
 const app = express();
@@ -152,6 +159,8 @@ app.use(errorHandler);
 
 // ── Arranque ──────────────────────────────────────────────────────────────────
 async function start(): Promise<void> {
+  lifecycle.markStarting();
+
   await prisma.connect();
 
   const reconciliation = await reconcilePendingBackgroundTasks(prisma, routeRuntime.taskDispatcher);
@@ -172,7 +181,7 @@ async function start(): Promise<void> {
   });
 
   const adminSocketTenantLookup = createTenantMembershipLookup(prisma);
-  const websocketGateway = env.WS_ENABLED
+  const websocketGateway = activation.webSocketGateway
     ? await WebsocketGatewayService.create(httpServer, {
       corsOrigin: env.WS_CORS_ORIGIN || env.CORS_ORIGIN,
       path: env.WS_PATH,
@@ -251,52 +260,55 @@ async function start(): Promise<void> {
   const shutdown = (signal: NodeJS.Signals): void => {
     if (isShuttingDown) {
       console.warn(`[Shutdown] Señal ${signal} ignorada; cierre ya en progreso.`);
+      if (lifecycle.remainingMs() <= 0) process.exit(1);
       return;
     }
     isShuttingDown = true;
 
     console.log(`\n[Shutdown] Señal ${signal} recibida. Cerrando servidor...`);
 
-    const forceExit = setTimeout(() => {
-      console.error('[Shutdown] Timeout esperando cierre; destruyendo conexiones activas.');
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-      process.exit(1);
-    }, env.SHUTDOWN_TIMEOUT_MS);
-    forceExit.unref();
+    void lifecycle
+      .shutdown(signal, async (deadline: number) => {
+        const forceExit = setTimeout(() => {
+          console.error('[Shutdown] Timeout esperando cierre; destruyendo conexiones activas.');
+          for (const socket of sockets) {
+            socket.destroy();
+          }
+          process.exit(1);
+        }, Math.max(1, deadline - performance.now()));
+        forceExit.unref();
 
-    Promise.resolve()
-      .then(() => {
-        console.log('[Shutdown] Cerrando WebSocket gateway...');
-        websocketGateway?.dispose();
-      })
-      .then(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            console.log('[Shutdown] Cerrando servidor HTTP...');
+        try {
+          console.log('[Shutdown] Cerrando WebSocket gateway...');
+          websocketGateway?.dispose();
+          console.log('[Shutdown] Cerrando servidor HTTP...');
+          await new Promise<void>((resolve, reject) => {
             httpServer.close((error) => {
               if (error) reject(error);
               else resolve();
             });
-          }),
-      )
-      .then(() => realtimeSubscriber?.dispose())
-      .then(() => prisma.disconnect())
+          });
+          await realtimeSubscriber?.dispose();
+          await prisma.disconnect();
+          clearTimeout(forceExit);
+          console.log('[Shutdown] Servidor cerrado limpiamente.');
+        } catch (err: unknown) {
+          clearTimeout(forceExit);
+          console.error('[Shutdown] Error durante el cierre:', err);
+          throw err;
+        }
+      })
       .then(() => {
-        clearTimeout(forceExit);
-        console.log('[Shutdown] Servidor cerrado limpiamente.');
         process.exit(0);
       })
-      .catch((err: unknown) => {
-        clearTimeout(forceExit);
-        console.error('[Shutdown] Error durante el cierre:', err);
+      .catch(() => {
         process.exit(1);
       });
   };
 
-  process.once('SIGTERM', () => shutdown('SIGTERM'));
-  process.once('SIGINT', () => shutdown('SIGINT'));
+  earlySignals.registerShutdown((signal) => shutdown(signal as NodeJS.Signals));
+  lifecycle.markReady();
+  earlySignals.replay();
 }
 
 // Global process error handlers — must be registered before start() so that

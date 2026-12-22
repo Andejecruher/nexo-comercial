@@ -13,7 +13,18 @@ export type BackgroundTaskReconciliationResult = {
 
 type IdRow = { id: string };
 type PageFetcher = (cursor: string | undefined, take: number) => Promise<IdRow[]>;
-type BatchWindowRow = { phone: string; generation: number; ready_at: Date };
+type BatchWindowRow = {
+  tenant_id: string;
+  phone: string;
+  generation: number;
+  ready_at: Date;
+};
+type BatchWindowCursor = {
+  tenantId: string;
+  phone: string;
+  generation: number;
+  readyAt: Date;
+};
 
 export function reconcilePendingBackgroundTasks(
   prisma: PrismaService,
@@ -53,11 +64,13 @@ async function reconcilePendingBackgroundTasksInner(
           reconcileType(
             (cursor, take) =>
               prisma.campaign.findMany({
-                where: { status: { in: ['queued', 'running', 'needs_review'] } },
+                where: {
+                  status: { in: ['queued', 'running', 'needs_review'] },
+                  ...(cursor ? { id: { gt: cursor } } : {}),
+                },
                 select: { id: true },
                 orderBy: { id: 'asc' },
                 take,
-                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
               }),
             (id) => dispatcher.dispatchCampaign!(id),
             maxPerType,
@@ -77,11 +90,11 @@ async function reconcilePendingBackgroundTasksInner(
                 OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
               },
             ],
+            ...(cursor ? { id: { gt: cursor } } : {}),
           },
           select: { id: true },
           orderBy: { id: 'asc' },
           take,
-          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         }),
       (id) => dispatcher.dispatchInboxEvent(id),
       maxPerType,
@@ -102,11 +115,11 @@ async function reconcilePendingBackgroundTasksInner(
                 OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
               },
             ],
+            ...(cursor ? { id: { gt: cursor } } : {}),
           },
           select: { id: true },
           orderBy: { id: 'asc' },
           take,
-          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         }),
       (id) => dispatcher.dispatchOutboxEvent(id),
       maxPerType,
@@ -127,11 +140,11 @@ async function reconcilePendingBackgroundTasksInner(
                 OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
               },
             ],
+            ...(cursor ? { id: { gt: cursor } } : {}),
           },
           select: { id: true },
           orderBy: { id: 'asc' },
           take,
-          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         }),
       (id) => dispatcher.dispatchRealtimeEvent(id),
       maxPerType,
@@ -143,11 +156,13 @@ async function reconcilePendingBackgroundTasksInner(
           reconcileType(
             (cursor, take) =>
               prisma.exportJob.findMany({
-                where: { status: 'queued' },
+                where: {
+                  status: 'queued',
+                  ...(cursor ? { id: { gt: cursor } } : {}),
+                },
                 select: { id: true },
                 orderBy: { id: 'asc' },
                 take,
-                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
               }),
             (id) => dispatcher.dispatchExportJob!(id),
             maxPerType,
@@ -160,11 +175,13 @@ async function reconcilePendingBackgroundTasksInner(
           reconcileType(
             (cursor, take) =>
               prisma.conversationBulkJob.findMany({
-                where: { items: { some: { status: 'pending' } } },
+                where: {
+                  items: { some: { status: 'pending' } },
+                  ...(cursor ? { id: { gt: cursor } } : {}),
+                },
                 select: { id: true },
                 orderBy: { id: 'asc' },
                 take,
-                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
               }),
             (id) => dispatcher.dispatchBulkJob!(id),
             maxPerType,
@@ -182,11 +199,11 @@ async function reconcilePendingBackgroundTasksInner(
                   nextAttemptAt: { lte: now },
                   attempts: { lt: 5 },
                   messageId: { not: null },
+                  ...(cursor ? { id: { gt: cursor } } : {}),
                 },
                 select: { id: true },
                 orderBy: { id: 'asc' },
                 take,
-                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
               }),
             (id) => dispatcher.dispatchMediaAttachment!(id),
             maxPerType,
@@ -213,30 +230,36 @@ async function reconcileBatchWindows(
   pageSize: number,
   now: Date,
 ): Promise<BackgroundTaskReconciliationResult> {
-  let offset = 0;
+  let cursor: BatchWindowCursor | undefined;
   let attempted = 0;
   let failed = 0;
 
   while (attempted < maxItems) {
     const remaining = maxItems - attempted;
     const currentPageSize = Math.min(pageSize, remaining);
+    const cursorCondition = cursor
+      ? Prisma.sql`WHERE (ready_at, phone, tenant_id, generation) > (${cursor.readyAt}::timestamptz, ${cursor.phone}, ${cursor.tenantId}::uuid, ${cursor.generation})`
+      : Prisma.empty;
     const rows = await prisma.$queryRaw<BatchWindowRow[]>(Prisma.sql`
-      SELECT phone, batch_generation AS generation, batch_ready_at AS ready_at
-      FROM batch_windows
-      WHERE batch_ready_at <= ${now}
-        AND NOT EXISTS (
-          SELECT 1 FROM batch_window_claims
-          WHERE batch_window_claims.tenant_id = batch_windows.tenant_id
-            AND batch_window_claims.phone = batch_windows.phone
-            AND batch_window_claims.batch_generation = batch_windows.batch_generation
-            AND batch_window_claims.completed_at IS NOT NULL
-        )
-      UNION ALL
-      SELECT phone, batch_generation AS generation, claim_lease_until AS ready_at
-      FROM batch_window_claims WHERE completed_at IS NULL AND claim_lease_until <= ${now}
-      ORDER BY ready_at ASC, phone ASC
+      SELECT tenant_id, phone, generation, ready_at
+      FROM (
+        SELECT tenant_id, phone, batch_generation AS generation, batch_ready_at AS ready_at
+        FROM batch_windows
+        WHERE batch_ready_at <= ${now}
+          AND NOT EXISTS (
+            SELECT 1 FROM batch_window_claims
+            WHERE batch_window_claims.tenant_id = batch_windows.tenant_id
+              AND batch_window_claims.phone = batch_windows.phone
+              AND batch_window_claims.batch_generation = batch_windows.batch_generation
+              AND batch_window_claims.completed_at IS NOT NULL
+          )
+        UNION ALL
+        SELECT tenant_id, phone, batch_generation AS generation, claim_lease_until AS ready_at
+        FROM batch_window_claims WHERE completed_at IS NULL AND claim_lease_until <= ${now}
+      ) eligible
+      ${cursorCondition}
+      ORDER BY ready_at ASC, phone ASC, tenant_id ASC, generation ASC
       LIMIT ${currentPageSize + 1}
-      OFFSET ${offset}
     `);
 
     const page = rows.slice(0, currentPageSize);
@@ -257,7 +280,13 @@ async function reconcileBatchWindows(
     if (attempted >= maxItems) {
       return { attempted, failed, capped: true };
     }
-    offset += page.length;
+    const last = page[page.length - 1];
+    cursor = {
+      tenantId: last.tenant_id,
+      phone: last.phone,
+      generation: last.generation,
+      readyAt: last.ready_at,
+    };
   }
 
   return { attempted, failed, capped: true };

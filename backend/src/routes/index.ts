@@ -12,6 +12,7 @@ import {
 import { Router, type Express, type Request, type Response } from 'express';
 
 import { env } from '../config/env.config';
+import { isAdmissionOpen } from '../utils/process-lifecycle';
 import { AnalyticsController } from '../controllers/analytics.controller';
 import { ConversationsController } from '../controllers/conversations.controller';
 import { HandoverController } from '../controllers/handover.controller';
@@ -273,6 +274,8 @@ export function registerRoutes(
     deps.prisma,
     whatsappProvider,
     ticketService,
+    undefined,
+    taskDispatcher,
   );
 
   // ── Controllers ────────────────────────────────────────────────────────────
@@ -386,6 +389,7 @@ export function registerRoutes(
   app.get('/ready', (_req: Request, res: Response): void => {
     void (async () => {
       const checks: Record<string, 'ok' | 'error'> = {};
+      const admissionOpen = isAdmissionOpen();
 
       try {
         await deps.prisma.$queryRaw`SELECT 1`;
@@ -394,9 +398,9 @@ export function registerRoutes(
         checks.postgres = 'error';
       }
 
-      const healthy = Object.values(checks).every((v) => v === 'ok');
+      const healthy = admissionOpen && Object.values(checks).every((v) => v === 'ok');
       res.status(healthy ? 200 : 503).json({
-        status: healthy ? 'ok' : 'degraded',
+        status: !admissionOpen ? 'draining' : healthy ? 'ok' : 'degraded',
         checks,
         ts: new Date().toISOString(),
       });

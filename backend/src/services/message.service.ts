@@ -38,6 +38,7 @@ import { AppError } from '../utils/app-error';
 import { eventBus } from './events/event-bus.service';
 import { OutboxProcessorService } from './events/outbox-processor.service';
 import { RealtimeNotifier } from './realtime/realtime-notifier.service';
+import type { BackgroundTaskDispatcher } from './tasks/cloud-tasks-dispatcher.service';
 import {
   ConversationRealtimeAction,
   CriticalEventType,
@@ -89,6 +90,7 @@ export class MessageService {
     private readonly whatsappProvider?: WhatsAppProvider,
     private readonly ticketService?: TicketService,
     private readonly audioTranscoder: AudioTranscoder = new FfmpegAudioTranscoder(),
+  private readonly taskDispatcher?: BackgroundTaskDispatcher,
   ) {}
 
   async sendMedia(
@@ -158,6 +160,7 @@ export class MessageService {
       },
     };
     const ticketId = await this.resolveActiveTicketId(input.conversationId);
+    let pendingAttachmentId: string | undefined;
     const message = await withRealtimeTransaction(
       this.prisma,
       this.realtimeNotifier,
@@ -196,7 +199,7 @@ export class MessageService {
             },
           },
         });
-        await tx.attachment.create({
+        const attachment = await tx.attachment.create({
           data: {
             tenantId: requireTenantId(),
             messageId: created.id,
@@ -210,6 +213,7 @@ export class MessageService {
             uploadedBy: input.senderId,
           },
         });
+      pendingAttachmentId = attachment.id;
         await tx.outboxEvent.create({
           data: {
             tenantId: requireTenantId(),
@@ -249,6 +253,17 @@ export class MessageService {
       conv.id,
       context,
     );
+    const dispatcher = this.taskDispatcher;
+    if (dispatcher && pendingAttachmentId) {
+      try {
+        await dispatcher.dispatchMediaAttachment?.(pendingAttachmentId);
+      } catch (error) {
+        console.warn('[MessageService] media dispatch failed, recoverable by reconciler', {
+          attachmentId: pendingAttachmentId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     return { message, isReplay: false };
   }
 

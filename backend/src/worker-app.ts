@@ -66,6 +66,7 @@ type WorkerAppDependencies = {
   reconcileBackgroundTasks: () => Promise<BackgroundTaskReconciliationResult>;
   healthMetadata: Record<string, unknown>;
   isAdmissionOpen?: () => boolean;
+  trackOperation?: <T>(name: string, operation: Promise<T>) => Promise<T>;
 };
 
 function sendLiveness(res: Response, healthMetadata: Record<string, unknown>): void {
@@ -107,40 +108,71 @@ export function createWorkerApp(deps: WorkerAppDependencies): Express {
     next();
   });
 
+  const track = <T>(name: string, operation: () => Promise<T>): Promise<T> => {
+    const promise = Promise.resolve().then(operation);
+    return deps.trackOperation ? deps.trackOperation(name, promise) : promise;
+  };
+
   // Authentication is enforced by private Cloud Run ingress plus IAM/OIDC.
   // Cloud Tasks retries every non-2xx response, including the 4xx responses below.
-  registerTaskRoute(app, '/tasks/process-inbox', (id) => deps.inboxProcessor.processEventById(id));
+  registerTaskRoute(app, '/tasks/process-inbox', (id) =>
+    track('task:process-inbox', () => deps.inboxProcessor.processEventById(id)),
+  );
   registerTaskRoute(app, '/tasks/process-outbox', (id) =>
-    deps.outboxProcessor.processEventById(id),
+    track('task:process-outbox', () => deps.outboxProcessor.processEventById(id)),
   );
   registerBatchTaskRoute(app, (phone, generation) =>
-    deps.inboxProcessor.processBatch(phone, generation),
+    track('task:process-batch', () => deps.inboxProcessor.processBatch(phone, generation)),
   );
   registerTaskRoute(app, '/tasks/notifications', (id) =>
-    deps.realtimeRelay
-      ? deps.realtimeRelay.processEventById(id)
-      : Promise.reject(new Error('Durable realtime relay is disabled')),
+    track('task:notifications', () =>
+      deps.realtimeRelay
+        ? deps.realtimeRelay.processEventById(id)
+        : Promise.reject(new Error('Durable realtime relay is disabled')),
+    ),
   );
   if (deps.exportProcessor) {
-    registerTaskRoute(app, '/tasks/export', (id) => deps.exportProcessor!.processJobById(id));
-  }
-  if (deps.processBulkJob) {
-    registerTaskRoute(app, '/tasks/process-bulk-job', (id) => deps.processBulkJob!(id));
-  }
-  if (deps.processMedia) {
-    registerTaskRoute(app, '/tasks/process-media', (id) => deps.processMedia!(id));
-  }
-  if (deps.campaignProcessor) {
-    registerTaskRoute(app, '/tasks/process-campaign', (id) =>
-      deps.campaignProcessor!.processBatch(id),
+    const exportProcessor = deps.exportProcessor;
+    registerTaskRoute(app, '/tasks/export', (id) =>
+      track('task:export', () => exportProcessor.processJobById(id)),
     );
   }
-  registerCronRoute(app, '/tasks/cron/sync-media', deps.syncMedia);
-  registerCronRoute(app, '/tasks/cron/sync-delivery-status', deps.syncDeliveryStatus);
-  registerCronRoute(app, '/tasks/cron/process-bulk-actions', deps.processBulkActions);
-  registerCronRoute(app, '/tasks/cron/cleanup-exports', deps.cleanupExports);
-  registerCronRoute(app, '/tasks/cron/reconcile-care-mode', deps.reconcileCareMode);
-  registerReconcileRoute(app, deps.reconcileBackgroundTasks);
+  if (deps.processBulkJob) {
+    const processBulkJob = deps.processBulkJob;
+    registerTaskRoute(app, '/tasks/process-bulk-job', (id) =>
+      track('task:process-bulk-job', () => processBulkJob(id)),
+    );
+  }
+  if (deps.processMedia) {
+    const processMedia = deps.processMedia;
+    registerTaskRoute(app, '/tasks/process-media', (id) =>
+      track('task:process-media', () => processMedia(id)),
+    );
+  }
+  if (deps.campaignProcessor) {
+    const campaignProcessor = deps.campaignProcessor;
+    registerTaskRoute(app, '/tasks/process-campaign', (id) =>
+      track('task:process-campaign', () => campaignProcessor.processBatch(id)),
+    );
+  }
+  registerCronRoute(app, '/tasks/cron/sync-media', () =>
+    track('cron:sync-media', deps.syncMedia),
+  );
+  registerCronRoute(app, '/tasks/cron/sync-delivery-status', () =>
+    track('cron:sync-delivery-status', deps.syncDeliveryStatus),
+  );
+  registerCronRoute(app, '/tasks/cron/process-bulk-actions', () =>
+    track('cron:process-bulk-actions', deps.processBulkActions),
+  );
+  registerCronRoute(app, '/tasks/cron/cleanup-exports', () =>
+    track('cron:cleanup-exports', deps.cleanupExports),
+  );
+  registerCronRoute(app, '/tasks/cron/reconcile-care-mode', () =>
+    track('cron:reconcile-care-mode', deps.reconcileCareMode),
+  );
+  registerReconcileRoute(app, () =>
+    track('task:reconcile', deps.reconcileBackgroundTasks),
+  );
 
   return app;
 }

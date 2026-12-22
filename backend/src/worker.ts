@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import {
   DELIVERY_STATUS_CRON_RECONCILE_BATCH_SIZE,
   DeliveryStatusService,
@@ -18,7 +19,9 @@ import { CampaignWorkerService } from './services/campaigns/campaign-worker.serv
 import { WhatsAppQuotaService } from './services/whatsapp/whatsapp-quota.service';
 import { logLlmSdkReadiness } from './ai/health/llm-sdk.readiness';
 import { env } from './config/env.config';
+import { resolveActivationPlan } from './config/activation-policy';
 import { initProcessLifecycle, getProcessLifecycle } from './utils/process-lifecycle';
+import { createEarlySignalCapture } from './utils/early-signal-capture';
 import { runAsSystem, runWithTenant } from './database/tenant-context';
 import { InboxProcessorService } from './services/events/inbox-processor.service';
 import { OutboxProcessorService } from './services/events/outbox-processor.service';
@@ -33,7 +36,6 @@ import { PubSubRealtimeTransport } from './services/realtime/pubsub-realtime-tra
 import { createPubSubClient } from './services/realtime/pubsub.util';
 import {
   createWorkerRealtimeRelay,
-  shouldStartWorkerEmbeddedRealtimeRelay,
 } from './services/realtime/realtime-runtime.factory';
 import { reconcilePendingBackgroundTasks } from './services/tasks/background-task-reconciler.service';
 import { createBackgroundTaskDispatcher } from './services/tasks/cloud-tasks-dispatcher.service';
@@ -53,20 +55,7 @@ async function startWorker(): Promise<void> {
   lifecycle.markStarting();
 
   // Register termination handlers early so signals during startup are captured.
-  let shutdownFn: ((signal: NodeJS.Signals) => void) | null = null;
-  let earlySignal: NodeJS.Signals | null = null;
-  const earlyHandler = (signal: NodeJS.Signals): void => {
-    if (shutdownFn) {
-      shutdownFn(signal);
-      return;
-    }
-    earlySignal = signal;
-    void lifecycle.shutdown(signal, async () => {
-      // Startup not finished yet: nothing to drain; just mark draining.
-    });
-  };
-  process.on('SIGTERM', earlyHandler);
-  process.on('SIGINT', earlyHandler);
+  const earlySignals = createEarlySignalCapture(lifecycle);
 
   await prisma.connect();
 
@@ -105,9 +94,15 @@ async function startWorker(): Promise<void> {
     new MessageRepository(prisma),
     realtimeNotifier,
   );
-  const internalPollingEnabled = env.WORKERS_ENABLED && !env.DISABLE_INTERNAL_POLLING;
-  const stopMessageMedia = internalPollingEnabled ? messageMediaService.start() : undefined;
-  const stopDeliveryStatuses = internalPollingEnabled ? deliveryStatusService.start() : undefined;
+  const activation = resolveActivationPlan('worker', env);
+  const internalPollingEnabled = activation.internalPollingEnabled;
+  const earlyDraining = () => lifecycle.getState() === 'draining';
+  const stopMessageMedia =
+    activation.messageMediaPolling && !earlyDraining() ? messageMediaService.start() : undefined;
+  const stopDeliveryStatuses =
+    activation.deliveryStatusPolling && !earlyDraining()
+      ? deliveryStatusService.start()
+      : undefined;
   const inboxProcessor = new InboxProcessorService(
     prisma,
     whatsappProvider,
@@ -133,22 +128,24 @@ async function startWorker(): Promise<void> {
   let exportReconcileInterval: NodeJS.Timeout | undefined;
   let attendanceReconcileInterval: NodeJS.Timeout | undefined;
 
-  if (!internalPollingEnabled) {
+  const startupDraining = earlyDraining();
+  if (startupDraining) {
+    log('warn', 'worker.startup_draining', undefined, {
+      reason: 'signal_captured_before_startup_completed',
+    });
+  } else if (!internalPollingEnabled) {
     log('warn', 'worker.idle', undefined, {
       reason: env.WORKERS_ENABLED ? 'internal_polling_disabled' : 'workers_disabled',
     });
   } else if (env.BACKGROUND_EXECUTION_BACKEND === 'polling') {
-    if (env.OUTBOX_POLLING_ENABLED) outboxProcessor.start();
-    if (env.INBOX_POLLING_ENABLED) inboxProcessor.start();
-    stopExportWorker = exportProcessor.startWorker();
-    stopCampaignWorker = campaignProcessor.start();
+    if (activation.outboxPolling) outboxProcessor.start();
+    if (activation.inboxPolling) inboxProcessor.start();
+    if (activation.exportWorker) stopExportWorker = exportProcessor.startWorker();
+    if (activation.campaignWorker) stopCampaignWorker = campaignProcessor.start();
 
     // En Docker/QA/prod el relay dedicado es el propietario del escaneo. El
     // relay embebido queda disponible para despliegues autónomos por compatibilidad.
-    const startEmbeddedRelay = shouldStartWorkerEmbeddedRealtimeRelay({
-      embeddedRelayEnabled: env.REALTIME_EMBEDDED_RELAY_ENABLED,
-      relayAvailable: realtimeRelayFactory !== undefined,
-    });
+    const startEmbeddedRelay = activation.embeddedRealtimeRelay;
     if (startEmbeddedRelay && realtimeRelayFactory) {
       relayInterval = realtimeRelayFactory.start();
       embeddedRelayActive = true;
@@ -156,7 +153,7 @@ async function startWorker(): Promise<void> {
   }
 
   const reconcileBackgroundTasks = () => reconcilePendingBackgroundTasks(prisma, taskDispatcher);
-  if (internalPollingEnabled) {
+  if (!startupDraining && activation.exportReconcile) {
     exportReconcileInterval = setInterval(() => {
       void exportProcessor.reconcile().catch((error: unknown) =>
         log('error', 'worker.export_reconcile_failed', undefined, {
@@ -187,11 +184,13 @@ async function startWorker(): Promise<void> {
       prisma,
       whatsappProvider,
       bulkTickets,
+      undefined,
+      taskDispatcher,
     ),
     bulkTickets,
   );
   // Durable PostgreSQL queue is polled only while autonomous polling is enabled.
-  if (internalPollingEnabled) bulkWorker.start();
+  if (!startupDraining && activation.bulkWorker) bulkWorker.start();
 
   const reconcileCareMode = async (): Promise<{
     reconciled: number;
@@ -240,7 +239,7 @@ async function startWorker(): Promise<void> {
     return { reconciled, stuckDepartmentHandoffs: stuckConversationIds.length };
   };
 
-  if (internalPollingEnabled) {
+  if (!startupDraining && activation.attendanceReconcile) {
     attendanceReconcileInterval = setInterval(() => {
       void reconcileCareMode().catch((error: unknown) =>
         log('error', 'worker.attendance_reconcile_failed', undefined, {
@@ -250,7 +249,7 @@ async function startWorker(): Promise<void> {
     }, env.ATTENDANCE_RECONCILE_INTERVAL_MS);
     attendanceReconcileInterval.unref();
   }
-  if (internalPollingEnabled) {
+  if (!startupDraining && activation.startupReconciliation) {
     const reconciliation = await reconcileBackgroundTasks();
     if (reconciliation.attempted) {
       log('info', 'worker.tasks_reconciled', undefined, reconciliation);
@@ -260,6 +259,7 @@ async function startWorker(): Promise<void> {
   const app = createWorkerApp({
     prisma,
     isAdmissionOpen: () => lifecycle.isAdmissionOpen(),
+    trackOperation: (name, operation) => lifecycle.track(name, operation),
     inboxProcessor,
     outboxProcessor,
     realtimeRelay: realtimeRelayFactory?.relay,
@@ -328,7 +328,7 @@ async function startWorker(): Promise<void> {
       stopDeliveryStatuses?.();
 
       // 3. Drain active operations within remaining budget.
-      const remaining = Math.max(0, deadline - Date.now());
+      const remaining = Math.max(0, deadline - performance.now());
       const forceExit = setTimeout(() => {
         log('error', 'worker.shutdown_timeout', undefined, {
           timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
@@ -344,11 +344,14 @@ async function startWorker(): Promise<void> {
           healthServer.close(() => resolve());
         });
         await bulkWorker.stop();
+        const drained = await lifecycle.drainActiveOperations(deadline);
         if (realtimeTransport?.dispose) await realtimeTransport.dispose();
         await prisma.disconnect();
         clearTimeout(forceExit);
         log('info', 'worker.stopped', undefined, {
           activeRemaining: lifecycle.getActiveCount(),
+          drained: drained.drained,
+          drainRemaining: drained.remaining,
         });
       } catch (err: unknown) {
         clearTimeout(forceExit);
@@ -364,12 +367,9 @@ async function startWorker(): Promise<void> {
     });
   };
 
-  shutdownFn = shutdown;
+  earlySignals.registerShutdown(shutdown);
   lifecycle.markReady();
-
-  if (earlySignal) {
-    shutdown(earlySignal);
-  }
+  earlySignals.replay();
 }
 
 process.on('unhandledRejection', (reason: unknown) => {

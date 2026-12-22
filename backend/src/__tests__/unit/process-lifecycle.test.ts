@@ -79,6 +79,27 @@ describe('ProcessLifecycle', () => {
     expect(lc.remainingMs()).toBe(0);
   });
 
+  it('markDraining closes admission early and shutdown later runs the real runner', async () => {
+    const lc = new ProcessLifecycle(1000);
+    lc.markReady();
+    lc.markDraining();
+    expect(lc.getState()).toBe('draining');
+    expect(lc.isAdmissionOpen()).toBe(false);
+    const runner = jest.fn(async () => undefined);
+    await lc.shutdown('SIGTERM', runner);
+    expect(runner).toHaveBeenCalledTimes(1);
+    expect(lc.getState()).toBe('stopped');
+  });
+
+  it('markDraining does not reopen via markReady', () => {
+    const lc = new ProcessLifecycle(1000);
+    lc.markStarting();
+    lc.markDraining();
+    lc.markReady();
+    expect(lc.getState()).toBe('draining');
+    expect(lc.isAdmissionOpen()).toBe(false);
+  });
+
   it('snapshot reflects state', () => {
     const lc = new ProcessLifecycle(1000);
     const snap = lc.snapshot();

@@ -60,6 +60,23 @@ describe('Cloud Tasks worker HTTP handlers', () => {
     expect(response.body.status).toBe('ok');
   });
 
+  it('returns 503 draining on /ready and /tasks while admission is closed', async () => {
+    const app = appWith({ isAdmissionOpen: () => false });
+
+    const ready = await request(app).get('/ready');
+    expect(ready.status).toBe(503);
+    expect(ready.body).toMatchObject({ status: 'draining' });
+
+    const task = await request(app).post('/tasks/process-inbox').send({ id });
+    expect(task.status).toBe(503);
+    expect(task.headers['retry-after']).toBe('5');
+    expect(task.body).toEqual({ status: 'draining' });
+
+    const cron = await request(app).post('/tasks/cron/sync-media').send({});
+    expect(cron.status).toBe(503);
+    expect(cron.headers['retry-after']).toBe('5');
+  });
+
   it('returns 200 on /healthz even with an Authorization header and down dependencies', async () => {
     const prismaQuery = jest.fn(async () => {
       throw new Error('postgres unavailable');
@@ -110,6 +127,24 @@ describe('Cloud Tasks worker HTTP handlers', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'not_found' });
+  });
+
+  it('tracks task processing through trackOperation', async () => {
+    const tracked: string[] = [];
+    const response = await request(
+      appWith({
+        trackOperation: async <T,>(name: string, operation: Promise<T>): Promise<T> => {
+          tracked.push(name);
+          return operation;
+        },
+      }),
+    )
+      .post('/tasks/process-inbox')
+      .send({ id });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ status: 'noop' });
+    expect(tracked).toEqual(['task:process-inbox']);
   });
 
   it('returns 500 when processing fails so Cloud Tasks retries', async () => {

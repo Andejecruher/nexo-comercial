@@ -1,11 +1,16 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { reconcilePendingBackgroundTasks } from '../../services/tasks/background-task-reconciler.service';
 
-type FindManyArgs = { cursor?: { id: string }; take: number; orderBy: { id: string } };
+type FindManyArgs = {
+  where?: { id?: { gt?: string } };
+  take: number;
+  orderBy: { id: string };
+};
 
 function pagedFindMany(ids: string[]) {
   return jest.fn(async (args: FindManyArgs) => {
-    const start = args.cursor ? ids.indexOf(args.cursor.id) + 1 : 0;
+    const after = args.where?.id?.gt;
+    const start = after ? ids.indexOf(after) + 1 : 0;
     return ids.slice(start, start + args.take).map((id) => ({ id }));
   });
 }
@@ -17,7 +22,7 @@ function sqlText(query: unknown): string {
 }
 
 describe('background task reconciliation', () => {
-  it('uses ordered cursor pages and reports when the per-type cap is reached', async () => {
+  it('uses ordered keyset pages and reports when the per-type cap is reached', async () => {
     const inboxFindMany = pagedFindMany(['event-1', 'event-2', 'event-3', 'event-4', 'event-5']);
     const emptyFindMany = jest.fn(async () => []);
     const prisma = {
@@ -50,10 +55,14 @@ describe('background task reconciliation', () => {
     expect(inboxFindMany).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
-        cursor: { id: 'event-2' },
-        skip: 1,
+        where: expect.objectContaining({
+          id: { gt: 'event-2' },
+        }),
         orderBy: { id: 'asc' },
       }),
+    );
+    expect(inboxFindMany.mock.calls[1]?.[0]).not.toEqual(
+      expect.objectContaining({ cursor: expect.anything(), skip: expect.anything() }),
     );
   });
 

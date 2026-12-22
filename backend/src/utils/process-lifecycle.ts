@@ -100,6 +100,22 @@ export class ProcessLifecycle {
     return { drained: start - remaining, remaining };
   }
 
+  /**
+   * Cierra la admisión e inicia el presupuesto de apagado sin vincular todavía
+   * un runner de shutdown. Se usa cuando llega una señal antes de registrar el
+   * runner real: conserva el deadline y evita que `shutdown()` quede atrapado
+   * por un runner no-op previo.
+   */
+  markDraining(): void {
+    if (this.state === 'stopped') return;
+    this.admissionOpen = false;
+    if (this.state !== 'draining') this.state = 'draining';
+    if (this.shutdownStartedAt === null) {
+      this.shutdownStartedAt = performance.now();
+      this.shutdownDeadline = this.shutdownStartedAt + this.shutdownTimeoutMs;
+    }
+  }
+
   // --- shutdown -----------------------------------------------------------
 
   getShutdownTimeoutMs(): number {
@@ -118,10 +134,7 @@ export class ProcessLifecycle {
       return this.drainingPromise;
     }
 
-    this.state = 'draining';
-    this.admissionOpen = false;
-    this.shutdownStartedAt = performance.now();
-    this.shutdownDeadline = this.shutdownStartedAt + this.shutdownTimeoutMs;
+    this.markDraining();
 
     this.drainingPromise = (async () => {
       try {
