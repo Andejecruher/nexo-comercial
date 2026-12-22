@@ -1,6 +1,6 @@
-# Punto de recuperación · W2-B0 y W2-B1 completados; W2-B2 en curso
+# Punto de recuperación · W2 cerrado y checkpoint local creado
 
-**W2-B0–B8 completados en alcance local/versionado. W2 técnicamente completado (local). W3–W6 no autorizados.** Base: `develop` en `1b3ebdafc7be52abf8bb9eacf5e56860e159e696`; se conservan los cambios locales preexistentes de W0/W1/W1.1/W2-A y los de B0/B1, sin commits, despliegues, migraciones de esquema, dependencias nuevas ni credenciales reales. Próximo paso: resolver bloqueantes GCP en bloque autorizado (W6) o iniciar W3 solo con autorización explícita.
+**W2-B0–B8 completados en alcance local/versionado. W2 técnicamente completado (local). Checkpoint local creado en `develop`.** Base anterior: `1b3ebdafc7be52abf8bb9eacf5e56860e159e696`; checkpoint: `441a199bc9378183ee5e6b4ba288243a96017feb` (`refactor(worker): implement durable background processing and execution safety`). Sin push, merge, despliegues ni cambios posteriores a W2. W3–W6 no autorizados. Próximo paso: autorización explícita para W3 o resolución de bloqueantes GCP en bloque autorizado (W6).
 
 ## Avance por bloque
 
