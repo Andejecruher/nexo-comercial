@@ -51,6 +51,15 @@ interface AiRuntime {
  */
 export class AiRuntimeFactory {
   private runtimePromise?: Promise<AiRuntime>;
+  private runtimeFailure?: {
+    error: unknown;
+    at: number;
+    permanent: boolean;
+    attempt: number;
+  };
+
+  /** Backoff acotado: reintento inmediato, luego 250 ms, 1 s y 5 s. */
+  private static readonly RUNTIME_RETRY_DELAYS_MS = [0, 250, 1_000, 5_000];
 
   constructor(private readonly deps: AiRuntimeFactoryDeps) {}
 
@@ -73,13 +82,62 @@ export class AiRuntimeFactory {
   }
 
   private getRuntime(): Promise<AiRuntime> {
-    if (!this.runtimePromise) {
-      this.runtimePromise = this.buildRuntime();
+    if (this.runtimePromise) return this.runtimePromise;
+
+    const failure = this.runtimeFailure;
+    if (failure?.permanent) {
+      return Promise.reject(failure.error as Error);
     }
-    return this.runtimePromise;
+
+    const now = Date.now();
+    if (failure) {
+      const delayMs =
+        AiRuntimeFactory.RUNTIME_RETRY_DELAYS_MS[
+          Math.min(failure.attempt - 1, AiRuntimeFactory.RUNTIME_RETRY_DELAYS_MS.length - 1)
+        ] ?? 5_000;
+      if (now < failure.at + delayMs) {
+        return Promise.reject(failure.error as Error);
+      }
+    }
+
+    const attempt = failure ? failure.attempt + 1 : 1;
+    const promise = this.buildRuntime();
+    this.runtimePromise = promise;
+
+    promise.then(
+      () => {
+        this.runtimeFailure = undefined;
+      },
+      (error: unknown) => {
+        this.runtimePromise = undefined;
+        this.runtimeFailure = {
+          error,
+          at: Date.now(),
+          permanent: this.isPermanentConfigurationError(error),
+          attempt,
+        };
+      },
+    );
+
+    return promise;
   }
 
-  private async buildRuntime(): Promise<AiRuntime> {
+  /**
+   * Un fallo de configuración no se reintenta automáticamente: requiere una
+   * corrección explícita y, normalmente, un reinicio del proceso. Los fallos
+   * transitorios de importación/construcción quedan recuperables.
+   */
+  private isPermanentConfigurationError(error: unknown): boolean {
+    if (!(error instanceof Error)) return false;
+    if (error.name === 'ConfigurationError' || error.name === 'EnvValidationError') {
+      return true;
+    }
+    return /configuraci[oó]n|environment variable|required .*missing|invalid environment/i.test(
+      error.message,
+    );
+  }
+
+  protected async buildRuntime(): Promise<AiRuntime> {
     const citizenRepo = new CitizenRepository(this.deps.prisma);
     const conversationRepo = new ConversationRepository(this.deps.prisma);
     const messageRepo = new MessageRepository(this.deps.prisma);

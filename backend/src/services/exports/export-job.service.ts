@@ -1,9 +1,10 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { ExportJob, ExportModule, Prisma } from '@prisma/client';
 import { env } from '../../config/env.config';
 import type { ScopeContext } from '../../types/auth.types';
 import type { PrismaService } from '../prisma.service';
 import { requireTenantId, runAsSystem, runWithTenant } from '../../database/tenant-context';
+import { OwnershipLostError } from '../../utils/ownership-lost';
 import { assertTenantObjectPath } from '../storage/object-path';
 import { getCurrentTenantId } from '../../database/tenant-context';
 
@@ -49,16 +50,18 @@ export class ExportJobService {
     return row?.id;
   }
 
-  async claim(id: string): Promise<boolean> {
+  async claim(id: string): Promise<string | null> {
+    const token = randomUUID();
     const result = await this.prisma.exportJob.updateMany({
       where: { id, status: 'queued' },
-      data: { status: 'processing' },
+      data: { status: 'processing', claimToken: token, updatedAt: new Date() },
     });
-    return result.count === 1;
+    return result.count === 1 ? token : null;
   }
 
   async markReady(input: {
     id: string;
+    claimToken?: string | null;
     filePath?: string;
     driveFileId?: string;
     driveFolderId?: string;
@@ -76,22 +79,64 @@ export class ExportJobService {
       if (!/^[^/]+\/exports\/[^/]+\/[^/]+$/.test(input.filePath))
         throw new Error('GCS_OBJECT_NAME_INVALID');
     }
-    await this.prisma.exportJob.update({
-      where: { id: input.id },
-      data: { status: 'ready', ...input, completedAt: new Date() },
+    const result = await this.prisma.exportJob.updateMany({
+      where: {
+        id: input.id,
+        status: 'processing',
+        ...(input.claimToken ? { claimToken: input.claimToken } : {}),
+      },
+      data: {
+        status: 'ready',
+        filePath: input.filePath,
+        driveFileId: input.driveFileId,
+        driveFolderId: input.driveFolderId,
+        driveFilename: input.driveFilename,
+        rowCount: input.rowCount,
+        completedAt: new Date(),
+      },
     });
+    if (result.count !== 1) throw new OwnershipLostError('export', input.id);
   }
 
-  async markFailed(id: string, errorCode: string, lastError: string): Promise<void> {
-    await this.prisma.exportJob.update({
-      where: { id },
+  async markFailed(
+    id: string,
+    errorCode: string,
+    lastError: string,
+    claimTokenOrOptions?: string | null | { claimToken?: string | null; uncertain?: boolean },
+    uncertainFlag = false,
+  ): Promise<void> {
+    let claimToken: string | null | undefined;
+    let uncertain = uncertainFlag;
+    if (typeof claimTokenOrOptions === 'object' && claimTokenOrOptions !== null) {
+      claimToken = (claimTokenOrOptions as { claimToken?: string | null }).claimToken;
+      uncertain = uncertain || !!(claimTokenOrOptions as { uncertain?: boolean }).uncertain;
+    } else {
+      claimToken = claimTokenOrOptions as string | null | undefined;
+    }
+    const result = await this.prisma.exportJob.updateMany({
+      where: {
+        id,
+        status: 'processing',
+        ...(claimToken ? { claimToken } : {}),
+      },
       data: {
         status: 'failed',
         errorCode,
         lastError: lastError.slice(0, 4_000),
         completedAt: new Date(),
+        ...(uncertain ? { uncertainAt: new Date() } : {}),
       },
     });
+    if (result.count !== 1) throw new OwnershipLostError('export', id);
+  }
+
+  async markUncertain(
+    id: string,
+    errorCode: string,
+    lastError: string,
+    claimToken?: string | null,
+  ): Promise<void> {
+    return this.markFailed(id, errorCode, lastError, claimToken, true);
   }
 
   async listExpired(now = new Date(), limit = EXPORT_RECONCILE_BATCH_SIZE): Promise<ExportJob[]> {
@@ -161,8 +206,11 @@ export class ExportJobService {
         const timedOut =
           job.status === 'processing' &&
           now.getTime() - job.updatedAt.getTime() >= env.EXPORT_WATCHDOG_TIMEOUT_MS;
+        // Do not blindly retry or delete an export whose external effect may
+        // already have happened: mark it uncertain and keep the durable evidence.
+        if (job.uncertainAt) return;
         if (timedOut && !expired) {
-          await this.markFailed(
+          await this.markUncertain(
             job.id,
             'WORKER_TIMEOUT',
             'export processing exceeded its watchdog timeout',

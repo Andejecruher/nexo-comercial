@@ -70,6 +70,8 @@ services:
       WORKERS_ENABLED: 'false'
       WS_ENABLED: 'true'
       REALTIME_DURABLE_ENABLED: '${REALTIME_DURABLE_ENABLED:-true}'
+      # Caddy y el healthcheck fijan 8000; no depender del .env montado.
+      PORT: '8000'
       # Fan-out entre réplicas API; con una sola instancia igual ejercita el adapter.
       SOCKETIO_PUBSUB_ADAPTER_ENABLED: '${SOCKETIO_PUBSUB_ADAPTER_ENABLED:-true}'
       INBOX_POLLING_ENABLED: 'false'
@@ -124,6 +126,7 @@ services:
       retries: 10
       start_period: 40s
       start_interval: 5s
+    stop_grace_period: 20s
     develop:
       watch:
         - path: ./pnpm-lock.yaml
@@ -145,6 +148,9 @@ services:
       REALTIME_DURABLE_ENABLED: '${REALTIME_DURABLE_ENABLED:-true}'
       INBOX_POLLING_ENABLED: 'true'
       OUTBOX_POLLING_ENABLED: 'true'
+      REALTIME_EMBEDDED_RELAY_ENABLED: 'false'
+      # El healthcheck consulta 8000; fijamos el puerto efectivo para no depender de .env.
+      PORT: '8000'
       CHOKIDAR_USEPOLLING: 'true'
       CHOKIDAR_INTERVAL: '500'
       DATABASE_URL: ${DATABASE_URL:-postgresql://nexo:secret@postgres:5432/nexocomercial}
@@ -185,6 +191,7 @@ services:
       retries: 8
       start_period: 40s
       start_interval: 5s
+    stop_grace_period: 20s
     develop:
       watch:
         - path: ./pnpm-lock.yaml
@@ -287,6 +294,7 @@ services:
       WS_ENABLED: 'false'
       REALTIME_DURABLE_ENABLED: '${REALTIME_DURABLE_ENABLED:-true}'
       REALTIME_RELAY_INTERVAL_MS: '250'
+      PORT: '8000'
       CHOKIDAR_USEPOLLING: 'true'
       CHOKIDAR_INTERVAL: '500'
       DATABASE_URL: ${DATABASE_URL:-postgresql://nexo:secret@postgres:5432/nexocomercial}
@@ -307,6 +315,7 @@ services:
       pubsub-init:
         condition: service_completed_successfully
     restart: unless-stopped
+    stop_grace_period: 20s
 
 volumes:
   postgres_data_dev:

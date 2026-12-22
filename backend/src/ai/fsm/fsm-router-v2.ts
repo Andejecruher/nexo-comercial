@@ -30,6 +30,7 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
 import { WhatsAppProvider } from '../../services/whatsapp/whatsapp.provider';
 import { ConversationFlowState } from '../../types/whatsapp.types';
 import { createStructuredLogger } from '../../utils/structured-logger';
+import { OwnershipLostError } from '../../utils/ownership-lost';
 import { AIService } from '../services/ai.service';
 import {
   buildBotBlockReason,
@@ -95,6 +96,8 @@ export class FsmRouterV2 {
   private readonly guardrails: FsmGuardrails;
   /** phone → expiración del typing indicator (dedupe in-process) */
   private readonly typingActive = new Map<string, number>();
+  /** conversationId → token del lease FSM activo en este proceso. */
+  private readonly activeLockTokens = new Map<string, string>();
 
   constructor(
     private readonly conversationRepo: ConversationRepository,
@@ -139,14 +142,22 @@ export class FsmRouterV2 {
       };
     }
 
+    this.activeLockTokens.set(input.conversationId, lockToken);
     try {
-      return await this.processWithLock(input, start);
+      return await this.processWithLock(input, start, lockToken);
     } finally {
+      if (this.activeLockTokens.get(input.conversationId) === lockToken) {
+        this.activeLockTokens.delete(input.conversationId);
+      }
       await this.fsmLock.release(input.conversationId, lockToken);
     }
   }
 
-  private async processWithLock(input: FsmRouterInput, start: number): Promise<FsmRouterResult> {
+  private async processWithLock(
+    input: FsmRouterInput,
+    start: number,
+    lockToken: string,
+  ): Promise<FsmRouterResult> {
     const meta = input.metaOverride
       ? {
           flowState: input.metaOverride.flowState,
@@ -161,16 +172,17 @@ export class FsmRouterV2 {
         conversationId: input.conversationId,
       });
       const defaultMeta = await this.ensureMetaExists(input.conversationId);
-      return this.processWithMeta(input, defaultMeta, start);
+      return this.processWithMeta(input, defaultMeta, start, lockToken);
     }
 
-    return this.processWithMeta(input, meta, start);
+    return this.processWithMeta(input, meta, start, lockToken);
   }
 
   private async processWithMeta(
     input: FsmRouterInput,
     meta: CachedConversationMeta,
     start: number,
+    lockToken: string,
   ): Promise<FsmRouterResult> {
     const { flowState, version } = meta;
 
@@ -227,7 +239,7 @@ export class FsmRouterV2 {
     let aiResult: { handled: boolean; runId?: string };
 
     try {
-      aiResult = await this.invokeAiWithTimeout(input, flowState);
+      aiResult = await this.invokeAiWithTimeout(input, flowState, lockToken);
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       log('error', 'fsm_v2.ai_error', input.correlationId, {
@@ -288,7 +300,7 @@ export class FsmRouterV2 {
     conversationId: string,
     toolKey: string,
     correlationId: string,
-    opts?: { departmentSlug?: string },
+    opts?: { departmentSlug?: string; lockToken?: string },
   ): Promise<ConversationFlowState | undefined> {
     const meta = await this.readMeta(conversationId);
     if (!meta) {
@@ -304,11 +316,13 @@ export class FsmRouterV2 {
     // assignDepartment conserva semántica re-asignable (sin validación estricta de grafo):
     // puede fijar DEPARTMENT_ROUTING y actualizar departmentSlug incluso si ya está en ese estado.
     if (toolKey === 'assignDepartment') {
+      const lockToken = this.resolveWriteLockToken(conversationId, opts?.lockToken);
       return this.applyAssignDepartmentTransition(
         conversationId,
         currentState,
         version,
         correlationId,
+        lockToken,
         opts?.departmentSlug,
       );
     }
@@ -362,8 +376,10 @@ export class FsmRouterV2 {
       version,
     });
 
+    const lockToken = this.resolveWriteLockToken(conversationId, opts?.lockToken);
     await this.stateMachine.transition(conversationId, toState, version, {
       triggeredBy: 'system',
+      fsmLockToken: lockToken,
     });
 
     // NOTA: al alcanzar CLOSED, ConversationStateMachine cierra también el
@@ -401,6 +417,7 @@ export class FsmRouterV2 {
     currentState: ConversationFlowState,
     version: number,
     correlationId: string,
+    lockToken: string,
     departmentSlug?: string,
   ): Promise<ConversationFlowState> {
     const toState: ConversationFlowState = 'DEPARTMENT_ROUTING';
@@ -408,11 +425,13 @@ export class FsmRouterV2 {
     if (currentState === toState) {
       await this.conversationRepo.updateFlowState(conversationId, toState, version, {
         ...(departmentSlug !== undefined ? { departmentSlug } : {}),
+        fsmLockToken: lockToken,
       });
     } else {
       await this.stateMachine.transition(conversationId, toState, version, {
         triggeredBy: 'system',
         ...(departmentSlug !== undefined ? { departmentSlug } : {}),
+        fsmLockToken: lockToken,
       });
     }
 
@@ -422,6 +441,7 @@ export class FsmRouterV2 {
       ...(departmentSlug !== undefined ? { departmentSlug } : {}),
       transferredBy: 'bot',
       reason: 'assignDepartment',
+      fsmLockToken: lockToken,
     });
 
     // Gap histórico: el path bot NO emitía eventos realtime. Emitir handover
@@ -497,6 +517,12 @@ export class FsmRouterV2 {
     );
   }
 
+  private resolveWriteLockToken(conversationId: string, explicitToken?: string): string {
+    const lockToken = explicitToken ?? this.activeLockTokens.get(conversationId);
+    if (!lockToken) throw new OwnershipLostError('fsm', conversationId);
+    return lockToken;
+  }
+
   // ─── Meta de conversación (lectura directa de PostgreSQL) ─────────────────
 
   private async readMeta(conversationId: string): Promise<CachedConversationMeta | undefined> {
@@ -523,6 +549,7 @@ export class FsmRouterV2 {
   private async invokeAiWithTimeout(
     input: FsmRouterInput,
     flowState: ConversationFlowState,
+    lockToken: string,
   ): Promise<{ handled: boolean; runId?: string }> {
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     const abortController = new AbortController();
@@ -549,6 +576,7 @@ export class FsmRouterV2 {
           excludeMessageIds: input.excludeMessageIds,
           batchGeneration: input.batchGeneration,
           abortSignal: abortController.signal,
+          fsmLockToken: lockToken,
         }),
         timeoutPromise,
       ]);

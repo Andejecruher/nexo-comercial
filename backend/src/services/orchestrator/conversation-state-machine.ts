@@ -44,6 +44,8 @@ export class ConversationStateMachine {
       departmentSlug?: string;
       /** When true, the state machine skips its internal EventBus emits so the caller can route events through the durable outbox. */
       suppressEventBus?: boolean;
+      /** Token del lease FSM que autoriza la transición dentro de un turno de IA. */
+      fsmLockToken?: string;
     },
     tx?: Prisma.TransactionClient,
   ): Promise<void> {
@@ -83,12 +85,14 @@ export class ConversationStateMachine {
         {
           lockedByUserId: opts?.agentId,
           departmentSlug: opts?.departmentSlug,
+          ...(opts?.fsmLockToken ? { fsmLockToken: opts.fsmLockToken } : {}),
         },
       );
     } else {
       await this.conversationRepo.updateFlowState(conversationId, toState, currentVersion, {
         lockedByUserId: opts?.agentId,
         departmentSlug: opts?.departmentSlug,
+        ...(opts?.fsmLockToken ? { fsmLockToken: opts.fsmLockToken } : {}),
       });
     }
 

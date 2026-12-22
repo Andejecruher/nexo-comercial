@@ -23,6 +23,7 @@ import { MessageRepository } from '../../repositories/message.repository';
 import { WaOutboundMessage, WaSendMessageResponse } from '../../types/whatsapp.types';
 import { startExclusiveInterval } from '../../utils/exclusive-interval';
 import { prismaLogFields } from '../../utils/prisma-errors';
+import { assertAdmissionOpen } from '../../utils/process-lifecycle';
 import { createStructuredLogger } from '../../utils/structured-logger';
 import { PrismaService } from '../prisma.service';
 import {
@@ -31,7 +32,10 @@ import {
 } from '../tasks/cloud-tasks-dispatcher.service';
 import { WhatsAppLineContext } from '../whatsapp/whatsapp-line-config.resolver';
 import { WhatsAppProvider } from '../whatsapp/whatsapp.provider';
+import { WhatsAppQuotaService, WhatsAppQuotaExhaustedError } from '../whatsapp/whatsapp-quota.service';
+import { WhatsAppLineConfigResolver } from '../whatsapp/whatsapp-line-config.resolver';
 import { OutboxLineContext, parseOutboxPayload, serializeOutboxPayload } from './outbox-payload';
+import { OwnershipLostError } from '../../utils/ownership-lost';
 
 const log = createStructuredLogger('OutboxProcessor');
 const QUEUE_LEASE_MS = 5 * 60_000;
@@ -46,6 +50,7 @@ interface OutboxWorkItem {
   lineContext?: OutboxLineContext;
   retryCount: number;
   correlationId: string;
+  claimToken: string;
   wamid?: string;
 }
 
@@ -57,6 +62,7 @@ type OutboxClaimRow = {
   retryCount: number;
   idempotencyKey: string | null;
   wamid: string | null;
+  claimToken: string;
 };
 
 function extractProviderMessageId(response: WaSendMessageResponse): string | undefined {
@@ -72,15 +78,19 @@ export class OutboxProcessorService {
   private readonly pollIntervalMs: number;
   private readonly messageRepo: MessageRepository;
   private readonly realtimeNotifier?: RealtimeNotifier;
+  private readonly quotaService?: WhatsAppQuotaService;
+  private readonly lineResolver?: WhatsAppLineConfigResolver;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly whatsappProvider: WhatsAppProvider,
     private readonly taskDispatcher?: BackgroundTaskDispatcher,
-    options: { pollIntervalMs?: number; realtimeNotifier?: RealtimeNotifier } = {},
+    options: { pollIntervalMs?: number; realtimeNotifier?: RealtimeNotifier; quotaService?: WhatsAppQuotaService; lineResolver?: WhatsAppLineConfigResolver } = {},
   ) {
     this.pollIntervalMs = options.pollIntervalMs ?? env.OUTBOX_POLL_INTERVAL_MS;
     this.realtimeNotifier = options.realtimeNotifier;
+    this.quotaService = options.quotaService;
+    this.lineResolver = options.lineResolver;
     this.messageRepo = new MessageRepository(prisma);
   }
 
@@ -128,26 +138,31 @@ export class OutboxProcessorService {
   }
 
   async processEventById(outboxEventId: string): Promise<BackgroundTaskResult> {
+    assertAdmissionOpen();
     const event = await runAsSystem(
       () => this.prisma.outboxEvent.findUnique({ where: { id: outboxEventId } }),
       'outbox:load-event-for-task',
     );
     if (!event) return 'not_found';
     if (['sent', 'dead_lettered'].includes(event.status)) return 'noop';
-    if (
-      event.status === 'sending' &&
-      event.lockedAt &&
-      event.lockedAt.getTime() > Date.now() - QUEUE_LEASE_MS
-    ) {
-      throw new Error('Outbox event is still being sent');
-    }
 
     const tenantId = event.tenantId;
     return runWithTenant(tenantId, async () => {
+      const claim = await this.claimOutboxEvent(outboxEventId, event.retryCount);
+      if (!claim.claimed) {
+        if (claim.active) throw new Error('Outbox event is still being sent');
+        return 'noop';
+      }
+
       const payload = parseOutboxPayload(event.payload);
       if (!payload) {
-        await this.prisma.outboxEvent.updateMany({
-          where: { id: outboxEventId, status: { in: ['pending', 'failed', 'sending'] } },
+        const updated = await this.prisma.outboxEvent.updateMany({
+          where: {
+            id: outboxEventId,
+            tenantId,
+            status: 'sending',
+            lockedBy: claim.claimToken,
+          },
           data: {
             status: 'dead_lettered',
             lastError: 'Invalid persisted outbox payload',
@@ -155,11 +170,9 @@ export class OutboxProcessorService {
             lockedBy: null,
           },
         });
+        if (updated.count !== 1) this.logOwnershipLost(outboxEventId, event.idempotencyKey);
         return 'processed';
       }
-
-      const claimed = await this.claimOutboxEvent(outboxEventId, event.retryCount);
-      if (!claimed) return 'noop';
 
       await this.processItem(
         {
@@ -170,6 +183,7 @@ export class OutboxProcessorService {
           ...(payload.lineContext ? { lineContext: payload.lineContext } : {}),
           retryCount: event.retryCount,
           correlationId: event.idempotencyKey,
+          claimToken: claim.claimToken,
           ...(typeof event.wamid === 'string' && event.wamid.trim().length > 0
             ? { wamid: event.wamid.trim() }
             : {}),
@@ -220,7 +234,13 @@ export class OutboxProcessorService {
   }
 
   private async processItem(item: OutboxWorkItem, propagateFailure = false): Promise<void> {
-    const { outboxEventId, waPayload } = item;
+    const { outboxEventId, tenantId, claimToken, waPayload } = item;
+    const ownedWhere = {
+      id: outboxEventId,
+      tenantId,
+      status: 'sending' as const,
+      lockedBy: claimToken,
+    };
 
     try {
       const checkpointedWamid = item.wamid?.trim() || undefined;
@@ -228,8 +248,8 @@ export class OutboxProcessorService {
 
       if (!wamid) {
         log('error', 'outbox.missing_wamid', item.correlationId, { outboxEventId });
-        await this.prisma.outboxEvent.updateMany({
-          where: { id: outboxEventId, status: 'sending' },
+        const updated = await this.prisma.outboxEvent.updateMany({
+          where: ownedWhere,
           data: {
             status: 'dead_lettered',
             lastError: MISSING_WAMID_ERROR,
@@ -238,17 +258,14 @@ export class OutboxProcessorService {
             lockedBy: null,
           },
         });
+        if (updated.count !== 1) this.logOwnershipLost(outboxEventId, item.correlationId);
         return;
       }
 
+      let ownershipLost = false;
       await this.prisma.$transaction(async (tx) => {
-        await this.messageRepo.bindProviderMessageId(tx, {
-          idempotencyKey: item.correlationId,
-          wamid,
-        });
-
-        await tx.outboxEvent.updateMany({
-          where: { id: outboxEventId, status: 'sending' },
+        const updated = await tx.outboxEvent.updateMany({
+          where: ownedWhere,
           data: {
             status: 'sent',
             sentAt: new Date(),
@@ -258,28 +275,54 @@ export class OutboxProcessorService {
             lockedBy: null,
           },
         });
+        if (updated.count !== 1) {
+          ownershipLost = true;
+          return;
+        }
+        await this.messageRepo.bindProviderMessageId(tx, {
+          idempotencyKey: item.correlationId,
+          wamid,
+        });
       });
+      if (ownershipLost) this.logOwnershipLost(outboxEventId, item.correlationId);
     } catch (err: unknown) {
+      if (err instanceof WhatsAppQuotaExhaustedError) {
+        return;
+      }
+      if (err instanceof OwnershipLostError) {
+        this.logOwnershipLost(outboxEventId, item.correlationId);
+        return;
+      }
       if (err instanceof AppError && err.code === 'WHATSAPP_WINDOW_CLOSED') {
-        await this.prisma.outboxEvent.updateMany({
-          where: { id: outboxEventId, status: 'sending' },
-          data: { status: 'dead_lettered', lastError: err.code, lockedAt: null, lockedBy: null },
-        });
-        const tenantId = requireTenantId();
-        const message = await this.prisma.message.findUnique({
-          where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: item.correlationId } },
-        });
-        if (message)
-          await this.prisma.messageStatus.create({
-            data: {
-              tenantId,
-              messageId: message.id,
-              wamid: message.externalMessageId ?? item.correlationId,
-              status: 'failed',
-              timestamp: new Date(),
-              errorTitle: err.message,
+        let ownershipLost = false;
+        await this.prisma.$transaction(async (tx) => {
+          const updated = await tx.outboxEvent.updateMany({
+            where: ownedWhere,
+            data: { status: 'dead_lettered', lastError: err.code, lockedAt: null, lockedBy: null },
+          });
+          if (updated.count !== 1) {
+            ownershipLost = true;
+            return;
+          }
+          const currentTenantId = requireTenantId();
+          const message = await tx.message.findUnique({
+            where: {
+              tenantId_idempotencyKey: { tenantId: currentTenantId, idempotencyKey: item.correlationId },
             },
           });
+          if (message)
+            await tx.messageStatus.create({
+              data: {
+                tenantId: currentTenantId,
+                messageId: message.id,
+                wamid: message.externalMessageId ?? item.correlationId,
+                status: 'failed',
+                timestamp: new Date(),
+                errorTitle: err.message,
+              },
+            });
+        });
+        if (ownershipLost) this.logOwnershipLost(outboxEventId, item.correlationId);
         return;
       }
       const errorMsg =
@@ -307,7 +350,7 @@ export class OutboxProcessorService {
         : new Date(Date.now() + delaySeconds * 1000 + Math.floor(Math.random() * 1000));
 
       const failureUpdate = {
-        where: { id: outboxEventId, status: 'sending' as const },
+        where: ownedWhere,
         data: {
           retryCount: { increment: 1 },
           lastError: errorMsg,
@@ -318,15 +361,20 @@ export class OutboxProcessorService {
         },
       };
 
+      let ownershipLost = false;
       if (terminal && this.realtimeNotifier) {
         let legacyConversationId: string | undefined;
         const deliveryState = uncertain ? 'uncertain' : 'failed';
         await withRealtimeTransaction(this.prisma, this.realtimeNotifier, async (tx) => {
-          await tx.outboxEvent.updateMany(failureUpdate);
-          const tenantId = requireTenantId();
+          const updated = await tx.outboxEvent.updateMany(failureUpdate);
+          if (updated.count !== 1) {
+            ownershipLost = true;
+            return;
+          }
+          const currentTenantId = requireTenantId();
           const rows = await tx.$queryRaw<Array<{ conversationId: string }>>`
             UPDATE messages SET meta = jsonb_set(jsonb_set(meta, '{deliveryState}', to_jsonb(${deliveryState}::text)), '{deliveryErrorCode}', to_jsonb(${errorMsg}::text))
-            WHERE idempotency_key = ${item.correlationId} AND tenant_id = ${tenantId}::uuid
+            WHERE idempotency_key = ${item.correlationId} AND tenant_id = ${currentTenantId}::uuid
             RETURNING conversation_id AS "conversationId"`;
           const conversationId = rows[0]?.conversationId;
           if (!conversationId) return;
@@ -343,6 +391,10 @@ export class OutboxProcessorService {
             });
           else legacyConversationId = conversationId;
         });
+        if (ownershipLost) {
+          this.logOwnershipLost(outboxEventId, item.correlationId);
+          return;
+        }
         if (legacyConversationId)
           eventBus.emit('conversation.updated', {
             conversationId: legacyConversationId,
@@ -350,7 +402,13 @@ export class OutboxProcessorService {
             occurredAt: new Date().toISOString(),
             triggeredBy: 'system',
           });
-      } else await this.prisma.outboxEvent.updateMany(failureUpdate);
+      } else {
+        const updated = await this.prisma.outboxEvent.updateMany(failureUpdate);
+        if (updated.count !== 1) {
+          this.logOwnershipLost(outboxEventId, item.correlationId);
+          return;
+        }
+      }
       if (propagateFailure) throw err;
     }
   }
@@ -378,22 +436,94 @@ export class OutboxProcessorService {
       if (!conversation || !(await this.messageRepo.customerWindow(conversation.id)).isOpen)
         throw new AppError('La ventana de atención ha expirado', 409, 'WHATSAPP_WINDOW_CLOSED');
     }
+    if (!(await this.renewOutboxClaim(item))) {
+      throw new OwnershipLostError('outbox', item.outboxEventId);
+    }
+
+    // Durable quota reservation (before external effect).
+    let reservationId: string | undefined;
+    if (this.quotaService && this.lineResolver) {
+      const config = await this.lineResolver.resolve(resolvedLineContext);
+      const res = await this.quotaService.reserve({
+        tenantId: item.tenantId,
+        lineId: resolvedLineContext.lineId ?? null,
+        phoneNumberId: config.phoneNumberId,
+        operationType: 'outbox',
+        operationId: item.outboxEventId,
+        attemptKey: item.claimToken,
+        recipient: item.phone,
+      });
+      if (!res.allowed) {
+        // Reprogram without consuming external effect.
+        await this.prisma.outboxEvent.updateMany({
+          where: {
+            id: item.outboxEventId,
+            tenantId: item.tenantId,
+            status: 'sending',
+            lockedBy: item.claimToken,
+          },
+          data: {
+            status: 'pending',
+            nextRetryAt: res.nextEligibleAt ?? new Date(Date.now() + 1000),
+            lockedAt: null,
+            lockedBy: null,
+          },
+        });
+        throw new WhatsAppQuotaExhaustedError(res.nextEligibleAt ?? new Date(Date.now() + 1000));
+      }
+      reservationId = res.reservationId;
+    }
+
     const response = await this.whatsappProvider.send(waPayload, resolvedLineContext);
     const wamid = extractProviderMessageId(response);
-    if (!wamid) return undefined;
+    if (!wamid) {
+      if (reservationId && this.quotaService) await this.quotaService.markUncertain(reservationId);
+      return undefined;
+    }
 
-    await this.prisma.outboxEvent.updateMany({
-      where: { id: item.outboxEventId, status: 'sending' },
+    if (reservationId && this.quotaService) {
+      await this.quotaService.consume(reservationId);
+    }
+
+    const checkpointed = await this.prisma.outboxEvent.updateMany({
+      where: {
+        id: item.outboxEventId,
+        tenantId: item.tenantId,
+        status: 'sending',
+        lockedBy: item.claimToken,
+      },
       data: { wamid },
     });
+    if (checkpointed.count !== 1) {
+      throw new OwnershipLostError('outbox', item.outboxEventId);
+    }
 
     return wamid;
+  }
+
+  private async renewOutboxClaim(item: OutboxWorkItem): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      UPDATE outbox_events
+      SET locked_at = clock_timestamp()
+      WHERE id = ${item.outboxEventId}::uuid
+        AND tenant_id = ${item.tenantId}::uuid
+        AND status = 'sending'
+        AND locked_by = ${item.claimToken}
+        AND locked_at IS NOT NULL
+        AND locked_at > now() - make_interval(secs => ${QUEUE_LEASE_MS / 1000})
+      RETURNING id
+    `);
+    return rows.length === 1;
+  }
+
+  private logOwnershipLost(outboxEventId: string, correlationId: string): void {
+    log('warn', 'outbox.ownership_lost', correlationId, { outboxEventId });
   }
 
   private async claimDbBatch(): Promise<OutboxWorkItem[]> {
     const rows = await this.prisma.$queryRaw<OutboxClaimRow[]>(Prisma.sql`
       WITH eligible AS (
-        SELECT oe.id
+        SELECT oe.id, oe.tenant_id
         FROM outbox_events oe
         WHERE oe.status = 'pending'
           OR (
@@ -413,9 +543,9 @@ export class OutboxProcessorService {
         LIMIT ${QUEUE_CONFIG.OUTBOX_BATCH_SIZE}
       )
       UPDATE outbox_events oe
-      SET status = 'sending', locked_at = now(), locked_by = 'outbox-poller'
+      SET status = 'sending', locked_at = now(), locked_by = gen_random_uuid()::text
       FROM eligible
-      WHERE oe.id = eligible.id
+      WHERE oe.id = eligible.id AND oe.tenant_id = eligible.tenant_id
       RETURNING
         oe.id,
         oe.tenant_id AS "tenantId",
@@ -423,7 +553,8 @@ export class OutboxProcessorService {
         oe.payload,
         oe.retry_count AS "retryCount",
         oe.idempotency_key AS "idempotencyKey",
-        oe.wamid
+        oe.wamid,
+        oe.locked_by AS "claimToken"
     `);
 
     return rows.map((row) => {
@@ -436,6 +567,7 @@ export class OutboxProcessorService {
         ...(parsed?.lineContext ? { lineContext: parsed.lineContext } : {}),
         retryCount: row.retryCount,
         correlationId: row.idempotencyKey ?? row.id,
+        claimToken: row.claimToken,
         ...(typeof row.wamid === 'string' && row.wamid.trim().length > 0
           ? { wamid: row.wamid.trim() }
           : {}),
@@ -443,28 +575,45 @@ export class OutboxProcessorService {
     });
   }
 
-  private async claimOutboxEvent(outboxEventId: string, retryCount: number): Promise<boolean> {
-    const staleBefore = new Date(Date.now() - QUEUE_LEASE_MS);
-    const claimResult = await this.prisma.outboxEvent.updateMany({
-      where: {
-        id: outboxEventId,
-        retryCount,
-        OR: [
-          { status: { in: ['pending', 'failed'] } },
-          {
-            status: 'sending',
-            OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
-          },
-        ],
-      },
-      data: {
-        status: 'sending',
-        lockedAt: new Date(),
-        lockedBy: `worker-${process.pid}`,
-      },
-    });
+  private async claimOutboxEvent(
+    outboxEventId: string,
+    retryCount: number,
+  ): Promise<
+    | { claimed: true; claimToken: string }
+    | { claimed: false; active?: boolean; claimToken?: undefined }
+  > {
+    const tenantId = requireTenantId();
+    const claimToken = randomUUID();
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      UPDATE outbox_events
+      SET status = 'sending', locked_at = clock_timestamp(), locked_by = ${claimToken}
+      WHERE id = ${outboxEventId}::uuid
+        AND tenant_id = ${tenantId}::uuid
+        AND retry_count = ${retryCount}
+        AND (
+          status IN ('pending', 'failed')
+          OR (
+            status = 'sending'
+            AND (
+              locked_at IS NULL
+              OR locked_at <= now() - make_interval(secs => ${QUEUE_LEASE_MS / 1000})
+            )
+          )
+        )
+      RETURNING id
+    `);
+    if (rows.length === 1) return { claimed: true, claimToken };
 
-    return claimResult.count === 1;
+    const activeRows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id FROM outbox_events
+      WHERE id = ${outboxEventId}::uuid
+        AND tenant_id = ${tenantId}::uuid
+        AND status = 'sending'
+        AND locked_at IS NOT NULL
+        AND locked_at > now() - make_interval(secs => ${QUEUE_LEASE_MS / 1000})
+      LIMIT 1
+    `);
+    return { claimed: false, active: activeRows.length === 1 };
   }
 
   private async resolveLineContext(item: OutboxWorkItem): Promise<WhatsAppLineContext> {

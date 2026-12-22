@@ -66,7 +66,12 @@ describe('OutboxProcessorService — persistencia de wamid', () => {
     expect(waSend).toHaveBeenCalledTimes(1);
     expect(prisma.outboxEvent.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: EVENT_ID, status: 'sending' },
+        where: {
+          id: EVENT_ID,
+          tenantId: '11111111-1111-4111-8111-111111111111',
+          status: 'sending',
+          lockedBy: expect.any(String),
+        },
         data: { wamid: 'wamid.out' },
       }),
     );

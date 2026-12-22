@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { assertAdmissionOpen } from '../../utils/process-lifecycle';
 import { Prisma, RealtimeOutboxStatus } from '@prisma/client';
 import { QUEUE_CONFIG } from '../../config/messaging.constants';
 import { PrismaService } from '../prisma.service';
@@ -10,7 +10,7 @@ import {
   RealtimeMetrics,
 } from './realtime-observability.service';
 import { RealtimeTransport } from './realtime-transport.contracts';
-import { runAsSystem, runWithTenant } from '../../database/tenant-context';
+import { runAsSystem, runWithTenant, requireTenantId } from '../../database/tenant-context';
 
 export type RealtimeOutboxPrismaClient = Pick<PrismaService, '$queryRaw' | 'realtimeOutboxEvent'>;
 
@@ -67,6 +67,7 @@ export class RealtimeOutboxRelay {
   }
 
   async processEventById(id: string): Promise<BackgroundTaskResult> {
+    assertAdmissionOpen();
     const event = await runAsSystem(
       () =>
         this.prisma.realtimeOutboxEvent.findUnique({
@@ -85,54 +86,34 @@ export class RealtimeOutboxRelay {
     if (!event) return 'not_found';
     if (['published', 'dead_lettered'].includes(event.status)) return 'noop';
 
-    const staleBefore = new Date(
-      Date.now() - (this.options.stalePublishingTimeoutSeconds ?? 30) * 1000,
-    );
-    if (event.status === 'publishing' && event.lockedAt && event.lockedAt > staleBefore) {
-      return 'noop';
-    }
-
     return runWithTenant(event.tenantId, async (): Promise<BackgroundTaskResult> => {
-      const lockedBy = randomUUID();
-      const claimed = await this.prisma.realtimeOutboxEvent.updateMany({
-        where: {
-          id,
-          OR: [
-            {
-              status: { in: ['pending', 'failed'] },
-              OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }],
-            },
-            {
-              status: 'publishing',
-              OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
-            },
-          ],
-        },
-        data: {
-          status: RealtimeOutboxStatus.publishing,
-          lockedAt: new Date(),
-          lockedBy,
-        },
-      });
-      if (claimed.count !== 1) return 'noop';
+      const stalePublishingTimeoutSeconds = this.options.stalePublishingTimeoutSeconds ?? 30;
+      const rows = await this.prisma.$queryRaw<ClaimedOutboxRow[]>(Prisma.sql`
+        UPDATE realtime_outbox_events
+        SET status = 'publishing',
+            locked_at = now(),
+            locked_by = gen_random_uuid()::text
+        WHERE id = ${id}::uuid
+          AND tenant_id = ${event.tenantId}::uuid
+          AND (
+            status IN ('pending', 'failed')
+            AND (next_retry_at IS NULL OR next_retry_at <= now())
+            OR (
+              status = 'publishing'
+              AND (locked_at IS NULL OR locked_at <= now() - make_interval(secs => ${stalePublishingTimeoutSeconds}))
+            )
+          )
+        RETURNING id, tenant_id AS "tenantId", payload, attempts, locked_by AS "lockedBy"
+      `);
+      if (rows.length !== 1) return 'noop';
 
-      await this.processRow(
-        {
-          id,
-          tenantId: event.tenantId,
-          payload: event.payload,
-          attempts: event.attempts,
-          lockedBy,
-        },
-        true,
-      );
+      await this.processRow(rows[0], true);
       return 'processed';
     });
   }
 
   private async claimBatch(): Promise<ClaimedOutboxRow[]> {
     const size = this.options.batchSize ?? QUEUE_CONFIG.OUTBOX_BATCH_SIZE;
-    const instanceId = randomUUID();
     const stalePublishingTimeoutSeconds = this.options.stalePublishingTimeoutSeconds ?? 30;
 
     return this.prisma.$queryRaw<ClaimedOutboxRow[]>(Prisma.sql`
@@ -158,25 +139,55 @@ export class RealtimeOutboxRelay {
       SET
         status = 'publishing',
         locked_at = now(),
-        locked_by = ${instanceId}
+        locked_by = gen_random_uuid()::text
       FROM eligible
       WHERE r.id = eligible.id
       RETURNING r.id, r.tenant_id AS "tenantId", r.payload, r.attempts, r.locked_by AS "lockedBy"
     `);
   }
 
+  private async renewClaim(id: string, tenantId: string, lockedBy: string): Promise<boolean> {
+    const leaseSeconds = this.options.stalePublishingTimeoutSeconds ?? 30;
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      UPDATE realtime_outbox_events
+      SET locked_at = clock_timestamp()
+      WHERE id = ${id}::uuid
+        AND tenant_id = ${tenantId}::uuid
+        AND status = 'publishing'
+        AND locked_by = ${lockedBy}
+        AND locked_at IS NOT NULL
+        AND locked_at >= clock_timestamp() - make_interval(secs => ${leaseSeconds})
+      RETURNING id
+    `);
+    return rows.length === 1;
+  }
+
   private async processRow(row: ClaimedOutboxRow, propagateFailure = false): Promise<void> {
     const startedAt = Date.now();
     const parsed = this.parsePayload(row.payload);
     if (!parsed) {
-      await this.markInvalid(row.id, row.attempts, row.lockedBy);
+      await this.markInvalid(row.id, row.attempts, row.lockedBy, row.tenantId);
+      return;
+    }
+
+    if (!(await this.renewClaim(row.id, row.tenantId, row.lockedBy))) {
+      logRealtimeBoundary('warn', 'RealtimeOutboxRelay', 'relay.ownership_lost', {
+        eventId: row.id,
+        tenantId: row.tenantId,
+      });
       return;
     }
 
     try {
       await this.transport.publish(parsed);
-      const completed = await this.markPublished(row.id, row.lockedBy);
-      if (!completed) return;
+      const completed = await this.markPublished(row.id, row.lockedBy, row.tenantId);
+      if (!completed) {
+        logRealtimeBoundary('warn', 'RealtimeOutboxRelay', 'relay.ownership_lost', {
+          eventId: row.id,
+          tenantId: row.tenantId,
+        });
+        return;
+      }
       const latencyMs = Date.now() - startedAt;
       this.logOutcome(parsed, 'published', undefined, {
         attempts: row.attempts,
@@ -234,9 +245,10 @@ export class RealtimeOutboxRelay {
     return result.success ? result.data : null;
   }
 
-  private async markPublished(id: string, lockedBy: string): Promise<boolean> {
+  private async markPublished(id: string, lockedBy: string, tenantId?: string): Promise<boolean> {
+    const tenant = tenantId ?? requireTenantId();
     const result = await this.prisma.realtimeOutboxEvent.updateMany({
-      where: { id: { in: [id] }, status: RealtimeOutboxStatus.publishing, lockedBy },
+      where: { id: { in: [id] }, tenantId: tenant, status: RealtimeOutboxStatus.publishing, lockedBy },
       data: {
         status: RealtimeOutboxStatus.published,
         publishedAt: new Date(),
@@ -254,7 +266,9 @@ export class RealtimeOutboxRelay {
     attempts: number,
     lastError: string,
     lockedBy: string,
+    tenantId?: string,
   ): Promise<{ deadLettered: boolean; newAttempts: number; updated: boolean }> {
+    const tenant = tenantId ?? requireTenantId();
     const maxRetries = this.options.maxRetries ?? QUEUE_CONFIG.MAX_RETRIES;
     const retryDelaysSeconds = this.options.retryDelaysSeconds ?? QUEUE_CONFIG.RETRY_DELAYS_SECONDS;
     const newAttempts = attempts + 1;
@@ -265,7 +279,7 @@ export class RealtimeOutboxRelay {
       : new Date(Date.now() + (retryDelaysSeconds[attempts] ?? 600) * 1000);
 
     const result = await this.prisma.realtimeOutboxEvent.updateMany({
-      where: { id: { in: [id] }, status: RealtimeOutboxStatus.publishing, lockedBy },
+      where: { id: { in: [id] }, tenantId: tenant, status: RealtimeOutboxStatus.publishing, lockedBy },
       data: {
         status: deadLettered ? RealtimeOutboxStatus.dead_lettered : RealtimeOutboxStatus.failed,
         attempts: newAttempts,
@@ -279,9 +293,10 @@ export class RealtimeOutboxRelay {
     return { deadLettered, newAttempts, updated: result.count === 1 };
   }
 
-  private async markInvalid(id: unknown, attempts: number, lockedBy: string): Promise<void> {
+  private async markInvalid(id: unknown, attempts: number, lockedBy: string, tenantId?: string): Promise<void> {
+    const tenant = tenantId ?? requireTenantId();
     await this.prisma.realtimeOutboxEvent.updateMany({
-      where: { id: { in: [String(id)] }, status: RealtimeOutboxStatus.publishing, lockedBy },
+      where: { id: { in: [String(id)] }, tenantId: tenant, status: RealtimeOutboxStatus.publishing, lockedBy },
       data: {
         status: RealtimeOutboxStatus.dead_lettered,
         attempts: { increment: 1 },

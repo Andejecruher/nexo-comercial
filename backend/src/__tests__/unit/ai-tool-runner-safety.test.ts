@@ -1,0 +1,151 @@
+import { describe, expect, it, jest, beforeEach } from '@jest/globals';
+import { ToolRunner, ToolRunnerContext } from '../../ai/runners/tool.runner';
+import { AIToolCall, AIToolDefinition } from '../../ai/core/types';
+
+function makeTool(overrides?: Partial<AIToolDefinition>): AIToolDefinition {
+  return {
+    id: 'tool-1',
+    name: 'createCitizen',
+    description: 'Crea ciudadano',
+    kind: 'internal',
+    internalKey: 'createCitizen',
+    timeoutMs: 5000,
+    allowlistDomains: [],
+    ...overrides,
+  };
+}
+
+function makeCall(overrides?: Partial<AIToolCall>): AIToolCall {
+  return {
+    id: 'call-1',
+    name: 'createCitizen',
+    input: { phone: '5491100001111' },
+    ...overrides,
+  };
+}
+
+function makeContext(overrides?: Partial<ToolRunnerContext>): ToolRunnerContext {
+  return {
+    conversationId: 'conv-1',
+    correlationId: 'corr-1',
+    ...overrides,
+  };
+}
+
+function makeLoggerMock() {
+  return {
+    startToolCall: jest.fn(async () => 'callId-1'),
+    completeToolCall: jest.fn(async () => {}),
+    failToolCall: jest.fn(async () => {}),
+  };
+}
+
+describe('ToolRunner — seguridad de escritura (B4-R4)', () => {
+  it('marca incierto (UNCERTAIN_EXTERNAL_EFFECT) cuando una escritura falla por timeout/red', async () => {
+    const internal = {
+      execute: jest.fn(async () => {
+        throw new Error('fetch failed');
+      }),
+    };
+    const external = { execute: jest.fn(async () => ({})) };
+    const logger = makeLoggerMock();
+
+    const runner = new ToolRunner(internal as never, external as never, logger as never);
+    const tool = makeTool(); // createCitizen -> non_idempotent_write
+    const call = makeCall();
+    const ctx = makeContext();
+
+    await expect(runner.execute('run-1', call, [tool], ctx)).rejects.toThrow(
+      /UNCERTAIN_EXTERNAL_EFFECT/,
+    );
+    expect(logger.failToolCall).toHaveBeenCalledWith(
+      'callId-1',
+      expect.stringContaining('UNCERTAIN_EXTERNAL_EFFECT'),
+      expect.any(Number),
+    );
+  });
+
+  it('no marca incierto un fallo de negocio permanente en escritura', async () => {
+    const internal = {
+      execute: jest.fn(async () => {
+        throw new Error('CITIZEN_NOT_FOUND');
+      }),
+    };
+    const external = { execute: jest.fn(async () => ({})) };
+    const logger = makeLoggerMock();
+
+    const runner = new ToolRunner(internal as never, external as never, logger as never);
+    const tool = makeTool();
+    const call = makeCall();
+    const ctx = makeContext();
+
+    await expect(runner.execute('run-1', call, [tool], ctx)).rejects.toThrow('CITIZEN_NOT_FOUND');
+    expect(logger.failToolCall).toHaveBeenCalledWith(
+      'callId-1',
+      'CITIZEN_NOT_FOUND',
+      expect.any(Number),
+    );
+  });
+
+  it('bloquea reejecución si existe fila running (abandonada/activa) para la misma operación lógica', async () => {
+    const internal = {
+      execute: jest.fn(async () => ({ citizenId: 'c-1' })),
+    };
+    const external = { execute: jest.fn(async () => ({})) };
+    const logger = makeLoggerMock();
+
+    const { runWithTenant } = await import('../../database/tenant-context');
+    const prisma = {
+      aiToolCall: {
+        findFirst: jest.fn(async () => ({ id: 'prior-running-1' })),
+      },
+    };
+
+    const runner = new ToolRunner(
+      internal as never,
+      external as never,
+      logger as never,
+      undefined,
+      prisma as never,
+    );
+    const tool = makeTool();
+    const call = makeCall();
+    const ctx = makeContext();
+
+    await expect(
+      runWithTenant('tenant-1', async () => runner.execute('run-2', call, [tool], ctx)),
+    ).rejects.toThrow(/UNCERTAIN_EXTERNAL_EFFECT/);
+    expect(internal.execute).not.toHaveBeenCalled();
+  });
+
+  it('bloquea reejecución si existe resultado incierto previo para la misma operación lógica', async () => {
+    const internal = {
+      execute: jest.fn(async () => ({ citizenId: 'c-1' })),
+    };
+    const external = { execute: jest.fn(async () => ({})) };
+    const logger = makeLoggerMock();
+
+    const { runWithTenant } = await import('../../database/tenant-context');
+    const prisma = {
+      aiToolCall: {
+        findFirst: jest.fn(async () => ({ id: 'prior-uncertain-1' })),
+      },
+    };
+
+    const runner = new ToolRunner(
+      internal as never,
+      external as never,
+      logger as never,
+      undefined,
+      prisma as never,
+    );
+    const tool = makeTool();
+    const call = makeCall();
+    const ctx = makeContext();
+
+    await expect(
+      runWithTenant('tenant-1', async () => runner.execute('run-1', call, [tool], ctx)),
+    ).rejects.toThrow(/UNCERTAIN_EXTERNAL_EFFECT/);
+    expect(internal.execute).not.toHaveBeenCalled();
+  });
+});

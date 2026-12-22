@@ -112,6 +112,20 @@ export class ToolRegistry {
           asObject(config.output) ??
           asObject(link.tool.outputSchema) ??
           undefined,
+        effectClass: (() => {
+          const ec =
+            asString(config.effectClass) ??
+            asString(config.effect_class) ??
+            asString((link.tool as unknown as { effectClass?: string }).effectClass);
+          const allowed = [
+            'llm_generation',
+            'verified_read',
+            'idempotent_write',
+            'non_idempotent_write',
+            'unknown',
+          ];
+          return allowed.includes(ec ?? '') ? (ec as AIToolDefinition['effectClass']) : undefined;
+        })(),
       };
     });
   }

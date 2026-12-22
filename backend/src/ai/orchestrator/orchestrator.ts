@@ -135,6 +135,7 @@ export class AIOrchestrator {
     const toolContext: ToolRunnerContext = {
       conversationId: input.context.conversationId,
       correlationId: input.context.correlationId,
+      ...(input.context.fsmLockToken ? { fsmLockToken: input.context.fsmLockToken } : {}),
     };
 
     let iterations = 0;

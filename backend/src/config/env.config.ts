@@ -145,6 +145,11 @@ export const envSchema = z.object({
   REALTIME_IMMEDIATE_PUBLISH_ENABLED: envBoolean(true),
   INBOUND_EAGER_INGESTION_ENABLED: envBoolean(true),
   REALTIME_RELAY_INTERVAL_MS: z.coerce.number().int().min(50).default(250),
+  /**
+   * Habilita el relay realtime embebido en el proceso worker. En los Compose
+   * verificados se desactiva para dejar al relay dedicado como único propietario.
+   */
+  REALTIME_EMBEDDED_RELAY_ENABLED: envBoolean(true),
 
   // ── Polling loops split (dev only) ──────────────────────────────────────────
   /**

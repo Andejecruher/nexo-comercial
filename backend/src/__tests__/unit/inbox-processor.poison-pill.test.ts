@@ -42,6 +42,7 @@ type UpdateArgs = {
 function buildProcessor() {
   const updateMany = jest.fn(async (_args: UpdateArgs) => ({ count: 1 }));
   const prisma = {
+    $queryRaw: jest.fn(async () => [{ id: INBOX_ID }]),
     inboxEvent: {
       findUnique: jest.fn(async () => ({
         id: INBOX_ID,
@@ -98,6 +99,12 @@ describe('InboxProcessorService poison-pill handling', () => {
       await expect(processor.processEventById(INBOX_ID)).resolves.toBe('processed');
 
       const failed = failureUpdate(updateMany);
+      expect(failed?.where).toMatchObject({
+        id: INBOX_ID,
+        tenantId: '11111111-1111-4111-8111-111111111111',
+        status: 'processing',
+        lockedBy: expect.any(String),
+      });
       expect(failed?.data).toEqual(
         expect.objectContaining({
           status: 'dead_lettered',
@@ -143,6 +150,7 @@ describe('InboxProcessorService poison-pill handling', () => {
       if (text.includes('SELECT batch_generation, batch_ready_at FROM batch_windows')) {
         return [{ batch_generation: 3, batch_ready_at: new Date(Date.now() - 1_000) }];
       }
+      if (text.includes('WITH renewed AS')) return [{ id: INBOX_ID }];
       if (text.includes('FROM updated')) {
         return [
           {
@@ -206,10 +214,14 @@ describe('InboxProcessorService poison-pill handling', () => {
 
     const sql = executeRaw.mock.calls.map((call) => sqlText(call[0])).join('\n');
     expect(sql).toContain('dead_lettered');
+    expect(sql).toContain('locked_by = ?');
     // completeBatchClaim cierra la ventana: recoverBatchWindows deja de reclamarla.
-    const completed = queryRaw.mock.calls.map((call) => sqlText(call[0])).join('\n');
-    expect(completed).toContain('UPDATE batch_window_claims');
-    expect(completed).toContain('completed_at = now()');
+    const completed = executeRaw.mock.calls
+      .map((call) => sqlText(call[0]))
+      .filter((text) => text.includes('UPDATE batch_window_claims'))
+      .join('\n');
+    expect(completed).toContain('completed_at = clock_timestamp()');
+    expect(completed).toContain('claim_token = ?');
     // No se libera la lease para reintento: sería volver al ciclo infinito.
     expect(prisma.batchWindowClaim.updateMany).not.toHaveBeenCalled();
   });

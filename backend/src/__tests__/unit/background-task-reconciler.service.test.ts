@@ -10,12 +10,18 @@ function pagedFindMany(ids: string[]) {
   });
 }
 
+
+function sqlText(query: unknown): string {
+  const strings = (query as { strings?: string[] }).strings ?? (query as string[]);
+  return Array.isArray(strings) ? strings.join('?') : '';
+}
+
 describe('background task reconciliation', () => {
   it('uses ordered cursor pages and reports when the per-type cap is reached', async () => {
     const inboxFindMany = pagedFindMany(['event-1', 'event-2', 'event-3', 'event-4', 'event-5']);
     const emptyFindMany = jest.fn(async () => []);
     const prisma = {
-      $queryRaw: jest.fn(async () => []),
+      $queryRaw: jest.fn(async (query: unknown) => sqlText(query).includes('clock_timestamp() AS now') ? [{ now: new Date() }] : []),
       inboxEvent: { findMany: inboxFindMany },
       outboxEvent: { findMany: emptyFindMany },
       realtimeOutboxEvent: { findMany: emptyFindMany },
@@ -53,10 +59,15 @@ describe('background task reconciliation', () => {
 
   it('dispatches expired batch windows whose current generation has no completed claim', async () => {
     const now = new Date();
-    const queryRaw = jest.fn(async () => [
+    const batchRows = [
       { phone: '521999888777', generation: 1, ready_at: new Date(now.getTime() - 1000) },
       { phone: '521999888776', generation: 2, ready_at: new Date(now.getTime() - 500) },
-    ]);
+    ];
+    const queryRaw = jest.fn(async (query: unknown) =>
+      sqlText(query).includes('clock_timestamp() AS now')
+        ? [{ now: new Date() }]
+        : batchRows,
+    );
     const emptyFindMany = jest.fn(async () => []);
     const prisma = {
       $queryRaw: queryRaw,
@@ -94,12 +105,73 @@ describe('background task reconciliation', () => {
     );
   });
 
+  it('redispatches queued exports by durable id', async () => {
+    const emptyFindMany = jest.fn(async () => []);
+    const exportFindMany = jest.fn(async () => [{ id: 'export-1' }, { id: 'export-2' }]);
+    const prisma = {
+      $queryRaw: jest.fn(async (query: unknown) => sqlText(query).includes('clock_timestamp() AS now') ? [{ now: new Date() }] : []),
+      inboxEvent: { findMany: emptyFindMany },
+      outboxEvent: { findMany: emptyFindMany },
+      realtimeOutboxEvent: { findMany: emptyFindMany },
+      exportJob: { findMany: exportFindMany },
+    };
+    const dispatchExportJob = jest.fn(async (_id: string) => undefined);
+    const dispatcher = {
+      dispatchExportJob,
+      dispatchInboxEvent: jest.fn(async (_id: string) => undefined),
+      dispatchOutboxEvent: jest.fn(async (_id: string) => undefined),
+      dispatchRealtimeEvent: jest.fn(async (_id: string) => undefined),
+      dispatchBatchEvent: jest.fn(async () => undefined),
+    };
+
+    await reconcilePendingBackgroundTasks(prisma as never, dispatcher, {
+      maxPerType: 10,
+      pageSize: 5,
+    });
+
+    expect(dispatchExportJob).toHaveBeenCalledWith('export-1');
+    expect(dispatchExportJob).toHaveBeenCalledWith('export-2');
+  });
+
+  it('redispatches pending bulk jobs and media attachments by durable id', async () => {
+    const emptyFindMany = jest.fn(async () => []);
+    const bulkFindMany = jest.fn(async () => [{ id: 'bulk-1' }]);
+    const mediaFindMany = jest.fn(async () => [{ id: 'media-1' }]);
+    const prisma = {
+      $queryRaw: jest.fn(async (query: unknown) => sqlText(query).includes('clock_timestamp() AS now') ? [{ now: new Date() }] : []),
+      inboxEvent: { findMany: emptyFindMany },
+      outboxEvent: { findMany: emptyFindMany },
+      realtimeOutboxEvent: { findMany: emptyFindMany },
+      conversationBulkJob: { findMany: bulkFindMany },
+      attachment: { findMany: mediaFindMany },
+    };
+    const dispatchBulkJob = jest.fn(async (_id: string) => undefined);
+    const dispatchMediaAttachment = jest.fn(async (_id: string) => undefined);
+    const dispatcher = {
+      dispatchBulkJob,
+      dispatchMediaAttachment,
+      dispatchExportJob: jest.fn(async (_id: string) => undefined),
+      dispatchInboxEvent: jest.fn(async (_id: string) => undefined),
+      dispatchOutboxEvent: jest.fn(async (_id: string) => undefined),
+      dispatchRealtimeEvent: jest.fn(async (_id: string) => undefined),
+      dispatchBatchEvent: jest.fn(async () => undefined),
+    };
+
+    await reconcilePendingBackgroundTasks(prisma as never, dispatcher, {
+      maxPerType: 10,
+      pageSize: 5,
+    });
+
+    expect(dispatchBulkJob).toHaveBeenCalledWith('bulk-1');
+    expect(dispatchMediaAttachment).toHaveBeenCalledWith('media-1');
+  });
+
   it('fetches only due retries and excludes terminal work from retained queues', async () => {
     const inboxFindMany = jest.fn(async (_args: unknown) => []);
     const outboxFindMany = jest.fn(async (_args: unknown) => []);
     const realtimeFindMany = jest.fn(async (_args: unknown) => []);
     const prisma = {
-      $queryRaw: jest.fn(async () => []),
+      $queryRaw: jest.fn(async (query: unknown) => sqlText(query).includes('clock_timestamp() AS now') ? [{ now: new Date() }] : []),
       inboxEvent: { findMany: inboxFindMany },
       outboxEvent: { findMany: outboxFindMany },
       realtimeOutboxEvent: { findMany: realtimeFindMany },

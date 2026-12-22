@@ -9,6 +9,7 @@
 import { randomUUID } from 'crypto';
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
+import { OwnershipLostError } from '../utils/ownership-lost';
 
 export const FSM_LOCK_DEFAULT_LEASE_SECONDS = 120;
 export const FSM_LOCK_MAX_LEASE_SECONDS = 300;
@@ -41,21 +42,21 @@ export class ConversationLeaseLock {
   ): Promise<string | null> {
     const conversationUuid = assertConversationId(conversationId);
     const token = randomUUID();
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + leaseSeconds * 1000);
 
     const updated = await this.prisma.$executeRaw`
       INSERT INTO conversation_meta (tenant_id, conversation_id, fsm_lock_token, fsm_locked_at, updated_at)
-      SELECT c.tenant_id, c.id, ${token}, ${expiresAt}, ${now}
+      SELECT c.tenant_id, c.id, ${token},
+             clock_timestamp() + ${leaseSeconds} * INTERVAL '1 second',
+             clock_timestamp()
       FROM conversations c
       WHERE c.id = ${conversationUuid}::uuid
       ON CONFLICT (conversation_id)
       DO UPDATE
         SET fsm_lock_token = EXCLUDED.fsm_lock_token,
             fsm_locked_at = EXCLUDED.fsm_locked_at,
-            updated_at = ${now}
+            updated_at = clock_timestamp()
       WHERE conversation_meta.fsm_locked_at IS NULL
-         OR conversation_meta.fsm_locked_at < ${now}
+         OR conversation_meta.fsm_locked_at < clock_timestamp()
     `;
 
     return updated === 1 ? token : null;
@@ -68,13 +69,37 @@ export class ConversationLeaseLock {
   async release(conversationId: string, token: string): Promise<boolean> {
     const conversationUuid = assertConversationId(conversationId);
     const updated = await this.prisma.$executeRaw`
-      UPDATE conversation_meta
+      UPDATE conversation_meta cm
       SET fsm_lock_token = NULL,
           fsm_locked_at = NULL,
-          updated_at = now()
-      WHERE conversation_id = ${conversationUuid}::uuid
-        AND fsm_lock_token = ${token}
+          updated_at = clock_timestamp()
+      WHERE cm.conversation_id = ${conversationUuid}::uuid
+        AND cm.fsm_lock_token = ${token}
+        AND cm.tenant_id = (
+          SELECT c.tenant_id FROM conversations c WHERE c.id = ${conversationUuid}::uuid
+        )
     `;
     return updated === 1;
+  }
+
+  /** Verifica ownership del lease dentro de una transacción ya abierta. */
+  static async assertOwnedInTransaction(
+    tx: Pick<PrismaClient, '$queryRaw'>,
+    conversationId: string,
+    token: string,
+  ): Promise<void> {
+    const conversationUuid = assertConversationId(conversationId);
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM conversation_meta
+      WHERE conversation_id = ${conversationUuid}::uuid
+        AND tenant_id = (
+          SELECT c.tenant_id FROM conversations c WHERE c.id = ${conversationUuid}::uuid
+        )
+        AND fsm_lock_token = ${token}
+        AND fsm_locked_at IS NOT NULL
+        AND fsm_locked_at > clock_timestamp()
+      FOR UPDATE
+    `;
+    if (rows.length !== 1) throw new OwnershipLostError('fsm', conversationId);
   }
 }

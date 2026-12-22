@@ -38,6 +38,7 @@ type ClaimedRow = {
   tenantId: string;
   payload: Record<string, unknown>;
   attempts: number;
+  lockedBy: string;
 };
 
 type UpdateManyArgs = {
@@ -79,7 +80,12 @@ describe('RealtimeOutboxRelay', () => {
 
   beforeEach(() => {
     queryRawMock.mockReset();
-    queryRawMock.mockResolvedValue([]);
+    queryRawMock.mockImplementation(async (query: unknown) => {
+      const strings = (query as { strings?: string[] })?.strings;
+      const text = Array.isArray(strings) ? strings.join('?') : '';
+      if (text.includes('locked_at = clock_timestamp()')) return [{ id: 'renewed' }];
+      return [];
+    });
     updateManyMock.mockReset();
     updateManyMock.mockResolvedValue({ count: 1 });
     publishMock.mockReset();
@@ -104,6 +110,7 @@ describe('RealtimeOutboxRelay', () => {
       tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event as unknown as Record<string, unknown>,
       attempts: 0,
+      lockedBy: 'relay-claim-token',
     };
     queryRawMock.mockResolvedValueOnce([row]);
 
@@ -113,7 +120,7 @@ describe('RealtimeOutboxRelay', () => {
     });
     await relay.runCycle();
 
-    expect(queryRawMock).toHaveBeenCalledTimes(2);
+    expect(queryRawMock).toHaveBeenCalledTimes(3);
     expect(publishMock).toHaveBeenCalledTimes(1);
     expect(publishMock).toHaveBeenCalledWith(event);
     expect(updateManyMock).toHaveBeenCalledTimes(1);
@@ -144,6 +151,7 @@ describe('RealtimeOutboxRelay', () => {
       tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event as unknown as Record<string, unknown>,
       attempts: 0,
+      lockedBy: 'relay-claim-token',
     };
     queryRawMock.mockResolvedValueOnce([row]);
     publishMock.mockRejectedValueOnce(new Error('Redis unavailable'));
@@ -176,6 +184,7 @@ describe('RealtimeOutboxRelay', () => {
       tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event as unknown as Record<string, unknown>,
       attempts: QUEUE_CONFIG.MAX_RETRIES,
+      lockedBy: 'relay-claim-token',
     };
     queryRawMock.mockResolvedValueOnce([row]);
     publishMock.mockRejectedValueOnce(new Error('Redis unavailable'));
@@ -207,6 +216,7 @@ describe('RealtimeOutboxRelay', () => {
         tenantId: '11111111-1111-4111-8111-111111111111',
         payload: { invalid: true },
         attempts: 2,
+        lockedBy: 'relay-claim-token',
       },
     ]);
     const relay = new RealtimeOutboxRelay(createPrisma(), createTransport(), {
@@ -238,6 +248,7 @@ describe('RealtimeOutboxRelay', () => {
       tenantId: '11111111-1111-4111-8111-111111111111',
       payload: event as unknown as Record<string, unknown>,
       attempts: QUEUE_CONFIG.MAX_RETRIES - 1,
+      lockedBy: 'relay-claim-token',
     };
     queryRawMock.mockResolvedValueOnce([row]);
     publishMock.mockRejectedValueOnce(new Error('Redis unavailable'));
@@ -275,12 +286,14 @@ describe('RealtimeOutboxRelay', () => {
         tenantId: '11111111-1111-4111-8111-111111111111',
         payload: eventA as unknown as Record<string, unknown>,
         attempts: 0,
+        lockedBy: 'relay-claim-token',
       },
       {
         id: eventB.eventId,
         tenantId: '11111111-1111-4111-8111-111111111111',
         payload: eventB as unknown as Record<string, unknown>,
         attempts: 0,
+        lockedBy: 'relay-claim-token',
       },
     ]);
     publishMock.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('boom'));

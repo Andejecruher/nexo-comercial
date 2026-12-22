@@ -14,6 +14,7 @@ import { BulkActionQueue } from '../services/bulk/bulk-action-queue.service';
 import { BULK_PERMISSIONS } from '../services/bulk/bulk-action.schema';
 import { GoogleDriveFileStorageProvider } from '../services/ine/google-drive-file-storage.provider';
 import type { PrismaService } from '../services/prisma.service';
+import type { BackgroundTaskDispatcher } from '../services/tasks/cloud-tasks-dispatcher.service';
 import { safeFilename } from '../services/whatsapp/media-policy';
 import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 
@@ -21,6 +22,7 @@ export function createConversationsRouter(
   controller: ConversationsController,
   prisma: PrismaService,
   ticketsController?: TicketsController,
+  taskDispatcher?: BackgroundTaskDispatcher,
 ): Router {
   const router = Router();
 
@@ -29,7 +31,7 @@ export function createConversationsRouter(
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 
-  const bulk = new BulkActionsController(new BulkActionQueue(prisma));
+  const bulk = new BulkActionsController(new BulkActionQueue(prisma), taskDispatcher);
   router.post('/bulk-action', requirePermissions(prisma, BULK_PERMISSIONS), bulk.enqueue);
   router.get(
     '/bulk-action/:jobId',

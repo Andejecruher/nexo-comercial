@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { FsmRouterV2, getFsmV2Metrics, resetFsmV2Metrics } from '../../../ai/fsm/fsm-router-v2';
 import { FsmRouterInput } from '../../../ai/fsm/fsm-router.types';
 import { InvalidFsmTransitionError } from '../../../ai/fsm/fsm-transitions';
+import { OwnershipLostError } from '../../../utils/ownership-lost';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -178,7 +179,9 @@ describe('FsmRouterV2 — DEPARTMENT_ROUTING: handoff a departamento silencia IA
   it('executeToolTransition: assignDepartment → DEPARTMENT_ROUTING (nunca HUMAN_FLOW)', async () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('BOT_FLOW', 0));
 
-    await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-v2');
+    await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-v2', {
+      lockToken: 'lock-token-1',
+    });
 
     expect(stateMachine.transition).toHaveBeenCalledWith(
       'conv-1',
@@ -193,6 +196,7 @@ describe('FsmRouterV2 — DEPARTMENT_ROUTING: handoff a departamento silencia IA
 
     await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-v2', {
       departmentSlug: 'agua',
+      lockToken: 'lock-token-1',
     });
 
     expect(stateMachine.transition).toHaveBeenCalledWith(
@@ -207,6 +211,7 @@ describe('FsmRouterV2 — DEPARTMENT_ROUTING: handoff a departamento silencia IA
       departmentSlug: 'agua',
       transferredBy: 'bot',
       reason: 'assignDepartment',
+      fsmLockToken: 'lock-token-1',
       // El repositorio fija assignedDept + attendanceMode=human + botEnabled=false
       // + transferredAt/By/Reason + evento de auditoría en una sola transacción.
     });
@@ -219,6 +224,7 @@ describe('FsmRouterV2 — DEPARTMENT_ROUTING: handoff a departamento silencia IA
 
     await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-v2', {
       departmentSlug: 'obras_publicas',
+      lockToken: 'lock-token-1',
     });
 
     expect(conversationRepo.transferToDepartment).toHaveBeenCalledWith({
@@ -226,13 +232,16 @@ describe('FsmRouterV2 — DEPARTMENT_ROUTING: handoff a departamento silencia IA
       departmentSlug: 'obras_publicas',
       transferredBy: 'bot',
       reason: 'assignDepartment',
+      fsmLockToken: 'lock-token-1',
     });
   });
 
   it('executeToolTransition: assignDepartment nunca llama HUMAN_FLOW', async () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('BOT_FLOW', 0));
 
-    await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-v2');
+    await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-v2', {
+      lockToken: 'lock-token-1',
+    });
 
     const calls = (stateMachine.transition as jest.Mock).mock.calls;
     const humanFlowCall = calls.find((c) => c[1] === 'HUMAN_FLOW');
@@ -243,7 +252,9 @@ describe('FsmRouterV2 — DEPARTMENT_ROUTING: handoff a departamento silencia IA
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('BOT_FLOW', 0));
     resetFsmV2Metrics();
 
-    await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-v2');
+    await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-v2', {
+      lockToken: 'lock-token-1',
+    });
 
     expect(getFsmV2Metrics().transitionCount).toBe(1);
   });
@@ -276,7 +287,9 @@ describe('FsmRouterV2 — escalateToHuman: único setter de ESCALATED', () => {
       makeMetaContext('DEPARTMENT_ROUTING', 1),
     );
 
-    await router.executeToolTransition('conv-1', 'escalateToHuman', 'corr-v2');
+    await router.executeToolTransition('conv-1', 'escalateToHuman', 'corr-v2', {
+      lockToken: 'lock-token-1',
+    });
 
     expect(stateMachine.transition).toHaveBeenCalledWith(
       'conv-1',
@@ -291,7 +304,9 @@ describe('FsmRouterV2 — escalateToHuman: único setter de ESCALATED', () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('CLOSED', 0));
 
     await expect(
-      router.executeToolTransition('conv-1', 'escalateToHuman', 'corr-v2'),
+      router.executeToolTransition('conv-1', 'escalateToHuman', 'corr-v2', {
+        lockToken: 'lock-token-1',
+      }),
     ).rejects.toBeInstanceOf(InvalidFsmTransitionError);
 
     expect(getFsmV2Metrics().invalidTransitionCount).toBe(1);
@@ -346,7 +361,9 @@ describe('FsmRouterV2 — Transición inválida DEPARTMENT_ROUTING → BOT_FLOW'
     // en el suite de escalateToHuman). Verificar que invalidTransitionCount sube:
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('CLOSED', 0));
     await expect(
-      router.executeToolTransition('conv-1', 'escalateToHuman', 'corr-v2-invalid'),
+      router.executeToolTransition('conv-1', 'escalateToHuman', 'corr-v2-invalid', {
+        lockToken: 'lock-token-1',
+      }),
     ).rejects.toBeInstanceOf(InvalidFsmTransitionError);
 
     expect(getFsmV2Metrics().invalidTransitionCount).toBe(1);
@@ -393,7 +410,9 @@ describe('FsmRouterV2 — closeConversation: CLOSED + status=closed', () => {
   it('closeConversation transiciona FSM a CLOSED', async () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('BOT_FLOW', 1));
 
-    const result = await router.executeToolTransition('conv-1', 'closeConversation', 'corr-close');
+    const result = await router.executeToolTransition('conv-1', 'closeConversation', 'corr-close', {
+      lockToken: 'lock-token-1',
+    });
 
     expect(stateMachine.transition).toHaveBeenCalledWith(
       'conv-1',
@@ -407,7 +426,9 @@ describe('FsmRouterV2 — closeConversation: CLOSED + status=closed', () => {
   it('closeConversation delega el cierre de status/tickets a la ConversationStateMachine (no lo hace directamente)', async () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('BOT_FLOW', 1));
 
-    await router.executeToolTransition('conv-1', 'closeConversation', 'corr-close');
+    await router.executeToolTransition('conv-1', 'closeConversation', 'corr-close', {
+      lockToken: 'lock-token-1',
+    });
 
     expect(stateMachine.transition).toHaveBeenCalledWith(
       'conv-1',
@@ -421,7 +442,9 @@ describe('FsmRouterV2 — closeConversation: CLOSED + status=closed', () => {
   it('confirmCitizenRegistration transiciona a CLOSED delegando el cierre en la state machine', async () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('REGISTERING', 1));
 
-    await router.executeToolTransition('conv-1', 'confirmCitizenRegistration', 'corr-reg');
+    await router.executeToolTransition('conv-1', 'confirmCitizenRegistration', 'corr-reg', {
+      lockToken: 'lock-token-1',
+    });
 
     expect(stateMachine.transition).toHaveBeenCalledWith(
       'conv-1',
@@ -435,7 +458,9 @@ describe('FsmRouterV2 — closeConversation: CLOSED + status=closed', () => {
   it('assignDepartment NO llama updateConversationStatus (no cierra la conversación)', async () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('BOT_FLOW', 1));
 
-    await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-dept');
+    await router.executeToolTransition('conv-1', 'assignDepartment', 'corr-dept', {
+      lockToken: 'lock-token-1',
+    });
 
     expect(conversationRepo.updateConversationStatus).not.toHaveBeenCalled();
   });
@@ -481,6 +506,7 @@ describe('FsmRouterV2 — idempotencia de transition-tools (re-invocación sobre
       'conv-1',
       'closeConversation',
       'corr-idem-close',
+      { lockToken: 'lock-token-1' },
     );
 
     // No-op exitoso: retorna el estado actual, sin tocar el state machine
@@ -508,6 +534,7 @@ describe('FsmRouterV2 — idempotencia de transition-tools (re-invocación sobre
       'conv-1',
       'escalateToHuman',
       'corr-idem-escalate',
+      { lockToken: 'lock-token-1' },
     );
 
     expect(result).toBe('ESCALATED');

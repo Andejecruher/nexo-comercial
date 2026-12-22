@@ -15,8 +15,11 @@ import { DepartmentRepository } from './repositories/department.repository';
 import { TicketService } from './services/tickets/ticket.service';
 import { ConversationStateMachine } from './services/orchestrator/conversation-state-machine';
 import { CampaignWorkerService } from './services/campaigns/campaign-worker.service';
+import { WhatsAppQuotaService } from './services/whatsapp/whatsapp-quota.service';
 import { logLlmSdkReadiness } from './ai/health/llm-sdk.readiness';
 import { env } from './config/env.config';
+import { initProcessLifecycle, getProcessLifecycle } from './utils/process-lifecycle';
+import { runAsSystem, runWithTenant } from './database/tenant-context';
 import { InboxProcessorService } from './services/events/inbox-processor.service';
 import { OutboxProcessorService } from './services/events/outbox-processor.service';
 import { ExportProcessorService } from './services/exports/export-processor.service';
@@ -28,7 +31,10 @@ import { RealtimeNotifier } from './services/realtime/realtime-notifier.service'
 import { createRealtimeMetrics } from './services/realtime/realtime-observability.service';
 import { PubSubRealtimeTransport } from './services/realtime/pubsub-realtime-transport.service';
 import { createPubSubClient } from './services/realtime/pubsub.util';
-import { createWorkerRealtimeRelay } from './services/realtime/realtime-runtime.factory';
+import {
+  createWorkerRealtimeRelay,
+  shouldStartWorkerEmbeddedRealtimeRelay,
+} from './services/realtime/realtime-runtime.factory';
 import { reconcilePendingBackgroundTasks } from './services/tasks/background-task-reconciler.service';
 import { createBackgroundTaskDispatcher } from './services/tasks/cloud-tasks-dispatcher.service';
 import { WhatsAppLineConfigResolver } from './services/whatsapp/whatsapp-line-config.resolver';
@@ -43,17 +49,37 @@ const log = createStructuredLogger('worker');
 const STUCK_DEPARTMENT_HANDOFF_THRESHOLD_MS = 5 * 60_000;
 
 async function startWorker(): Promise<void> {
+  const lifecycle = initProcessLifecycle(env.SHUTDOWN_TIMEOUT_MS);
+  lifecycle.markStarting();
+
+  // Register termination handlers early so signals during startup are captured.
+  let shutdownFn: ((signal: NodeJS.Signals) => void) | null = null;
+  let earlySignal: NodeJS.Signals | null = null;
+  const earlyHandler = (signal: NodeJS.Signals): void => {
+    if (shutdownFn) {
+      shutdownFn(signal);
+      return;
+    }
+    earlySignal = signal;
+    void lifecycle.shutdown(signal, async () => {
+      // Startup not finished yet: nothing to drain; just mark draining.
+    });
+  };
+  process.on('SIGTERM', earlyHandler);
+  process.on('SIGINT', earlyHandler);
+
   await prisma.connect();
 
   await logLlmSdkReadiness();
 
   const taskDispatcher = createBackgroundTaskDispatcher();
-  const campaignProcessor = new CampaignWorkerService(prisma, taskDispatcher);
-  let stopCampaignWorker: (() => void) | undefined;
   const whatsappLineConfigResolver = new WhatsAppLineConfigResolver(prisma);
   const rateLimiter = new PostgresRateLimiter(prisma);
+  const whatsappQuotaService = new WhatsAppQuotaService(prisma);
+  const campaignProcessor = new CampaignWorkerService(prisma, taskDispatcher, whatsappQuotaService);
+  let stopCampaignWorker: (() => void) | undefined;
   const exportProcessor = new ExportProcessorService(prisma);
-  const whatsappProvider = new WhatsAppProvider(rateLimiter, whatsappLineConfigResolver);
+  const whatsappProvider = new WhatsAppProvider(rateLimiter, whatsappLineConfigResolver, whatsappQuotaService);
 
   const realtimeMetrics = createRealtimeMetrics('worker');
   const realtimeTransport = env.REALTIME_DURABLE_ENABLED
@@ -70,6 +96,8 @@ async function startWorker(): Promise<void> {
   const outboxProcessor = new OutboxProcessorService(prisma, whatsappProvider, taskDispatcher, {
     pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS,
     realtimeNotifier,
+    quotaService: whatsappQuotaService,
+    lineResolver: whatsappLineConfigResolver,
   });
   const messageMediaService = new MessageMediaService(prisma, whatsappProvider, realtimeNotifier);
   const deliveryStatusService = new DeliveryStatusService(
@@ -100,6 +128,7 @@ async function startWorker(): Promise<void> {
     metrics: realtimeMetrics,
   });
   let relayInterval: NodeJS.Timeout | undefined;
+  let embeddedRelayActive = false;
   let stopExportWorker: (() => void) | undefined;
   let exportReconcileInterval: NodeJS.Timeout | undefined;
   let attendanceReconcileInterval: NodeJS.Timeout | undefined;
@@ -114,8 +143,15 @@ async function startWorker(): Promise<void> {
     stopExportWorker = exportProcessor.startWorker();
     stopCampaignWorker = campaignProcessor.start();
 
-    if (realtimeRelayFactory) {
+    // En Docker/QA/prod el relay dedicado es el propietario del escaneo. El
+    // relay embebido queda disponible para despliegues autónomos por compatibilidad.
+    const startEmbeddedRelay = shouldStartWorkerEmbeddedRealtimeRelay({
+      embeddedRelayEnabled: env.REALTIME_EMBEDDED_RELAY_ENABLED,
+      relayAvailable: realtimeRelayFactory !== undefined,
+    });
+    if (startEmbeddedRelay && realtimeRelayFactory) {
       relayInterval = realtimeRelayFactory.start();
+      embeddedRelayActive = true;
     }
   }
 
@@ -161,20 +197,47 @@ async function startWorker(): Promise<void> {
     reconciled: number;
     stuckDepartmentHandoffs: number;
   }> => {
-    const reconciled = await conversationRepo.reconcileAttendanceMode();
+    // `Conversation` es un modelo protegido por la extensión multi-tenant.
+    // La reconciliación global debe descubrir tenants y ejecutar cada lote
+    // dentro de su contexto ALS; no se usa un scope privilegiado de dominio.
+    const tenants = await runAsSystem(
+      () => prisma.tenant.findMany({ select: { id: true } }),
+      'care-mode:discover-tenants',
+    );
+
+    let reconciled = 0;
+    const stuckConversationIds: string[] = [];
+    for (const tenant of tenants) {
+      await runWithTenant(tenant.id, async () => {
+        const count = await conversationRepo.reconcileAttendanceMode();
+        if (count > 0) {
+          reconciled += count;
+          log('warn', 'worker.attendance_reconciled', undefined, { tenantId: tenant.id, count });
+        }
+        const stuck = await conversationRepo.findStuckDepartmentHandoffs(
+          STUCK_DEPARTMENT_HANDOFF_THRESHOLD_MS,
+        );
+        if (stuck.length > 0) {
+          stuckConversationIds.push(...stuck.map((conversation) => conversation.id));
+          log('warn', 'worker.attendance.stuck_department_handoffs', undefined, {
+            tenantId: tenant.id,
+            count: stuck.length,
+            conversationIds: stuck.map((conversation) => conversation.id),
+          });
+        }
+      });
+    }
+
     if (reconciled > 0) {
       log('warn', 'worker.attendance_reconciled', undefined, { count: reconciled });
     }
-    const stuck = await conversationRepo.findStuckDepartmentHandoffs(
-      STUCK_DEPARTMENT_HANDOFF_THRESHOLD_MS,
-    );
-    if (stuck.length > 0) {
+    if (stuckConversationIds.length > 0) {
       log('warn', 'worker.attendance.stuck_department_handoffs', undefined, {
-        count: stuck.length,
-        conversationIds: stuck.map((conversation) => conversation.id),
+        count: stuckConversationIds.length,
+        conversationIds: stuckConversationIds,
       });
     }
-    return { reconciled, stuckDepartmentHandoffs: stuck.length };
+    return { reconciled, stuckDepartmentHandoffs: stuckConversationIds.length };
   };
 
   if (internalPollingEnabled) {
@@ -196,11 +259,14 @@ async function startWorker(): Promise<void> {
 
   const app = createWorkerApp({
     prisma,
+    isAdmissionOpen: () => lifecycle.isAdmissionOpen(),
     inboxProcessor,
     outboxProcessor,
     realtimeRelay: realtimeRelayFactory?.relay,
     exportProcessor,
     campaignProcessor,
+    processBulkJob: (id: string) => bulkWorker.processJobById(id),
+    processMedia: (id: string) => messageMediaService.processAttachment(id),
     syncMedia: () => messageMediaService.reconcile(MEDIA_CRON_RECONCILE_BATCH_SIZE),
     syncDeliveryStatus: () =>
       deliveryStatusService.reconcile(DELIVERY_STATUS_CRON_RECONCILE_BATCH_SIZE),
@@ -221,6 +287,10 @@ async function startWorker(): Promise<void> {
       workerHealthPort: healthPort,
       workersEnabled: env.WORKERS_ENABLED,
       backgroundExecutionBackend: env.BACKGROUND_EXECUTION_BACKEND,
+      realtimeDurableEnabled: env.REALTIME_DURABLE_ENABLED,
+      realtimeEmbeddedRelayEnabled: env.REALTIME_EMBEDDED_RELAY_ENABLED,
+      realtimeEmbeddedRelayActive: embeddedRelayActive,
+      realtimeEmbeddedRelayIntervalMs: env.OUTBOX_POLL_INTERVAL_MS,
       logLevel: env.LOG_LEVEL,
       inboxPollIntervalMs: env.INBOX_POLL_INTERVAL_MS,
       outboxPollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS,
@@ -230,54 +300,76 @@ async function startWorker(): Promise<void> {
   let isShuttingDown = false;
   const shutdown = (signal: NodeJS.Signals): void => {
     if (isShuttingDown) {
+      // Repeated signal: do not start another concurrent shutdown.
       log('debug', 'worker.shutdown_signal_ignored', undefined, { signal });
+      const lc = getProcessLifecycle();
+      if (lc && lc.remainingMs() <= 0) {
+        process.exit(1);
+      }
       return;
     }
     isShuttingDown = true;
 
     log('info', 'worker.stopping', undefined, { signal });
-    inboxProcessor.stop();
-    outboxProcessor.stop();
-    if (relayInterval) {
-      clearInterval(relayInterval);
-    }
-    if (exportReconcileInterval) clearInterval(exportReconcileInterval);
-    if (attendanceReconcileInterval) clearInterval(attendanceReconcileInterval);
-    stopExportWorker?.();
-    stopCampaignWorker?.();
-    stopMessageMedia?.();
-    stopDeliveryStatuses?.();
 
-    const forceExit = setTimeout(() => {
-      log('error', 'worker.shutdown_timeout', undefined, {
-        timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
-      });
-      process.exit(1);
-    }, env.SHUTDOWN_TIMEOUT_MS);
-    forceExit.unref();
+    void lifecycle.shutdown(signal, async (deadline: number) => {
+      // 1. Close admission immediately.
+      // (lifecycle already marks draining/admission closed)
 
-    healthServer.close(() => {
-      Promise.resolve()
-        .then(() => bulkWorker.stop())
-        .then(() => realtimeTransport?.dispose())
-        .then(() => prisma.disconnect())
-        .then(() => {
-          clearTimeout(forceExit);
-          log('info', 'worker.stopped');
-          process.exit(0);
-        })
-        .catch((err: unknown) => {
-          clearTimeout(forceExit);
-          log('error', 'worker.shutdown_failed', undefined, {
-            errorType: err instanceof Error ? err.name : 'UnknownError',
-          });
-          process.exit(1);
+      // 2. Stop timers/pollers (no new work).
+      inboxProcessor.stop();
+      outboxProcessor.stop();
+      if (relayInterval) clearInterval(relayInterval);
+      if (exportReconcileInterval) clearInterval(exportReconcileInterval);
+      if (attendanceReconcileInterval) clearInterval(attendanceReconcileInterval);
+      stopExportWorker?.();
+      stopCampaignWorker?.();
+      stopMessageMedia?.();
+      stopDeliveryStatuses?.();
+
+      // 3. Drain active operations within remaining budget.
+      const remaining = Math.max(0, deadline - Date.now());
+      const forceExit = setTimeout(() => {
+        log('error', 'worker.shutdown_timeout', undefined, {
+          timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
+          remainingMs: 0,
         });
+        process.exit(1);
+      }, Math.max(1, remaining));
+      forceExit.unref();
+
+      try {
+        // Stop accepting new HTTP connections; wait for in-flight.
+        await new Promise<void>((resolve) => {
+          healthServer.close(() => resolve());
+        });
+        await bulkWorker.stop();
+        if (realtimeTransport?.dispose) await realtimeTransport.dispose();
+        await prisma.disconnect();
+        clearTimeout(forceExit);
+        log('info', 'worker.stopped', undefined, {
+          activeRemaining: lifecycle.getActiveCount(),
+        });
+      } catch (err: unknown) {
+        clearTimeout(forceExit);
+        log('error', 'worker.shutdown_failed', undefined, {
+          errorType: err instanceof Error ? err.name : 'UnknownError',
+        });
+        throw err;
+      }
+    }).then(() => {
+      process.exit(0);
+    }).catch(() => {
+      process.exit(1);
     });
   };
 
-  process.once('SIGTERM', () => shutdown('SIGTERM'));
-  process.once('SIGINT', () => shutdown('SIGINT'));
+  shutdownFn = shutdown;
+  lifecycle.markReady();
+
+  if (earlySignal) {
+    shutdown(earlySignal);
+  }
 }
 
 process.on('unhandledRejection', (reason: unknown) => {

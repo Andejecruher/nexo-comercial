@@ -34,6 +34,9 @@ import {
 } from '../../utils/meta-error-parser';
 import { formatPhoneForMeta, maskPhone } from '../../utils/phone-normalizer';
 import { PostgresRateLimiter } from '../postgres-rate-limiter.service';
+import { WhatsAppQuotaService, WhatsAppQuotaExhaustedError } from './whatsapp-quota.service';
+import { getCurrentTenantId } from '../../database/tenant-context';
+import { randomUUID } from 'crypto';
 import { WhatsAppLineConfigResolver, WhatsAppLineContext } from './whatsapp-line-config.resolver';
 
 function log(
@@ -56,11 +59,34 @@ export class WhatsAppProvider {
   constructor(
     private readonly rateLimiter: PostgresRateLimiter,
     private readonly lineConfigResolver: WhatsAppLineConfigResolver,
+    private readonly quotaService?: WhatsAppQuotaService,
   ) {}
 
   // ─── Rate limiter helper ───────────────────────────────────────────────────
 
   private async checkRateLimit(phone: string): Promise<void> {
+    if (this.quotaService) {
+      const tenantId = getCurrentTenantId();
+      if (tenantId) {
+        try {
+          const config = await this.lineConfigResolver.resolve({ allowDefault: true });
+          const res = await this.quotaService.reserve({
+            tenantId,
+            lineId: undefined,
+            phoneNumberId: config.phoneNumberId,
+            operationType: 'typed',
+            operationId: randomUUID(),
+            attemptKey: '1',
+            recipient: phone,
+          });
+          if (!res.allowed) throw new WhatsAppQuotaExhaustedError(res.nextEligibleAt ?? new Date(Date.now() + 1000));
+          return;
+        } catch (e) {
+          if (e instanceof WhatsAppQuotaExhaustedError) throw e;
+          // fall through to legacy limiter
+        }
+      }
+    }
     const count = await this.rateLimiter.increment('outbound_phone', phone, 1);
     if (count > QUEUE_CONFIG.OUTBOUND_RATE_PER_SECOND) {
       throw new Error(`Rate limit exceeded for phone ${phone}: ${count} msgs/s`);

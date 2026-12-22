@@ -87,7 +87,7 @@ export class AIService {
       realtimeNotifier: deps.realtimeNotifier,
     });
     const externalToolRunner = new ExternalToolRunner(new ToolPolicy());
-    const toolRunner = new ToolRunner(internalToolRunner, externalToolRunner, logger);
+    const toolRunner = new ToolRunner(internalToolRunner, externalToolRunner, logger, undefined, deps.prisma);
     this.toolRunner = toolRunner;
 
     this.orchestrator = new AIOrchestrator(

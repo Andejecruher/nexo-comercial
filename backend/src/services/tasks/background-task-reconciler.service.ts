@@ -34,8 +34,11 @@ async function reconcilePendingBackgroundTasksInner(
 ): Promise<BackgroundTaskReconciliationResult> {
   if (!dispatcher) return { attempted: 0, failed: 0, capped: false };
 
-  const staleBefore = new Date(Date.now() - 5 * 60_000);
-  const now = new Date();
+  const [{ now: dbNow }] = await prisma.$queryRaw<Array<{ now: Date }>>`
+    SELECT clock_timestamp() AS now
+  `;
+  const now = dbNow;
+  const staleBefore = new Date(now.getTime() - 5 * 60_000);
   const inboxFailedDue = QUEUE_CONFIG.RETRY_DELAYS_SECONDS.map((delaySeconds, index) => ({
     status: 'failed' as const,
     retryCount: index + 1,
@@ -134,7 +137,63 @@ async function reconcilePendingBackgroundTasksInner(
       maxPerType,
       pageSize,
     ),
-    reconcileBatchWindows(prisma, dispatcher, maxPerType, pageSize),
+    reconcileBatchWindows(prisma, dispatcher, maxPerType, pageSize, now),
+    ...(prisma.exportJob
+      ? [
+          reconcileType(
+            (cursor, take) =>
+              prisma.exportJob.findMany({
+                where: { status: 'queued' },
+                select: { id: true },
+                orderBy: { id: 'asc' },
+                take,
+                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+              }),
+            (id) => dispatcher.dispatchExportJob!(id),
+            maxPerType,
+            pageSize,
+          ),
+        ]
+      : []),
+    ...(dispatcher.dispatchBulkJob && prisma.conversationBulkJob
+      ? [
+          reconcileType(
+            (cursor, take) =>
+              prisma.conversationBulkJob.findMany({
+                where: { items: { some: { status: 'pending' } } },
+                select: { id: true },
+                orderBy: { id: 'asc' },
+                take,
+                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+              }),
+            (id) => dispatcher.dispatchBulkJob!(id),
+            maxPerType,
+            pageSize,
+          ),
+        ]
+      : []),
+    ...(dispatcher.dispatchMediaAttachment && prisma.attachment
+      ? [
+          reconcileType(
+            (cursor, take) =>
+              prisma.attachment.findMany({
+                where: {
+                  processingState: 'pending',
+                  nextAttemptAt: { lte: now },
+                  attempts: { lt: 5 },
+                  messageId: { not: null },
+                },
+                select: { id: true },
+                orderBy: { id: 'asc' },
+                take,
+                ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+              }),
+            (id) => dispatcher.dispatchMediaAttachment!(id),
+            maxPerType,
+            pageSize,
+          ),
+        ]
+      : []),
   ]);
 
   return results.reduce<BackgroundTaskReconciliationResult>(
@@ -152,6 +211,7 @@ async function reconcileBatchWindows(
   dispatcher: BackgroundTaskDispatcher,
   maxItems: number,
   pageSize: number,
+  now: Date,
 ): Promise<BackgroundTaskReconciliationResult> {
   let offset = 0;
   let attempted = 0;
@@ -160,14 +220,14 @@ async function reconcileBatchWindows(
   while (attempted < maxItems) {
     const remaining = maxItems - attempted;
     const currentPageSize = Math.min(pageSize, remaining);
-    const now = new Date();
     const rows = await prisma.$queryRaw<BatchWindowRow[]>(Prisma.sql`
       SELECT phone, batch_generation AS generation, batch_ready_at AS ready_at
       FROM batch_windows
       WHERE batch_ready_at <= ${now}
         AND NOT EXISTS (
           SELECT 1 FROM batch_window_claims
-          WHERE batch_window_claims.phone = batch_windows.phone
+          WHERE batch_window_claims.tenant_id = batch_windows.tenant_id
+            AND batch_window_claims.phone = batch_windows.phone
             AND batch_window_claims.batch_generation = batch_windows.batch_generation
             AND batch_window_claims.completed_at IS NOT NULL
         )

@@ -580,12 +580,14 @@ jobs:
           done
           QUEUE_NAME="$TASK_QUEUE_BASE"
 
-          SCHEDULER_STATE="$(gcloud scheduler jobs describe background-tasks-reconcile \
-            --location="$GCP_REGION" --project="$GCP_PROJECT_ID" --format='value(state)')"
-          if [[ "$SCHEDULER_STATE" != "ENABLED" ]]; then
-            gcloud scheduler jobs resume background-tasks-reconcile \
-              --location="$GCP_REGION" --project="$GCP_PROJECT_ID"
-          fi
+          for SCHEDULER_JOB in background-tasks-reconcile sync-media sync-delivery-status process-bulk-actions cleanup-exports reconcile-care-mode; do
+            SCHEDULER_STATE="$(gcloud scheduler jobs describe "$SCHEDULER_JOB" \
+              --location="$GCP_REGION" --project="$GCP_PROJECT_ID" --format='value(state)')"
+            if [[ "$SCHEDULER_STATE" != "ENABLED" ]]; then
+              gcloud scheduler jobs resume "$SCHEDULER_JOB" \
+                --location="$GCP_REGION" --project="$GCP_PROJECT_ID"
+            fi
+          done
 
   deploy-frontend:
     name: Deploy nexo-frontend
@@ -858,14 +860,16 @@ jobs:
               [[ "$QUEUE_STATE" == "RUNNING" ]] \
                 || { echo "::error::Queue $VERIFY_QUEUE is $QUEUE_STATE; expected RUNNING."; exit 1; }
             done
-            SCHEDULER_STATE="$(gcloud scheduler jobs describe background-tasks-reconcile \
-              --location "$GCP_REGION" --project "$GCP_PROJECT_ID" \
-              --format='value(state)')"
+            for SCHEDULER_JOB in background-tasks-reconcile sync-media sync-delivery-status process-bulk-actions cleanup-exports reconcile-care-mode; do
+              SCHEDULER_STATE="$(gcloud scheduler jobs describe "$SCHEDULER_JOB" \
+                --location "$GCP_REGION" --project "$GCP_PROJECT_ID" \
+                --format='value(state)')"
+              [[ "$SCHEDULER_STATE" == "ENABLED" ]] \
+                || { echo "::error::Scheduler job $SCHEDULER_JOB is $SCHEDULER_STATE; expected ENABLED."; exit 1; }
+            done
 
             [[ "$QUEUE_STATE" == "RUNNING" ]] \
               || { echo "::error::Cloud Tasks queue is $QUEUE_STATE; expected RUNNING."; exit 1; }
-            [[ "$SCHEDULER_STATE" == "ENABLED" ]] \
-              || { echo "::error::Reconciliation scheduler is $SCHEDULER_STATE; expected ENABLED."; exit 1; }
 
             # Pub/Sub realtime transport: topics must exist, and the push
             # subscriptions must deliver to the public API with an OIDC token

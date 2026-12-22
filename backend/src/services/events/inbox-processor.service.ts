@@ -16,6 +16,7 @@ import { QUEUE_CONFIG } from '../../config/messaging.constants';
 import { startExclusiveInterval } from '../../utils/exclusive-interval';
 import { prismaLogFields } from '../../utils/prisma-errors';
 import { isNonRetryableError, persistenceErrorReason } from '../../utils/retry-policy';
+import { assertAdmissionOpen } from '../../utils/process-lifecycle';
 import { createStructuredLogger } from '../../utils/structured-logger';
 import { ParsedWebhookMessage } from '../../utils/wa-message-parser';
 import { ConversationLeaseLock } from '../fsm-lock.service';
@@ -42,6 +43,7 @@ interface InboxWorkItem {
   parsedMessage: ParsedWebhookMessage;
   retryCount: number;
   correlationId: string;
+  claimToken: string;
 }
 
 type InboxClaimRow = {
@@ -50,6 +52,7 @@ type InboxClaimRow = {
   payload: Prisma.JsonValue;
   retryCount: number;
   idempotencyKey: string | null;
+  claimToken: string;
 };
 
 export class InboxProcessorService {
@@ -97,26 +100,30 @@ export class InboxProcessorService {
   }
 
   async processEventById(inboxEventId: string): Promise<BackgroundTaskResult> {
+    assertAdmissionOpen();
     const event = await runAsSystem(
       () => this.prisma.inboxEvent.findUnique({ where: { id: inboxEventId } }),
       'inbox:load-event-for-task',
     );
     if (!event) return 'not_found';
     if (['processed', 'dead_lettered'].includes(event.status)) return 'noop';
-    if (
-      event.status === 'processing' &&
-      event.lockedAt &&
-      event.lockedAt.getTime() > Date.now() - QUEUE_LEASE_MS
-    ) {
-      throw new Error('Inbox event is still being processed');
-    }
 
     const tenantId = event.tenantId;
     return runWithTenant(tenantId, async () => {
       const parsedMessage = event.payload as unknown as ParsedWebhookMessage;
       if (!isParsedWebhookMessage(parsedMessage)) {
-        await this.prisma.inboxEvent.updateMany({
-          where: { id: inboxEventId, status: { in: ['pending', 'failed', 'processing'] } },
+        const claim = await this.claimInboxEvent(inboxEventId, event.retryCount);
+        if (!claim.claimed) {
+          if (claim.active) throw new Error('Inbox event is still being processed');
+          return 'noop';
+        }
+        const updated = await this.prisma.inboxEvent.updateMany({
+          where: {
+            id: inboxEventId,
+            tenantId,
+            status: 'processing',
+            lockedBy: claim.claimToken,
+          },
           data: {
             status: 'dead_lettered',
             lastError: 'Invalid persisted inbox payload',
@@ -124,6 +131,9 @@ export class InboxProcessorService {
             lockedBy: null,
           },
         });
+        if (updated.count !== 1) {
+          this.logOwnershipLost(inboxEventId, event.correlationId ?? inboxEventId);
+        }
         return 'processed';
       }
 
@@ -142,8 +152,11 @@ export class InboxProcessorService {
         return 'processed';
       }
 
-      const claimed = await this.claimInboxEvent(inboxEventId, event.retryCount);
-      if (!claimed) return 'noop';
+      const claim = await this.claimInboxEvent(inboxEventId, event.retryCount);
+      if (!claim.claimed) {
+        if (claim.active) throw new Error('Inbox event is still being processed');
+        return 'noop';
+      }
 
       await this.processItem(
         {
@@ -152,6 +165,7 @@ export class InboxProcessorService {
           parsedMessage,
           retryCount: event.retryCount,
           correlationId: event.correlationId ?? event.idempotencyKey ?? inboxEventId,
+          claimToken: claim.claimToken,
         },
         true,
       );
@@ -203,10 +217,20 @@ export class InboxProcessorService {
   }
 
   private async processItem(item: InboxWorkItem, propagateFailure = false): Promise<void> {
-    const { parsedMessage, inboxEventId } = item;
+    const { parsedMessage, inboxEventId, tenantId, claimToken } = item;
     const correlationId = item.correlationId;
+    const ownedWhere = {
+      id: inboxEventId,
+      tenantId,
+      status: 'processing' as const,
+      lockedBy: claimToken,
+    };
 
     try {
+      if (!(await this.renewInboxClaim(item))) {
+        this.logOwnershipLost(inboxEventId, correlationId);
+        return;
+      }
       const orchestrator = await this.buildOrchestrator(correlationId);
       await orchestrator.handleInboundMessage(
         parsedMessage.phone,
@@ -215,8 +239,8 @@ export class InboxProcessorService {
         parsedMessage.phoneNumberId,
       );
 
-      await this.prisma.inboxEvent.updateMany({
-        where: { id: inboxEventId, status: 'processing' },
+      const updated = await this.prisma.inboxEvent.updateMany({
+        where: ownedWhere,
         data: {
           status: 'processed',
           processedAt: new Date(),
@@ -224,8 +248,11 @@ export class InboxProcessorService {
           lockedBy: null,
         },
       });
+      if (updated.count !== 1) this.logOwnershipLost(inboxEventId, correlationId);
     } catch (err: unknown) {
-      const terminal = isNonRetryableError(err);
+      const uncertainExternal =
+        err instanceof Error && err.message.startsWith('UNCERTAIN_EXTERNAL_EFFECT');
+      const terminal = isNonRetryableError(err) || uncertainExternal;
       const exhausted = item.retryCount >= QUEUE_CONFIG.MAX_RETRIES;
       const status = terminal || exhausted ? 'dead_lettered' : 'failed';
 
@@ -236,19 +263,25 @@ export class InboxProcessorService {
         ...prismaLogFields(err),
       });
 
-      await this.prisma.inboxEvent.updateMany({
-        where: { id: inboxEventId, status: 'processing' },
+      const updated = await this.prisma.inboxEvent.updateMany({
+        where: ownedWhere,
         data: {
           // En DLQ no se consume presupuesto de reintentos: el problema no es
           // transitorio, ya está descartado y es observable/reprocesable.
-          ...(terminal ? {} : { retryCount: { increment: 1 } }),
-          lastError: persistenceErrorReason(err),
+          ...(terminal || uncertainExternal ? {} : { retryCount: { increment: 1 } }),
+          lastError: uncertainExternal
+            ? `UNCERTAIN_OUTCOME: ${err instanceof Error ? err.message : String(err)}`
+            : persistenceErrorReason(err),
           lastErrorAt: new Date(),
           status,
           lockedAt: null,
           lockedBy: null,
         },
       });
+      if (updated.count !== 1) {
+        this.logOwnershipLost(inboxEventId, correlationId);
+        return;
+      }
 
       // propagateFailure existe para que Cloud Tasks reintente fallos
       // transitorios. Un evento ya dead-lettered no debe volver a encolarse.
@@ -256,10 +289,29 @@ export class InboxProcessorService {
     }
   }
 
+  private logOwnershipLost(inboxEventId: string, correlationId: string): void {
+    log('warn', 'inbox.ownership_lost', correlationId, { inboxEventId });
+  }
+
+  private async renewInboxClaim(item: InboxWorkItem): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      UPDATE inbox_events
+      SET locked_at = clock_timestamp()
+      WHERE id = ${item.inboxEventId}::uuid
+        AND tenant_id = ${item.tenantId}::uuid
+        AND status = 'processing'
+        AND locked_by = ${item.claimToken}
+        AND locked_at IS NOT NULL
+        AND locked_at > now() - make_interval(secs => ${QUEUE_LEASE_MS / 1000})
+      RETURNING id
+    `);
+    return rows.length === 1;
+  }
+
   private async claimDbBatch(): Promise<InboxWorkItem[]> {
     const rows = await this.prisma.$queryRaw<InboxClaimRow[]>(Prisma.sql`
       WITH eligible AS (
-        SELECT ie.id
+        SELECT ie.id, ie.tenant_id
         FROM inbox_events ie
         WHERE ie.status = 'pending'
           OR (
@@ -282,15 +334,16 @@ export class InboxProcessorService {
         LIMIT ${QUEUE_CONFIG.INBOX_BATCH_SIZE}
       )
       UPDATE inbox_events ie
-      SET status = 'processing', locked_at = now(), locked_by = 'inbox-poller'
+      SET status = 'processing', locked_at = now(), locked_by = gen_random_uuid()::text
       FROM eligible
-      WHERE ie.id = eligible.id
+      WHERE ie.id = eligible.id AND ie.tenant_id = eligible.tenant_id
       RETURNING
         ie.id,
         ie.tenant_id AS "tenantId",
         ie.payload,
         ie.retry_count AS "retryCount",
-        ie.idempotency_key AS "idempotencyKey"
+        ie.idempotency_key AS "idempotencyKey",
+        ie.locked_by AS "claimToken"
     `);
 
     return rows.map((row) => ({
@@ -299,31 +352,49 @@ export class InboxProcessorService {
       parsedMessage: row.payload as unknown as ParsedWebhookMessage,
       retryCount: row.retryCount,
       correlationId: row.idempotencyKey ?? row.id,
+      claimToken: row.claimToken,
     }));
   }
 
-  private async claimInboxEvent(inboxEventId: string, retryCount: number): Promise<boolean> {
-    const staleBefore = new Date(Date.now() - QUEUE_LEASE_MS);
-    const claimResult = await this.prisma.inboxEvent.updateMany({
-      where: {
-        id: inboxEventId,
-        retryCount,
-        OR: [
-          { status: { in: ['pending', 'failed'] } },
-          {
-            status: 'processing',
-            OR: [{ lockedAt: null }, { lockedAt: { lt: staleBefore } }],
-          },
-        ],
-      },
-      data: {
-        status: 'processing',
-        lockedAt: new Date(),
-        lockedBy: `worker-${process.pid}`,
-      },
-    });
+  private async claimInboxEvent(
+    inboxEventId: string,
+    retryCount: number,
+  ): Promise<
+    | { claimed: true; claimToken: string }
+    | { claimed: false; active?: boolean; claimToken?: undefined }
+  > {
+    const tenantId = requireTenantId();
+    const claimToken = randomUUID();
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      UPDATE inbox_events
+      SET status = 'processing', locked_at = clock_timestamp(), locked_by = ${claimToken}
+      WHERE id = ${inboxEventId}::uuid
+        AND tenant_id = ${tenantId}::uuid
+        AND retry_count = ${retryCount}
+        AND (
+          status IN ('pending', 'failed')
+          OR (
+            status = 'processing'
+            AND (
+              locked_at IS NULL
+              OR locked_at <= now() - make_interval(secs => ${QUEUE_LEASE_MS / 1000})
+            )
+          )
+        )
+      RETURNING id
+    `);
+    if (rows.length === 1) return { claimed: true, claimToken };
 
-    return claimResult.count === 1;
+    const activeRows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id FROM inbox_events
+      WHERE id = ${inboxEventId}::uuid
+        AND tenant_id = ${tenantId}::uuid
+        AND status = 'processing'
+        AND locked_at IS NOT NULL
+        AND locked_at > now() - make_interval(secs => ${QUEUE_LEASE_MS / 1000})
+      LIMIT 1
+    `);
+    return { claimed: false, active: activeRows.length === 1 };
   }
 
   async processBatch(
@@ -420,8 +491,14 @@ export class InboxProcessorService {
     return runWithTenant<Promise<BackgroundTaskResult>>(
       tenantId,
       async (): Promise<BackgroundTaskResult> => {
+        let rows: Array<{
+          id: string;
+          payload: Prisma.JsonValue;
+          retry_count: number;
+          created_at: Date;
+        }> = [];
         try {
-          const rows = await this.prisma.$queryRaw<
+          rows = await this.prisma.$queryRaw<
             Array<{
               id: string;
               payload: Prisma.JsonValue;
@@ -431,12 +508,21 @@ export class InboxProcessorService {
           >(
             Prisma.sql`
             WITH eligible AS (
-              SELECT ie.id
+              SELECT ie.id, ie.tenant_id
               FROM inbox_events ie
               WHERE ie.tenant_id = ${tenantId}::uuid
                 AND ie.phone = ${phone}
                 AND ie.batch_generation = ${generation}
                 AND ie.status IN ('pending', 'failed', 'processing')
+                AND EXISTS (
+                  SELECT 1 FROM batch_window_claims bwc
+                  WHERE bwc.tenant_id = ${tenantId}::uuid
+                    AND bwc.phone = ${phone}
+                    AND bwc.batch_generation = ${generation}
+                    AND bwc.claim_token = ${claimToken}
+                    AND bwc.completed_at IS NULL
+                    AND bwc.claim_lease_until > now()
+                )
               ORDER BY ie.created_at ASC, ie.id ASC
               FOR UPDATE SKIP LOCKED
             ),
@@ -444,7 +530,7 @@ export class InboxProcessorService {
               UPDATE inbox_events ie
               SET status = 'processing', locked_at = now(), locked_by = ${claimToken}
               FROM eligible
-              WHERE ie.id = eligible.id
+              WHERE ie.id = eligible.id AND ie.tenant_id = eligible.tenant_id
               RETURNING ie.id, ie.payload, ie.retry_count, ie.created_at
             )
             SELECT id, payload, retry_count, created_at
@@ -458,6 +544,14 @@ export class InboxProcessorService {
             return 'processed';
           }
 
+          if (!(await this.renewBatchClaim(phone, generation, claimToken))) {
+            log('warn', 'inbox.batch_ownership_lost', `batch:${phone}:${generation}`, {
+              phone,
+              generation,
+            });
+            return 'processed';
+          }
+
           const orchestrator = await this.buildOrchestrator(`batch:${phone}:${generation}`);
           const fragments = rows.map((row) => ({
             ...(row.payload as unknown as ParsedWebhookMessage),
@@ -467,17 +561,42 @@ export class InboxProcessorService {
 
           await orchestrator.handleInboundBatch(phone, fragments, generation);
 
-          await this.prisma.inboxEvent.updateMany({
-            where: { id: { in: fragments.map((f) => f.inboxEventId) }, lockedBy: claimToken },
-            data: {
-              status: 'processed',
-              processedAt: new Date(),
-              lockedAt: null,
-              lockedBy: null,
-            },
-          });
+          const closed = await this.prisma.$executeRaw`
+            UPDATE inbox_events ie
+            SET status = 'processed'::inbox_event_status,
+                processed_at = clock_timestamp(),
+                locked_at = NULL,
+                locked_by = NULL
+            WHERE ie.tenant_id = ${tenantId}::uuid
+              AND ie.phone = ${phone}
+              AND ie.batch_generation = ${generation}
+              AND ie.status = 'processing'
+              AND ie.locked_by = ${claimToken}
+              AND EXISTS (
+                SELECT 1 FROM batch_window_claims bwc
+                WHERE bwc.tenant_id = ${tenantId}::uuid
+                  AND bwc.phone = ${phone}
+                  AND bwc.batch_generation = ${generation}
+                  AND bwc.claim_token = ${claimToken}
+                  AND bwc.completed_at IS NULL
+              )
+          `;
+          if (closed !== fragments.length) {
+            log('warn', 'inbox.batch_ownership_lost', `batch:${phone}:${generation}`, {
+              phone,
+              generation,
+              expected: fragments.length,
+              closed,
+            });
+            return 'processed';
+          }
 
-          await this.completeBatchClaim(phone, generation, claimToken);
+          if (!(await this.completeBatchClaim(phone, generation, claimToken))) {
+            log('warn', 'inbox.batch_ownership_lost', `batch:${phone}:${generation}`, {
+              phone,
+              generation,
+            });
+          }
           return 'processed';
         } catch (err: unknown) {
           const terminal = isNonRetryableError(err);
@@ -489,15 +608,30 @@ export class InboxProcessorService {
             // el mismo lote fallará siempre. Se descarta a DLQ y se libera la
             // ventana para que el worker siga con el siguiente lote.
             const deadLettered = await this.prisma.$executeRaw`
-            UPDATE inbox_events
+            UPDATE inbox_events ie
             SET status = 'dead_lettered'::inbox_event_status,
                 last_error = ${reason}, last_error_at = clock_timestamp(),
                 locked_at = NULL, locked_by = NULL
-            WHERE tenant_id = ${tenantId}::uuid
-              AND phone = ${phone} AND batch_generation = ${generation}
-              AND status = 'processing' AND locked_by = ${claimToken}
+            WHERE ie.tenant_id = ${tenantId}::uuid
+              AND ie.phone = ${phone} AND ie.batch_generation = ${generation}
+              AND ie.status = 'processing' AND ie.locked_by = ${claimToken}
+              AND EXISTS (
+                SELECT 1 FROM batch_window_claims bwc
+                WHERE bwc.tenant_id = ${tenantId}::uuid
+                  AND bwc.phone = ${phone}
+                  AND bwc.batch_generation = ${generation}
+                  AND bwc.claim_token = ${claimToken}
+                  AND bwc.completed_at IS NULL
+              )
           `;
-            await this.completeBatchClaim(phone, generation, claimToken);
+            const completed = await this.completeBatchClaim(phone, generation, claimToken);
+            if (deadLettered !== rows.length || !completed) {
+              log('warn', 'inbox.batch_ownership_lost', `batch:${phone}:${generation}`, {
+                phone,
+                generation,
+                deadLettered,
+              });
+            }
             log('error', 'inbox.batch_dead_lettered', `batch:${phone}:${generation}`, {
               phone,
               generation,
@@ -509,20 +643,41 @@ export class InboxProcessorService {
 
           // Fallo transitorio: se reprograma el lote y Cloud Tasks/reconciler
           // deciden el siguiente intento.
-          await this.prisma.$executeRaw`
-          UPDATE inbox_events
-          SET status = CASE WHEN retry_count >= ${QUEUE_CONFIG.MAX_RETRIES} THEN 'dead_lettered' ELSE 'failed' END::inbox_event_status,
-              retry_count = retry_count + 1,
+          const failed = await this.prisma.$executeRaw`
+          UPDATE inbox_events ie
+          SET status = CASE WHEN ie.retry_count >= ${QUEUE_CONFIG.MAX_RETRIES} THEN 'dead_lettered' ELSE 'failed' END::inbox_event_status,
+              retry_count = ie.retry_count + 1,
               last_error = ${reason}, last_error_at = clock_timestamp(),
               locked_at = NULL, locked_by = NULL
-          WHERE tenant_id = ${tenantId}::uuid
-            AND phone = ${phone} AND batch_generation = ${generation}
-            AND status = 'processing' AND locked_by = ${claimToken}
+          WHERE ie.tenant_id = ${tenantId}::uuid
+            AND ie.phone = ${phone} AND ie.batch_generation = ${generation}
+            AND ie.status = 'processing' AND ie.locked_by = ${claimToken}
+            AND EXISTS (
+              SELECT 1 FROM batch_window_claims bwc
+              WHERE bwc.tenant_id = ${tenantId}::uuid
+                AND bwc.phone = ${phone}
+                AND bwc.batch_generation = ${generation}
+                AND bwc.claim_token = ${claimToken}
+                AND bwc.completed_at IS NULL
+            )
         `;
-          await this.prisma.batchWindowClaim.updateMany({
-            where: { tenantId, phone, batchGeneration: generation, claimToken },
-            data: { claimLeaseUntil: new Date() },
-          });
+          const released = await this.prisma.$executeRaw`
+            UPDATE batch_window_claims
+            SET claim_lease_until = clock_timestamp()
+            WHERE tenant_id = ${tenantId}::uuid
+              AND phone = ${phone}
+              AND batch_generation = ${generation}
+              AND claim_token = ${claimToken}
+              AND completed_at IS NULL
+          `;
+          if (failed !== rows.length || released !== 1) {
+            log('warn', 'inbox.batch_ownership_lost', `batch:${phone}:${generation}`, {
+              phone,
+              generation,
+              failed,
+              released,
+            });
+          }
           throw err;
         }
       },
@@ -543,8 +698,39 @@ export class InboxProcessorService {
     return tenantIds[0] ?? null;
   }
 
+  private async renewBatchClaim(
+    phone: string,
+    generation: number,
+    claimToken: string,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId();
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      WITH renewed AS (
+        UPDATE batch_window_claims bwc
+        SET claim_lease_until = clock_timestamp() + make_interval(secs => ${BATCH_WINDOW_LEASE_MS / 1000})
+        WHERE bwc.tenant_id = ${tenantId}::uuid
+          AND bwc.phone = ${phone}
+          AND bwc.batch_generation = ${generation}
+          AND bwc.claim_token = ${claimToken}
+          AND bwc.completed_at IS NULL
+          AND bwc.claim_lease_until IS NOT NULL
+          AND bwc.claim_lease_until > now()
+        RETURNING bwc.tenant_id, bwc.phone, bwc.batch_generation
+      )
+      UPDATE inbox_events ie
+      SET locked_at = clock_timestamp()
+      FROM renewed
+      WHERE ie.tenant_id = renewed.tenant_id
+        AND ie.phone = renewed.phone
+        AND ie.batch_generation = renewed.batch_generation
+        AND ie.status = 'processing'
+        AND ie.locked_by = ${claimToken}
+      RETURNING ie.id
+    `);
+    return rows.length > 0;
+  }
+
   async recoverBatchWindows(): Promise<void> {
-    const now = new Date();
     const rows = await runAsSystem(
       () =>
         this.prisma.$queryRaw<
@@ -558,12 +744,12 @@ export class InboxProcessorService {
           Prisma.sql`
             SELECT tenant_id, phone, batch_generation, batch_ready_at
             FROM batch_windows
-            WHERE batch_ready_at <= ${now}
+            WHERE batch_ready_at <= now()
             UNION ALL
             SELECT tenant_id, phone, batch_generation, claim_lease_until AS batch_ready_at
             FROM batch_window_claims
             WHERE completed_at IS NULL
-              AND claim_lease_until <= ${now}
+              AND claim_lease_until <= now()
           `,
         ),
       'inbox:recover-batch-windows',
@@ -596,26 +782,17 @@ export class InboxProcessorService {
       const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
       if (window?.batchReadyAt && window.batchReadyAt <= now) {
         // Seal an expired idle/capped window even if its worker has not started.
-        await tx.batchWindowClaim.upsert({
-          where: {
-            tenantId_phone_batchGeneration: {
-              tenantId,
-              phone,
-              batchGeneration: window.batchGeneration,
-            },
-          },
-          create: {
-            tenantId,
-            phone,
-            batchGeneration: window.batchGeneration,
-            drainBoundary: window.batchReadyAt,
-            // Already expired, so the reconciler can adopt a window whose worker never started.
-            claimLeaseUntil: new Date(now.getTime() - 1),
-          },
-          update: {},
-        });
+        await tx.$executeRaw`
+          INSERT INTO batch_window_claims
+            (tenant_id, phone, batch_generation, drain_boundary, claim_lease_until, created_at, updated_at)
+          VALUES
+            (${tenantId}::uuid, ${phone}, ${window.batchGeneration}, ${window.batchReadyAt},
+             clock_timestamp() - interval '1 millisecond', clock_timestamp(), clock_timestamp())
+          ON CONFLICT (tenant_id, phone, batch_generation) DO NOTHING
+        `;
         await tx.inboxEvent.updateMany({
           where: {
+            tenantId,
             phone,
             batchGeneration: null,
             createdAt: { lte: window.batchReadyAt },
@@ -663,18 +840,18 @@ export class InboxProcessorService {
     phone: string,
     generation: number,
     claimToken: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const tenantId = requireTenantId();
-    await this.prisma.$queryRaw(
-      Prisma.sql`
-        UPDATE batch_window_claims
-        SET completed_at = now()
-        WHERE tenant_id = ${tenantId}::uuid
-          AND phone = ${phone}
-          AND batch_generation = ${generation}
-          AND claim_token = ${claimToken}
-      `,
-    );
+    const updated = await this.prisma.$executeRaw`
+      UPDATE batch_window_claims
+      SET completed_at = clock_timestamp()
+      WHERE tenant_id = ${tenantId}::uuid
+        AND phone = ${phone}
+        AND batch_generation = ${generation}
+        AND claim_token = ${claimToken}
+        AND completed_at IS NULL
+    `;
+    return updated === 1;
   }
 
   private async buildOrchestrator(correlationId: string): Promise<MessageOrchestratorService> {

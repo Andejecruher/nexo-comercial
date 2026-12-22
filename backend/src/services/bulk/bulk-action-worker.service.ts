@@ -6,7 +6,10 @@ import { MessageService } from '../message.service';
 import { TicketService } from '../tickets/ticket.service';
 import { AuthorizationService } from '../authorization.service';
 import { AppError } from '../../utils/app-error';
+import { assertAdmissionOpen } from '../../utils/process-lifecycle';
 import { createStructuredLogger } from '../../utils/structured-logger';
+import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
 import { BulkActionSchema, BULK_PERMISSIONS, type BulkAction } from './bulk-action.schema';
 
 const log = createStructuredLogger('bulk-worker');
@@ -19,7 +22,7 @@ export const BULK_INTERVAL_MS = 1000;
 export class BulkActionWorker {
   private stopped = false;
   private timer?: NodeJS.Timeout;
-  private inFlight?: Promise<void>;
+  private inFlight?: Promise<unknown>;
   constructor(
     private readonly prisma: PrismaService,
     private readonly conversations: Pick<ConversationsService, 'transfer'>,
@@ -60,7 +63,7 @@ export class BulkActionWorker {
     }
   }
 
-  async tick(chunkSize = BULK_CHUNK_SIZE): Promise<void> {
+  async tick(chunkSize = BULK_CHUNK_SIZE, jobId?: string): Promise<number> {
     const claimed = await runAsSystem(
       () =>
         this.prisma.$transaction(async (tx) => {
@@ -74,6 +77,7 @@ export class BulkActionWorker {
             data: {
               status: 'uncertain',
               error: 'Ejecución interrumpida: verificar el resultado antes de repetir',
+              claimToken: null,
             },
           });
           if (await tx.conversationBulkItem.count({ where: { status: 'running' } })) return [];
@@ -85,16 +89,32 @@ export class BulkActionWorker {
           if (latest?.claimedAt && Date.now() - latest.claimedAt.getTime() < BULK_INTERVAL_MS)
             return [];
           const items = await tx.conversationBulkItem.findMany({
-            where: { status: 'pending' },
+            where: { status: 'pending', ...(jobId ? { jobId } : {}) },
             orderBy: [{ job: { createdAt: 'asc' } }, { id: 'asc' }],
             take: chunkSize,
             include: { job: true },
           });
-          await tx.conversationBulkItem.updateMany({
-            where: { id: { in: items.map((item) => item.id) } },
-            data: { status: 'running', claimedAt: new Date() },
-          });
-          return items;
+          const claimedItems = [];
+          for (const item of items) {
+            const token = randomUUID();
+            const rows = await tx.$queryRaw<Array<{ attemptNumber: number }>>(Prisma.sql`
+              UPDATE conversation_bulk_items
+              SET status = 'running',
+                  "claimedAt" = clock_timestamp(),
+                  claim_token = ${token},
+                  attempt_number = COALESCE(attempt_number, 0) + 1
+              WHERE id = ${item.id}::uuid
+                AND status = 'pending'
+              RETURNING attempt_number AS "attemptNumber"
+            `);
+            if (rows.length !== 1) continue;
+            claimedItems.push({
+              ...item,
+              claimToken: token,
+              attemptNumber: rows[0].attemptNumber,
+            });
+          }
+          return claimedItems;
         }),
       'bulk-actions:claim-next-batch',
     );
@@ -108,7 +128,7 @@ export class BulkActionWorker {
         const current = await this.prisma.conversationBulkItem.findUnique({
           where: { id: item.id },
         });
-        if (current?.status !== 'running') return;
+        if (current?.status !== 'running' || current?.claimToken !== (item.claimToken ?? null)) return;
         try {
           const permissions = await new AuthorizationService(this.prisma).getUserPermissionSlugs(
             item.job.actorId,
@@ -121,13 +141,13 @@ export class BulkActionWorker {
             item.job.actorId,
             item.id,
           );
-          await this.prisma.conversationBulkItem.update({
-            where: { id: item.id },
+          await this.prisma.conversationBulkItem.updateMany({
+            where: { id: item.id, status: 'running', claimToken: item.claimToken ?? undefined },
             data: { status: 'succeeded', error: null },
           });
         } catch (error) {
-          await this.prisma.conversationBulkItem.update({
-            where: { id: item.id },
+          await this.prisma.conversationBulkItem.updateMany({
+            where: { id: item.id, status: 'running', claimToken: item.claimToken ?? undefined },
             data: {
               status: error instanceof AppError && error.statusCode < 500 ? 'failed' : 'uncertain',
               error:
@@ -139,6 +159,25 @@ export class BulkActionWorker {
         }
       });
     }
+    return claimed.length;
+  }
+
+  async processJobById(jobId: string): Promise<'processed' | 'noop' | 'not_found'> {
+    assertAdmissionOpen();
+    const job = await runAsSystem(
+      () =>
+        this.prisma.conversationBulkJob.findUnique({
+          where: { id: jobId },
+          select: { id: true, tenantId: true },
+        }),
+      'bulk:load-job',
+    );
+    if (!job) return 'not_found';
+
+    return runWithTenant(job.tenantId, async () => {
+      const claimed = await this.tick(BULK_CRON_CHUNK_SIZE, jobId);
+      return claimed > 0 ? 'processed' : 'noop';
+    });
   }
 
   start(): void {

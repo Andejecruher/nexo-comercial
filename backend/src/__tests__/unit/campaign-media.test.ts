@@ -109,15 +109,13 @@ describe('Campaign media', () => {
       }),
     );
   });
-  itTenant('cleans up the uploaded file when persistence fails', async () => {
+  itTenant('conserves the uploaded file when persistence is uncertain', async () => {
     const { service, storage, create } = fixture();
     create.mockRejectedValue(new Error('failure'));
     await expect(
       service.upload({ name: 'Aviso', lineId: id, templateId: '123' }, id, file),
     ).rejects.toMatchObject({ code: 'CAMPAIGN_GCS_UPLOAD_FAILED' });
-    expect(storage.delete).toHaveBeenCalledWith(
-      `${TEST_TENANT_ID}/campanas/Aviso/00000000-0000-4000-8000-000000000001-aviso.pdf`,
-    );
+    expect(storage.delete).not.toHaveBeenCalled();
   });
 });
 

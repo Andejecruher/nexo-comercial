@@ -4,6 +4,7 @@ import { env } from '../../config/env.config';
 import { GoogleDriveFileStorageProvider } from '../ine/google-drive-file-storage.provider';
 import { GCSFileStorageProvider } from '../ine/gcs-file-storage.provider';
 import type { PrismaService } from '../prisma.service';
+import { assertAdmissionOpen } from '../../utils/process-lifecycle';
 import { createStructuredLogger } from '../../utils/structured-logger';
 import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 import { EXPORT_RECONCILE_BATCH_SIZE, ExportJobService } from './export-job.service';
@@ -54,18 +55,21 @@ export class ExportProcessorService {
   }
 
   async processJobById(id: string): Promise<'processed' | 'noop' | 'not_found'> {
+    assertAdmissionOpen();
     const job = await runAsSystem(() => this.jobs.getById(id), 'export:load-job');
     if (!job) return 'not_found';
     return runWithTenant(job.tenantId, async (): Promise<'processed' | 'noop'> => {
-      if (!(await this.jobs.claim(id))) return 'noop';
+      const claimToken = await this.jobs.claim(id);
+      if (!claimToken) return 'noop';
       try {
-        await this.process(job);
+        await this.process(job, claimToken);
         return 'processed';
       } catch (error) {
         await this.jobs.markFailed(
           id,
           errorCode(error),
           `export processing: ${errorMessage(error)}`,
+          claimToken,
         );
         throw error;
       }
@@ -81,7 +85,7 @@ export class ExportProcessorService {
     );
   }
 
-  private async process(job: ExportJob): Promise<void> {
+  private async process(job: ExportJob, claimToken: string): Promise<void> {
     const filename = `${job.module}-${timestamp(job.requestedAt)}-${job.id.slice(0, 8)}.xlsx`;
     const path = buildTenantObjectPath(job.tenantId, 'exports', job.module, filename);
     const output = new PassThrough({ highWaterMark: env.EXPORT_STREAM_HIGH_WATER_MARK });
@@ -99,6 +103,7 @@ export class ExportProcessorService {
       const [rowCount, stored] = await Promise.all([this.writer.write(job, output), trackedUpload]);
       await this.jobs.markReady({
         id: job.id,
+        claimToken,
         filePath: stored.path,
         driveFilename: filename,
         rowCount,
@@ -106,10 +111,13 @@ export class ExportProcessorService {
     } catch (error) {
       output.destroy();
       await trackedUpload.catch(() => undefined);
-      if (uploaded)
-        await this.storage.delete(path).catch(() => {
-          log('warn', 'export.cleanup_failed', job.id);
-        });
+      // Conservative cleanup policy (W2-B6.0): never delete an object whose
+      // persistence result is uncertain. The official reference may already
+      // have been published, ownership may have changed, or PostgreSQL may be
+      // unavailable. Keep the object as a reconciliation candidate.
+      if (uploaded) {
+        log('warn', 'export.cleanup_deferred', job.id, { path });
+      }
       throw error;
     }
   }

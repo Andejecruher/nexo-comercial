@@ -5,7 +5,9 @@ import { PubSubRealtimeTransport } from '../../../services/realtime/pubsub-realt
 import {
   createApiRealtimeSubscriber,
   createWorkerRealtimeRelay,
+  dedicatedRealtimeRelayHazards,
   realtimeStartupHazards,
+  shouldStartWorkerEmbeddedRealtimeRelay,
 } from '../../../services/realtime/realtime-runtime.factory';
 import type { WebsocketGatewayService } from '../../../services/realtime/websocket-gateway.service';
 
@@ -150,6 +152,67 @@ describe('Realtime runtime factories — startup flag behavior', () => {
 
       expect(factory).toBeUndefined();
     });
+  });
+
+  describe('shouldStartWorkerEmbeddedRealtimeRelay', () => {
+    it('starts the embedded scanner only when the flag is enabled and the relay exists', () => {
+      expect(
+        shouldStartWorkerEmbeddedRealtimeRelay({
+          embeddedRelayEnabled: true,
+          relayAvailable: true,
+        }),
+      ).toBe(true);
+    });
+
+    it.each([
+      { embeddedRelayEnabled: false, relayAvailable: true, reason: 'flag disabled' },
+      { embeddedRelayEnabled: true, relayAvailable: false, reason: 'relay missing' },
+      { embeddedRelayEnabled: false, relayAvailable: false, reason: 'flag disabled and relay missing' },
+    ])('does not start the embedded scanner when $reason', ({ embeddedRelayEnabled, relayAvailable }) => {
+      expect(
+        shouldStartWorkerEmbeddedRealtimeRelay({
+          embeddedRelayEnabled,
+          relayAvailable,
+        }),
+      ).toBe(false);
+    });
+  });
+
+  describe('dedicatedRealtimeRelayHazards', () => {
+    it('accepts the dedicated relay when workers and durable mode are enabled', () => {
+      expect(
+        dedicatedRealtimeRelayHazards({
+          workersEnabled: true,
+          realtimeDurableEnabled: true,
+        }),
+      ).toEqual([]);
+    });
+
+    it.each([
+      {
+        workersEnabled: false,
+        realtimeDurableEnabled: true,
+        expected: ['workers_disabled'],
+      },
+      {
+        workersEnabled: true,
+        realtimeDurableEnabled: false,
+        expected: ['realtime_durable_disabled'],
+      },
+      {
+        workersEnabled: false,
+        realtimeDurableEnabled: false,
+        expected: ['workers_disabled', 'realtime_durable_disabled'],
+      },
+    ])(
+      'flags incompatible flags workers=$workersEnabled durable=$realtimeDurableEnabled',
+      ({ workersEnabled, realtimeDurableEnabled, expected }) => {
+        const hazards = dedicatedRealtimeRelayHazards({ workersEnabled, realtimeDurableEnabled });
+
+        expect(hazards.map((hazard) => hazard.code)).toEqual(expected);
+        expect(hazards.every((hazard) => hazard.message.length > 0)).toBe(true);
+      },
+    );
   });
 
   describe('realtimeStartupHazards', () => {

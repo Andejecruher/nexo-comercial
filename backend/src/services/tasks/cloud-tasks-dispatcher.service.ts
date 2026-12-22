@@ -1,6 +1,11 @@
 import { CloudTasksClient, protos } from '@google-cloud/tasks';
 import { env } from '../../config/env.config';
 
+// 'uncertain' is intentionally NOT part of the HTTP-facing result until durable
+// persistence and reconciliation of an uncertain effect are demonstrated. Internal
+// uncertainty is represented by durable domain states (e.g. dead_lettered +
+// deliveryState, dispatchState='uncertain', item status='uncertain') and must never
+// be acknowledged to Cloud Tasks as a terminal success without that evidence.
 export type BackgroundTaskResult = 'processed' | 'noop' | 'not_found';
 
 export type ITimestamp = protos.google.protobuf.ITimestamp;
@@ -8,6 +13,8 @@ export type ITimestamp = protos.google.protobuf.ITimestamp;
 export interface BackgroundTaskDispatcher {
   dispatchCampaign?(id: string, scheduleTime?: ITimestamp): Promise<void>;
   dispatchExportJob(id: string): Promise<void>;
+  dispatchBulkJob?(id: string): Promise<void>;
+  dispatchMediaAttachment?(id: string): Promise<void>;
   dispatchInboxEvent(id: string, scheduleTime?: ITimestamp): Promise<void>;
   dispatchBatchEvent(phone: string, generation: number, scheduleTime?: ITimestamp): Promise<void>;
   dispatchOutboxEvent(id: string): Promise<void>;
@@ -51,6 +58,14 @@ export class CloudTasksDispatcher implements BackgroundTaskDispatcher {
 
   async dispatchExportJob(id: string): Promise<void> {
     await this.dispatch('/tasks/export', { id });
+  }
+
+  async dispatchBulkJob(id: string): Promise<void> {
+    await this.dispatch('/tasks/process-bulk-job', { id });
+  }
+
+  async dispatchMediaAttachment(id: string): Promise<void> {
+    await this.dispatch('/tasks/process-media', { id });
   }
 
   async dispatchInboxEvent(id: string, scheduleTime?: ITimestamp): Promise<void> {

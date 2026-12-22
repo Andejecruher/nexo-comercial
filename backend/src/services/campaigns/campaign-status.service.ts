@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma.service';
 import type { WaWebhookPayload } from '../../types/whatsapp.types';
 import { formatPhoneForMeta, normalizePhoneForStorage } from '../../utils/phone-normalizer';
 import { CampaignWorkerService } from './campaign-worker.service';
+import { requireTenantId } from '../../database/tenant-context';
 
 export function allowedPreviousStatuses(status: string): string[] {
   // Delivery/read evidence wins over failure; late sent never resurrects failure.
@@ -22,6 +23,7 @@ export function allowedPreviousStatuses(status: string): string[] {
 export class CampaignStatusService {
   constructor(private readonly prisma: PrismaService) {}
   async ingest(payload: WaWebhookPayload): Promise<void> {
+    const tenantId = requireTenantId();
     const touched = new Set<string>();
     for (const entry of payload.entry ?? [])
       for (const change of entry.changes ?? []) {
@@ -73,14 +75,18 @@ export class CampaignStatusService {
           if (!row) continue; // Ordinary chat messages still flow to the existing handler.
           // Conditional writes are atomic even when Meta calls different API instances.
           await this.prisma.campaignRecipient.updateMany({
-            where: { id: row.id, OR: [{ messageId: null }, { messageId: status.id }] },
+            where: {
+              tenantId,
+              id: row.id,
+              OR: [{ messageId: null }, { messageId: status.id }],
+            },
             data: { messageId: status.id },
           });
           const prior = allowedPreviousStatuses(status.status) as Array<
             'pending' | 'sent' | 'delivered' | 'read' | 'failed'
           >;
           await this.prisma.campaignRecipient.updateMany({
-            where: { id: row.id, messageId: status.id, status: { in: prior } },
+            where: { tenantId, id: row.id, messageId: status.id, status: { in: prior } },
             data: {
               status: status.status,
               dispatchState: status.status === 'failed' ? 'finished' : 'accepted',
@@ -99,13 +105,14 @@ export class CampaignStatusService {
             failed: 'failedAt',
           }[status.status];
           await this.prisma.campaignRecipient.updateMany({
-            where: { id: row.id, messageId: status.id, [field]: null },
+            where: { tenantId, id: row.id, messageId: status.id, [field]: null },
             data: { [field]: at },
           });
           await new CampaignMessageService(this.prisma).sync(row.id);
           touched.add(row.campaignId);
         }
       }
-    for (const id of touched) await new CampaignWorkerService(this.prisma).refreshStatus(id);
+    for (const id of touched)
+      await new CampaignWorkerService(this.prisma).refreshStatus(id, tenantId);
   }
 }

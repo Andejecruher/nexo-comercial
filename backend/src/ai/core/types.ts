@@ -2,6 +2,23 @@ import type { WaInboundMessage } from '../../types/whatsapp.types';
 
 export type AIProviderName = 'openai' | 'anthropic';
 
+/**
+ * Clasificación de efecto de una herramienta de IA, derivada de metadatos
+ * confiables (configuración/contrato), nunca del nombre ni del método HTTP.
+ *
+ * - `llm_generation`: generación LLM sin efectos externos.
+ * - `verified_read`: lectura verificada (sin mutación observable).
+ * - `idempotent_write`: escritura con idempotencia demostrada.
+ * - `non_idempotent_write`: escritura sin idempotencia demostrada.
+ * - `unknown`: comportamiento desconocido → política conservadora.
+ */
+export type ToolEffectClass =
+  | 'llm_generation'
+  | 'verified_read'
+  | 'idempotent_write'
+  | 'non_idempotent_write'
+  | 'unknown';
+
 export interface AIMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
@@ -21,6 +38,8 @@ export interface AIToolDefinition {
   externalAuthEnvKey?: string;
   timeoutMs: number;
   allowlistDomains: string[];
+  /** Clasificación de efecto confiable. Ausente => 'unknown' (conservador). */
+  effectClass?: ToolEffectClass;
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
 }
@@ -84,4 +103,6 @@ export interface AIExecutionContext {
   excludeMessageIds?: string[];
   batchGeneration?: number;
   abortSignal?: AbortSignal;
+  /** Token del lease FSM de conversación que autoriza escrituras del turno de IA. */
+  fsmLockToken?: string;
 }

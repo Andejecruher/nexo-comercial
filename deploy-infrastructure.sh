@@ -45,6 +45,16 @@ SCHEDULER_MAX_RETRY_DURATION="${SCHEDULER_MAX_RETRY_DURATION:-600s}"
 SCHEDULER_MIN_BACKOFF="${SCHEDULER_MIN_BACKOFF:-30s}"
 SCHEDULER_MAX_BACKOFF="${SCHEDULER_MAX_BACKOFF:-300s}"
 SCHEDULER_MAX_DOUBLINGS="${SCHEDULER_MAX_DOUBLINGS:-3}"
+SCHEDULER_SYNC_MEDIA_JOB_NAME="${SCHEDULER_SYNC_MEDIA_JOB_NAME:-sync-media}"
+SCHEDULER_SYNC_MEDIA_SCHEDULE="${SCHEDULER_SYNC_MEDIA_SCHEDULE:-*/5 * * * *}"
+SCHEDULER_SYNC_DELIVERY_STATUS_JOB_NAME="${SCHEDULER_SYNC_DELIVERY_STATUS_JOB_NAME:-sync-delivery-status}"
+SCHEDULER_SYNC_DELIVERY_STATUS_SCHEDULE="${SCHEDULER_SYNC_DELIVERY_STATUS_SCHEDULE:-*/5 * * * *}"
+SCHEDULER_PROCESS_BULK_ACTIONS_JOB_NAME="${SCHEDULER_PROCESS_BULK_ACTIONS_JOB_NAME:-process-bulk-actions}"
+SCHEDULER_PROCESS_BULK_ACTIONS_SCHEDULE="${SCHEDULER_PROCESS_BULK_ACTIONS_SCHEDULE:-*/2 * * * *}"
+SCHEDULER_CLEANUP_EXPORTS_JOB_NAME="${SCHEDULER_CLEANUP_EXPORTS_JOB_NAME:-cleanup-exports}"
+SCHEDULER_CLEANUP_EXPORTS_SCHEDULE="${SCHEDULER_CLEANUP_EXPORTS_SCHEDULE:-0 * * * *}"
+SCHEDULER_RECONCILE_CARE_MODE_JOB_NAME="${SCHEDULER_RECONCILE_CARE_MODE_JOB_NAME:-reconcile-care-mode}"
+SCHEDULER_RECONCILE_CARE_MODE_SCHEDULE="${SCHEDULER_RECONCILE_CARE_MODE_SCHEDULE:-0 * * * *}"
 PUBSUB_REALTIME_TOPIC="${PUBSUB_REALTIME_TOPIC:-realtime-events}"
 PUBSUB_AI_STREAM_TOPIC="${PUBSUB_AI_STREAM_TOPIC:-ai-stream}"
 PUBSUB_SOCKETIO_ADAPTER_TOPIC="${PUBSUB_SOCKETIO_ADAPTER_TOPIC:-socketio-adapter}"
@@ -311,42 +321,57 @@ if [[ -n "${CICD_SERVICE_ACCOUNT_EMAIL}" ]]; then
     --role="roles/pubsub.viewer"
 fi
 
-if gcloud scheduler jobs describe "${SCHEDULER_JOB_NAME}" \
-  --location="${GCP_LOCATION}" \
-  --project="${PROJECT_ID}" >/dev/null 2>&1; then
-  SCHEDULER_COMMAND=update
-  if [[ "${ACTIVATE_CLOUD_TASKS}" == "false" ]]; then
-    SCHEDULER_STATE="$(gcloud scheduler jobs describe "${SCHEDULER_JOB_NAME}" \
-      --location="${GCP_LOCATION}" \
-      --project="${PROJECT_ID}" \
-      --format='value(state)')"
-    if [[ "${SCHEDULER_STATE}" != "PAUSED" ]]; then
-      gcloud scheduler jobs pause "${SCHEDULER_JOB_NAME}" \
-        --location="${GCP_LOCATION}" \
-        --project="${PROJECT_ID}"
-    fi
-  fi
-else
-  SCHEDULER_COMMAND=create
-fi
+# Versioned, idempotent Cloud Scheduler jobs. Each responsibility that lacks an
+# invoker in prepare-only mode is registered here; re-running the script updates
+# the existing job instead of creating a duplicate.
+ensure_scheduler_job() {
+  local job_name="$1"
+  local path="$2"
+  local schedule="$3"
+  local deadline="${4:-300s}"
 
-# The principal running this script must have iam.serviceAccounts.actAs on the
-# invoker account. Runtime token minting is handled by the Scheduler service agent.
-gcloud scheduler jobs "${SCHEDULER_COMMAND}" http "${SCHEDULER_JOB_NAME}" \
-  --location="${GCP_LOCATION}" \
-  --project="${PROJECT_ID}" \
-  --schedule="${SCHEDULER_SCHEDULE}" \
-  --time-zone="${SCHEDULER_TIME_ZONE}" \
-  --uri="${WORKER_SERVICE_URL}/tasks/reconcile" \
-  --http-method=POST \
-  --oidc-service-account-email="${INVOKER_EMAIL}" \
-  --oidc-token-audience="${WORKER_SERVICE_URL}" \
-  --attempt-deadline=300s \
-  --max-retry-attempts="${SCHEDULER_MAX_RETRY_ATTEMPTS}" \
-  --max-retry-duration="${SCHEDULER_MAX_RETRY_DURATION}" \
-  --min-backoff="${SCHEDULER_MIN_BACKOFF}" \
-  --max-backoff="${SCHEDULER_MAX_BACKOFF}" \
-  --max-doublings="${SCHEDULER_MAX_DOUBLINGS}"
+  if gcloud scheduler jobs describe "${job_name}" \
+    --location="${GCP_LOCATION}" \
+    --project="${PROJECT_ID}" >/dev/null 2>&1; then
+    SCHEDULER_COMMAND=update
+    if [[ "${ACTIVATE_CLOUD_TASKS}" == "false" ]]; then
+      SCHEDULER_STATE="$(gcloud scheduler jobs describe "${job_name}" \
+        --location="${GCP_LOCATION}" \
+        --project="${PROJECT_ID}" \
+        --format='value(state)')"
+      if [[ "${SCHEDULER_STATE}" != "PAUSED" ]]; then
+        gcloud scheduler jobs pause "${job_name}" \
+          --location="${GCP_LOCATION}" \
+          --project="${PROJECT_ID}"
+      fi
+    fi
+  else
+    SCHEDULER_COMMAND=create
+  fi
+
+  gcloud scheduler jobs "${SCHEDULER_COMMAND}" http "${job_name}" \
+    --location="${GCP_LOCATION}" \
+    --project="${PROJECT_ID}" \
+    --schedule="${schedule}" \
+    --time-zone="${SCHEDULER_TIME_ZONE}" \
+    --uri="${WORKER_SERVICE_URL}${path}" \
+    --http-method=POST \
+    --oidc-service-account-email="${INVOKER_EMAIL}" \
+    --oidc-token-audience="${WORKER_SERVICE_URL}" \
+    --attempt-deadline="${deadline}" \
+    --max-retry-attempts="${SCHEDULER_MAX_RETRY_ATTEMPTS}" \
+    --max-retry-duration="${SCHEDULER_MAX_RETRY_DURATION}" \
+    --min-backoff="${SCHEDULER_MIN_BACKOFF}" \
+    --max-backoff="${SCHEDULER_MAX_BACKOFF}" \
+    --max-doublings="${SCHEDULER_MAX_DOUBLINGS}"
+}
+
+ensure_scheduler_job "${SCHEDULER_JOB_NAME}" "/tasks/reconcile" "${SCHEDULER_SCHEDULE}" "300s"
+ensure_scheduler_job "${SCHEDULER_SYNC_MEDIA_JOB_NAME}" "/tasks/cron/sync-media" "${SCHEDULER_SYNC_MEDIA_SCHEDULE}" "300s"
+ensure_scheduler_job "${SCHEDULER_SYNC_DELIVERY_STATUS_JOB_NAME}" "/tasks/cron/sync-delivery-status" "${SCHEDULER_SYNC_DELIVERY_STATUS_SCHEDULE}" "300s"
+ensure_scheduler_job "${SCHEDULER_PROCESS_BULK_ACTIONS_JOB_NAME}" "/tasks/cron/process-bulk-actions" "${SCHEDULER_PROCESS_BULK_ACTIONS_SCHEDULE}" "300s"
+ensure_scheduler_job "${SCHEDULER_CLEANUP_EXPORTS_JOB_NAME}" "/tasks/cron/cleanup-exports" "${SCHEDULER_CLEANUP_EXPORTS_SCHEDULE}" "300s"
+ensure_scheduler_job "${SCHEDULER_RECONCILE_CARE_MODE_JOB_NAME}" "/tasks/cron/reconcile-care-mode" "${SCHEDULER_RECONCILE_CARE_MODE_SCHEDULE}" "300s"
 
 if [[ "${ACTIVATE_CLOUD_TASKS}" == "true" ]]; then
   gcloud run services update "${WORKER_SERVICE_NAME}" \
@@ -368,25 +393,41 @@ if [[ "${ACTIVATE_CLOUD_TASKS}" == "true" ]]; then
   done
   TASKS_QUEUE_NAME="$TASK_QUEUE_BASE"
 
-  SCHEDULER_STATE="$(gcloud scheduler jobs describe "${SCHEDULER_JOB_NAME}" \
-    --location="${GCP_LOCATION}" \
-    --project="${PROJECT_ID}" \
-    --format='value(state)')"
-  if [[ "${SCHEDULER_STATE}" != "ENABLED" ]]; then
-    gcloud scheduler jobs resume "${SCHEDULER_JOB_NAME}" \
+  for SCHEDULER_JOB in \
+    "${SCHEDULER_JOB_NAME}" \
+    "${SCHEDULER_SYNC_MEDIA_JOB_NAME}" \
+    "${SCHEDULER_SYNC_DELIVERY_STATUS_JOB_NAME}" \
+    "${SCHEDULER_PROCESS_BULK_ACTIONS_JOB_NAME}" \
+    "${SCHEDULER_CLEANUP_EXPORTS_JOB_NAME}" \
+    "${SCHEDULER_RECONCILE_CARE_MODE_JOB_NAME}"; do
+    SCHEDULER_STATE="$(gcloud scheduler jobs describe "${SCHEDULER_JOB}" \
       --location="${GCP_LOCATION}" \
-      --project="${PROJECT_ID}"
-  fi
+      --project="${PROJECT_ID}" \
+      --format='value(state)')"
+    if [[ "${SCHEDULER_STATE}" != "ENABLED" ]]; then
+      gcloud scheduler jobs resume "${SCHEDULER_JOB}" \
+        --location="${GCP_LOCATION}" \
+        --project="${PROJECT_ID}"
+    fi
+  done
 else
-  SCHEDULER_STATE="$(gcloud scheduler jobs describe "${SCHEDULER_JOB_NAME}" \
-    --location="${GCP_LOCATION}" \
-    --project="${PROJECT_ID}" \
-    --format='value(state)')"
-  if [[ "${SCHEDULER_STATE}" != "PAUSED" ]]; then
-    gcloud scheduler jobs pause "${SCHEDULER_JOB_NAME}" \
+  for SCHEDULER_JOB in \
+    "${SCHEDULER_JOB_NAME}" \
+    "${SCHEDULER_SYNC_MEDIA_JOB_NAME}" \
+    "${SCHEDULER_SYNC_DELIVERY_STATUS_JOB_NAME}" \
+    "${SCHEDULER_PROCESS_BULK_ACTIONS_JOB_NAME}" \
+    "${SCHEDULER_CLEANUP_EXPORTS_JOB_NAME}" \
+    "${SCHEDULER_RECONCILE_CARE_MODE_JOB_NAME}"; do
+    SCHEDULER_STATE="$(gcloud scheduler jobs describe "${SCHEDULER_JOB}" \
       --location="${GCP_LOCATION}" \
-      --project="${PROJECT_ID}"
-  fi
+      --project="${PROJECT_ID}" \
+      --format='value(state)')"
+    if [[ "${SCHEDULER_STATE}" != "PAUSED" ]]; then
+      gcloud scheduler jobs pause "${SCHEDULER_JOB}" \
+        --location="${GCP_LOCATION}" \
+        --project="${PROJECT_ID}"
+    fi
+  done
 fi
 
 cat <<OUTPUT

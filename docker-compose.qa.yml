@@ -70,6 +70,8 @@ services:
       WORKERS_ENABLED: "false"
       WS_ENABLED: "true"
       REALTIME_DURABLE_ENABLED: ${REALTIME_DURABLE_ENABLED:-true}
+      # Caddy y el healthcheck fijan 8000; no depender del .env montado.
+      PORT: "8000"
       # Pool de Prisma por servicio; ver docs/CLOUD_SQL_CONNECTION.md.
       PRISMA_CONNECTION_LIMIT: ${PRISMA_CONNECTION_LIMIT_API:-5}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL requerido en QA}
@@ -89,6 +91,7 @@ services:
       interval: 15s
       timeout: 5s
       retries: 10
+    stop_grace_period: 20s
 
   worker:
     build:
@@ -100,6 +103,9 @@ services:
       WORKERS_ENABLED: "true"
       WS_ENABLED: "false"
       REALTIME_DURABLE_ENABLED: ${REALTIME_DURABLE_ENABLED:-true}
+      REALTIME_EMBEDDED_RELAY_ENABLED: "false"
+      # El healthcheck consulta 8000; fijamos el puerto efectivo para no depender de .env.
+      PORT: "8000"
       # Pool de Prisma por servicio; ver docs/CLOUD_SQL_CONNECTION.md.
       PRISMA_CONNECTION_LIMIT: ${PRISMA_CONNECTION_LIMIT_WORKER:-2}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL requerido en QA}
@@ -119,6 +125,7 @@ services:
       interval: 20s
       timeout: 5s
       retries: 8
+    stop_grace_period: 20s
 
   frontend:
     build:
@@ -166,6 +173,7 @@ services:
       WS_ENABLED: "false"
       REALTIME_DURABLE_ENABLED: ${REALTIME_DURABLE_ENABLED:-true}
       REALTIME_RELAY_INTERVAL_MS: 250
+      PORT: "8000"
       PRISMA_CONNECTION_LIMIT: ${PRISMA_CONNECTION_LIMIT_RELAY:-2}
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL requerido en QA}
     working_dir: /app
@@ -180,6 +188,7 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    stop_grace_period: 20s
 
 volumes:
   postgres_data_qa:

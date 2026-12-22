@@ -6,6 +6,7 @@ import { PrismaService } from './services/prisma.service';
 import { RealtimeOutboxRelay } from './services/realtime/realtime-outbox-relay.service';
 import { BackgroundTaskReconciliationResult } from './services/tasks/background-task-reconciler.service';
 import { BackgroundTaskResult } from './services/tasks/cloud-tasks-dispatcher.service';
+import { AdmissionClosedError } from './utils/process-lifecycle';
 
 type ExportProcessor = { processJobById(id: string): Promise<BackgroundTaskResult> };
 type CronTask = () => Promise<unknown>;
@@ -30,7 +31,11 @@ function isPermanentTaskError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
 
   // Violación de contrato interna (p. ej. un id que no es UUID) — no es transitorio.
-  return error.name === 'TypeError' || /^Invalid conversationId/.test(error.message);
+  // Un TypeError genérico de red o runtime debe seguir siendo reintentable.
+  return (
+    /^Invalid conversationId/.test(error.message) ||
+    (error.name === 'TypeError' && /invalid (conversation|uuid|identifier)/i.test(error.message))
+  );
 }
 
 /**
@@ -51,6 +56,8 @@ type WorkerAppDependencies = {
   realtimeRelay?: RealtimeOutboxRelay;
   exportProcessor?: ExportProcessor;
   campaignProcessor?: { processBatch(id: string): Promise<BackgroundTaskResult> };
+  processBulkJob?: (id: string) => Promise<BackgroundTaskResult>;
+  processMedia?: (id: string) => Promise<BackgroundTaskResult>;
   syncMedia: CronTask;
   syncDeliveryStatus: CronTask;
   processBulkActions: CronTask;
@@ -58,6 +65,7 @@ type WorkerAppDependencies = {
   reconcileCareMode: CronTask;
   reconcileBackgroundTasks: () => Promise<BackgroundTaskReconciliationResult>;
   healthMetadata: Record<string, unknown>;
+  isAdmissionOpen?: () => boolean;
 };
 
 function sendLiveness(res: Response, healthMetadata: Record<string, unknown>): void {
@@ -75,14 +83,29 @@ export function createWorkerApp(deps: WorkerAppDependencies): Express {
   // Process liveness for Cloud Run, compose, and GitHub smoke. No app-level
   // auth: Cloud Run IAM still requires an OIDC Bearer on the private service;
   // Express ignores Authorization so a valid (or absent) header cannot 404.
+  const admissionOpen = (): boolean => (deps.isAdmissionOpen ? deps.isAdmissionOpen() : true);
   const liveness = (_req: Request, res: Response): void => {
     sendLiveness(res, deps.healthMetadata);
   };
-  // Google Frontend swallows the literal `/healthz` path on run.app URLs, so
-  // probes that cross the edge must use `/ready`. `/healthz` stays for Compose
-  // and other checks that reach the container port directly.
+  // /healthz: process liveness (always 200 while the process is alive).
   app.get('/healthz', liveness);
-  app.get('/ready', liveness);
+  // /ready: readiness reflects admission/draining state.
+  app.get('/ready', (_req: Request, res: Response): void => {
+    if (!admissionOpen()) {
+      res.status(503).json({ status: 'draining', ...deps.healthMetadata, ts: new Date().toISOString() });
+      return;
+    }
+    sendLiveness(res, deps.healthMetadata);
+  });
+
+  // Admission gate for task routes: reject new work while draining.
+  app.use('/tasks', (_req: Request, res: Response, next: express.NextFunction): void => {
+    if (!admissionOpen()) {
+      res.status(503).set('Retry-After', '5').json({ status: 'draining' });
+      return;
+    }
+    next();
+  });
 
   // Authentication is enforced by private Cloud Run ingress plus IAM/OIDC.
   // Cloud Tasks retries every non-2xx response, including the 4xx responses below.
@@ -100,6 +123,12 @@ export function createWorkerApp(deps: WorkerAppDependencies): Express {
   );
   if (deps.exportProcessor) {
     registerTaskRoute(app, '/tasks/export', (id) => deps.exportProcessor!.processJobById(id));
+  }
+  if (deps.processBulkJob) {
+    registerTaskRoute(app, '/tasks/process-bulk-job', (id) => deps.processBulkJob!(id));
+  }
+  if (deps.processMedia) {
+    registerTaskRoute(app, '/tasks/process-media', (id) => deps.processMedia!(id));
   }
   if (deps.campaignProcessor) {
     registerTaskRoute(app, '/tasks/process-campaign', (id) =>
@@ -123,6 +152,10 @@ function registerCronRoute(app: Express, path: string, task: CronTask): void {
         await task();
         res.status(200).json({ status: 'completed' });
       } catch (error: unknown) {
+        if (error instanceof AdmissionClosedError) {
+          res.status(503).set('Retry-After', '5').json({ status: 'draining' });
+          return;
+        }
         console.error(`[${path}] processing failed`, {
           error: error instanceof Error ? error.message : String(error),
         });
@@ -147,6 +180,10 @@ function registerBatchTaskRoute(
         }
         res.status(200).json({ status: result });
       } catch (error: unknown) {
+        if (error instanceof AdmissionClosedError) {
+          res.status(503).set('Retry-After', '5').json({ status: 'draining' });
+          return;
+        }
         if (isUniqueViolation(error)) {
           // Defensa en profundidad. El claim del lote es un upsert condicional
           // (`ON CONFLICT ... DO UPDATE ... WHERE`), así que la PK no debería
@@ -187,7 +224,11 @@ function registerReconcileRoute(
           status: result.failed > 0 ? 'dispatch_failed' : 'reconciled',
           ...result,
         });
-      } catch {
+      } catch (error: unknown) {
+        if (error instanceof AdmissionClosedError) {
+          res.status(503).set('Retry-After', '5').json({ status: 'draining' });
+          return;
+        }
         res.status(500).json({ status: 'reconciliation_failed' });
       }
     })();
@@ -210,8 +251,16 @@ function registerTaskRoute(
           res.status(200).json({ status: 'not_found' });
           return;
         }
+        // NOTE: 'uncertain' is deliberately not an HTTP-facing result. An effect whose
+        // outcome is uncertain must be persisted in a durable domain state and closed
+        // through its own reconciliation path; it must not be acknowledged to Cloud
+        // Tasks as a terminal success from this generic handler.
         res.status(200).json({ status: result });
       } catch (error: unknown) {
+        if (error instanceof AdmissionClosedError) {
+          res.status(503).set('Retry-After', '5').json({ status: 'draining' });
+          return;
+        }
         if (isPermanentTaskError(error)) {
           console.warn(`[${path}] permanent error, task will not be retried`, {
             error: error instanceof Error ? error.message : String(error),

@@ -96,11 +96,15 @@ export class CampaignMediaService {
         select: { id: true, filename: true, mediaType: true, url: true, viewUrl: true },
       });
     } catch {
-      // Do not leave an untracked public file if sharing or persistence fails.
-      if (fileId)
-        await this.storage.delete(fileId).catch(() => {
-          console.error('[Campaign] No se pudo limpiar el adjunto', { attachmentId: id });
+      // Conservative cleanup policy (W2-B6.0): do not delete the object when
+      // persistence is uncertain. The row may already have committed or another
+      // attempt may own it; keep the object as a reconciliation candidate.
+      if (fileId) {
+        console.error('[Campaign] Adjunto conservado para reconciliación', {
+          attachmentId: id,
+          fileId,
         });
+      }
       throw new AppError(
         'No se pudo cargar el adjunto de campaña en GCS. Verifica la configuración del bucket público.',
         502,

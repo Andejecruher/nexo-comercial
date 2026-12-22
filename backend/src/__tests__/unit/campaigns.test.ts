@@ -254,7 +254,12 @@ describe('Campaign creation durability', () => {
   });
 });
 
-function workerFixture() {
+function sqlText(query: unknown): string {
+  const strings = (query as { strings?: string[] }).strings ?? (query as string[]);
+  return Array.isArray(strings) ? strings.join('?') : '';
+}
+
+function workerFixture(options: { claimAttempts?: number | null } = {}) {
   const row = {
     id,
     campaignId: id,
@@ -264,6 +269,17 @@ function workerFixture() {
     dispatchState: 'queued',
   };
   const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+  const queryRaw = jest.fn(async (query: unknown) => {
+    const text = sqlText(query);
+    if (text.includes('clock_timestamp() AS now')) return [{ now: new Date() }];
+    if (text.includes('RETURNING attempts')) {
+      return options.claimAttempts === null ? [] : [{ attempts: options.claimAttempts ?? 1 }];
+    }
+    if (text.includes('RETURNING id')) return [{ id }];
+    if (text.includes('SELECT r.id FROM campaign_recipients r')) return [];
+    return [];
+  });
+  const executeRaw = jest.fn(async (..._args: unknown[]) => 1);
   const prisma = {
     campaign: {
       findUnique: jest.fn().mockResolvedValue({
@@ -274,6 +290,7 @@ function workerFixture() {
         templateSnapshot: { ...template, components: [{ type: 'BODY', text: 'Hola' }] },
       }),
       update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     campaignRecipient: {
       updateMany,
@@ -281,10 +298,10 @@ function workerFixture() {
       findFirst: jest.fn().mockResolvedValue(null),
     },
     rateLimitCounter: { upsert: jest.fn().mockResolvedValue({ count: 1 }) },
-    $queryRaw: jest.fn().mockResolvedValue([]),
-    $executeRaw: jest.fn().mockResolvedValue(1),
+    $queryRaw: queryRaw,
+    $executeRaw: executeRaw,
   };
-  return { prisma, updateMany, worker: new CampaignWorkerService(prisma as never) };
+  return { prisma, updateMany, executeRaw, queryRaw, worker: new CampaignWorkerService(prisma as never) };
 }
 describe('Campaign worker', () => {
   beforeEach(() => {
@@ -308,6 +325,13 @@ describe('Campaign worker', () => {
     });
     expect(updateMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
+        where: {
+          tenantId: TEST_TENANT_ID,
+          id,
+          dispatchState: 'sending',
+          attempts: 1,
+          messageId: null,
+        },
         data: expect.objectContaining({ messageId: 'wamid.test', dispatchState: 'accepted' }),
       }),
     );
@@ -315,10 +339,10 @@ describe('Campaign worker', () => {
   });
   itTenant('does not send when another worker has claimed the recipient', async () => {
     const fetchMock = jest.spyOn(global, 'fetch');
-    const { worker, updateMany } = workerFixture();
-    updateMany.mockResolvedValue({ count: 0 });
+    const { worker, updateMany } = workerFixture({ claimAttempts: null });
     await worker.processBatch(id);
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
   });
   itTenant('keeps a timeout uncertain instead of automatically duplicating the message', async () => {
     jest.spyOn(global, 'fetch').mockRejectedValue(new Error('timeout'));
@@ -337,12 +361,16 @@ describe('Campaign worker', () => {
         headers: { 'Retry-After': '90' },
       }),
     );
-    const { worker, updateMany } = workerFixture();
-    const before = Date.now();
+    const { worker, executeRaw } = workerFixture();
     await worker.processBatch(id);
-    const data = updateMany.mock.calls.at(-1)![0].data;
-    expect(data.dispatchState).toBe('queued');
-    expect(data.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(before + 90000);
+    const throttleCall = executeRaw.mock.calls
+      .map((call) => ({ text: sqlText(call[0]), values: call.slice(1) }))
+      .find(({ text }) => text.includes('next_attempt_at = clock_timestamp()'));
+    expect(throttleCall).toBeDefined();
+    expect(throttleCall!.text).toContain("dispatch_state = 'queued'");
+    expect(throttleCall!.text).toContain('attempts = ?');
+    expect(throttleCall!.values.at(-1)).toBe(1);
+    expect(Number(throttleCall!.values[0])).toBeGreaterThanOrEqual(90000);
     expect(retryDelay(1, 'Wed, 01 Jan 2031 00:00:00 GMT', 0)).toBe(
       Date.parse('2031-01-01T00:00:00Z'),
     );

@@ -84,6 +84,56 @@ export function createWorkerRealtimeRelay(
   };
 }
 
+export type WorkerEmbeddedRealtimeRelayDecision = {
+  embeddedRelayEnabled: boolean;
+  relayAvailable: boolean;
+};
+
+/**
+ * Decide si el worker debe iniciar el timer del relay realtime embebido.
+ * El relay se construye igualmente para atender `/tasks/notifications`; esta
+ * decisión solo controla el escaneo periódico de la outbox.
+ */
+export function shouldStartWorkerEmbeddedRealtimeRelay(
+  deps: WorkerEmbeddedRealtimeRelayDecision,
+): boolean {
+  return deps.embeddedRelayEnabled && deps.relayAvailable;
+}
+
+export type DedicatedRealtimeRelayFlags = {
+  workersEnabled: boolean;
+  realtimeDurableEnabled: boolean;
+};
+
+export type DedicatedRealtimeRelayHazard = {
+  code: 'workers_disabled' | 'realtime_durable_disabled';
+  message: string;
+};
+
+/**
+ * Valida las banderas que determinan la función del entrypoint dedicado.
+ * Antes las ignoraba y seguía escaneando la outbox aunque el modo durable o
+ * los workers estuvieran deshabilitados.
+ */
+export function dedicatedRealtimeRelayHazards(
+  flags: DedicatedRealtimeRelayFlags,
+): DedicatedRealtimeRelayHazard[] {
+  const hazards: DedicatedRealtimeRelayHazard[] = [];
+  if (!flags.workersEnabled) {
+    hazards.push({
+      code: 'workers_disabled',
+      message: 'WORKERS_ENABLED=false: el relay dedicado no debe escanear la outbox.',
+    });
+  }
+  if (!flags.realtimeDurableEnabled) {
+    hazards.push({
+      code: 'realtime_durable_disabled',
+      message: 'REALTIME_DURABLE_ENABLED=false: no hay outbox durable que recuperar.',
+    });
+  }
+  return hazards;
+}
+
 export type RealtimeStartupFlags = {
   /** Proceso donde arranca el runtime (`api` tiene el gateway; `worker` no). */
   role: 'api' | 'worker';

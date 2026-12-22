@@ -15,6 +15,7 @@ import { ConversationFlowState } from '../types/whatsapp.types';
 import { ConflictError } from '../utils/app-error';
 import { assertConversationId } from '../utils/conversation-id';
 import { requireTenantId } from '../database/tenant-context';
+import { OwnershipLostError } from '../utils/ownership-lost';
 
 export const ACTIVE_TICKET_STATUSES: TicketStatus[] = [TicketStatus.OPEN, TicketStatus.IN_PROGRESS];
 
@@ -49,6 +50,8 @@ export type TransferToDepartmentParams = {
   reason?: string;
   /** userId para AuditLog.actorId (FK); null/undefined cuando no hay actor humano. */
   actorUserId?: string | null;
+  /** Token del lease FSM que autoriza un handoff originado en un turno de IA. */
+  fsmLockToken?: string;
 };
 
 export function sanitizeConversationSearchTokens(raw: string): string[] {
@@ -520,8 +523,17 @@ export class ConversationRepository {
     opts?: {
       lockedByUserId?: string | undefined;
       departmentSlug?: string | undefined;
+      fsmLockToken?: string | undefined;
     },
   ): Promise<void> {
+    if (opts?.fsmLockToken) {
+      await this.prisma.$transaction(
+        (tx) =>
+          this.updateFlowStateInTransaction(tx, conversationId, newState, expectedVersion, opts),
+        PRISMA_INTERACTIVE_TRANSACTION_OPTIONS,
+      );
+      return;
+    }
     await this.updateFlowStateInTransaction(
       this.prisma,
       conversationId,
@@ -539,11 +551,31 @@ export class ConversationRepository {
     opts?: {
       lockedByUserId?: string | undefined;
       departmentSlug?: string | undefined;
+      fsmLockToken?: string | undefined;
     },
   ): Promise<void> {
+    if (opts?.fsmLockToken) {
+      const tenantId = requireTenantId();
+      const owned = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM conversation_meta
+        WHERE tenant_id = ${tenantId}::uuid
+          AND conversation_id = ${conversationId}::uuid
+          AND version = ${expectedVersion}
+          AND fsm_lock_token = ${opts.fsmLockToken}
+          AND fsm_locked_at IS NOT NULL
+          AND fsm_locked_at > clock_timestamp()
+        FOR UPDATE
+      `;
+      if (owned.length !== 1) throw new OwnershipLostError('fsm', conversationId);
+    }
+
     const humanStates: ConversationFlowState[] = ['HUMAN_FLOW', 'ESCALATED'];
     const updated = await tx.conversationMeta.updateMany({
-      where: { conversationId, version: expectedVersion },
+      where: {
+        conversationId,
+        version: expectedVersion,
+        ...(opts?.fsmLockToken ? { fsmLockToken: opts.fsmLockToken } : {}),
+      },
       data: {
         flowState: newState,
         version: { increment: 1 },
@@ -963,11 +995,26 @@ export class ConversationRepository {
     tx: Prisma.TransactionClient,
     params: TransferToDepartmentParams,
   ): Promise<void> {
-    const { conversationId, departmentSlug, transferredBy, reason, actorUserId } = params;
+    const { conversationId, departmentSlug, transferredBy, reason, actorUserId, fsmLockToken } =
+      params;
     const now = new Date();
 
     // Serializa handoffs concurrentes sobre la misma conversación.
     await tx.$queryRaw`SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;
+
+    if (fsmLockToken) {
+      const tenantId = requireTenantId();
+      const owned = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM conversation_meta
+        WHERE tenant_id = ${tenantId}::uuid
+          AND conversation_id = ${conversationId}::uuid
+          AND fsm_lock_token = ${fsmLockToken}
+          AND fsm_locked_at IS NOT NULL
+          AND fsm_locked_at > clock_timestamp()
+        FOR UPDATE
+      `;
+      if (owned.length !== 1) throw new OwnershipLostError('fsm', conversationId);
+    }
 
     await tx.assignment.updateMany({
       where: { conversationId, isActive: true },

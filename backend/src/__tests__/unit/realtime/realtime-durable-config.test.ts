@@ -59,6 +59,22 @@ describe('REALTIME_DURABLE_ENABLED config', () => {
     expect(env.REALTIME_DURABLE_ENABLED).toBe(true);
   });
 
+  it('defaults REALTIME_EMBEDDED_RELAY_ENABLED to true when the variable is unset', () => {
+    delete process.env.REALTIME_EMBEDDED_RELAY_ENABLED;
+    const { env } = require('../../../config/env.config');
+    expect(env.REALTIME_EMBEDDED_RELAY_ENABLED).toBe(true);
+  });
+
+  it.each(['false', '0', 'no', 'off'])(
+    'parses REALTIME_EMBEDDED_RELAY_ENABLED=%s as false',
+    (value) => {
+      restore?.();
+      restore = withEnv({ ...requiredEnv, REALTIME_EMBEDDED_RELAY_ENABLED: value });
+      const { env } = require('../../../config/env.config');
+      expect(env.REALTIME_EMBEDDED_RELAY_ENABLED).toBe(false);
+    },
+  );
+
   it('defaults LOG_LEVEL to info', () => {
     delete process.env.LOG_LEVEL;
     const { env } = require('../../../config/env.config');

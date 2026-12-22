@@ -48,7 +48,7 @@ describe('ExportProcessorService', () => {
   });
   it('moves a queued job to ready with a relative GCS path and row count', async () => {
     jest.spyOn(ExportJobService.prototype, 'getById').mockResolvedValue(job() as never);
-    const claim = jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(true);
+    const claim = jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue('claim-token');
     const markReady = jest
       .spyOn(ExportJobService.prototype, 'markReady')
       .mockResolvedValue(undefined as never);
@@ -76,6 +76,7 @@ describe('ExportProcessorService', () => {
     );
     expect(markReady).toHaveBeenCalledWith({
       id: 'job-1',
+      claimToken: 'claim-token',
       filePath: '11111111-1111-4111-8111-111111111111/exports/citizens/citizens-2026-09-07-1000-job-1.xlsx',
       driveFilename: 'citizens-2026-09-07-1000-job-1.xlsx',
       rowCount: 3_500,
@@ -85,7 +86,7 @@ describe('ExportProcessorService', () => {
 
   it('records a stable errorCode and lastsError when the writer throws before upload', async () => {
     jest.spyOn(ExportJobService.prototype, 'getById').mockResolvedValue(job() as never);
-    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(true);
+    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue('claim-token');
     const markReady = jest.spyOn(ExportJobService.prototype, 'markReady');
     const markFailed = jest
       .spyOn(ExportJobService.prototype, 'markFailed')
@@ -101,13 +102,14 @@ describe('ExportProcessorService', () => {
       'job-1',
       'DRIVE_QUOTA',
       expect.stringContaining('export processing: stream broke'),
+      'claim-token',
     );
     expect(markReady).not.toHaveBeenCalled();
   });
 
   it('falls back to EXPORT_PROCESSING_FAILED when the failure carries no code', async () => {
     jest.spyOn(ExportJobService.prototype, 'getById').mockResolvedValue(job() as never);
-    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(true);
+    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue('claim-token');
     const markFailed = jest
       .spyOn(ExportJobService.prototype, 'markFailed')
       .mockResolvedValue(undefined as never);
@@ -119,12 +121,13 @@ describe('ExportProcessorService', () => {
       'job-1',
       'EXPORT_PROCESSING_FAILED',
       expect.stringContaining('export processing: boom'),
+      'claim-token',
     );
   });
 
   it('does not double-process (noop) when another handler already claimed the job', async () => {
     jest.spyOn(ExportJobService.prototype, 'getById').mockResolvedValue(job() as never);
-    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(false);
+    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(null);
     const markReady = jest.spyOn(ExportJobService.prototype, 'markReady');
     const markFailed = jest.spyOn(ExportJobService.prototype, 'markFailed');
     const write = jest.spyOn(XlsxExportWriter.prototype, 'write');
@@ -136,9 +139,9 @@ describe('ExportProcessorService', () => {
     expect(markFailed).not.toHaveBeenCalled();
   });
 
-  it('removes the completed GCS object if persisting its path fails', async () => {
+  it('conserves the completed GCS object if persisting its path fails', async () => {
     jest.spyOn(ExportJobService.prototype, 'getById').mockResolvedValue(job() as never);
-    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(true);
+    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue('claim-token');
     jest.spyOn(XlsxExportWriter.prototype, 'write').mockResolvedValue(1);
     jest
       .spyOn(ExportJobService.prototype, 'markReady')
@@ -148,12 +151,12 @@ describe('ExportProcessorService', () => {
     await expect(new ExportProcessorService({} as never).processJobById('job-1')).rejects.toThrow(
       'database unavailable',
     );
-    expect(remove).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111/exports/citizens/citizens-2026-09-07-1000-job-1.xlsx');
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('observes an early upload failure and marks the job failed without saving a path', async () => {
     jest.spyOn(ExportJobService.prototype, 'getById').mockResolvedValue(job() as never);
-    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(true);
+    jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue('claim-token');
     jest.spyOn(XlsxExportWriter.prototype, 'write').mockResolvedValue(1);
     jest
       .spyOn(GCSFileStorageProvider.prototype, 'uploadStream')
@@ -166,7 +169,7 @@ describe('ExportProcessorService', () => {
       'GCS unavailable',
     );
     expect(ready).not.toHaveBeenCalled();
-    expect(failed).toHaveBeenCalledWith('job-1', 'EXPORT_PROCESSING_FAILED', expect.any(String));
+    expect(failed).toHaveBeenCalledWith('job-1', 'EXPORT_PROCESSING_FAILED', expect.any(String), 'claim-token');
   });
 
   it('returns not_found and does no work for an unknown job id', async () => {
@@ -185,7 +188,7 @@ describe('ExportProcessorService', () => {
         async (id: string) =>
           (id === 'job-a' ? job({ id: 'job-a' }) : job({ id: 'job-b' })) as never,
       );
-    const claim = jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue(true);
+    const claim = jest.spyOn(ExportJobService.prototype, 'claim').mockResolvedValue('claim-token');
     const markReady = jest
       .spyOn(ExportJobService.prototype, 'markReady')
       .mockResolvedValue(undefined as never);

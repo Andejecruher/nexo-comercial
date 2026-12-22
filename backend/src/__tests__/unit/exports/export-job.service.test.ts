@@ -112,7 +112,7 @@ describe('ExportJobService', () => {
       requestedByUserId: 'user-1',
       expiresAt: expect.any(Date),
     });
-    expect(updates[0]).toEqual({ status: 'processing' });
+    expect(updates[0]).toMatchObject({ status: 'processing' });
     expect(updates[1]).toMatchObject({
       status: 'ready',
       driveFileId: 'drive-file-1',
@@ -129,6 +129,10 @@ describe('ExportJobService', () => {
         update: jest.fn(async (args: never) => {
           captured = (args as { data: Record<string, unknown> }).data;
           return { id: 'job-1' };
+        }),
+        updateMany: jest.fn(async (args: never) => {
+          captured = (args as { data: Record<string, unknown> }).data;
+          return { count: 1 };
         }),
       },
     } as any;
@@ -157,6 +161,10 @@ describe('ExportJobService', () => {
         update: jest.fn(async (args: never) => {
           captured = (args as { data: Record<string, unknown> }).data;
           return { id: 'job-1' };
+        }),
+        updateMany: jest.fn(async (args: never) => {
+          captured = (args as { data: Record<string, unknown> }).data;
+          return { count: 1 };
         }),
       },
     } as any;
@@ -389,13 +397,14 @@ describe('ExportJobService reconciliation', () => {
           },
         ]),
         update: jest.fn(async () => ({})),
+        updateMany: jest.fn(async () => ({ count: 1 })),
         delete: jest.fn(async () => ({})),
       },
     } as any;
     const service = new ExportJobService(prisma);
     const count = await service.reconcile(deleteDriveFile, now);
     expect(count).toBe(1);
-    expect(prisma.exportJob.update).toHaveBeenCalledWith(
+    expect(prisma.exportJob.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: 'failed', errorCode: 'WORKER_TIMEOUT' }),
       }),

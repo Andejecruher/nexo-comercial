@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { PrismaService } from '../prisma.service';
 import { GcsMediaStorage } from './gcs-media-storage';
@@ -12,9 +12,13 @@ import { CriticalEventType, SocketEventName } from '../realtime/realtime-event.c
 import type { RealtimeNotifier } from '../realtime/realtime-notifier.service';
 import { withRealtimeTransaction } from '../realtime/realtime-transaction';
 import { runAsSystem, runWithTenant } from '../../database/tenant-context';
+import { assertAdmissionOpen } from '../../utils/process-lifecycle';
+import { createStructuredLogger } from '../../utils/structured-logger';
 
 export const MEDIA_RECONCILE_BATCH_SIZE = 5;
 export const MEDIA_CRON_RECONCILE_BATCH_SIZE = 30;
+
+const log = createStructuredLogger('MessageMedia');
 
 /** Attachment itself is the durable work item, independent of AI/inbox success. */
 export class MessageMediaService {
@@ -36,34 +40,74 @@ export class MessageMediaService {
     return () => clearInterval(timer);
   }
 
+  async processAttachment(id: string): Promise<'processed' | 'noop' | 'not_found'> {
+    assertAdmissionOpen();
+    const row = await runAsSystem(
+      () =>
+        this.prisma.attachment.findUnique({
+          where: { id },
+          include: { message: { include: { conversation: { include: { meta: true } } } } },
+        }),
+      'message-media:load-attachment',
+    );
+    if (!row) return 'not_found';
+    if (row.processingState !== 'pending') return 'noop';
+
+    return runWithTenant(row.tenantId, async () => this.processRow(row));
+  }
+
   async reconcile(batchSize = MEDIA_RECONCILE_BATCH_SIZE): Promise<void> {
     const rows = await runAsSystem(async () => {
-      await this.prisma.attachment.updateMany({
-        where: {
-          processingState: { in: ['pending', 'processing'] },
-          attempts: { gte: MEDIA_POLICY.maxAttempts },
-          OR: [
-            { lockedAt: null },
-            { lockedAt: { lt: new Date(Date.now() - MEDIA_POLICY.leaseMs) } },
-          ],
-        },
-        data: {
-          processingState: 'failed',
-          lockedAt: null,
-          lastErrorCode: 'MEDIA_ATTEMPTS_EXHAUSTED',
-        },
-      });
-      await this.prisma.attachment.updateMany({
-        where: {
-          processingState: 'processing',
-          lockedAt: { lt: new Date(Date.now() - MEDIA_POLICY.leaseMs) },
-        },
-        data: { processingState: 'pending', lockedAt: null },
-      });
+      await this.prisma.$executeRaw(Prisma.sql`
+        WITH eligible AS (
+          SELECT a.id, a.tenant_id
+          FROM attachments a
+          WHERE a.processing_state IN ('pending', 'processing')
+            AND a.attempts >= ${MEDIA_POLICY.maxAttempts}
+            AND (
+              a.locked_at IS NULL
+              OR a.locked_at < clock_timestamp() - make_interval(secs => ${MEDIA_POLICY.leaseMs / 1000})
+            )
+        )
+        UPDATE attachments a
+        SET processing_state = 'failed',
+            locked_at = NULL,
+            last_error_code = 'MEDIA_ATTEMPTS_EXHAUSTED'
+        FROM eligible
+        WHERE a.id = eligible.id
+          AND a.tenant_id = eligible.tenant_id
+          AND a.processing_state IN ('pending', 'processing')
+          AND a.attempts >= ${MEDIA_POLICY.maxAttempts}
+          AND (
+            a.locked_at IS NULL
+            OR a.locked_at < clock_timestamp() - make_interval(secs => ${MEDIA_POLICY.leaseMs / 1000})
+          )
+      `);
+      await this.prisma.$executeRaw(Prisma.sql`
+        WITH eligible AS (
+          SELECT a.id, a.tenant_id
+          FROM attachments a
+          WHERE a.processing_state = 'processing'
+            AND a.locked_at IS NOT NULL
+            AND a.locked_at < clock_timestamp() - make_interval(secs => ${MEDIA_POLICY.leaseMs / 1000})
+        )
+        UPDATE attachments a
+        SET processing_state = 'pending',
+            locked_at = NULL
+        FROM eligible
+        WHERE a.id = eligible.id
+          AND a.tenant_id = eligible.tenant_id
+          AND a.processing_state = 'processing'
+          AND a.locked_at IS NOT NULL
+          AND a.locked_at < clock_timestamp() - make_interval(secs => ${MEDIA_POLICY.leaseMs / 1000})
+      `);
+      const [{ now }] = await this.prisma.$queryRaw<Array<{ now: Date }>>`
+        SELECT clock_timestamp() AS now
+      `;
       return this.prisma.attachment.findMany({
         where: {
           processingState: 'pending',
-          nextAttemptAt: { lte: new Date() },
+          nextAttemptAt: { lte: now },
           attempts: { lt: MEDIA_POLICY.maxAttempts },
           messageId: { not: null },
         },
@@ -82,18 +126,55 @@ export class MessageMediaService {
     row: Prisma.AttachmentGetPayload<{
       include: { message: { include: { conversation: { include: { meta: true } } } } };
     }>,
-  ): Promise<void> {
-    const lockedAt = new Date();
-    const claimed = await this.prisma.attachment.updateMany({
-      where: { id: row.id, processingState: 'pending', attempts: row.attempts },
-      data: { processingState: 'processing', lockedAt, attempts: { increment: 1 } },
-    });
-    if (!claimed.count) return;
-    const lease = { id: row.id, processingState: 'processing', lockedAt };
-    const finish = async (data: Prisma.AttachmentUpdateManyMutationInput): Promise<void> => {
+  ): Promise<'processed' | 'noop'> {
+    const tenantId = row.tenantId;
+    const claimed = await this.prisma.$queryRaw<Array<{ attempts: number }>>(Prisma.sql`
+      WITH claimed AS (
+        UPDATE attachments
+        SET processing_state = 'processing',
+            locked_at = clock_timestamp(),
+            attempts = attempts + 1
+        WHERE id = ${row.id}::uuid
+          AND tenant_id = ${tenantId}::uuid
+          AND processing_state = 'pending'
+          AND attempts = ${row.attempts}
+        RETURNING attempts
+      )
+      SELECT attempts FROM claimed
+    `);
+    const generation = claimed[0]?.attempts;
+    if (generation === undefined) return 'noop';
+
+    const renewClaim = async (): Promise<boolean> => {
+      const renewed = await this.prisma.$queryRaw<Array<{ lockedAt: Date }>>(Prisma.sql`
+        UPDATE attachments
+        SET locked_at = clock_timestamp()
+        WHERE id = ${row.id}::uuid
+          AND tenant_id = ${tenantId}::uuid
+          AND processing_state = 'processing'
+          AND attempts = ${generation}
+          AND locked_at IS NOT NULL
+          AND locked_at >= clock_timestamp() - make_interval(secs => ${MEDIA_POLICY.leaseMs / 1000})
+        RETURNING locked_at AS "lockedAt"
+      `);
+      if (renewed.length === 0) {
+        this.logOwnershipLost(row.id, generation);
+        return false;
+      }
+      return true;
+    };
+
+    const ownershipWhere = {
+      id: row.id,
+      tenantId,
+      processingState: 'processing',
+      attempts: generation,
+    };
+    const finish = async (data: Prisma.AttachmentUpdateManyMutationInput): Promise<boolean> => {
+      let owner = false;
       await withRealtimeTransaction(this.prisma, this.notifier, async (tx) => {
         const updated = await tx.attachment.updateMany({
-          where: lease,
+          where: ownershipWhere,
           data: {
             ...data,
             processingState: 'stored',
@@ -102,7 +183,8 @@ export class MessageMediaService {
             lastErrorCode: null,
           },
         });
-        if (updated.count && this.notifier?.isEnabled())
+        owner = updated.count === 1;
+        if (owner && this.notifier?.isEnabled())
           await this.notifier.notifyCritical(tx, {
             eventId: randomUUID(),
             correlationId: row.id,
@@ -114,6 +196,10 @@ export class MessageMediaService {
             source: 'message-media.service',
           });
       });
+      if (!owner) {
+        this.logOwnershipLost(row.id, generation);
+        return false;
+      }
       if (!this.notifier?.isEnabled())
         eventBus.emit('conversation.updated', {
           conversationId: row.message!.conversationId,
@@ -121,6 +207,7 @@ export class MessageMediaService {
           occurredAt: new Date().toISOString(),
           triggeredBy: 'system',
         });
+      return true;
     };
     try {
       const message = row.message;
@@ -134,20 +221,23 @@ export class MessageMediaService {
         row.id,
         row.originalFilename ?? message.messageType,
       );
+      if (!(await renewClaim())) return 'noop';
       // Deterministic object names recover a completed upload even if the DB commit
       // failed and the original Meta download URL has since expired.
       const recovered = await this.storage.recover(key, row.id);
       if (recovered) {
-        await finish(recovered);
+        if (!(await finish(recovered))) return 'noop';
         await this.evictCache(row.providerMediaId, lineId);
-        return;
+        return 'processed';
       }
+      if (!(await renewClaim())) return 'noop';
       const stream = await this.provider.downloadMediaStream(
         row.providerMediaId,
         row.providerPhoneNumberId
           ? { lineExternalIdentifier: row.providerPhoneNumberId, allowDefault: false }
           : { lineId: lineId!, allowDefault: false },
       );
+      if (!(await renewClaim())) return 'noop';
       const stored = await this.storage.put({
         key,
         attachmentId: row.id,
@@ -156,11 +246,15 @@ export class MessageMediaService {
         kind: message.messageType,
         expectedHash: (message.meta as { media?: { sha256?: string } }).media?.sha256,
       });
-      await finish({
-        ...stored,
-        originalFilename: safeFilename(row.originalFilename ?? message.messageType),
-      });
+      if (
+        !(await finish({
+          ...stored,
+          originalFilename: safeFilename(row.originalFilename ?? message.messageType),
+        }))
+      )
+        return 'noop';
       await this.evictCache(row.providerMediaId, lineId);
+      return 'processed';
     } catch (error) {
       const code =
         error instanceof GoogleProviderError || error instanceof GoogleConfigurationError
@@ -177,21 +271,26 @@ export class MessageMediaService {
         /MEDIA_HTTP_(400|401|403|404)|REJECTED|REFERENCE_MISSING|LINE_MISSING|SIZE_EXCEEDED|HASH_MISMATCH/.test(
           code,
         );
-      await this.prisma.attachment.updateMany({
-        where: lease,
-        data: {
-          processingState:
-            permanent || row.attempts + 1 >= MEDIA_POLICY.maxAttempts ? 'failed' : 'pending',
-          lockedAt: null,
-          lastErrorCode: code,
-          nextAttemptAt: new Date(
-            Date.now() +
-              Math.min(600000, 1000 * 2 ** (row.attempts + 1)) +
-              Math.floor(Math.random() * 1000),
-          ),
-        },
-      });
+      const delayMs =
+        Math.min(600000, 1000 * 2 ** generation) + Math.floor(Math.random() * 1000);
+      const updated = await this.prisma.$executeRaw(Prisma.sql`
+        UPDATE attachments
+        SET processing_state = ${permanent || generation >= MEDIA_POLICY.maxAttempts ? 'failed' : 'pending'},
+            locked_at = NULL,
+            last_error_code = ${code},
+            next_attempt_at = clock_timestamp() + make_interval(secs => ${delayMs / 1000})
+        WHERE id = ${row.id}::uuid
+          AND tenant_id = ${tenantId}::uuid
+          AND processing_state = 'processing'
+          AND attempts = ${generation}
+      `);
+      if (updated !== 1) this.logOwnershipLost(row.id, generation);
     }
+    return 'noop';
+  }
+
+  private logOwnershipLost(attachmentId: string, attempts: number): void {
+    log('warn', 'media.ownership_lost', attachmentId, { attempts });
   }
 
   /**

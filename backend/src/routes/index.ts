@@ -89,6 +89,7 @@ import { UserService } from '../services/user.service';
 import { WebhookParserService } from '../services/whatsapp/webhook-parser.service';
 import { WhatsAppLineConfigResolver } from '../services/whatsapp/whatsapp-line-config.resolver';
 import { WhatsAppProvider } from '../services/whatsapp/whatsapp.provider';
+import { WhatsAppQuotaService } from '../services/whatsapp/whatsapp-quota.service';
 import { createAdminAiRouter } from './admin-ai.routes';
 import { createAiAgentsRouter } from './ai-agents.routes';
 import { createAnalyticsRouter } from './analytics.routes';
@@ -130,7 +131,8 @@ export function registerRoutes(
   // ── Servicios base ─────────────────────────────────────────────────────────
   const rateLimiter = new PostgresRateLimiter(deps.prisma);
   const whatsappLineConfigResolver = new WhatsAppLineConfigResolver(deps.prisma);
-  const whatsappProvider = new WhatsAppProvider(rateLimiter, whatsappLineConfigResolver);
+  const whatsappQuotaService = new WhatsAppQuotaService(deps.prisma);
+  const whatsappProvider = new WhatsAppProvider(rateLimiter, whatsappLineConfigResolver, whatsappQuotaService);
   const lockoutService = new LockoutService(deps.prisma);
   const auditRepository = new AuditRepository(deps.prisma);
   const auditService = new AuditService(auditRepository);
@@ -224,7 +226,7 @@ export function registerRoutes(
     deps.prisma,
     whatsappProvider,
     taskDispatcher,
-    { pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS, realtimeNotifier },
+    { pollIntervalMs: env.OUTBOX_POLL_INTERVAL_MS, realtimeNotifier, quotaService: whatsappQuotaService, lineResolver: whatsappLineConfigResolver },
   );
 
   const inboxProcessor = new InboxProcessorService(
@@ -357,7 +359,7 @@ export function registerRoutes(
   apiRouter.use('/handover', createHandoverRouter(handoverController, deps.prisma));
   apiRouter.use(
     '/conversations',
-    createConversationsRouter(conversationsController, deps.prisma, ticketsController),
+    createConversationsRouter(conversationsController, deps.prisma, ticketsController, taskDispatcher),
   );
   apiRouter.use('/tickets', createTicketsRouter(ticketsController, deps.prisma));
   apiRouter.use(

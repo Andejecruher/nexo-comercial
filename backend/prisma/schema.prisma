@@ -175,6 +175,8 @@ model ExportJob {
   downloadTokenHash       String?         @map("download_token_hash") @db.VarChar(64)
   downloadTokenExpiresAt  DateTime?       @map("download_token_expires_at") @db.Timestamptz(6)
   downloadTokenConsumedAt DateTime?       @map("download_token_consumed_at") @db.Timestamptz(6)
+  claimToken              String?         @map("claim_token") @db.VarChar(64)
+  uncertainAt             DateTime?       @map("uncertain_at") @db.Timestamptz(6)
   rowCount                Int?            @map("row_count")
   errorCode               String?         @map("error_code") @db.VarChar(80)
   lastError               String?         @map("last_error") @db.Text
@@ -1712,6 +1714,42 @@ model RateLimitCounter {
   @@map("rate_limit_counters")
 }
 
+/// Bucket durable de capacidad WhatsApp (GCRA/token bucket) sobre PostgreSQL.
+/// Una fila por (scope, bucketKey); sobrevive reinicios y coordina procesos.
+model WhatsAppRateBucket {
+  scope               String   @db.VarChar(50)
+  bucketKey           String   @map("bucket_key") @db.VarChar(255)
+  capacity            Int
+  refillRatePerSecond Decimal  @map("refill_rate_per_second") @db.Decimal(18, 6)
+  tokens              Decimal  @db.Decimal(18, 6)
+  lastUpdated         DateTime @map("last_updated") @db.Timestamptz(6)
+  nextEligibleAt      DateTime? @map("next_eligible_at") @db.Timestamptz(6)
+
+  @@id([scope, bucketKey])
+  @@map("whatsapp_rate_buckets")
+}
+
+/// Reserva durable por operación/intento de envío WhatsApp.
+model WhatsAppSendReservation {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  lineId         String?   @map("line_id") @db.Uuid
+  phoneNumberId  String?   @map("phone_number_id") @db.VarChar(64)
+  operationType  String    @map("operation_type") @db.VarChar(32)
+  operationId    String    @map("operation_id") @db.Uuid
+  attemptKey     String    @map("attempt_key") @db.VarChar(64)
+  recipient      String?   @db.VarChar(32)
+  status         String    @db.VarChar(24)
+  reservedAt     DateTime  @default(dbgenerated("clock_timestamp()")) @map("reserved_at") @db.Timestamptz(6)
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+  nextEligibleAt DateTime? @map("next_eligible_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, operationType, operationId, attemptKey])
+  @@index([status, reservedAt])
+  @@index([tenantId, lineId])
+  @@map("whatsapp_send_reservations")
+}
+
 /// Estado de lockout progresivo por identidad (email/phone/IP) sobre PostgreSQL.
 model IdentityLockout {
   id            String    @id @default(uuid()) @db.Uuid
@@ -1901,6 +1939,8 @@ model ConversationBulkItem {
   status         String              @default("pending")
   error          String?
   claimedAt      DateTime?           @db.Timestamptz(6)
+  claimToken     String?             @map("claim_token") @db.VarChar(64)
+  attemptNumber  Int?                @map("attempt_number")
   job            ConversationBulkJob @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "conversation_bulk_items_jobId_fkey")
 
   tenantId String @map("tenant_id") @db.Uuid
