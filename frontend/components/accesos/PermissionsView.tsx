@@ -34,7 +34,15 @@ import {
   type PermissionDto,
   type RoleDto,
 } from '@/lib/shared/roles-permissions-api';
-import { Info, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Check, ChevronsUpDown, Info, Plus, RefreshCw, Search, X } from 'lucide-react';
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useEffect, useMemo, useState } from 'react';
 
 const PAGE_SIZE = 15;
@@ -63,7 +71,6 @@ export function PermissionsView() {
   );
   const {
     permissions,
-    modules,
     moduleFacets,
     pagination,
     loading,
@@ -132,7 +139,6 @@ export function PermissionsView() {
     setCloneSource(permission);
     setFormOpen(true);
   };
-  const facetFor = (module: string) => moduleFacets.find((facet) => facet.module === module)?.count;
   const visible = rows.length;
   const canLoadMore = visible > 0 && visible < pagination.total;
 
@@ -174,16 +180,13 @@ export function PermissionsView() {
               className="pl-9"
             />
           </div>
-          <Filter
-            label="Módulos"
+          <ModuleFilter
             value={moduleFilter}
+            facets={moduleFacets}
             onChange={(value) => {
               setModuleFilter(value);
               resetPaging();
             }}
-            all="Todos los módulos"
-            values={modules}
-            labels={modules.map(permissionModuleLabel)}
           />
           <Filter
             label="Estados"
@@ -258,36 +261,22 @@ export function PermissionsView() {
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Módulos de permisos"
-          className="flex gap-1 overflow-x-auto border-b"
-        >
-          <ModuleTab
-            selected={moduleFilter === 'all'}
-            onSelect={() => {
-              setModuleFilter('all');
-              resetPaging();
-            }}
-          >
-            General
-          </ModuleTab>
-          {modules.map((module) => {
-            const count = facetFor(module);
-            return (
-              <ModuleTab
-                key={module}
-                selected={moduleFilter === module}
-                onSelect={() => {
-                  setModuleFilter(module);
-                  resetPaging();
-                }}
-              >
-                {permissionModuleLabel(module)}
-                {count !== undefined && ` (${count})`}
-              </ModuleTab>
-            );
-          })}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+          <div>
+            <h2 className="font-semibold">
+              {moduleFilter === 'all' ? 'Todos los permisos' : permissionModuleLabel(moduleFilter)}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {moduleFilter === 'all'
+                ? 'Administra permisos de todos los módulos desde un solo listado.'
+                : `${moduleFacets.find((facet) => facet.module === moduleFilter)?.count ?? 0} permisos en este módulo`}
+            </p>
+          </div>
+          {moduleFilter !== 'all' && (
+            <Button variant="ghost" size="sm" onClick={() => setModuleFilter('all')}>
+              Ver todos
+            </Button>
+          )}
         </div>
 
         <div id="permissions-table-panel">
@@ -394,31 +383,67 @@ export function PermissionsView() {
   );
 }
 
-function ModuleTab({
-  selected,
-  onSelect,
-  children,
+function ModuleFilter({
+  value,
+  facets,
+  onChange,
 }: {
-  selected: boolean;
-  onSelect: () => void;
-  children: React.ReactNode;
+  value: string;
+  facets: Array<{ module: string; count: number }>;
+  onChange: (value: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const selected = facets.find((facet) => facet.module === value);
+  const label = selected ? permissionModuleLabel(selected.module) : 'Todos los módulos';
+
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={selected}
-      aria-controls="permissions-table-panel"
-      onClick={onSelect}
-      className={cn(
-        '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors',
-        selected
-          ? 'border-primary text-primary'
-          : 'border-transparent text-muted-foreground hover:text-foreground',
-      )}
-    >
-      {children}
-    </button>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Filtrar por módulo"
+          className="w-full justify-between sm:w-56"
+        >
+          <span className="truncate">{label}</span>
+          <ChevronsUpDown className="ml-2 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] p-0">
+        <Command>
+          <CommandInput placeholder="Buscar módulo…" aria-label="Buscar módulo" />
+          <CommandList>
+            <CommandEmpty>No hay módulos con ese nombre.</CommandEmpty>
+            <CommandItem
+              value="todos los módulos"
+              onSelect={() => {
+                onChange('all');
+                setOpen(false);
+              }}
+            >
+              <Check className={cn('mr-2', value === 'all' ? 'opacity-100' : 'opacity-0')} />
+              Todos los módulos
+            </CommandItem>
+            {facets.map(({ module, count }) => (
+              <CommandItem
+                key={module}
+                value={`${permissionModuleLabel(module)} ${module}`}
+                onSelect={() => {
+                  onChange(module);
+                  setOpen(false);
+                }}
+              >
+                <Check className={cn('mr-2', value === module ? 'opacity-100' : 'opacity-0')} />
+                <span className="truncate">{permissionModuleLabel(module)}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{count}</span>
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }
 
