@@ -4,6 +4,7 @@ import {
   citizensApi,
   type CitizenProfileResponse,
   type CitizenRecentTicket,
+  type UpdateCitizenPayload,
 } from '@/lib/shared/citizens-api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -94,6 +95,22 @@ export function useCitizenProfile(citizenId: string | undefined) {
     [citizenId, updatingInterests],
   );
 
+  const updateCitizen = useCallback(
+    async (payload: UpdateCitizenPayload): Promise<boolean> => {
+      if (!citizenId) return false;
+
+      const result = await citizensApi.update(citizenId, payload);
+      if (!result.ok) {
+        toast.error('No se pudo actualizar el contacto', { description: result.message });
+        return false;
+      }
+
+      setProfile((current) => (current ? { ...current, citizen: result.data.citizen } : current));
+      return true;
+    },
+    [citizenId],
+  );
+
   return {
     profile,
     tickets,
@@ -102,6 +119,7 @@ export function useCitizenProfile(citizenId: string | undefined) {
     ticketsError,
     updatingInterests,
     updateInterests,
+    updateCitizen,
     refresh: fetchProfile,
   };
 }

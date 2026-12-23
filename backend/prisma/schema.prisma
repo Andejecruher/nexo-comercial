@@ -13,6 +13,9 @@ enum SourceChannel {
   event
   referral
   other
+  campaign
+  manual
+  import
 
   @@map("source_channel")
 }
@@ -133,6 +136,7 @@ model User {
 
   assignedConversations   Conversation[]              @relation("ConversationAssignedUser")
   assignedCitizenTags     CitizenTag[]                @relation("CitizenTagAssignedBy")
+  assignedCitizens        Citizen[]                   @relation("CitizenAssignedUser")
   uploadedAttachments     Attachment[]                @relation("AttachmentUploadedBy")
   assignments             Assignment[]                @relation("AssignmentUser")
   organizedEvents         Event[]                     @relation("EventOrganizer")
@@ -380,6 +384,13 @@ model Citizen {
   leadStatus          LeadStatus          @default(new) @map("lead_status")
   consentGiven        Boolean             @default(false) @map("consent_given")
   consentAt           DateTime?           @map("consent_at") @db.Timestamptz(6)
+  /// Etapa de CRM (pipeline comercial), independiente de lead_status.
+  /// Valores válidos: lead, prospect, customer, inactive, blocked.
+  crmStage            String              @default("lead") @map("crm_stage") @db.VarChar(20)
+  /// Agente/dueño del contacto dentro del tenant. Nullable: sin dueño asignado.
+  assignedUserId      String?             @map("assigned_user_id") @db.Uuid
+  notes               String?             @db.Text
+  lastInteractionAt   DateTime?           @map("last_interaction_at") @db.Timestamptz(6)
   /// Texto histórico congelado; la aplicación trabaja con colonia.
   neighborhood        String?             @ignore @db.VarChar(255)
   asentamientoId      String?             @map("asentamiento_id") @db.Uuid
@@ -392,6 +403,8 @@ model Citizen {
   updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   asentamiento    GeoAsentamiento? @relation(fields: [asentamientoId], references: [id], onDelete: SetNull)
+
+  assignedUser    User?             @relation("CitizenAssignedUser", fields: [assignedUserId], references: [id], onDelete: SetNull)
 
   conversations      Conversation[]
   citizenTags        CitizenTag[]
@@ -413,6 +426,10 @@ model Citizen {
   @@index([asentamientoId])
   @@index([codigoPostal])
   @@index([tenantId])
+  @@index([tenantId, crmStage])
+  @@index([tenantId, sourceChannel])
+  @@index([tenantId, assignedUserId])
+  @@index([tenantId, lastInteractionAt(sort: Desc)])
   @@map("citizens")
 }
 

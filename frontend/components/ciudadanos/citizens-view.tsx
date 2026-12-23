@@ -26,13 +26,21 @@ import {
 import { Input } from '@/components/ui/input';
 import { useCitizens } from '@/hooks/ciudadanos/useCitizens';
 import { usePermissions } from '@/hooks/shared/usePermissions';
+import { useTags } from '@/hooks/shared/useTags';
+import { adminUsersApi, type PanelUserDto } from '@/lib/shared/admin-users-api';
 import { citizensApi, type Citizen, type UpdateCitizenPayload } from '@/lib/shared/citizens-api';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
 export function CitizensView() {
   const citizensState = useCitizens();
-  const { can } = usePermissions();
+  const { can, roles } = usePermissions();
+  const { tags } = useTags({ pageSize: 100 });
+  const isSupervisor = useMemo(
+    () => roles.some((role) => role === 'COORDINADOR' || role === 'SUPER_ADMIN'),
+    [roles],
+  );
+  const [agents, setAgents] = useState<PanelUserDto[]>([]);
   const [editing, setEditing] = useState<Citizen | null>(null);
   const [deleting, setDeleting] = useState<Citizen | null>(null);
   const [form, setForm] = useState({
@@ -43,6 +51,14 @@ export function CitizensView() {
     consentGiven: false,
   });
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isSupervisor) return;
+    void (async () => {
+      const res = await adminUsersApi.list();
+      if (res.ok) setAgents(res.data.users);
+    })();
+  }, [isSupervisor]);
 
   const openEdit = (citizen: Citizen) => {
     setForm({
@@ -72,14 +88,14 @@ export function CitizensView() {
     try {
       const result = await citizensApi.update(editing.id, payload);
       if (!result.ok) {
-        toast.error('No se pudo actualizar el ciudadano', { description: result.message });
+        toast.error('No se pudo actualizar el contacto', { description: result.message });
         return;
       }
       citizensState.updateCitizenLocally(result.data.citizen);
       setEditing(null);
-      toast.success('Ciudadano actualizado');
+      toast.success('Contacto actualizado');
     } catch {
-      toast.error('No se pudo actualizar el ciudadano');
+      toast.error('No se pudo actualizar el contacto');
     } finally {
       setBusy(false);
     }
@@ -90,14 +106,14 @@ export function CitizensView() {
     try {
       const result = await citizensApi.remove(deleting.id);
       if (!result.ok) {
-        toast.error('No se pudo eliminar el ciudadano', { description: result.message });
+        toast.error('No se pudo eliminar el contacto', { description: result.message });
         return;
       }
       citizensState.removeCitizenLocally(deleting.id);
       setDeleting(null);
-      toast.success('Ciudadano eliminado');
+      toast.success('Contacto eliminado');
     } catch {
-      toast.error('No se pudo eliminar el ciudadano');
+      toast.error('No se pudo eliminar el contacto');
     } finally {
       setBusy(false);
     }
@@ -108,9 +124,9 @@ export function CitizensView() {
       <div className="min-w-0 space-y-5 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-xl font-black text-foreground">CRM de ciudadanos</h1>
+            <h1 className="text-xl font-black text-foreground">Contactos</h1>
             <p className="text-sm text-muted-foreground mt-1">
-              {citizensState.totalCount} ciudadanos en la página actual
+              {citizensState.totalCount} contactos en la página actual
             </p>
           </div>
 
@@ -142,11 +158,19 @@ export function CitizensView() {
           search={citizensState.filters.search}
           phone={citizensState.filters.phone}
           leadStatus={citizensState.filters.leadStatus}
+          crmStage={citizensState.filters.crmStage}
+          assignedUserId={citizensState.filters.assignedUserId}
+          tagIds={citizensState.filters.tagIds}
           asentamientoId={citizensState.filters.asentamientoId}
           codigoPostal={citizensState.filters.codigoPostal}
           selectedCitizenIds={citizensState.selectedCitizenIds}
+          tags={tags}
+          agents={agents}
           onSearchChange={citizensState.setSearch}
           onLeadStatusChange={citizensState.setLeadStatus}
+          onCrmStageChange={citizensState.setCrmStage}
+          onAssignedUserIdChange={citizensState.setAssignedUserId}
+          onTagIdsChange={citizensState.setTagIds}
           onPostalAreaChange={citizensState.setPostalArea}
           onClear={citizensState.clearFilters}
         />
@@ -159,6 +183,7 @@ export function CitizensView() {
           onToggleSelectAll={citizensState.toggleSelectAllCurrentPage}
           onEdit={can('ciudadanos.update') ? openEdit : undefined}
           onDelete={can('ciudadanos.delete') ? setDeleting : undefined}
+          emptyMessage="No hay contactos para los filtros seleccionados"
         />
 
         <PaginationControls
@@ -182,7 +207,7 @@ export function CitizensView() {
       >
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Editar ciudadano</DialogTitle>
+            <DialogTitle>Editar contacto</DialogTitle>
             <DialogDescription>Actualiza sus datos de contacto y consentimiento.</DialogDescription>
           </DialogHeader>
           <form onSubmit={save} className="space-y-4">
@@ -255,9 +280,9 @@ export function CitizensView() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Eliminar ciudadano</AlertDialogTitle>
+            <AlertDialogTitle>Eliminar contacto</AlertDialogTitle>
             <AlertDialogDescription>
-              ¿Estás seguro de que deseas eliminar al ciudadano{' '}
+              ¿Estás seguro de que deseas eliminar al contacto{' '}
               {[deleting?.name, deleting?.lastName].filter(Boolean).join(' ') || deleting?.phone}?
               Esta acción no se puede deshacer.
             </AlertDialogDescription>

@@ -2,12 +2,45 @@ import { apiClient } from '@/lib/shared/api-client';
 
 export type CitizenLeadStatus = 'new' | 'contacted' | 'engaged' | 'converted' | 'unsubscribed';
 
+export type CitizenCrmStage = 'lead' | 'prospect' | 'customer' | 'inactive' | 'blocked';
+
+export const CRM_STAGES: CitizenCrmStage[] = [
+  'lead',
+  'prospect',
+  'customer',
+  'inactive',
+  'blocked',
+];
+
+export const CRM_STAGE_LABELS: Record<CitizenCrmStage, string> = {
+  lead: 'Lead',
+  prospect: 'Prospecto',
+  customer: 'Cliente',
+  inactive: 'Inactivo',
+  blocked: 'Bloqueado',
+};
+
+export type CitizenSourceChannel =
+  | 'whatsapp'
+  | 'web'
+  | 'event'
+  | 'referral'
+  | 'other'
+  | 'campaign'
+  | 'manual'
+  | 'import';
+
+/** Valor especial del filtro `assignedUserId` para contactos sin dueño. */
+export const UNASSIGNED_FILTER = 'unassigned' as const;
+
 export interface CitizenListQueryParams {
   search?: string;
   phone?: string;
   consentGiven?: boolean;
   hasPhone?: boolean;
   leadStatus?: CitizenLeadStatus;
+  crmStage?: CitizenCrmStage;
+  assignedUserId?: string;
   asentamientoId?: string;
   codigoPostal?: string;
   tagIds?: string[];
@@ -32,8 +65,19 @@ export interface Citizen {
   municipio?: string | null;
   colonia?: string | null;
   interests: string[];
+  crmStage?: string;
+  assignedUserId?: string | null;
+  notes?: string | null;
+  lastInteractionAt?: string | null;
+  tags?: CitizenTagSummary[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CitizenTagSummary {
+  id: string;
+  name: string;
+  color?: string;
 }
 
 export interface CitizenTagInfo {
@@ -98,6 +142,9 @@ export interface UpdateCitizenPayload extends CitizenAddressPayload {
   email?: string | null;
   consentGiven?: boolean;
   interests?: string[];
+  crmStage?: CitizenCrmStage;
+  assignedUserId?: string | null;
+  notes?: string | null;
 }
 
 export interface PaginationMeta {
@@ -139,6 +186,8 @@ function createQueryString(params?: CitizenListQueryParams) {
   if (params.consentGiven !== undefined) query.set('consentGiven', String(params.consentGiven));
   if (params.hasPhone !== undefined) query.set('hasPhone', String(params.hasPhone));
   if (params.leadStatus) query.set('leadStatus', params.leadStatus);
+  if (params.crmStage) query.set('crmStage', params.crmStage);
+  if (params.assignedUserId) query.set('assignedUserId', params.assignedUserId);
   if (params.asentamientoId) query.set('asentamientoId', params.asentamientoId);
   if (params.codigoPostal) query.set('codigoPostal', params.codigoPostal);
   if (params.cursor) query.set('cursor', params.cursor);

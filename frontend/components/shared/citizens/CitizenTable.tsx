@@ -15,6 +15,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import type { Citizen } from '@/lib/shared/citizens-api';
+import { formatDateTime, formatRelativeTime } from '@/lib/shared/date-utils';
+import { whatsappHref } from '@/lib/shared/phone-utils';
+import { MessageSquare } from 'lucide-react';
 export type CitizenTableRow = Citizen;
 import Link from 'next/link';
 
@@ -26,6 +29,7 @@ interface CitizenTableProps {
   onToggleSelectAll: () => void;
   onEdit?: (citizen: CitizenTableRow) => void;
   onDelete?: (citizen: CitizenTableRow) => void;
+  emptyMessage?: string;
 }
 
 function getLeadStatusLabel(status: string) {
@@ -45,6 +49,25 @@ function getLeadStatusLabel(status: string) {
   }
 }
 
+function getCrmStageLabel(stage?: string) {
+  switch (stage) {
+    case 'lead':
+      return 'Lead';
+    case 'prospect':
+      return 'Prospecto';
+    case 'customer':
+      return 'Cliente';
+    case 'inactive':
+      return 'Inactivo';
+    case 'blocked':
+      return 'Bloqueado';
+    default:
+      return stage || '—';
+  }
+}
+
+const MAX_VISIBLE_TAGS = 2;
+
 export function CitizenTable({
   citizens,
   loading,
@@ -53,14 +76,13 @@ export function CitizenTable({
   onToggleSelectAll,
   onEdit,
   onDelete,
+  emptyMessage = 'No hay ciudadanos para los filtros seleccionados',
 }: CitizenTableProps) {
   const allSelected =
     citizens.length > 0 && citizens.every((citizen) => selectedCitizenIds.includes(citizen.id));
 
   if (!loading && citizens.length === 0) {
-    return (
-      <TableEmptyState icon={Users} title="No hay ciudadanos para los filtros seleccionados" />
-    );
+    return <TableEmptyState icon={Users} title={emptyMessage} />;
   }
 
   return (
@@ -69,7 +91,7 @@ export function CitizenTable({
         Desliza horizontalmente para ver todos los datos y acciones.
       </p>
       <div className="max-w-full overflow-x-auto overscroll-x-contain">
-        <Table className="min-w-[780px]">
+        <Table className="min-w-[1080px]">
           <TableHeader>
             <TableRow>
               <TableHead className="w-12">
@@ -80,10 +102,13 @@ export function CitizenTable({
                   aria-label="Seleccionar todos"
                 />
               </TableHead>
-              <TableHead>Ciudadano</TableHead>
+              <TableHead>Contacto</TableHead>
               <TableHead>Teléfono</TableHead>
               <TableHead>Colonia</TableHead>
               <TableHead>Estado de seguimiento</TableHead>
+              <TableHead>Etapa</TableHead>
+              <TableHead>Etiquetas</TableHead>
+              <TableHead>Última interacción</TableHead>
               <TableHead>Canal</TableHead>
               <TableHead className="text-right">Acciones</TableHead>
             </TableRow>
@@ -92,7 +117,7 @@ export function CitizenTable({
             {loading &&
               Array.from({ length: 5 }, (_, index) => (
                 <TableRow key={index}>
-                  {Array.from({ length: 7 }, (_, cell) => (
+                  {Array.from({ length: 10 }, (_, cell) => (
                     <TableCell key={cell}>
                       <Skeleton className="h-4 w-full max-w-32 bg-muted" />
                     </TableCell>
@@ -103,6 +128,9 @@ export function CitizenTable({
             {!loading &&
               citizens.map((citizen) => {
                 const fullName = [citizen.name, citizen.lastName].filter(Boolean).join(' ').trim();
+                const tags = citizen.tags ?? [];
+                const visibleTags = tags.slice(0, MAX_VISIBLE_TAGS);
+                const extraTags = tags.length - visibleTags.length;
                 return (
                   <TableRow key={citizen.id}>
                     <TableCell>
@@ -130,6 +158,41 @@ export function CitizenTable({
                     <TableCell>
                       <Badge variant="secondary">{getLeadStatusLabel(citizen.leadStatus)}</Badge>
                     </TableCell>
+                    <TableCell>
+                      <Badge variant="outline">{getCrmStageLabel(citizen.crmStage)}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      {tags.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {visibleTags.map((tag) => (
+                            <Badge
+                              key={tag.id}
+                              variant="outline"
+                              className="px-1.5 py-0 text-[10px]"
+                            >
+                              {tag.name}
+                            </Badge>
+                          ))}
+                          {extraTags > 0 && (
+                            <span className="text-xs text-muted-foreground">+{extraTags}</span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <time
+                        className="text-muted-foreground"
+                        title={
+                          citizen.lastInteractionAt
+                            ? formatDateTime(citizen.lastInteractionAt)
+                            : undefined
+                        }
+                      >
+                        {formatRelativeTime(citizen.lastInteractionAt)}
+                      </time>
+                    </TableCell>
                     <TableCell>{citizen.sourceChannel}</TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
@@ -142,6 +205,21 @@ export function CitizenTable({
                             <Eye className="size-4" />
                           </Link>
                         </TableAction>
+                        {citizen.phone && (
+                          <TableAction
+                            asChild
+                            touch
+                            label={`Enviar WhatsApp a ${fullName || citizen.phone}`}
+                          >
+                            <a
+                              href={whatsappHref(citizen.phone)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <MessageSquare className="size-4" />
+                            </a>
+                          </TableAction>
+                        )}
                         {onEdit && (
                           <TableAction
                             tone="primary"

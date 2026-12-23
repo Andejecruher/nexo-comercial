@@ -5,7 +5,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import type { Citizen } from '@/lib/shared/citizens-api';
-import { formatDateTime } from '@/lib/ciudadanos/date-utils';
+import { CRM_STAGE_LABELS, type CitizenCrmStage } from '@/lib/shared/citizens-api';
+import { formatDateTime, formatRelativeTime } from '@/lib/ciudadanos/date-utils';
+import type { PanelUserDto } from '@/lib/shared/admin-users-api';
 import { whatsappHref } from '@/lib/shared/phone-utils';
 import { Mail, MapPin, Phone } from 'lucide-react';
 import { WhatsAppIcon } from '@/components/ciudadanos/citizen-whatsapp-actions';
@@ -27,6 +29,11 @@ function leadStatusLabel(status: string) {
   }
 }
 
+function crmStageLabel(stage?: string) {
+  if (!stage) return '—';
+  return CRM_STAGE_LABELS[stage as CitizenCrmStage] ?? stage;
+}
+
 function sourceChannelLabel(channel: string) {
   switch (channel) {
     case 'whatsapp':
@@ -37,6 +44,12 @@ function sourceChannelLabel(channel: string) {
       return 'Jornada o Evento';
     case 'referral':
       return 'Referido';
+    case 'campaign':
+      return 'Campaña';
+    case 'manual':
+      return 'Manual';
+    case 'import':
+      return 'Importado';
     case 'other':
       return 'Otro';
     default:
@@ -54,10 +67,13 @@ function initials(name?: string, lastName?: string) {
 
 interface CitizenProfileProps {
   citizen: Citizen;
+  agentsMap?: Map<string, PanelUserDto>;
 }
 
-export function CitizenProfile({ citizen }: CitizenProfileProps) {
+export function CitizenProfile({ citizen, agentsMap }: CitizenProfileProps) {
   const fullName = [citizen.name, citizen.lastName].filter(Boolean).join(' ').trim();
+  const owner = citizen.assignedUserId ? agentsMap?.get(citizen.assignedUserId) : undefined;
+  const ownerLabel = owner ? (owner.fullName ?? owner.email) : undefined;
 
   return (
     <Card>
@@ -113,11 +129,13 @@ export function CitizenProfile({ citizen }: CitizenProfileProps) {
 
               <div className="flex flex-wrap justify-center gap-2 pt-1 sm:justify-start">
                 <Badge variant={citizen.consentGiven ? 'default' : 'outline'}>
-                  {citizen.consentGiven ? 'Consentimiento otorgado' : 'Sin consentimiento'}
+                  {citizen.consentGiven ? 'Opt-in WhatsApp' : 'Sin opt-in de WhatsApp'}
                 </Badge>
+                <Badge variant="secondary">Etapa: {crmStageLabel(citizen.crmStage)}</Badge>
                 <Badge variant="secondary">
                   Seguimiento: {leadStatusLabel(citizen.leadStatus)}
                 </Badge>
+                {ownerLabel && <Badge variant="outline">Dueño: {ownerLabel}</Badge>}
                 <Badge variant="outline">
                   Canal de registro: {sourceChannelLabel(citizen.sourceChannel)}
                 </Badge>
@@ -137,10 +155,23 @@ export function CitizenProfile({ citizen }: CitizenProfileProps) {
           )}
         </div>
 
-        <p className="mt-5 border-t pt-4 text-xs text-muted-foreground">
-          Registrado: {formatDateTime(citizen.createdAt)} · Actualizado:{' '}
-          {formatDateTime(citizen.updatedAt)}
-        </p>
+        <div className="mt-5 space-y-1 border-t pt-4 text-xs text-muted-foreground">
+          <p>
+            Registrado: {formatDateTime(citizen.createdAt)} · Actualizado:{' '}
+            {formatDateTime(citizen.updatedAt)}
+          </p>
+          <p>
+            Última interacción:{' '}
+            <time
+              title={
+                citizen.lastInteractionAt ? formatDateTime(citizen.lastInteractionAt) : undefined
+              }
+            >
+              {formatRelativeTime(citizen.lastInteractionAt)}
+            </time>
+            {citizen.consentAt ? ` · Opt-in desde: ${formatDateTime(citizen.consentAt)}` : ''}
+          </p>
+        </div>
       </CardContent>
     </Card>
   );

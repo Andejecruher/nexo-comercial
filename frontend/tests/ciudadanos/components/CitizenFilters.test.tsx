@@ -26,8 +26,13 @@ it('filters by SEPOMEX postal areas without a legacy barrio selector', () => {
       search=""
       phone=""
       codigoPostal="03400"
+      tags={[]}
+      agents={[]}
       onSearchChange={vi.fn()}
       onLeadStatusChange={vi.fn()}
+      onCrmStageChange={vi.fn()}
+      onAssignedUserIdChange={vi.fn()}
+      onTagIdsChange={vi.fn()}
       onPostalAreaChange={onPostalAreaChange}
       onClear={onClear}
     />,
@@ -44,4 +49,29 @@ it('filters by SEPOMEX postal areas without a legacy barrio selector', () => {
   });
   fireEvent.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
   expect(onClear).toHaveBeenCalledOnce();
+});
+
+it('shows CRM filters (etapa, dueño, etiquetas) as active badges', () => {
+  render(
+    <CitizenFilters
+      search=""
+      phone=""
+      crmStage="lead"
+      assignedUserId="unassigned"
+      tagIds={['t1']}
+      tags={[{ id: 't1', name: 'VIP', color: '#f00', createdAt: '' }]}
+      agents={[]}
+      onSearchChange={vi.fn()}
+      onLeadStatusChange={vi.fn()}
+      onCrmStageChange={vi.fn()}
+      onAssignedUserIdChange={vi.fn()}
+      onTagIdsChange={vi.fn()}
+      onPostalAreaChange={vi.fn()}
+      onClear={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByText('Etapa: Lead')).toBeInTheDocument();
+  expect(screen.getByText('Dueño: Sin asignar')).toBeInTheDocument();
+  expect(screen.getByText('VIP')).toBeInTheDocument();
 });
