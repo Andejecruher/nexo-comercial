@@ -142,19 +142,38 @@ describe('PermissionsView', () => {
     expect(screen.getByLabelText('Clave técnica')).toHaveValue('');
   });
 
-  it('appends the next page when loading more', async () => {
+  it('navigates between numbered pages instead of appending rows', async () => {
     mockCatalog();
     render(<PermissionsView />);
 
-    expect(screen.getByText('Mostrando 1 de 83')).toBeInTheDocument();
-    mockCatalog({ permissions: [permission({ id: 'p-2', name: 'Ver canales e IA' })] });
+    expect(screen.getByText('1–15')).toBeInTheDocument();
+    expect(screen.getByText('Página 1 de 6')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Página anterior' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cargar más' }));
+    mockCatalog({
+      permissions: [permission({ id: 'p-2', name: 'Ver canales e IA' })],
+      pagination: { page: 2, limit: 15, total: 83, totalPages: 6 },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Página siguiente' }));
 
     await waitFor(() => {
-      expect(catalog).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+      expect(catalog).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, limit: 15 }));
     });
     expect(await screen.findByText('Ver canales e IA')).toBeInTheDocument();
-    expect(screen.getByText('Actualizar canales e IA')).toBeInTheDocument();
+    expect(screen.queryByText('Actualizar canales e IA')).not.toBeInTheDocument();
+    expect(screen.getByText('Página 2 de 6')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Página anterior' })).toBeEnabled();
+  });
+
+  it('changes the page size and returns to the first page', async () => {
+    mockCatalog({ pagination: { page: 3, limit: 15, total: 83, totalPages: 6 } });
+    render(<PermissionsView />);
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Elementos por página' }));
+    fireEvent.click(await screen.findByRole('option', { name: '25' }));
+
+    await waitFor(() => {
+      expect(catalog).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, limit: 25 }));
+    });
   });
 });

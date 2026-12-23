@@ -34,7 +34,17 @@ import {
   type PermissionDto,
   type RoleDto,
 } from '@/lib/shared/roles-permissions-api';
-import { Check, ChevronsUpDown, Info, Plus, RefreshCw, Search, X } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUpDown,
+  Info,
+  Plus,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
 import {
   Command,
   CommandEmpty,
@@ -43,9 +53,9 @@ import {
   CommandList,
 } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
-const PAGE_SIZE = 15;
+const PAGE_SIZE_OPTIONS = [10, 15, 25, 50];
 
 export function PermissionsView() {
   const { guards } = usePermissions();
@@ -58,6 +68,7 @@ export function PermissionsView() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
   const filters = useMemo(
     () => ({
       search: search || undefined,
@@ -65,9 +76,9 @@ export function PermissionsView() {
       status: statusFilter === 'all' ? undefined : (statusFilter as 'active' | 'inactive'),
       isSystem: typeFilter === 'all' ? undefined : typeFilter === 'system',
       page,
-      limit: PAGE_SIZE,
+      limit: pageSize,
     }),
-    [search, moduleFilter, statusFilter, typeFilter, page],
+    [search, moduleFilter, statusFilter, typeFilter, page, pageSize],
   );
   const {
     permissions,
@@ -87,19 +98,6 @@ export function PermissionsView() {
   const [rolesTarget, setRolesTarget] = useState<PermissionDto>();
   const [roles, setRoles] = useState<Pick<RoleDto, 'id' | 'name' | 'slug' | 'description'>[]>([]);
   const [rolesLoading, setRolesLoading] = useState(false);
-  // "Cargar más" appends pages instead of replacing them, so keep the pages seen so far.
-  const [rows, setRows] = useState<PermissionDto[]>([]);
-
-  useEffect(() => {
-    if (loading) return;
-    setRows((previous) => {
-      if (page === 1) return permissions;
-      const byId = new Map(previous.map((row) => [row.id, row]));
-      for (const permission of permissions) byId.set(permission.id, permission);
-      return Array.from(byId.values());
-    });
-  }, [permissions, page, loading]);
-
   if (!canView)
     return (
       <div className="p-6">
@@ -139,8 +137,9 @@ export function PermissionsView() {
     setCloneSource(permission);
     setFormOpen(true);
   };
-  const visible = rows.length;
-  const canLoadMore = visible > 0 && visible < pagination.total;
+  const startItem = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const endItem = Math.min(page * pageSize, pagination.total);
+  const totalPages = Math.max(1, pagination.totalPages);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -281,8 +280,8 @@ export function PermissionsView() {
 
         <div id="permissions-table-panel">
           <PermissionsTable
-            permissions={rows}
-            loading={loading && page === 1}
+            permissions={permissions}
+            loading={loading}
             canEdit={canEdit}
             canCreate={canCreate}
             canChangeStatus={canChangeStatus}
@@ -293,18 +292,76 @@ export function PermissionsView() {
           />
         </div>
 
-        {visible > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-sm text-muted-foreground">
-              Mostrando {visible} de {pagination.total}
-            </span>
-            {canLoadMore && (
-              <Button onClick={() => setPage((current) => current + 1)} disabled={loading}>
-                {loading ? 'Cargando…' : 'Cargar más'}
-              </Button>
+        <div className="flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-muted-foreground" aria-live="polite">
+            {pagination.total === 0 ? (
+              'No hay permisos para mostrar'
+            ) : (
+              <>
+                Mostrando{' '}
+                <strong className="text-foreground">
+                  {startItem}–{endItem}
+                </strong>{' '}
+                de <strong className="text-foreground">{pagination.total}</strong> permisos
+              </>
             )}
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Label htmlFor="permissions-page-size" className="whitespace-nowrap text-sm">
+                Elementos por página
+              </Label>
+              <Select
+                value={String(pageSize)}
+                onValueChange={(value) => {
+                  setPageSize(Number(value));
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger
+                  id="permissions-page-size"
+                  aria-label="Elementos por página"
+                  className="w-20"
+                >
+                  <span>{pageSize}</span>
+                </SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <SelectItem key={size} value={String(size)}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <span
+                className="min-w-20 text-center text-sm text-muted-foreground"
+                aria-live="polite"
+              >
+                Página {pagination.total === 0 ? 0 : page} de {pagination.totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Página anterior"
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                disabled={loading || page <= 1 || pagination.total === 0}
+              >
+                <ChevronLeft />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Página siguiente"
+                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                disabled={loading || page >= pagination.totalPages || pagination.total === 0}
+              >
+                <ChevronRight />
+              </Button>
+            </div>
           </div>
-        )}
+        </div>
       </div>
 
       <PermissionForm
