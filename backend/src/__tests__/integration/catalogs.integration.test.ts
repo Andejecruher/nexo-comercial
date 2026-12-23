@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import express from 'express';
 import request from 'supertest';
+import { env } from '../../config/env.config';
+import { errorHandler } from '../../middlewares/errorHandler';
+import { registerRoutes } from '../../routes';
 import { createDepartmentsRouter } from '../../routes/departments.routes';
-import { createNeighborhoodsRouter } from '../../routes/neighborhoods.routes';
 import { createTagsRouter } from '../../routes/tags.routes';
 import { AppError } from '../../utils/app-error';
 import { createTestApp } from '../setup/test-app';
@@ -45,14 +48,13 @@ jest.mock('../../middlewares/auth.middleware', () => ({
 // Los tests de catálogos verifican comportamiento del controlador, no RBAC.
 // Sustituyen requirePermissions por un guard que deriva permisos del rol del
 // token, reproduciendo los outcomes (200/403) que estos tests ya afirman.
-// SUPER_ADMIN es omnipermitido; COORDINADOR tiene lectura de catálogos pero no
-// mutación (preserva el 403 de `POST /neighborhoods` con COORDINADOR).
+// SUPER_ADMIN es omnipermitido; COORDINADOR tiene lectura de catálogos.
 jest.mock('../../middlewares/permission.middleware', () => {
   const { hasAllPermissions, hasAnyPermission } = require('../../utils/authorization.util');
   const { ForbiddenError, UnauthorizedError } = require('../../utils/app-error');
   const ROLE_PERMS: Record<string, string[]> = {
     SUPER_ADMIN: ['*'],
-    COORDINADOR: ['barrios.view', 'departamentos.view', 'etiquetas.view'],
+    COORDINADOR: ['departamentos.view', 'etiquetas.view'],
   };
   const allowed = (userPerms: string[], required: string[], mode: 'all' | 'any'): boolean => {
     if (userPerms.includes('*')) return true;
@@ -87,27 +89,6 @@ jest.mock('../../middlewares/permission.middleware', () => {
 });
 
 type AsyncFn<TArgs extends unknown[], TResult> = (...args: TArgs) => Promise<TResult>;
-
-const neighborhoodsService = {
-  list: jest.fn<
-    AsyncFn<
-      [
-        {
-          cursor: string | undefined;
-          limit: number;
-          filters: { search?: string; zone?: string };
-        },
-      ],
-      {
-        items: Array<Record<string, unknown>>;
-        meta: { nextCursor: string | undefined; hasNextPage: boolean; count: number };
-      }
-    >
-  >(),
-  create: jest.fn<AsyncFn<[Record<string, unknown>], Record<string, unknown>>>(),
-  update: jest.fn<AsyncFn<[string, Record<string, unknown>], Record<string, unknown>>>(),
-  deleteNeighborhood: jest.fn<AsyncFn<[string], Record<string, unknown>>>(),
-};
 
 const tagsService = {
   list: jest.fn<
@@ -162,14 +143,6 @@ const prismaStub = createTenantResolverStub() as never;
 const app = createTestApp((_, router) => {
   router.use(
     '/api/v1/admin',
-    createNeighborhoodsRouter(
-      neighborhoodsService as unknown as never,
-      auditService as unknown as never,
-      prismaStub,
-    ),
-  );
-  router.use(
-    '/api/v1/admin',
     createTagsRouter(tagsService as unknown as never, auditService as never, prismaStub),
   );
   router.use(
@@ -184,78 +157,59 @@ const app = createTestApp((_, router) => {
 
 const ITEM_ID = '550e8400-e29b-41d4-a716-446655440002';
 
+describe('Legacy neighborhood catalog boundaries', () => {
+  const barrio = { id: ITEM_ID, name: 'Centro' };
+  const prisma = {
+    ...createTenantResolverStub(),
+    neighborhood: {
+      findMany: jest.fn<() => Promise<unknown[]>>().mockResolvedValue([barrio]),
+      create: jest.fn(),
+      update: jest.fn(),
+      delete: jest.fn(),
+    },
+    rateLimitCounter: { upsert: jest.fn(async () => ({ count: 1 })) },
+  };
+  const mountedApp = express();
+
+  beforeAll(() => {
+    const workers = jest.replaceProperty(env, 'WORKERS_ENABLED', false);
+    try {
+      mountedApp.use(express.json());
+      registerRoutes(mountedApp, { prisma: prisma as never });
+      mountedApp.use(errorHandler);
+    } finally {
+      workers.restore();
+    }
+  });
+
+  it.each([
+    { method: 'get', path: '' },
+    { method: 'post', path: '' },
+    { method: 'patch', path: `/${ITEM_ID}` },
+    { method: 'delete', path: `/${ITEM_ID}` },
+  ] as const)(
+    'does not route $method /admin/neighborhoods$path even for SUPER_ADMIN',
+    async ({ method, path }) => {
+      const adminRequest = request(mountedApp)[method](`/api/v1/admin/neighborhoods${path}`);
+      await adminRequest.set('Authorization', 'Bearer role:SUPER_ADMIN').expect(404);
+      expect(prisma.neighborhood.findMany).not.toHaveBeenCalled();
+      expect(prisma.neighborhood.create).not.toHaveBeenCalled();
+      expect(prisma.neighborhood.update).not.toHaveBeenCalled();
+      expect(prisma.neighborhood.delete).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not route the retired public catalog or create a rate-limit bucket', async () => {
+    await request(mountedApp).get('/api/v1/public/barrios').expect(404);
+    expect(prisma.rateLimitCounter.upsert).not.toHaveBeenCalled();
+    expect(prisma.neighborhood.findMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('Admin catalogs integration', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     auditService.logFromRequest.mockResolvedValue(undefined);
-  });
-
-  it('GET /api/v1/admin/neighborhoods permite lectura a COORDINADOR con filtros y cursor', async () => {
-    neighborhoodsService.list.mockResolvedValue({
-      items: [
-        {
-          id: ITEM_ID,
-          name: 'Centro',
-          description: 'Zona centro',
-          zone: 'Norte',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      ],
-      meta: {
-        nextCursor: ITEM_ID,
-        hasNextPage: true,
-        count: 1,
-      },
-    });
-
-    const res = await request(app)
-      .get('/api/v1/admin/neighborhoods?search=centro&zone=norte&limit=5&cursor=abc123')
-      .set('Authorization', 'Bearer role:COORDINADOR');
-
-    expect(res.status).toBe(200);
-    expect(Array.isArray((res.body as { neighborhoods: unknown[] }).neighborhoods)).toBe(true);
-    expect((res.body as { meta: { hasNextPage: boolean } }).meta.hasNextPage).toBe(true);
-    expect(neighborhoodsService.list).toHaveBeenCalledWith({
-      cursor: 'abc123',
-      limit: 5,
-      filters: {
-        search: 'centro',
-        zone: 'norte',
-      },
-    });
-  });
-
-  it('POST /api/v1/admin/neighborhoods bloquea mutación a COORDINADOR', async () => {
-    const res = await request(app)
-      .post('/api/v1/admin/neighborhoods')
-      .set('Authorization', 'Bearer role:COORDINADOR')
-      .send({ name: 'Centro' });
-
-    expect(res.status).toBe(403);
-    expect(neighborhoodsService.create).not.toHaveBeenCalled();
-  });
-
-  it('POST /api/v1/admin/neighborhoods devuelve 400 en payload inválido', async () => {
-    const res = await request(app)
-      .post('/api/v1/admin/neighborhoods')
-      .set('Authorization', 'Bearer role:SUPER_ADMIN')
-      .send({ name: 'A' });
-
-    expect(res.status).toBe(400);
-    expect(neighborhoodsService.create).not.toHaveBeenCalled();
-  });
-
-  it('DELETE /api/v1/admin/neighborhoods/:id devuelve 409 si el barrio está en uso', async () => {
-    neighborhoodsService.deleteNeighborhood.mockRejectedValue(
-      AppError.conflict('No se puede eliminar un barrio que está en uso por ciudadanos'),
-    );
-
-    const res = await request(app)
-      .delete(`/api/v1/admin/neighborhoods/${ITEM_ID}`)
-      .set('Authorization', 'Bearer role:SUPER_ADMIN');
-
-    expect(res.status).toBe(409);
   });
 
   it('PATCH /api/v1/admin/tags/:id actualiza etiqueta con SUPER_ADMIN', async () => {

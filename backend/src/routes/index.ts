@@ -26,7 +26,6 @@ import {
   CitizenRepository,
   DepartmentRepository,
   EventRepository,
-  NeighborhoodRepository,
   NewsletterRepository,
   SystemRepository,
   TagRepository,
@@ -47,6 +46,7 @@ import {
 } from './tenants.routes';
 import { AuthorizationRepository } from '../repositories/authorization.repository';
 import { ConversationRepository } from '../repositories/conversation.repository';
+import { GeoRepository } from '../repositories/geo.repository';
 import { MessageRepository } from '../repositories/message.repository';
 import { TicketRepository } from '../repositories/ticket.repository';
 import { AnalyticsService } from '../services/analytics/analytics.service';
@@ -63,11 +63,11 @@ import { TenantEmailBrandingService } from '../services/email/tenant-email-brand
 import { FakeEmailProvider } from '../services/email/fake-email.provider';
 import { MailtrapEmailProvider } from '../services/email/mailtrap-email.provider';
 import { EventService } from '../services/event.service';
+import { GeoService } from '../services/geo.service';
 import { InboxProcessorService } from '../services/events/inbox-processor.service';
 import { OutboxProcessorService } from '../services/events/outbox-processor.service';
 import { LockoutService } from '../services/lockout.service';
 import { MessageService } from '../services/message.service';
-import { NeighborhoodsService } from '../services/neighborhoods.service';
 import { NewsletterService } from '../services/newsletter.service';
 import { PostgresRateLimiter } from '../services/postgres-rate-limiter.service';
 import { ConversationStateMachine } from '../services/orchestrator/conversation-state-machine';
@@ -101,11 +101,11 @@ import { createDepartmentsRouter } from './departments.routes';
 import { createEmailDiagnosticsRouter } from './email-diagnostics.routes';
 import { createEventsRouter } from './events.routes';
 import { createExportsRouter } from './exports.routes';
+import { createGeoRouter } from './geo.routes';
 import { createHandoverRouter } from './handover.routes';
 import { createMultimodalTestRouter } from './multimodal-test.routes';
 import { createMultimodalTestOrchestrator } from '../services/multimodal-test/multimodal-test.factory';
 import { createMessagesRouter } from './messages.routes';
-import { createNeighborhoodsRouter } from './neighborhoods.routes';
 import { createNotificationsRouter } from './notifications.routes';
 import { createPublicRouter } from './public.routes';
 import { createRealtimeTelemetryRouter } from './realtime-telemetry.routes';
@@ -172,7 +172,6 @@ export function registerRoutes(
   const citizenRepository = new CitizenRepository(deps.prisma);
   const departmentRepository = new DepartmentRepository(deps.prisma);
   const eventRepository = new EventRepository(deps.prisma);
-  const neighborhoodRepository = new NeighborhoodRepository(deps.prisma);
   const newsletterRepository = new NewsletterRepository(deps.prisma);
   const systemRepository = new SystemRepository(deps.prisma);
   const tagRepository = new TagRepository(deps.prisma);
@@ -192,7 +191,6 @@ export function registerRoutes(
     passwordResetService,
     scopeService,
   );
-  const neighborhoodsService = new NeighborhoodsService(neighborhoodRepository);
   const tagsService = new TagsService(tagRepository);
   const systemService = new SystemService(systemRepository, taskDispatcher);
   const citizensService = new CitizensService(citizenRepository);
@@ -315,10 +313,13 @@ export function registerRoutes(
   apiRouter.use('/templates', createTemplatesRouter(deps.prisma));
   apiRouter.use('/webhook', createWebhookRouter(webhookController, deps.prisma));
   apiRouter.use(
+    '/geo',
+    createGeoRouter(new GeoService(new GeoRepository(deps.prisma)), rateLimiter),
+  );
+  apiRouter.use(
     '/public',
     createPublicRouter(
       citizensService,
-      neighborhoodsService,
       rateLimiter,
       newsletterService,
       publicEventosService,
@@ -338,10 +339,6 @@ export function registerRoutes(
   );
   apiRouter.use('/admin/ai', createAdminAiRouter(deps.prisma));
   apiRouter.use('/ai-agents', createAiAgentsRouter(deps.prisma));
-  apiRouter.use(
-    '/admin',
-    createNeighborhoodsRouter(neighborhoodsService, auditService, deps.prisma),
-  );
   apiRouter.use('/admin', createTagsRouter(tagsService, auditService, deps.prisma));
   apiRouter.use(
     '/citizens',

@@ -43,8 +43,71 @@ export type SwaggerSpecParams = {
 
 // ─── Schemas reutilizables ────────────────────────────────────────────────────
 
+const citizenSepomexAddressProperties = {
+  asentamientoId: { type: 'string', format: 'uuid', nullable: true },
+  codigoPostal: { type: 'string', pattern: '^[0-9]{5}$', nullable: true, example: '03400' },
+  estado: { type: 'string', maxLength: 100, nullable: true },
+  municipio: { type: 'string', maxLength: 120, nullable: true },
+  colonia: { type: 'string', maxLength: 255, nullable: true },
+};
+
 const schemas: Record<string, SchemaObject> = {
   ...tenantSchemas,
+  GeoEstado: {
+    type: 'object',
+    required: ['clave', 'nombre'],
+    properties: {
+      clave: { type: 'string', pattern: '^[0-9]{2}$', example: '07' },
+      nombre: { type: 'string', example: 'Chiapas' },
+    },
+  },
+  GeoMunicipio: {
+    type: 'object',
+    required: ['id', 'cEstado', 'clave', 'nombre'],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      cEstado: { type: 'string', pattern: '^[0-9]{2}$', example: '07' },
+      clave: { type: 'string', example: '017' },
+      nombre: { type: 'string', example: 'Cintalapa de Figueroa' },
+    },
+  },
+  GeoAsentamiento: {
+    type: 'object',
+    required: ['id', 'nombre', 'tipoAsentamiento', 'ciudad', 'zona', 'codigoPostal'],
+    properties: {
+      id: { type: 'string', format: 'uuid' },
+      nombre: { type: 'string', example: 'Cintalapa de Figueroa Centro' },
+      tipoAsentamiento: { type: 'string', nullable: true },
+      ciudad: { type: 'string', nullable: true },
+      zona: { type: 'string', nullable: true },
+      codigoPostal: { type: 'string', pattern: '^[0-9]{5}$', example: '30400' },
+    },
+  },
+  GeoAsentamientoBusqueda: {
+    allOf: [
+      { $ref: '#/components/schemas/GeoAsentamiento' },
+      {
+        type: 'object',
+        required: ['cEstado', 'municipioId'],
+        properties: {
+          cEstado: { type: 'string', pattern: '^[0-9]{2}$', example: '07' },
+          municipioId: { type: 'string', format: 'uuid' },
+        },
+      },
+    ],
+  },
+  GeoCodigoPostal: {
+    type: 'object',
+    required: ['estado', 'municipio', 'asentamientos'],
+    properties: {
+      estado: { $ref: '#/components/schemas/GeoEstado' },
+      municipio: { $ref: '#/components/schemas/GeoMunicipio' },
+      asentamientos: {
+        type: 'array',
+        items: { $ref: '#/components/schemas/GeoAsentamiento' },
+      },
+    },
+  },
   ErrorResponse: {
     type: 'object',
     required: ['error'],
@@ -327,35 +390,6 @@ const schemas: Record<string, SchemaObject> = {
         minimum: 0,
         example: 20,
       },
-    },
-  },
-  NeighborhoodCatalog: {
-    type: 'object',
-    required: ['id', 'name', 'createdAt', 'updatedAt'],
-    properties: {
-      id: { type: 'string', format: 'uuid' },
-      name: { type: 'string', example: 'Centro' },
-      description: { type: 'string', nullable: true, example: 'Zona céntrica de la ciudad' },
-      zone: { type: 'string', nullable: true, example: 'Norte' },
-      createdAt: { type: 'string', format: 'date-time' },
-      updatedAt: { type: 'string', format: 'date-time' },
-    },
-  },
-  CreateNeighborhoodRequest: {
-    type: 'object',
-    required: ['name'],
-    properties: {
-      name: { type: 'string', minLength: 2, maxLength: 255, example: 'Centro' },
-      description: { type: 'string', nullable: true, example: 'Zona céntrica de la ciudad' },
-      zone: { type: 'string', nullable: true, example: 'Norte' },
-    },
-  },
-  UpdateNeighborhoodRequest: {
-    type: 'object',
-    properties: {
-      name: { type: 'string', minLength: 2, maxLength: 255, example: 'Centro Histórico' },
-      description: { type: 'string', nullable: true, example: 'Descripción actualizada' },
-      zone: { type: 'string', nullable: true, example: 'Centro' },
     },
   },
   TagCatalog: {
@@ -1073,7 +1107,7 @@ const schemas: Record<string, SchemaObject> = {
   InviteEventRequest: {
     type: 'object',
     required: ['message'],
-    description: 'Al menos tagIds o neighborhoodIds debe estar presente',
+    description: 'Incluye al menos tagIds, asentamientoIds o codigoPostales.',
     properties: {
       message: {
         type: 'string',
@@ -1087,10 +1121,14 @@ const schemas: Record<string, SchemaObject> = {
         description: 'IDs de etiquetas para filtrar ciudadanos',
         minItems: 1,
       },
-      neighborhoodIds: {
+      asentamientoIds: {
         type: 'array',
         items: { type: 'string', format: 'uuid' },
-        description: 'IDs de barrios para filtrar ciudadanos',
+        minItems: 1,
+      },
+      codigoPostales: {
+        type: 'array',
+        items: { type: 'string', pattern: '^[0-9]{5}$' },
         minItems: 1,
       },
     },
@@ -1354,7 +1392,7 @@ const schemas: Record<string, SchemaObject> = {
       consentGiven: { type: 'boolean', example: true },
       consentAt: { type: 'string', format: 'date-time', nullable: true },
       neighborhood: { type: 'string', nullable: true, example: 'Centro' },
-      neighborhoodId: { type: 'string', format: 'uuid', nullable: true },
+      ...citizenSepomexAddressProperties,
       interests: { type: 'array', items: { type: 'string' }, example: ['obras', 'seguridad'] },
       createdAt: { type: 'string', format: 'date-time' },
       updatedAt: { type: 'string', format: 'date-time' },
@@ -1368,7 +1406,7 @@ const schemas: Record<string, SchemaObject> = {
       name: { type: 'string', minLength: 1, maxLength: 255, example: 'Ana' },
       lastName: { type: 'string', minLength: 1, maxLength: 255, example: 'García' },
       email: { type: 'string', format: 'email', example: 'ana@example.com' },
-      neighborhoodId: { type: 'string', format: 'uuid' },
+      ...citizenSepomexAddressProperties,
       interests: { type: 'array', items: { type: 'string' } },
       consentGiven: { type: 'boolean', example: true },
     },
@@ -1381,7 +1419,7 @@ const schemas: Record<string, SchemaObject> = {
       name: { type: 'string', minLength: 1, maxLength: 255, nullable: true },
       lastName: { type: 'string', minLength: 1, maxLength: 255, nullable: true },
       email: { type: 'string', format: 'email', nullable: true },
-      neighborhoodId: { type: 'string', format: 'uuid' },
+      ...citizenSepomexAddressProperties,
       interests: { type: 'array', items: { type: 'string' } },
       consentGiven: { type: 'boolean' },
     },
@@ -1575,8 +1613,142 @@ const securitySchemes: Record<string, SecuritySchemeObject> = {
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
 
+function geoSuccess(description: string, schema: SchemaObject): ResponseObject {
+  return {
+    description,
+    headers: {
+      'Cache-Control': { schema: { type: 'string', example: 'public, max-age=86400' } },
+    },
+    content: { 'application/json': { schema } },
+  };
+}
+
+const geoBadRequest = {
+  description: 'Parámetros inválidos',
+  content: {
+    'application/json': {
+      schema: { $ref: '#/components/schemas/ErrorResponse' },
+      example: {
+        success: false,
+        error: 'Validation failed',
+        code: 'VALIDATION_ERROR',
+        issues: [{ path: 'cEstado', message: 'Invalid input' }],
+      },
+    },
+  },
+};
+
+const geoRateLimited = {
+  description: 'Se superó el límite compartido de 60 solicitudes por IP en 60 segundos',
+  content: {
+    'application/json': { schema: { $ref: '#/components/schemas/RateLimitErrorResponse' } },
+  },
+};
+
 const paths: PathsObject = {
   ...tenantPaths,
+  '/api/v1/geo/estados': {
+    get: {
+      tags: ['Geo'],
+      summary: 'Listar estados de SEPOMEX por nombre',
+      security: [],
+      responses: {
+        '200': geoSuccess('Estados', {
+          type: 'array',
+          items: { $ref: '#/components/schemas/GeoEstado' },
+        }),
+        '429': geoRateLimited,
+      },
+    },
+  },
+  '/api/v1/geo/estados/{cEstado}/municipios': {
+    get: {
+      tags: ['Geo'],
+      summary: 'Listar municipios de un estado por nombre',
+      security: [],
+      parameters: [
+        {
+          name: 'cEstado',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', pattern: '^[0-9]{2}$', example: '07' },
+        },
+      ],
+      responses: {
+        '200': geoSuccess('Municipios; lista vacía si no hay coincidencias', {
+          type: 'array',
+          items: { $ref: '#/components/schemas/GeoMunicipio' },
+        }),
+        '400': geoBadRequest,
+        '429': geoRateLimited,
+      },
+    },
+  },
+  '/api/v1/geo/cp/{cp}': {
+    get: {
+      tags: ['Geo'],
+      summary: 'Consultar estado, municipio y asentamientos por código postal',
+      security: [],
+      parameters: [
+        {
+          name: 'cp',
+          in: 'path',
+          required: true,
+          schema: { type: 'string', pattern: '^[0-9]{5}$', example: '30400' },
+        },
+      ],
+      responses: {
+        '200': geoSuccess('Datos del código postal', {
+          $ref: '#/components/schemas/GeoCodigoPostal',
+        }),
+        '400': geoBadRequest,
+        '404': {
+          description: 'El código postal no existe en el catálogo',
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/ErrorResponse' },
+              example: { success: false, error: 'Postal code not found', code: 'NOT_FOUND' },
+            },
+          },
+        },
+        '429': geoRateLimited,
+      },
+    },
+  },
+  '/api/v1/geo/asentamientos': {
+    get: {
+      tags: ['Geo'],
+      summary: 'Buscar asentamientos por nombre o ubicación',
+      description: 'Los filtros se combinan. Los resultados se ordenan por nombre.',
+      security: [],
+      parameters: [
+        {
+          name: 'search',
+          in: 'query',
+          description:
+            'Fragmento del nombre, normalizado sin distinguir acentos ni mayúsculas. Si el texto normalizado queda vacío, no hay resultados.',
+          schema: { type: 'string' },
+          example: 'Cintalápa',
+        },
+        { name: 'cp', in: 'query', schema: { type: 'string', pattern: '^[0-9]{5}$' } },
+        { name: 'cEstado', in: 'query', schema: { type: 'string', pattern: '^[0-9]{2}$' } },
+        { name: 'municipioId', in: 'query', schema: { type: 'string', format: 'uuid' } },
+        {
+          name: 'limit',
+          in: 'query',
+          schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
+        },
+      ],
+      responses: {
+        '200': geoSuccess('Asentamientos; lista vacía si no hay coincidencias', {
+          type: 'array',
+          items: { $ref: '#/components/schemas/GeoAsentamientoBusqueda' },
+        }),
+        '400': geoBadRequest,
+        '429': geoRateLimited,
+      },
+    },
+  },
   '/api/v1/admin/email-test/configuration': {
     get: {
       tags: ['Diagnóstico de correo'],
@@ -2499,9 +2671,13 @@ const paths: PathsObject = {
         },
         {
           in: 'query',
-          name: 'neighborhoodId',
-          required: false,
+          name: 'asentamientoId',
           schema: { type: 'string', format: 'uuid' },
+        },
+        {
+          in: 'query',
+          name: 'codigoPostal',
+          schema: { type: 'string', pattern: '^[0-9]{5}$' },
         },
         {
           in: 'query',
@@ -3131,233 +3307,6 @@ const paths: PathsObject = {
         },
         401: { $ref: '#/components/responses/Unauthorized' },
         403: { $ref: '#/components/responses/Forbidden' },
-        500: { $ref: '#/components/responses/InternalError' },
-      },
-    },
-  },
-
-  '/api/v1/admin/neighborhoods': {
-    get: {
-      tags: ['Admin'],
-      summary: 'Listar barrios (catálogo)',
-      description:
-        'Lista barrios con filtros, búsqueda y paginación cursor. Acceso para SUPERADMIN y COORDINADOR.',
-      security: [{ bearerAuth: [] }],
-      parameters: [
-        {
-          in: 'query',
-          name: 'cursor',
-          required: false,
-          schema: { type: 'string', format: 'uuid' },
-          description: 'Cursor de la página anterior',
-        },
-        {
-          in: 'query',
-          name: 'limit',
-          required: false,
-          schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
-          description: 'Tamaño de página',
-        },
-        {
-          in: 'query',
-          name: 'search',
-          required: false,
-          schema: { type: 'string' },
-          description: 'Búsqueda por nombre de barrio',
-        },
-        {
-          in: 'query',
-          name: 'zone',
-          required: false,
-          schema: { type: 'string' },
-          description: 'Filtro por zona',
-        },
-      ],
-      responses: {
-        200: {
-          description: 'Listado de barrios',
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['neighborhoods', 'meta'],
-                properties: {
-                  neighborhoods: {
-                    type: 'array',
-                    items: { $ref: '#/components/schemas/NeighborhoodCatalog' },
-                  },
-                  meta: { $ref: '#/components/schemas/CursorPaginationMeta' },
-                },
-              },
-            },
-          },
-        },
-        400: {
-          description: 'Parámetros inválidos',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ValidationErrorResponse' },
-            },
-          },
-        },
-        401: { $ref: '#/components/responses/Unauthorized' },
-        403: { $ref: '#/components/responses/Forbidden' },
-        500: { $ref: '#/components/responses/InternalError' },
-      },
-    },
-    post: {
-      tags: ['Admin'],
-      summary: 'Crear barrio (catálogo)',
-      description: 'Crea un nuevo barrio. Solo SUPERADMIN.',
-      security: [{ bearerAuth: [] }],
-      requestBody: {
-        required: true,
-        content: {
-          'application/json': {
-            schema: { $ref: '#/components/schemas/CreateNeighborhoodRequest' },
-          },
-        },
-      },
-      responses: {
-        201: {
-          description: 'Barrio creado',
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['neighborhood'],
-                properties: {
-                  neighborhood: { $ref: '#/components/schemas/NeighborhoodCatalog' },
-                },
-              },
-            },
-          },
-        },
-        400: {
-          description: 'Payload inválido',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ValidationErrorResponse' },
-            },
-          },
-        },
-        401: { $ref: '#/components/responses/Unauthorized' },
-        403: { $ref: '#/components/responses/Forbidden' },
-        409: {
-          description: 'Barrio duplicado',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' },
-            },
-          },
-        },
-        500: { $ref: '#/components/responses/InternalError' },
-      },
-    },
-  },
-
-  '/api/v1/admin/neighborhoods/{id}': {
-    patch: {
-      tags: ['Admin'],
-      summary: 'Actualizar barrio (catálogo)',
-      description: 'Actualiza un barrio. Solo SUPERADMIN.',
-      security: [{ bearerAuth: [] }],
-      parameters: [
-        {
-          in: 'path',
-          name: 'id',
-          required: true,
-          schema: { type: 'string', format: 'uuid' },
-          description: 'ID del barrio',
-        },
-      ],
-      requestBody: {
-        required: true,
-        content: {
-          'application/json': {
-            schema: { $ref: '#/components/schemas/UpdateNeighborhoodRequest' },
-          },
-        },
-      },
-      responses: {
-        200: {
-          description: 'Barrio actualizado',
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['neighborhood'],
-                properties: {
-                  neighborhood: { $ref: '#/components/schemas/NeighborhoodCatalog' },
-                },
-              },
-            },
-          },
-        },
-        400: {
-          description: 'Payload inválido',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ValidationErrorResponse' },
-            },
-          },
-        },
-        401: { $ref: '#/components/responses/Unauthorized' },
-        403: { $ref: '#/components/responses/Forbidden' },
-        404: { $ref: '#/components/responses/NotFound' },
-        409: {
-          description: 'Barrio duplicado',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' },
-            },
-          },
-        },
-        500: { $ref: '#/components/responses/InternalError' },
-      },
-    },
-    delete: {
-      tags: ['Admin'],
-      summary: 'Eliminar barrio (catálogo)',
-      description:
-        'Elimina físicamente un barrio solo si no tiene ciudadanos asociados. Solo SUPERADMIN.',
-      security: [{ bearerAuth: [] }],
-      parameters: [
-        {
-          in: 'path',
-          name: 'id',
-          required: true,
-          schema: { type: 'string', format: 'uuid' },
-          description: 'ID del barrio',
-        },
-      ],
-      responses: {
-        200: {
-          description: 'Barrio eliminado',
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['message', 'neighborhood'],
-                properties: {
-                  message: { type: 'string' },
-                  neighborhood: { $ref: '#/components/schemas/NeighborhoodCatalog' },
-                },
-              },
-            },
-          },
-        },
-        401: { $ref: '#/components/responses/Unauthorized' },
-        403: { $ref: '#/components/responses/Forbidden' },
-        404: { $ref: '#/components/responses/NotFound' },
-        409: {
-          description: 'Barrio en uso por ciudadanos',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' },
-            },
-          },
-        },
         500: { $ref: '#/components/responses/InternalError' },
       },
     },
@@ -5216,7 +5165,7 @@ const paths: PathsObject = {
       tags: ['Eventos'],
       summary: 'Enviar invitaciones masivas',
       description:
-        'Invita a ciudadanos segmentados por tags y/o barrios. Crea registros como invited y encola mensajes WhatsApp.',
+        'Une los ciudadanos seleccionados por etiquetas, barrios, asentamientos y códigos postales, sin duplicarlos. Crea registros como invited y encola mensajes WhatsApp.',
       security: [{ bearerAuth: [] }],
       parameters: [
         { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
@@ -5730,7 +5679,7 @@ export const createSwaggerSpec = ({ port, base_url }: SwaggerSpecParams): OpenAP
       '',
       '## Módulos',
       '- **Auth**: Autenticación JWT con refresh token rotado, multi-sesión por dispositivo, rate limiting y lockout progresivo.',
-      '- **Admin**: Panel — usuarios, barrios, etiquetas, departamentos y eventos ciudadanos. Listados de lectura suelen permitir **SUPERADMIN** y **COORDINADOR**; creación/edición sensible suele restringirse a **SUPERADMIN** (ver cada operación).',
+      '- **Admin**: Panel — usuarios, etiquetas, departamentos y eventos ciudadanos. Listados de lectura suelen permitir **SUPERADMIN** y **COORDINADOR**; creación/edición sensible suele restringirse a **SUPERADMIN** (ver cada operación).',
       '- **Citizens**: CRM de ciudadanos — listado, perfil, etiquetas y operaciones masivas (lectura: SUPERADMIN/COORDINADOR; alta/edición/eliminación: según operación).',
       '- **Webhook**: Webhook de WhatsApp Cloud API para recepción de mensajes entrantes.',
       '- **Messages**: Envío de mensajes salientes a ciudadanos vía WhatsApp y gestión de attachments.',
@@ -5757,7 +5706,7 @@ export const createSwaggerSpec = ({ port, base_url }: SwaggerSpecParams): OpenAP
     {
       name: 'Admin',
       description:
-        'Panel administrativo — usuarios, catálogos (barrios, etiquetas, departamentos) y eventos. RBAC: lecturas compartidas con COORDINADOR donde aplica; mutaciones críticas suelen ser solo SUPERADMIN.',
+        'Panel administrativo — usuarios, catálogos (etiquetas, departamentos) y eventos. RBAC: lecturas compartidas con COORDINADOR donde aplica; mutaciones críticas suelen ser solo SUPERADMIN.',
     },
     {
       name: 'Citizens',
@@ -5785,6 +5734,7 @@ export const createSwaggerSpec = ({ port, base_url }: SwaggerSpecParams): OpenAP
       description: 'Métricas operacionales — KPIs, tiempos, SLA, volumen y flujo bot/humano',
     },
     { name: 'Health', description: 'Estado de la aplicación' },
+    { name: 'Geo', description: 'Catálogo global de SEPOMEX, público y de solo lectura' },
     {
       name: 'Diagnóstico de correo',
       description: 'Endpoints técnicos para validar Mailtrap; no habilitar en producción.',
