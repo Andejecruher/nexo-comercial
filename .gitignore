@@ -70,3 +70,11 @@ backend/storage/tenants/
 .atl/.skill-registry.cache.json
 .atl/.skill-registry.md
 .pnpm-store/
+# Local SEPOMEX source data (do not commit)
+backend/prisma/data/
+
+# Local agent artifacts
+.gentle-ai-default-agent.json
+odd/tasks/citizens-sepomex-pr5.md
+odd/tasks/retire-neighborhood-admin-pr6.md
+odd/tasks/retire-neighborhoods-pr7.md

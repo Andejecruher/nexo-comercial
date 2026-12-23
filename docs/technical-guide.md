@@ -76,6 +76,41 @@ make dev-db-seed
 make dev-db-reset-seed
 ```
 
+#### Importar el catálogo SEPOMEX
+
+Con las migraciones aplicadas y Prisma Client generado, configura `DATABASE_URL` para la base
+de destino y ejecuta desde la raíz:
+
+```bash
+pnpm --dir backend db:import-sepomex
+```
+
+El comando lee `backend/prisma/data/CPdescarga.xls` por defecto. Usa `--help` para ver cómo indicar
+otro archivo. El resumen esperado para la versión del 17/12/2026 es 32 estados, 2.478 municipios y
+159.632 asentamientos; 9.788 en Chiapas y 864 en Cintalapa. Si se interrumpe, puedes repetirlo:
+los registros existentes se omiten, no se actualizan. No modifica `citizens` ni `neighborhoods`.
+
+#### Vincular ciudadanos existentes al catálogo SEPOMEX
+
+Después de aplicar la migración de `citizens` e importar el catálogo, configura `DATABASE_URL`
+para la base autorizada y ejecuta desde la raíz:
+
+```bash
+pnpm --dir backend db:backfill-citizens-sepomex
+```
+
+El proceso escribe solo en ciudadanos con `neighborhood_id` y sin `asentamiento_id`.
+Busca primero por código postal y nombre normalizado; si no encuentra un resultado único,
+usa el municipio normalizado para desambiguar o como criterio secundario. No vincula casos
+ambiguos ni borra el barrio. El resumen indica barrios mapeados, una muestra de los pendientes
+de revisión y ciudadanos actualizados. Una segunda ejecución no sobrescribe vínculos existentes.
+
+El listado y el export de ciudadanos aceptan `asentamientoId` y `codigoPostal` (cinco dígitos)
+además de `neighborhoodId`. Las invitaciones combinan sin duplicados `tagIds`, `neighborhoodIds`,
+`asentamientoIds` y `codigoPostales`. El registro público acepta `asentamientoId` o `neighborhoodId`;
+sin contexto de tenant, usa únicamente el tenant activo configurado con
+`ALLOW_DEFAULT_TENANT_FALLBACK` y `DEFAULT_TENANT_SLUG`.
+
 ## Entorno y configuracion
 
 Backend:

@@ -313,10 +313,6 @@ export const envSchema = z.object({
   PUBLIC_REGISTRO_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
   PUBLIC_REGISTRO_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(900),
 
-  /** GET /api/v1/public/barrios por IP */
-  PUBLIC_BARRIOS_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(60),
-  PUBLIC_BARRIOS_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
-
   // ── Tenants (Phase 1): registro público de empresas ───────────────────────
   /** Habilita POST /api/v1/public/tenants y check-slug. Deshabilitado por defecto. */
   PUBLIC_TENANT_REGISTRATION_ENABLED: envBoolean(false),

@@ -318,29 +318,53 @@ model RolePermission {
   @@map("role_permissions")
 }
 
-model Neighborhood {
-  id           String   @id @default(uuid()) @db.Uuid
-  name         String   @db.VarChar(255)
-  matchKey     String   @map("match_key") @db.VarChar(255)
-  zone         String?  @db.VarChar(100)
-  postalCode   String?  @map("postal_code") @db.VarChar(10)
-  municipality String?  @db.VarChar(100)
-  state        String   @default("Chiapas") @db.VarChar(100)
-  stateCode    String   @default("CHP") @map("state_code") @db.VarChar(5)
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+model GeoEstado {
+  clave  String @id @db.VarChar(2)
+  nombre String @db.VarChar(100)
 
-  citizens Citizen[]
+  municipios    GeoMunicipio[]
+  asentamientos GeoAsentamiento[]
 
-  @@unique([matchKey, municipality], map: "uq_neighborhoods_match_key_municipality")
-  @@index([name])
-  @@index([matchKey(ops: raw("gin_trgm_ops"))], type: Gin, map: "neighborhoods_match_key_trgm_idx")
-  @@index([postalCode])
-  @@index([municipality])
-  @@index([municipality(ops: raw("gin_trgm_ops"))], type: Gin, map: "neighborhoods_municipality_trgm_idx")
-  @@index([state])
-  @@index([zone], map: "neighborhoods_zone_idx")
-  @@map("neighborhoods")
+  @@map("geo_estados")
+}
+
+model GeoMunicipio {
+  id      String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  cEstado String @map("c_estado") @db.VarChar(2)
+  clave   String @db.VarChar(3)
+  nombre  String @db.VarChar(120)
+
+  estado        GeoEstado         @relation(fields: [cEstado], references: [clave])
+  asentamientos GeoAsentamiento[]
+
+  @@unique([cEstado, clave])
+  @@index([cEstado])
+  @@map("geo_municipios")
+}
+
+model GeoAsentamiento {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  cEstado          String   @map("c_estado") @db.VarChar(2)
+  municipioId      String   @map("municipio_id") @db.Uuid
+  codigoPostal     String   @map("codigo_postal") @db.VarChar(5)
+  idAsentaCpcons   String   @map("id_asenta_cpcons") @db.VarChar(10)
+  nombre           String   @db.VarChar(255)
+  matchKey         String   @map("match_key") @db.VarChar(255)
+  tipoAsentamiento String?  @map("tipo_asentamiento") @db.VarChar(100)
+  ciudad           String?  @db.VarChar(120)
+  zona             String?  @db.VarChar(50)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  estado    GeoEstado    @relation(fields: [cEstado], references: [clave])
+  municipio GeoMunicipio @relation(fields: [municipioId], references: [id])
+  citizens  Citizen[]
+
+  @@unique([codigoPostal, idAsentaCpcons, cEstado])
+  @@index([codigoPostal])
+  @@index([cEstado, municipioId])
+  @@index([matchKey(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("geo_asentamientos")
 }
 
 model Citizen {
@@ -356,13 +380,18 @@ model Citizen {
   leadStatus          LeadStatus          @default(new) @map("lead_status")
   consentGiven        Boolean             @default(false) @map("consent_given")
   consentAt           DateTime?           @map("consent_at") @db.Timestamptz(6)
-  neighborhood        String?             @db.VarChar(255)
-  neighborhoodId      String?             @map("neighborhood_id") @db.Uuid
+  /// Texto histórico congelado; la aplicación trabaja con colonia.
+  neighborhood        String?             @ignore @db.VarChar(255)
+  asentamientoId      String?             @map("asentamiento_id") @db.Uuid
+  codigoPostal        String?             @map("codigo_postal") @db.VarChar(5)
+  estado              String?             @db.VarChar(100)
+  municipio           String?             @db.VarChar(120)
+  colonia             String?             @db.VarChar(255)
   interests           String[]            @default([]) @db.Text
   createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  neighborhoodRef Neighborhood? @relation(fields: [neighborhoodId], references: [id], onDelete: SetNull)
+  asentamiento    GeoAsentamiento? @relation(fields: [asentamientoId], references: [id], onDelete: SetNull)
 
   conversations      Conversation[]
   citizenTags        CitizenTag[]
@@ -381,6 +410,8 @@ model Citizen {
   @@index([voterKeyFingerprint])
   @@index([curpFingerprint])
   @@index([email])
+  @@index([asentamientoId])
+  @@index([codigoPostal])
   @@index([tenantId])
   @@map("citizens")
 }
