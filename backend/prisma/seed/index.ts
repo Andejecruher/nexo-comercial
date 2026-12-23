@@ -1,6 +1,5 @@
 import { runAsSystem } from '../../src/database/tenant-context';
 import { seedDepartments } from './core/departments.seed';
-import { seedNeighborhoods } from './core/neighborhoods.seed';
 import { seedPermissions } from './core/permissions.seed';
 import { seedRolePermissions } from './core/role-permissions.seed';
 import { seedRoles } from './core/roles.seed';
@@ -17,11 +16,10 @@ function parseScope(): SeedScope {
 
 /**
  * Catálogos globales del sistema (no pertenecen a ningún tenant):
- * roles, permisos, matriz rol-permiso y barrios.
+ * roles, permisos y matriz rol-permiso.
  */
 async function seedGlobalCatalogs(prisma: SeedPrisma): Promise<void> {
   await runAsSystem(async () => {
-    await seedNeighborhoods(prisma);
     await seedRoles(prisma);
     await seedPermissions(prisma);
     await seedRolePermissions(prisma);

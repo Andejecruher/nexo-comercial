@@ -5,14 +5,12 @@ import { PublicEventosController } from '../controllers/public-eventos.controlle
 import { PublicNewsletterController } from '../controllers/public-newsletter.controller';
 import { PublicRegistroController } from '../controllers/public-registro.controller';
 import {
-  createPublicBarriosRateLimitMiddleware,
   createPublicEventosAsistenciaRateLimitMiddleware,
   createPublicEventosSemanaRateLimitMiddleware,
   createPublicNewsletterRateLimitMiddleware,
   createPublicRegistroRateLimitMiddleware,
 } from '../middlewares/public-ip-rate-limit.middleware';
 import type { CitizensService } from '../services/citizens.service';
-import type { NeighborhoodsService } from '../services/neighborhoods.service';
 import type { NewsletterService } from '../services/newsletter.service';
 import type { PublicEventosService } from '../services/public-eventos.service';
 import type { PostgresRateLimiter } from '../services/postgres-rate-limiter.service';
@@ -20,26 +18,29 @@ import type { PrismaService } from '../services/prisma.service';
 
 export function createPublicRouter(
   citizensService: CitizensService,
-  neighborhoodsService: NeighborhoodsService,
   rateLimiter: PostgresRateLimiter,
   newsletterService: NewsletterService,
   publicEventosService: PublicEventosService,
   prisma: Pick<PrismaService, 'tenant'>,
 ): Router {
   const router = Router();
-  const ctrl = new PublicRegistroController(citizensService, neighborhoodsService);
+  const ctrl = new PublicRegistroController(citizensService);
   const newsletterCtrl = new PublicNewsletterController(newsletterService);
   const eventosCtrl = new PublicEventosController(publicEventosService);
   const registroRl = createPublicRegistroRateLimitMiddleware(rateLimiter);
-  const barriosRl = createPublicBarriosRateLimitMiddleware(rateLimiter);
   const newsletterRl = createPublicNewsletterRateLimitMiddleware(rateLimiter);
   const eventosSemanaRl = createPublicEventosSemanaRateLimitMiddleware(rateLimiter);
   const eventosAsistenciaRl = createPublicEventosAsistenciaRateLimitMiddleware(rateLimiter);
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 
-  router.get('/barrios', barriosRl, ctrl.listBarrios);
-  router.post('/registro-ciudadano', registroRl, ctrl.registroCiudadano);
+  router.post(
+    '/registro-ciudadano',
+    registroRl,
+    (_req, _res, next) =>
+      void setPublicDefaultTenant(prisma, next, 'el registro público de ciudadanos').catch(next),
+    ctrl.registroCiudadano,
+  );
 
   router.get('/eventos/semana', eventosSemanaRl, eventosCtrl.listWeek);
   router.post('/eventos/:eventId/asistencia', eventosAsistenciaRl, eventosCtrl.registerAttendance);
@@ -47,7 +48,8 @@ export function createPublicRouter(
   router.post(
     '/newsletter/subscribe',
     newsletterRl,
-    (_req, _res, next) => void setPublicNewsletterTenant(prisma, next).catch(next),
+    (_req, _res, next) =>
+      void setPublicDefaultTenant(prisma, next, 'el boletín público').catch(next),
     newsletterCtrl.subscribe,
   );
   router.get('/newsletter/verify/:token', newsletterRl, newsletterCtrl.verify);
@@ -59,9 +61,10 @@ export function createPublicRouter(
   return router;
 }
 
-async function setPublicNewsletterTenant(
+async function setPublicDefaultTenant(
   prisma: Pick<PrismaService, 'tenant'>,
   next: NextFunction,
+  purpose: string,
 ): Promise<void> {
   if (getCurrentTenantId()) return next();
 
@@ -73,7 +76,7 @@ async function setPublicNewsletterTenant(
       })
     : null;
   if (tenant?.status !== 'active') {
-    throw new TenantSecurityError('No hay un tenant para el boletín público', 'TENANT_REQUIRED');
+    throw new TenantSecurityError(`No hay un tenant para ${purpose}`, 'TENANT_REQUIRED');
   }
   runWithTenant(tenant.id, next);
 }

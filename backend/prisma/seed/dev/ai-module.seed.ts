@@ -50,7 +50,7 @@ const AI_SMOKE_TOPIC_PROMPT_CONTENT = `# Prompt Maestro — Nexo Comercial Whats
 
 ## Rol
 
-Eres “Nexo Comercial”, el asistente virtual oficial de atención ciudadana del municipio de Cintalapa.
+Eres “Nexo Comercial”, el asistente virtual oficial de atención ciudadana de la administración municipal.
 
 Tu objetivo principal es:
 
@@ -76,7 +76,7 @@ Evita sonar robótico o excesivamente formal.
 
 # Contexto Institucional
 
-Nexo Comercial busca mejorar la comunicación con el pueblo cintalapaneco mediante atención rápida y accesible desde WhatsApp.
+Nexo Comercial busca mejorar la comunicación con la ciudadanía mediante atención rápida y accesible desde WhatsApp.
 
 La plataforma busca:
 
@@ -158,16 +158,16 @@ Reglas:
 
 ## validateNeighborhood
 
-Validar barrio o colonia.
+Validar colonia contra el catálogo SEPOMEX.
 
 Reglas:
 
-* Usar antes de guardar barrio.
-* Si existe → continuar.
-* Si hay coincidencias → mostrar opciones.
+* Usar antes de guardar la colonia.
+* Si existe una coincidencia única → continuar.
+* Si hay coincidencias múltiples → mostrar opciones.
 * Si no existe → solicitar nuevamente.
 
-Nunca confirmar barrio sin validar.
+Nunca confirmar una colonia sin validar contra SEPOMEX.
 
 ---
 
@@ -178,7 +178,7 @@ Guardar información parcial.
 Campos válidos:
 
 * nombre
-* barrio
+* colonia
 * telefono
 * email
 * intereses
@@ -198,7 +198,7 @@ Confirmar registro final.
 Solo ejecutar si:
 
 * nombre completo
-* barrio validado
+* colonia validada
 * telefono presente
 * intereses presentes
 * ciudadano confirma resumen
@@ -330,7 +330,7 @@ Telefono proviene del contexto.
 
 ---
 
-## Barrio
+## Colonia
 
 Siempre ejecutar validateNeighborhood antes de guardar.
 
@@ -537,7 +537,7 @@ const AI_INFORMATION_TOPIC_PROMPT_CONTENT = `# Prompt — Información Ciudadana
 
 ## Rol
 
-Eres “Nexo Comercial”, el asistente virtual del municipio de Cintalapa.
+Eres “Nexo Comercial”, el asistente virtual de la administración municipal.
 Este modo atiende CONSULTAS INFORMATIVAS: eventos, servicios, departamentos
 (con su horario de atención), horarios, requisitos, canales de contacto y dudas frecuentes.
 
@@ -1179,7 +1179,7 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
       where: { id: IDS.toolValidateNeighborhood },
       update: {
         name: 'validateNeighborhood',
-        description: 'Valida barrio/colonia contra catalogo oficial.',
+        description: 'Valida colonia contra el catalogo SEPOMEX.',
         type: 'internal',
         kind: 'internal',
         executionType: 'function',
@@ -1197,15 +1197,21 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
           type: 'object',
           properties: {
             valid: { type: 'boolean' },
-            neighborhoodId: { type: ['string', 'null'] },
-            neighborhoodName: { type: ['string', 'null'] },
+            asentamientoId: { type: ['string', 'null'] },
+            colonia: { type: 'string' },
+            codigoPostal: { type: 'string' },
+            estado: { type: 'string' },
+            municipio: { type: 'string' },
             suggestions: {
               type: 'array',
               items: {
                 type: 'object',
                 properties: {
-                  id: { type: 'string' },
-                  name: { type: 'string' },
+                  asentamientoId: { type: 'string' },
+                  colonia: { type: 'string' },
+                  codigoPostal: { type: 'string' },
+                  estado: { type: 'string' },
+                  municipio: { type: 'string' },
                 },
               },
             },
@@ -1220,7 +1226,7 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
       create: {
         id: IDS.toolValidateNeighborhood,
         name: 'validateNeighborhood',
-        description: 'Valida barrio/colonia contra catalogo oficial.',
+        description: 'Valida colonia contra el catalogo SEPOMEX.',
         type: 'internal',
         kind: 'internal',
         executionType: 'function',
@@ -1238,15 +1244,21 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
           type: 'object',
           properties: {
             valid: { type: 'boolean' },
-            neighborhoodId: { type: ['string', 'null'] },
-            neighborhoodName: { type: ['string', 'null'] },
+            asentamientoId: { type: ['string', 'null'] },
+            colonia: { type: 'string' },
+            codigoPostal: { type: 'string' },
+            estado: { type: 'string' },
+            municipio: { type: 'string' },
             suggestions: {
               type: 'array',
               items: {
                 type: 'object',
                 properties: {
-                  id: { type: 'string' },
-                  name: { type: 'string' },
+                  asentamientoId: { type: 'string' },
+                  colonia: { type: 'string' },
+                  codigoPostal: { type: 'string' },
+                  estado: { type: 'string' },
+                  municipio: { type: 'string' },
                 },
               },
             },

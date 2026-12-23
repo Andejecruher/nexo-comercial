@@ -23,16 +23,6 @@ export function createPublicRegistroRateLimitMiddleware(
   });
 }
 
-export function createPublicBarriosRateLimitMiddleware(
-  rateLimiter: PostgresRateLimiter,
-): RequestHandler {
-  return createIpWindowRateLimitMiddleware(rateLimiter, {
-    scope: 'public_barrios',
-    windowSeconds: env.PUBLIC_BARRIOS_RATE_LIMIT_WINDOW_SECONDS,
-    max: env.PUBLIC_BARRIOS_RATE_LIMIT_MAX,
-  });
-}
-
 export function createPublicNewsletterRateLimitMiddleware(
   rateLimiter: PostgresRateLimiter,
 ): RequestHandler {

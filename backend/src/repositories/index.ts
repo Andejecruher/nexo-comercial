@@ -23,8 +23,6 @@ export { EventRepository } from './event.repository';
 export type { EventRecord, PublicEventRow } from './event.repository';
 export { MessageRepository } from './message.repository';
 export type { CreateMessageInput, MessageWithStatuses } from './message.repository';
-export { NeighborhoodRepository } from './neighborhood.repository';
-export type { NeighborhoodRecord } from './neighborhood.repository';
 export { NewsletterRepository } from './newsletter.repository';
 export { OutboxMessageRepository } from './outbox-message.repository';
 export { SystemRepository } from './system.repository';

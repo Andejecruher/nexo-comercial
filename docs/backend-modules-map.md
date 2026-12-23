@@ -13,7 +13,7 @@ El registro de modulos ocurre en backend/src/routes/index.ts.
 | Webhook WhatsApp     | /api/v1/webhook             | backend/src/routes/webhook.routes.ts       | WebhookController       | InboxProcessorService, WebhookParserService, MessageRepository |
 | Auth panel           | /api/v1/auth                | backend/src/routes/auth.routes.ts          | AuthController          | AuthService, LockoutService, AuditService                                    |
 | Admin users          | /api/v1/admin/users         | backend/src/routes/users.routes.ts         | UsersController         | UserService, AuditService                                                    |
-| Admin neighborhoods  | /api/v1/admin/neighborhoods | backend/src/routes/neighborhoods.routes.ts | NeighborhoodsController | NeighborhoodsService, AuditService                                           |
+| Barrios públicos (compatibilidad) | /api/v1/public/barrios | backend/src/routes/public.routes.ts | PublicRegistroController | NeighborhoodsService |
 | Admin tags           | /api/v1/admin/tags          | backend/src/routes/tags.routes.ts          | TagsController          | TagsService, AuditService                                                    |
 | Admin departments    | /api/v1/admin/departments   | backend/src/routes/departments.routes.ts   | DepartmentsController   | DepartmentsService, AuditService                                             |
 | Admin events         | /api/v1/admin/events        | backend/src/routes/events.routes.ts        | EventsController        | EventService, AttendanceService, AuditService                                |
@@ -49,12 +49,10 @@ El registro de modulos ocurre en backend/src/routes/index.ts.
 - DELETE /users/:id/roles/:roleId
 - GET /config
 
-### Admin neighborhoods
+### Barrios públicos (compatibilidad)
 
-- GET /neighborhoods
-- POST /neighborhoods
-- PATCH /neighborhoods/:id
-- DELETE /neighborhoods/:id
+- `GET /api/v1/public/barrios`: listado legado de IDs y nombres, sin autenticación y con límite por IP.
+- Para nuevas consultas territoriales, usar el catálogo SEPOMEX (`/api/v1/geo`).
 
 ### Admin tags
 
