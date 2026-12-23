@@ -47,6 +47,9 @@ function makePrismaMock() {
       findFirst: asyncMock(),
       create: asyncMock(),
       delete: asyncMock(),
+      findMany: jest.fn(
+        async () => [] as Array<{ citizenId: string; tag: Record<string, unknown> }>,
+      ),
     },
     conversation: {
       count: asyncMock(),
@@ -374,5 +377,131 @@ describe('CitizensService — unit', () => {
       },
     ]);
     expect(prisma.citizenTag.create).toHaveBeenCalledTimes(1);
+  });
+
+  // ── CRM (PR2): esquemas, filtros y backward-compat ───────────────────────────
+  itTenant('acepta sourceChannel "campaign" (nuevo valor del enum)', () => {
+    const parsed = CreateCitizenSchema.parse({
+      phone: '521234567891',
+      sourceChannel: 'campaign',
+    });
+    expect(parsed.sourceChannel).toBe('campaign');
+  });
+
+  itTenant('rechaza crmStage inválido en update', () => {
+    expect(() => UpdateCitizenSchema.parse({ crmStage: 'invalid-stage' })).toThrow();
+  });
+
+  itTenant('list mapea crmStage y assignedUserId al where', async () => {
+    const prisma = makePrismaMock();
+    prisma.citizen.findMany.mockResolvedValue([]);
+    // @ts-ignore
+    const svc = new CitizensService(new CitizenRepository(prisma));
+
+    const filters = CitizenListFiltersSchema.parse({
+      crmStage: 'customer',
+      assignedUserId: '8e50bb2b-92fd-4581-9eb7-d6ee35de5599',
+    });
+
+    await svc.list({ cursor: undefined, limit: 20, filters });
+
+    expect(prisma.citizen.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          crmStage: 'customer',
+          assignedUserId: '8e50bb2b-92fd-4581-9eb7-d6ee35de5599',
+        },
+      }),
+    );
+  });
+
+  itTenant('list mapea assignedUserId "unassigned" a null', async () => {
+    const prisma = makePrismaMock();
+    prisma.citizen.findMany.mockResolvedValue([]);
+    // @ts-ignore
+    const svc = new CitizensService(new CitizenRepository(prisma));
+
+    const filters = CitizenListFiltersSchema.parse({ assignedUserId: 'unassigned' });
+
+    await svc.list({ cursor: undefined, limit: 20, filters });
+
+    expect(prisma.citizen.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { assignedUserId: null } }),
+    );
+  });
+
+  itTenant('payload heredado sin campos CRM sigue parseando y creando', async () => {
+    const prisma = makePrismaMock();
+    // @ts-ignore
+    const svc = new CitizensService(new CitizenRepository(prisma));
+
+    const parsed = CreateCitizenSchema.parse({ phone: '521234567891', name: 'Legacy' });
+    expect(parsed.crmStage).toBeUndefined();
+    expect(parsed.assignedUserId).toBeUndefined();
+    expect(parsed.notes).toBeUndefined();
+
+    const created = await svc.create(parsed);
+    expect(prisma.citizen.create).toHaveBeenCalledTimes(1);
+    expect(created.phone).toBe('521234567891');
+  });
+
+  itTenant('create propaga crmStage, assignedUserId y notes al repositorio', async () => {
+    const prisma = makePrismaMock();
+    // @ts-ignore
+    const svc = new CitizensService(new CitizenRepository(prisma));
+
+    await svc.create(
+      CreateCitizenSchema.parse({
+        phone: '521234567891',
+        crmStage: 'prospect',
+        assignedUserId: '8e50bb2b-92fd-4581-9eb7-d6ee35de5599',
+        notes: 'Llamar la próxima semana',
+      }),
+    );
+
+    const call = (prisma.citizen.create as jest.Mock).mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(call.data.crmStage).toBe('prospect');
+    expect(call.data.assignedUserId).toBe('8e50bb2b-92fd-4581-9eb7-d6ee35de5599');
+    expect(call.data.notes).toBe('Llamar la próxima semana');
+  });
+
+  itTenant('list incluye tags resueltas para los chips de la tabla', async () => {
+    const prisma = makePrismaMock();
+    prisma.citizen.findMany.mockResolvedValue([
+      {
+        id: 'c1',
+        phone: '521',
+        name: 'A',
+        lastName: null,
+        email: null,
+        sourceChannel: 'whatsapp',
+        leadStatus: 'new',
+        consentGiven: false,
+        consentAt: null,
+        interests: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ]);
+    prisma.citizenTag.findMany.mockResolvedValue([
+      {
+        citizenId: 'c1',
+        tag: {
+          id: 't1',
+          name: 'VIP',
+          description: null,
+          color: '#ff0000',
+          createdAt: new Date(),
+        },
+      },
+    ]);
+
+    // @ts-ignore
+    const svc = new CitizensService(new CitizenRepository(prisma));
+    const result = await svc.list({ cursor: undefined, limit: 20, filters: {} });
+
+    expect(result.items[0].tags).toEqual([{ id: 't1', name: 'VIP', color: '#ff0000' }]);
   });
 });

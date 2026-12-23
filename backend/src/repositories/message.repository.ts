@@ -189,7 +189,7 @@ export class MessageRepository {
           select: { communicationLineId: true },
         })
       : undefined;
-    return tx.message.create({
+    const created = await tx.message.create({
       data: {
         tenantId,
         conversationId: input.conversationId,
@@ -229,6 +229,35 @@ export class MessageRepository {
       },
       include: { sender: { select: senderSelect } },
     });
+
+    await this.touchCitizenLastInteraction(tx, input.conversationId, created.createdAt);
+
+    return created;
+  }
+
+  /**
+   * Actualiza `citizens.last_interaction_at` de forma best-effort (no bloqueante):
+   * un fallo aquí nunca revierte el mensaje. El timestamp proviene del mensaje
+   * recién persistido, reflejando el evento de envío/recepción real.
+   */
+  private async touchCitizenLastInteraction(
+    tx: Prisma.TransactionClient,
+    conversationId: string,
+    at: Date,
+  ): Promise<void> {
+    try {
+      const conversation = await tx.conversation.findUnique({
+        where: { id: conversationId },
+        select: { citizenId: true },
+      });
+      if (!conversation) return;
+      await tx.citizen.update({
+        where: { id: conversation.citizenId },
+        data: { lastInteractionAt: at },
+      });
+    } catch {
+      // best-effort: last_interaction_at es una caché desnormalizada.
+    }
   }
 
   async createAttachment(params: {

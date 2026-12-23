@@ -5,7 +5,10 @@ import { useCitizens } from '@/hooks/ciudadanos/useCitizens';
 import { citizensApi, type Citizen } from '@/lib/shared/citizens-api';
 
 vi.mock('@/hooks/ciudadanos/useCitizens', () => ({ useCitizens: vi.fn() }));
-vi.mock('@/hooks/shared/usePermissions', () => ({ usePermissions: () => ({ can: () => true }) }));
+vi.mock('@/hooks/shared/usePermissions', () => ({
+  usePermissions: () => ({ can: () => true, roles: [] }),
+}));
+vi.mock('@/hooks/shared/useTags', () => ({ useTags: () => ({ tags: [] }) }));
 vi.mock('@/lib/shared/citizens-api', async (original) => ({
   ...(await original<object>()),
   citizensApi: { update: vi.fn(), remove: vi.fn() },
@@ -54,6 +57,9 @@ beforeEach(() => {
     setSearch: vi.fn(),
     setPhone: vi.fn(),
     setLeadStatus: vi.fn(),
+    setCrmStage: vi.fn(),
+    setAssignedUserId: vi.fn(),
+    setTagIds: vi.fn(),
     setPostalArea: vi.fn(),
     nextPage: vi.fn(),
     previousPage: vi.fn(),
@@ -85,7 +91,7 @@ describe('CitizensView actions', () => {
     render(<CitizensView />);
     fireEvent.click(screen.getByRole('button', { name: 'Eliminar Ana López' }));
     expect(
-      screen.getByText(/¿Estás seguro de que deseas eliminar al ciudadano Ana López/),
+      screen.getByText(/¿Estás seguro de que deseas eliminar al contacto Ana López/),
     ).toBeInTheDocument();
     expect(citizensApi.remove).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /^Eliminar$/ }));

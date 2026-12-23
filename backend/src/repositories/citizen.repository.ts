@@ -25,6 +25,10 @@ const citizenSelect = {
   leadStatus: true,
   consentGiven: true,
   consentAt: true,
+  crmStage: true,
+  assignedUserId: true,
+  notes: true,
+  lastInteractionAt: true,
   asentamientoId: true,
   codigoPostal: true,
   estado: true,
@@ -65,6 +69,11 @@ export type CitizenTagWithTag = Prisma.CitizenTagGetPayload<{
     tag: { select: typeof tagSelect };
   };
 }>;
+
+export type CitizenTagInfo = Prisma.TagGetPayload<{ select: typeof tagSelect }>;
+
+/** Citizen + tags resueltas para el listado (chips en la tabla). */
+export type CitizenListRecord = CitizenRecord & { tags: CitizenTagInfo[] };
 
 export type CitizenProfileRecord = Prisma.CitizenGetPayload<{
   include: {
@@ -159,14 +168,31 @@ export class CitizenRepository {
     where: Prisma.CitizenWhereInput;
     cursor?: string;
     limit: number;
-  }): Promise<CitizenRecord[]> {
-    return this.prisma.citizen.findMany({
+  }): Promise<CitizenListRecord[]> {
+    const rows = await this.prisma.citizen.findMany({
       where: params.where,
       orderBy: { id: 'asc' },
       take: params.limit + 1,
       ...(params.cursor !== undefined ? { cursor: { id: params.cursor }, skip: 1 } : {}),
       select: citizenSelect,
     });
+
+    if (rows.length === 0) return [];
+
+    // Resolución batcheada de tags para los chips de la tabla (una sola query).
+    const citizenIds = rows.map((row) => row.id);
+    const links = await this.prisma.citizenTag.findMany({
+      where: { citizenId: { in: citizenIds } },
+      include: { tag: { select: tagSelect } },
+    });
+    const tagsByCitizen = new Map<string, CitizenTagInfo[]>();
+    for (const link of links) {
+      const tags = tagsByCitizen.get(link.citizenId) ?? [];
+      tags.push(link.tag);
+      tagsByCitizen.set(link.citizenId, tags);
+    }
+
+    return rows.map((row) => ({ ...row, tags: tagsByCitizen.get(row.id) ?? [] }));
   }
 
   async createCitizen(
@@ -178,6 +204,9 @@ export class CitizenRepository {
       interests: string[];
       consentGiven: boolean;
       sourceChannel?: SourceChannel;
+      crmStage?: string;
+      assignedUserId?: string | null;
+      notes?: string | null;
     } & CitizenAddressWrite,
   ): Promise<CitizenRecord> {
     return this.prisma.citizen.create({
@@ -191,6 +220,9 @@ export class CitizenRepository {
         interests: data.interests,
         consentGiven: data.consentGiven,
         ...(data.sourceChannel !== undefined ? { sourceChannel: data.sourceChannel } : {}),
+        ...(data.crmStage !== undefined ? { crmStage: data.crmStage } : {}),
+        ...(data.assignedUserId !== undefined ? { assignedUserId: data.assignedUserId } : {}),
+        ...(data.notes !== undefined ? { notes: data.notes } : {}),
       },
       select: citizenSelect,
     });
@@ -215,6 +247,9 @@ export class CitizenRepository {
       email?: string | null;
       interests?: string[];
       consentGiven?: boolean;
+      crmStage?: string;
+      assignedUserId?: string | null;
+      notes?: string | null;
     } & CitizenAddressWrite,
   ): Promise<CitizenRecord> {
     return this.prisma.citizen.update({
@@ -227,6 +262,9 @@ export class CitizenRepository {
         ...addressData(data),
         ...(data.interests !== undefined ? { interests: data.interests } : {}),
         ...(data.consentGiven !== undefined ? { consentGiven: data.consentGiven } : {}),
+        ...(data.crmStage !== undefined ? { crmStage: data.crmStage } : {}),
+        ...(data.assignedUserId !== undefined ? { assignedUserId: data.assignedUserId } : {}),
+        ...(data.notes !== undefined ? { notes: data.notes } : {}),
       },
       select: citizenSelect,
     });

@@ -1,6 +1,8 @@
 'use client';
 
 import { KPIGrid, type KPIItem } from '@/components/shared/KPIGrid';
+import { CitizenAddressEditor } from '@/components/ciudadanos/CitizenAddressEditor';
+import { CitizenCrmPanel } from '@/components/ciudadanos/CitizenCrmPanel';
 import { CitizenProfile } from '@/components/ciudadanos/CitizenProfile';
 import { CitizenTagsPanel } from '@/components/ciudadanos/CitizenTagsPanel';
 import { CitizenTimelineSummary } from '@/components/ciudadanos/CitizenTimelineSummary';
@@ -31,12 +33,13 @@ interface CitizenProfilePageViewProps {
 }
 
 export function CitizenProfilePageView({ citizenId }: CitizenProfilePageViewProps) {
-  const { profile, loading, error, refresh } = useCitizenProfile(citizenId);
+  const { profile, loading, error, refresh, updateCitizen } = useCitizenProfile(citizenId);
   const { tags } = useTags({ pageSize: 100 });
   const citizenTags = useCitizenTags();
   const tickets = useCitizenTickets(citizenId);
 
-  const { roles } = usePermissions();
+  const { roles, can } = usePermissions();
+  const canEdit = can('ciudadanos.update');
   const isSupervisor = useMemo(
     () => roles.some((r) => r === 'COORDINADOR' || r === 'SUPER_ADMIN'),
     [roles],
@@ -126,7 +129,13 @@ export function CitizenProfilePageView({ citizenId }: CitizenProfilePageViewProp
         </Button>
       </div>
 
-      <CitizenProfile citizen={profile.citizen} />
+      <CitizenProfile citizen={profile.citizen} agentsMap={agentsMap} />
+
+      {canEdit && (
+        <CitizenCrmPanel citizen={profile.citizen} agents={panelUsers} onSave={updateCitizen} />
+      )}
+
+      {canEdit && <CitizenAddressEditor citizen={profile.citizen} onSave={updateCitizen} />}
 
       <KPIGrid items={kpiItems} loading={tickets.loading && tickets.items.length === 0} />
 

@@ -12,7 +12,21 @@ import type { CitizenAddressWrite } from '../repositories/citizen.repository';
 import { AppError } from '../utils/app-error';
 import { normalizePhoneForStorage } from '../utils/phone-normalizer';
 
-const sourceChannelValues = ['whatsapp', 'web', 'event', 'referral', 'other'] as const;
+const sourceChannelValues = [
+  'whatsapp',
+  'web',
+  'event',
+  'referral',
+  'other',
+  'campaign',
+  'manual',
+  'import',
+] as const;
+
+/** Etapas del pipeline comercial del CRM (independiente de lead_status). */
+export const CRM_STAGES = ['lead', 'prospect', 'customer', 'inactive', 'blocked'] as const;
+const crmStageSchema = z.enum(CRM_STAGES);
+
 const interestsSchema = z.array(z.string().trim().min(1).max(100)).max(20);
 const queryBooleanSchema = z.enum(['true', 'false']).transform((value) => value === 'true');
 const postalCodeSchema = z.string().regex(/^[0-9]{5}$/);
@@ -34,6 +48,9 @@ export const CreateCitizenSchema = z.object({
   interests: interestsSchema.optional(),
   consentGiven: z.boolean().optional(),
   sourceChannel: z.enum(sourceChannelValues).optional(),
+  crmStage: crmStageSchema.optional(),
+  assignedUserId: z.string().uuid().nullish(),
+  notes: z.string().trim().max(4000).nullish(),
 });
 
 export const UpdateCitizenSchema = z
@@ -45,6 +62,9 @@ export const UpdateCitizenSchema = z
     ...citizenAddressFields,
     interests: interestsSchema.optional(),
     consentGiven: z.boolean().optional(),
+    crmStage: crmStageSchema.optional(),
+    assignedUserId: z.string().uuid().nullish(),
+    notes: z.string().trim().max(4000).nullish(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'Al menos un campo debe ser enviado',
@@ -61,6 +81,8 @@ export const CitizenListFiltersSchema = z.object({
   sourceChannel: z.string().trim().min(1).max(50).optional(),
   asentamientoId: z.string().uuid().optional(),
   codigoPostal: postalCodeSchema.optional(),
+  crmStage: crmStageSchema.optional(),
+  assignedUserId: z.union([z.string().uuid(), z.literal('unassigned')]).optional(),
   tagIds: z
     .union([z.string().uuid(), z.array(z.string().uuid())])
     .transform((v) => (Array.isArray(v) ? v : [v]))
@@ -105,6 +127,11 @@ export type CitizenResponse = {
   municipio?: string;
   colonia?: string;
   interests: string[];
+  crmStage: string;
+  assignedUserId?: string;
+  notes?: string;
+  lastInteractionAt?: Date;
+  tags?: Array<{ id: string; name: string; color: string | undefined }>;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -181,6 +208,15 @@ export class CitizensService {
       where.sourceChannel = params.filters.sourceChannel as SourceChannel;
     }
 
+    if (params.filters.crmStage !== undefined) {
+      where.crmStage = params.filters.crmStage;
+    }
+
+    if (params.filters.assignedUserId !== undefined) {
+      where.assignedUserId =
+        params.filters.assignedUserId === 'unassigned' ? null : params.filters.assignedUserId;
+    }
+
     if (params.filters.tagIds !== undefined && params.filters.tagIds.length > 0) {
       where.citizenTags = {
         some: {
@@ -224,7 +260,10 @@ export class CitizensService {
     const items = hasNextPage ? rows.slice(0, params.limit) : rows;
 
     return {
-      items: items.map((r) => this.toResponse(r)),
+      items: items.map((r) => ({
+        ...this.toResponse(r),
+        tags: r.tags.map((t) => ({ id: t.id, name: t.name, color: t.color ?? undefined })),
+      })),
       meta: {
         nextCursor: hasNextPage ? items[items.length - 1]?.id : undefined,
         hasNextPage,
@@ -251,6 +290,9 @@ export class CitizensService {
       interests: input.interests ?? [],
       consentGiven: input.consentGiven ?? false,
       sourceChannel,
+      crmStage: input.crmStage,
+      assignedUserId: input.assignedUserId,
+      notes: input.notes,
     });
 
     return this.toResponse(created);
@@ -281,6 +323,9 @@ export class CitizensService {
       ...(await this.resolveAddress(input)),
       interests: input.interests,
       consentGiven: input.consentGiven,
+      crmStage: input.crmStage,
+      assignedUserId: input.assignedUserId,
+      notes: input.notes,
     });
 
     return this.toResponse(updated);
@@ -515,6 +560,10 @@ export class CitizensService {
       municipio: item.municipio ?? undefined,
       colonia: item.colonia ?? undefined,
       interests: item.interests ?? [],
+      crmStage: item.crmStage,
+      assignedUserId: item.assignedUserId ?? undefined,
+      notes: item.notes ?? undefined,
+      lastInteractionAt: item.lastInteractionAt ?? undefined,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     };

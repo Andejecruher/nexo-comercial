@@ -1,6 +1,11 @@
 'use client';
 
-import { citizensApi, type Citizen, type CitizenLeadStatus } from '@/lib/shared/citizens-api';
+import {
+  citizensApi,
+  type Citizen,
+  type CitizenCrmStage,
+  type CitizenLeadStatus,
+} from '@/lib/shared/citizens-api';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -9,6 +14,9 @@ interface ParsedFilters {
   search: string;
   phone: string;
   leadStatus?: CitizenLeadStatus;
+  crmStage?: CitizenCrmStage;
+  assignedUserId?: string;
+  tagIds?: string[];
   asentamientoId?: string;
   codigoPostal?: string;
   cursor?: string;
@@ -21,6 +29,7 @@ function parseFilters(searchParams: URLSearchParams): ParsedFilters {
   const search = searchParams.get('search') ?? '';
   const phone = searchParams.get('phone') ?? '';
   const cursor = searchParams.get('cursor') ?? undefined;
+  const tagIds = searchParams.getAll('tagIds').filter(Boolean);
 
   return {
     search,
@@ -28,6 +37,9 @@ function parseFilters(searchParams: URLSearchParams): ParsedFilters {
     asentamientoId: searchParams.get('asentamientoId') ?? undefined,
     codigoPostal: searchParams.get('codigoPostal') ?? undefined,
     leadStatus: leadStatus as CitizenLeadStatus | undefined,
+    crmStage: (searchParams.get('crmStage') ?? undefined) as CitizenCrmStage | undefined,
+    assignedUserId: searchParams.get('assignedUserId') ?? undefined,
+    tagIds: tagIds.length > 0 ? tagIds : undefined,
     cursor,
   };
 }
@@ -70,6 +82,15 @@ export function useCitizens() {
       if (merged.leadStatus) next.set('leadStatus', merged.leadStatus);
       else next.delete('leadStatus');
 
+      if (merged.crmStage) next.set('crmStage', merged.crmStage);
+      else next.delete('crmStage');
+
+      if (merged.assignedUserId) next.set('assignedUserId', merged.assignedUserId);
+      else next.delete('assignedUserId');
+
+      next.delete('tagIds');
+      for (const tagId of merged.tagIds ?? []) next.append('tagIds', tagId);
+
       for (const field of ['asentamientoId', 'codigoPostal'] as const) {
         const value = merged[field];
         if (value) next.set(field, value);
@@ -93,6 +114,9 @@ export function useCitizens() {
       limit: DEFAULT_PAGE_SIZE,
       cursor: parsedFilters.cursor,
       leadStatus: parsedFilters.leadStatus,
+      crmStage: parsedFilters.crmStage,
+      assignedUserId: parsedFilters.assignedUserId,
+      tagIds: parsedFilters.tagIds,
       asentamientoId: parsedFilters.asentamientoId,
       codigoPostal: parsedFilters.codigoPostal,
       search: parsedFilters.search.trim() || undefined,
@@ -126,6 +150,9 @@ export function useCitizens() {
       search: '',
       phone: '',
       leadStatus: undefined,
+      crmStage: undefined,
+      assignedUserId: undefined,
+      tagIds: undefined,
       asentamientoId: undefined,
       codigoPostal: undefined,
     });
@@ -151,6 +178,30 @@ export function useCitizens() {
     (value?: CitizenLeadStatus) => {
       setCursorHistory([]);
       setUrlFilters({ leadStatus: value });
+    },
+    [setUrlFilters],
+  );
+
+  const setCrmStage = useCallback(
+    (value?: CitizenCrmStage) => {
+      setCursorHistory([]);
+      setUrlFilters({ crmStage: value });
+    },
+    [setUrlFilters],
+  );
+
+  const setAssignedUserId = useCallback(
+    (value?: string) => {
+      setCursorHistory([]);
+      setUrlFilters({ assignedUserId: value });
+    },
+    [setUrlFilters],
+  );
+
+  const setTagIds = useCallback(
+    (value: string[]) => {
+      setCursorHistory([]);
+      setUrlFilters({ tagIds: value.length > 0 ? value : undefined });
     },
     [setUrlFilters],
   );
@@ -237,6 +288,9 @@ export function useCitizens() {
     setSearch,
     setPhone,
     setLeadStatus,
+    setCrmStage,
+    setAssignedUserId,
+    setTagIds,
     setPostalArea,
     clearFilters,
     refresh: fetchCitizens,
