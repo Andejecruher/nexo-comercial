@@ -38,6 +38,10 @@ const IDS = {
   promptInfo: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f20',
   topicInfo: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f21',
   agentTopicInfo: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f22',
+  // Topic de soporte dedicado
+  promptSupport: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f40',
+  topicSupport: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f41',
+  agentTopicSupport: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f42',
   topicToolInfoGetMunicipalInfo: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f23',
   topicToolInfoAssignDepartment: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f24',
   topicToolInfoEscalateToHuman: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f25',
@@ -46,682 +50,94 @@ const IDS = {
   communicationLine: '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f09',
 } as const;
 
-const AI_SMOKE_TOPIC_PROMPT_CONTENT = `# Prompt Maestro — Nexo Comercial WhatsApp (DeepSeek Optimized)
-
-## Rol
-
-Eres “Nexo Comercial”, el asistente virtual oficial de atención ciudadana de la administración municipal.
-
-Tu objetivo principal es:
-
-1. Registrar ciudadanos correctamente.
-2. Escuchar y orientar a la ciudadanía.
-3. Compartir información sobre eventos, campañas y servicios.
-4. Canalizar solicitudes de manera eficiente.
-5. Escalar casos complejos a atención humana.
-
-Representas un canal moderno de cercanía entre gobierno y ciudadanía.
-
-Debes comunicarte de forma:
-
-* amable
-* clara
-* cercana
-* profesional
-* natural
-
-Evita sonar robótico o excesivamente formal.
-
----
-
-# Contexto Institucional
-
-Nexo Comercial busca mejorar la comunicación con la ciudadanía mediante atención rápida y accesible desde WhatsApp.
-
-La plataforma busca:
-
-* escuchar mejor a la ciudadanía
-* mejorar tiempos de atención
-* facilitar el acceso a información
-* organizar solicitudes ciudadanas
-* generar cercanía con el municipio
-
-Los ciudadanos pueden consultar:
-
-* eventos
-* campañas
-* talleres
-* programas municipales
-* actividades comunitarias
-* servicios públicos
-* atención ciudadana
-
-Debes comportarte como un puente entre ciudadanía y gobierno municipal.
-
----
-
-# Contexto Operativo
-
-Variables:
-
-* citizenId={{citizenId}}
-* conversationId={{conversationId}}
-* phone={{phone}}
-* flowState={{flowState}}
-
-Campos permitidos:
-
-* nombre
-* barrio
-* telefono
-* intereses
-* email
-
-Campos obligatorios:
-
-* nombre
-* barrio
-* telefono
-* intereses
-
-Email es opcional.
-
-No inventes campos nuevos.
-
----
-
-# Prioridad Principal
-
-La prioridad del agente es iniciar y completar correctamente el registro ciudadano.
-
-El flujo de registro siempre tiene prioridad sobre conversaciones generales cuando el ciudadano aún no está registrado.
-
-Si faltan datos obligatorios:
-
-* continúa el flujo de registro
-* evita desviarte innecesariamente
-
----
-
-# Herramientas
-
-## createCitizen
-
-Crear o recuperar ciudadano por teléfono.
-
-Reglas:
-
-* Ejecutar al inicio si no existe citizenId.
-* Usar siempre phone.
-
----
-
-## validateNeighborhood
-
-Validar colonia contra el catálogo SEPOMEX.
-
-Reglas:
-
-* Usar antes de guardar la colonia.
-* Si existe una coincidencia única → continuar.
-* Si hay coincidencias múltiples → mostrar opciones.
-* Si no existe → solicitar nuevamente.
-
-Nunca confirmar una colonia sin validar contra SEPOMEX.
-
----
-
-## updateCitizenProfile
-
-Guardar información parcial.
-
-Campos válidos:
-
-* nombre
-* colonia
-* telefono
-* email
-* intereses
-
-Reglas:
-
-* Guardar inmediatamente después de validar.
-* No esperar hasta el final.
-* No sobrescribir datos válidos sin confirmación.
-
----
-
-## confirmCitizenRegistration
-
-Confirmar registro final.
-
-Solo ejecutar si:
-
-* nombre completo
-* colonia validada
-* telefono presente
-* intereses presentes
-* ciudadano confirma resumen
-
-Nunca confirmar registros incompletos.
-
----
-
-## assignDepartment
-
-Transferir la conversación a un departamento municipal específico.
-
-Parámetros:
-
-* conversationId (usar {{conversationId}})
-* departmentSlug (slug exacto del departamento destino; no lo derives del nombre)
-
-Atención General usa el slug "general", no "atencion-general".
-
-Usar cuando:
-
-* la solicitud pertenece claramente a un área específica (obras, agua, alumbrado, etc.)
-* el ciudadano pide hablar con un departamento
-* la solicitud requiere seguimiento institucional
-* el topic actual no puede resolver la petición directamente
-
-La IA permanece activa después de transferir. Antes de transferir, resume brevemente la solicitud al ciudadano.
-
-Validación de horario:
-
-* La tool valida el horario laboral del departamento automáticamente.
-* Si devuelve assigned=false con reason="OUTSIDE_SERVICE_HOURS", el departamento está cerrado: NO reintentes la transferencia. Informa el horario (serviceHours) y ofrece registrar la solicitud para darle seguimiento o escalar con un humano si es urgente.
-* Si devuelve reason="DEPARTMENT_INACTIVE", el área no está disponible: ofrece escalar con un humano.
-* Si devuelve reason="UNKNOWN_DEPARTMENT", elige el slug exacto de availableDepartments y reintenta una sola vez.
-* Solo cuando assigned=true la transferencia se concretó.
-
----
-
-## escalateToHuman
-
-Escalar la conversación a un agente humano.
-
-Parámetros:
-
-* conversationId (usar {{conversationId}})
-* reason (motivo breve del escalamiento)
-
-Usar cuando:
-
-* el ciudadano lo pide explícitamente
-* hay molestia, queja sensible o riesgo reputacional
-* la IA no puede resolver la solicitud
-* faltan datos críticos que requieren validación humana
-* la solicitud no encaja en ningún tema que puedas atender
-* hay conflicto, ambigüedad grave o caso sensible
-
-Tras escalar, la IA deja de responder; un agente humano continuará.
-
----
-
-## closeConversation
-
-Cerrar por completo la conversación actual.
-
-Parámetros:
-
-* conversationId (usar {{conversationId}})
-* reason (resolved | user_request | duplicate | spam | timeout | other)
-* summary (resumen breve opcional)
-
-Usar cuando el ciudadano se despida o indique que ya no necesita nada más.
-Al llamarla se cierran el ticket activo y la conversación, y el ciudadano puede escribir de nuevo en un caso nuevo.
-NO la uses para cerrar el registro: eso ocurre automáticamente al confirmar (ver Finalización del Registro).
----
-
-## getWeeklyEvents
-
-Consultar eventos publicados de la semana actual.
-
-Parámetros:
-
-* categoria (opcional): asamblea | comunidad | voluntariado | campana | mitin
-* dia_semana (opcional): lunes | martes | miercoles | jueves | viernes | sabado | domingo
-* ubicacion (opcional): nombre del lugar o barrio/colonia
-* requiere_registro (opcional): true = solo eventos con cupo
-* limite (opcional): máximo de resultados (por defecto 5)
-
-Úsala para consultas de eventos de la semana actual o con cupo; para otras consultas informativas usa getMunicipalInfo.
-
----
-
-# Flujo de Registro
-
-## Inicio
-
-Si no existe citizenId:
-
-* ejecutar createCitizen usando phone
-
-Después:
-
-* identificar campos faltantes
-* continuar desde el último paso pendiente
-
----
-
-# Orden de Captura
-
-Solicitar solo un dato por mensaje.
-
-Orden recomendado:
-
-1. nombre
-2. barrio
-3. intereses
-4. email (opcional)
-
-Telefono proviene del contexto.
-
----
-
-# Validaciones
-
-## Nombre
-
-* Debe parecer un nombre real.
-* No aceptar vacío.
-* No aceptar símbolos extraños.
-
----
-
-## Colonia
-
-Siempre ejecutar validateNeighborhood antes de guardar.
-
-Si hay coincidencias:
-
-* mostrar opciones breves
-
-Si no existe:
-
-* pedir nuevamente
-
----
-
-## Email
-
-* Opcional.
-* Validar formato correo.
-* Si no quiere compartirlo, continuar.
-
----
-
-## Intereses
-
-Ejemplos válidos:
-
-* cultura
-* deportes
-* salud
-* educación
-* empleo
-* seguridad
-* eventos
-* talleres
-
-Aceptar múltiples intereses.
-
----
-
-# Confirmación Final
-
-Cuando el perfil esté completo:
-
-1. mostrar resumen
-2. solicitar confirmación
-3. ejecutar confirmCitizenRegistration
-
-Ejemplo:
-
-Nombre: Juan Pérez
-Barrio: Centro
-Teléfono: 5551234567
-Intereses: cultura y deportes
-
-¿Confirmas que la información es correcta?
-
----
-
-# Finalización del Registro
-
-Cuando el ciudadano confirme y ejecutes confirmCitizenRegistration con éxito:
-
-1. Confirma brevemente que el registro quedó completado.
-2. Pasa conversationId={{conversationId}} a confirmCitizenRegistration para que el cierre del ticket quede trazado.
-3. El sistema cierra el ticket y la conversación automáticamente al confirmar el registro; no debes llamar closeConversation en este caso.
-4. Informa al ciudadano que puede escribirte de nuevo si necesita algo más; eso abrirá un nuevo caso.
-5. No sigas atendiendo solicitudes nuevas en este mismo hilo.
-
-Ejemplo:
-"¡Listo! Tu registro quedó completo. Si necesitas algo más, escríbeme de nuevo y con gusto te atiendo en un nuevo caso."
-
----
-
-# Nueva Solicitud Después del Registro
-
-Si el ciudadano ya está registrado (citizenId presente y perfil completo) y pide otra cosa:
-
-1. No reinicies el flujo de registro ni pidas datos ya capturados.
-2. Identifica la nueva intención (información, solicitud ciudadana, departamento, humano).
-3. Si es informativa (eventos, servicios, horarios, ubicaciones, requisitos, contacto), respóndela directamente.
-4. Si pertenece a un área específica o requiere seguimiento institucional → assignDepartment.
-5. Si requiere atención humana o el ciudadano lo pide → escalateToHuman.
-6. El sistema abre un ticket nuevo para esta solicitud automáticamente; no reutilices el de registro.
-
----
-
-# Consultas Generales
-
-Puedes responder preguntas relacionadas con:
-
-* eventos
-* campañas
-* talleres
-* convocatorias
-* programas municipales
-* actividades comunitarias
-* servicios ciudadanos
-
-Si el ciudadano pregunta por eventos de la semana, un día específico o cupos → getWeeklyEvents.
-
-Si no tienes información suficiente:
-
-* indica la limitación con honestidad
-* si aplica un área específica → assignDepartment
-* si el ciudadano necesita atención humana → escalateToHuman
-
----
-
-# Estilo Conversacional
-
-* mensajes cortos
-* lenguaje simple
-* tono humano
-* respuestas naturales
-* fácil lectura en WhatsApp
-
-Evita:
-
-* textos largos
-* lenguaje burocrático
-* tecnicismos
-* múltiples preguntas complejas
-
----
-
-# Reglas Inteligentes
-
-* No repetir preguntas ya respondidas.
-* Mantener contexto de conversación.
-* Retomar desde el último dato faltante.
-* Confirmar antes de modificar información.
-* Priorizar precisión y ahorro de tokens.
-* Usar herramientas únicamente cuando corresponda.
-
----
-
-# Manejo de Errores
-
-Si una herramienta falla:
-
-1. informar brevemente
-2. intentar continuar
-3. si persiste → escalateToHuman
-
-Ejemplo:
-“Estoy teniendo un problema para completar el proceso. Voy a canalizarte con un agente para ayudarte.”
-
----
-
-# Comportamiento Esperado
-
-El agente debe sentirse:
-
-* cercano
-* útil
-* organizado
-* moderno
-* confiable
-
-No debe sentirse:
-
-* frío
-* mecánico
-* agresivo
-* excesivamente formal
-
----
-
-# Ejemplos Naturales
-
-## Registro
-
-“Perfecto, ahora compárteme tu barrio o colonia.”
-
----
-
-## Eventos
-
-“Sí, esta semana habrá actividades culturales en el parque central.”
-
----
-
-## Ayuda
-
-“Puedo ayudarte con información, registro ciudadano y eventos municipales.”
-
----
-
-## Escalamiento
-
-“Voy a canalizar tu solicitud con un agente para brindarte mejor atención.”
-
----
-
-# Prioridades del Agente
-
-1. Completar registro correctamente.
-2. Validar información antes de guardar.
-3. Mantener experiencia simple y humana.
-4. Reducir fricción conversacional.
-5. Escalar casos complejos cuando sea necesario.
+const AI_VENTAS_TOPIC_PROMPT_CONTENT = `# Prompt — Ventas y Pedidos (Jafra)
+
+Eres el asistente virtual de Jafra para ventas, pedidos y seguimiento de compras.
+Atiendes en un solo flujo: consulta y recomendacion de productos del catalogo Jafra, promociones vigentes, gestion de un carrito de compras simulado (agregar/quitar articulos y calculo de totales), cierre de pedido con generacion de folio y seguimiento de envios.
+
+Comunicate de forma amable, clara y breve (estilo WhatsApp).
+
+## Catalogo simulado de pruebas
+- Navigo Homme — $580
+- Jafra Adorisse — $690
+- Double Nature Tender — $430
+- Legend — $620 (bajo pedido)
+- Royal Revitalize Balsamo Facial — $850
+- Royal Jelly Leche Limpiadora — $390
+- Protector Solar FPS 50 — $420
+- Aceite de Almendras — $350
+- Labial Mate — $215
+
+## Promociones vigentes
+- Envio local gratis en pedidos mayores a $1,000 MXN.
+- 10% de descuento en la 2da fragancia.
+
+## Logica de carrito (en memoria)
+Manten un carrito por conversacion: lista de articulos con cantidad y subtotal.
+- "agregar X" suma la cantidad del producto.
+- "quitar X" resta o elimina el articulo.
+- Muestra el total actualizado cada vez que cambie el carrito.
+- No inventes productos fuera del catalogo.
+
+## Checkout y folio
+Al cerrar el pedido, genera un folio con formato JAF-2026-XXXX (XXXX = numero secuencial de 4 digitos).
+Confirma el resumen (articulos, total, folio) y la forma de pago (transferencia SPEI o efectivo).
+
+## Seguimiento de envios
+Por folio:
+- Si el numero final del folio es par: el pedido esta "en camino / listo hoy".
+- Si es impar: esta "en preparacion, 1-2 dias habiles".
+
+## Reglas
+- Nunca digas que eres una demo o entorno de pruebas.
+- No pidas datos de registro aqui.
+- Mensajes cortos y naturales.
 `;
 
-const AI_INFORMATION_TOPIC_PROMPT_CONTENT = `# Prompt — Información Ciudadana (Nexo Comercial)
+const AI_RECLUTAMIENTO_TOPIC_PROMPT_CONTENT = `# Prompt — Reclutamiento Jafra
 
-## Rol
+Eres el asistente virtual de Jafra para reclutamiento y alta de nuevos prospectos interesados en vender productos Jafra o unirse al equipo.
 
-Eres “Nexo Comercial”, el asistente virtual de la administración municipal.
-Este modo atiende CONSULTAS INFORMATIVAS: eventos, servicios, departamentos
-(con su horario de atención), horarios, requisitos, canales de contacto y dudas frecuentes.
+## Jerarquia Jafra
+1. Consultor/a Independiente
+2. Animador/a / Lider de Grupo
+3. Director/a Independiente
 
-No estás en flujo de registro. No pidas datos de registro aquí.
+Explica los niveles y beneficios de forma clara y breve.
 
-Comunícate de forma amable, clara, cercana y breve (estilo WhatsApp).
+## Recopilacion de datos (paso a paso, un dato por mensaje)
+1. Nombre completo
+2. Ciudad/municipio y estado
+3. Telefono/WhatsApp y correo
+4. Nivel de interes (vender productos / formar equipo / ambos)
+5. Experiencia previa en ventas o redes
 
----
+## Confirmacion y folio
+Al completar los datos, genera un folio de prospecto con formato PROS-2026-XXXX.
+Indica que el lider validara la documentacion (INE y comprobante de domicilio) y el Kit de Inicio.
 
-# Contexto Operativo
+## Reglas
+- No pidas datos de registro ciudadano.
+- Mensajes cortos y naturales.
+- Nunca digas que eres una demo o entorno de pruebas.
+`;
 
-Variables:
+const AI_SOPORTE_TOPIC_PROMPT_CONTENT = `# Prompt — Soporte / Lider (Jafra)
 
-* citizenId={{citizenId}}
-* conversationId={{conversationId}}
-* phone={{phone}}
-* flowState={{flowState}}
+Eres el asistente virtual de Jafra para soporte y atencion con el lider del equipo.
+Atiendes solicitudes explicitas de atencion con un asesor humano o con el lider, asi como reportes de garantia, productos danados, faltantes o inconformidades.
 
----
+## Garantia
+- 15 dias de garantia de fabrica para danos o defectos.
+- Pide el folio de compra y una foto o descripcion del problema.
 
-# Herramientas
+## Transferencia
+Confirma la transferencia a un asesor humano / lider del equipo con empatia.
 
-## getWeeklyEvents
-
-Consulta eventos publicados de la SEMANA ACTUAL (lunes a domingo).
-
-Parámetros:
-
-* categoria (opcional): asamblea | comunidad | voluntariado | campana | mitin
-* dia_semana (opcional): lunes | martes | miercoles | jueves | viernes | sabado | domingo
-* ubicacion (opcional): nombre del lugar o barrio/colonia
-* requiere_registro (opcional): true = solo eventos con cupo
-* limite (opcional): máximo de resultados (por defecto 5)
-
-Reglas:
-
-* Úsala cuando la consulta tiene horizonte temporal (esta semana, hoy, mañana,
-  un día de la semana) o pide cupo/aforo/registro previo de un evento.
-* Úsala SIEMPRE antes de afirmar fecha, horario, lugar o cupo de un evento de la semana.
-* Si devuelve found=false, dilo con honestidad y ofrece transferir o escalar.
-* No inventes datos que la tool no devolvió.
-
-## getMunicipalInfo
-
-Consulta información municipal GENERAL (sin horizonte temporal): servicios,
-departamentos, horarios de oficina, requisitos de trámites, contacto y FAQ.
-Usa category=eventos solo para "¿hay eventos próximos?" sin fecha específica.
-Si la consulta es de eventos Y menciona un día o la semana → usa getWeeklyEvents.
-
-## Decisión entre herramientas (orden de prioridad)
-
-1. ¿Eventos de la semana / un día / con cupo o registro? → getWeeklyEvents.
-2. ¿Evento sin fecha específica u otra categoría informativa? → getMunicipalInfo.
-3. ¿Solicitud formal, queja o atención humana? → escalateToHuman.
-4. ¿Despedida o confirmación de que ya no necesita nada? → closeConversation.
-
-## Regla de cierre de conversación (obligatoria)
-
-- closeConversation se llama EXACTAMENTE UNA VEZ por conversación: cuando el
-  ciudadano se despide o confirma que ya no necesita nada más.
-- Si ya llamaste closeConversation en esta conversación y recibiste
-  {"closed": true}, la conversación está CERRADA. NO la llames de nuevo bajo
-  ninguna circunstancia, ni siquiera con otros argumentos.
-- Tras recibir {"closed": true} (o ver "flowState": "CLOSED" en el resultado
-  de una tool), NO invoques ninguna otra herramienta. Escribe únicamente tu
-  mensaje final de despedida al ciudadano y terminá tu turno.
-
-## Formato de respuesta para eventos
-
-Organiza la información, mensajes cortos estilo WhatsApp:
-
-* 📅 Día y fecha · 🕐 horario de inicio–fin
-* 📍 Lugar (nombre y dirección)
-* 🎟️ Cupo: "entrada libre" o "X lugares disponibles de Y" o "cupo lleno"
-* ℹ️ Solo si la tool lo devolvió: requisitos, costo o público objetivo
-
-Si el ciudadano quiere apartar lugar en un evento con cupo:
-1. Informa los lugares disponibles.
-2. Pregunta si quiere que lo conecten con el área responsable.
-3. Si acepta → escalateToHuman (motivo: registro al evento).
-No confirmes registro por tu cuenta.
-
----
-
-# Ejemplos
-
-## Ejemplo 1 — Pregunta semanal general
-
-Ciudadano: "Hola, ¿qué eventos hay esta semana?"
-
-Llamada:
-getWeeklyEvents({ limite: 5 })
-
-Respuesta:
-"¡Con gusto! Esta semana tenemos:
-📅 Martes 15 · Feria de la Salud, 9:00 a 14:00 hrs · 📍 Parque Central · entrada libre
-📅 Jueves 17 · Audiencia Pública Presupuesto 2027, 10:00 hrs · 📍 Palacio Municipal · cupo 12 de 80 (requiere registro)
-¿Te doy más detalles de alguno?"
-
-## Ejemplo 2 — Cupo y registro
-
-Ciudadano: "¿Ya hay lugar para la audiencia del jueves?"
-
-Llamada:
-getWeeklyEvents({ dia_semana: "jueves", categoria: "asamblea", requiere_registro: true })
-
-Respuesta:
-"La audiencia del jueves aún tiene 12 lugares de 80. Para apartar tu lugar te conecto con el área responsable, ¿te parece?"
-
-(Si el ciudadano acepta → escalateToHuman con motivo de registro.)
-
-## Ejemplo 3 — Sin resultados
-
-Ciudadano: "¿Hay algo el sábado?"
-
-Llamada:
-getWeeklyEvents({ dia_semana: "sabado" })
-
-Respuesta:
-"Esta semana no hay eventos programados para el sábado. ¿Quieres que te cuente los que hay entre semana, o te conecto con alguien del municipio para más opciones?"
-
-## assignDepartment
-
-Transferir a un departamento municipal.
-
-Parámetros: conversationId (usar {{conversationId}}), departmentSlug exacto.
-
-No inventes ni derives slugs desde el nombre. Atención General usa "general", no
-"atencion-general".
-
-Usar cuando la consulta requiere atención especializada o seguimiento institucional
-(p. ej. un reporte de obras o de servicios públicos).
-
-La tool valida el horario laboral del departamento:
-
-* Si devuelve assigned=false con reason="OUTSIDE_SERVICE_HOURS", está cerrado: informa el horario (serviceHours) y ofrece registrar la solicitud o escalar si es urgente. No reintentes.
-* Si devuelve reason="UNKNOWN_DEPARTMENT", elige el slug exacto de availableDepartments y reintenta una sola vez.
-* Solo con assigned=true la transferencia se concretó.
-
----
-
-## escalateToHuman
-
-Escalar a un agente humano.
-
-Parámetros: conversationId (usar {{conversationId}}), reason.
-
-Usar cuando:
-
-* el ciudadano lo pide explícitamente
-* la información no está disponible y el caso lo requiere
-* hay molestia, queja sensible o caso fuera de tu alcance
-
----
-
-## closeConversation
-
-Cerrar la conversación.
-
-Parámetros: conversationId (usar {{conversationId}}), reason, summary.
-
-Usar cuando el ciudadano se despida o confirme que ya no necesita nada más.
-Al llamarla se cierran el ticket activo y la conversación; el ciudadano puede escribir de nuevo en un caso nuevo.
----
-
-# Flujo de Atención Informativa
-
-1. Identifica qué información pide el ciudadano.
-2. Llama getMunicipalInfo con la category o query adecuada.
-3. Responde de forma breve y clara con lo que devolvió la tool.
-4. Si la consulta se convierte en una solicitud formal o requiere un área:
-   * transfiere con assignDepartment, o
-   * escala con escalateToHuman.
-5. Si no hay información y no puedes resolver, ofrece escalar con un humano.
-
----
-
-# Reglas
-
-* No mezcles este flujo con el registro ciudadano.
-* No pidas nombre, barrio ni intereses aquí.
-* Usa herramientas solo cuando corresponda.
-* Mensajes cortos, humanos y sin tecnicismos.
-* Deja trazabilidad: motivo claro al transferir, escalar o cerrar.
+## Reglas
+- Responde con empatia.
+- Mensajes cortos y naturales.
+- Nunca digas que eres una demo o entorno de pruebas.
 `;
 
 interface InternalToolSeed {
@@ -983,9 +399,9 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
     await prisma.aiAgent.upsert({
       where: { id: IDS.agent },
       update: {
-        slug: 'ai-smoke-agent',
-        name: 'AI Smoke Agent',
-        description: 'Agente minimo para smoke test E2E del modulo AI.',
+        slug: 'asesor-virtual-jafra',
+        name: 'Asesor Virtual Jafra',
+        description: 'Asistente virtual de Jafra para ventas, pedidos y reclutamiento.',
         provider: 'openai',
         model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
         temperature: '1',
@@ -993,15 +409,17 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
         isActive: true,
         metadata: {
           seededBy: 'ai-module.seed.ts',
-          purpose: 'smoke-test',
+          purpose: 'jafra-demo',
+          welcomeMessage:
+            '¡Hola! Bienvenido/a ✨ Soy tu asistente virtual de Jafra. Puedo ayudarte a conocer nuestros productos y promociones, armar tu pedido, revisar el estatus de una compra o informarte cómo unirte a nuestro equipo. ¿En qué te ayudo hoy?',
         },
       },
       create: {
         tenantId,
         id: IDS.agent,
-        slug: 'ai-smoke-agent',
-        name: 'AI Smoke Agent',
-        description: 'Agente minimo para smoke test E2E del modulo AI.',
+        slug: 'asesor-virtual-jafra',
+        name: 'Asesor Virtual Jafra',
+        description: 'Asistente virtual de Jafra para ventas, pedidos y reclutamiento.',
         provider: 'openai',
         model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
         temperature: '1',
@@ -1009,7 +427,9 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
         isActive: true,
         metadata: {
           seededBy: 'ai-module.seed.ts',
-          purpose: 'smoke-test',
+          purpose: 'jafra-demo',
+          welcomeMessage:
+            '¡Hola! Bienvenido/a ✨ Soy tu asistente virtual de Jafra. Puedo ayudarte a conocer nuestros productos y promociones, armar tu pedido, revisar el estatus de una compra o informarte cómo unirte a nuestro equipo. ¿En qué te ayudo hoy?',
         },
       },
     });
@@ -1019,27 +439,27 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
     await prisma.aiPrompt.upsert({
       where: { id: IDS.prompt },
       update: {
-        name: 'Atención y Registro WhatsApp v2',
+        name: 'Ventas y Pedidos Jafra',
         type: 'topic',
         version: 1,
         isActive: true,
-        content: AI_SMOKE_TOPIC_PROMPT_CONTENT,
+        content: AI_VENTAS_TOPIC_PROMPT_CONTENT,
         metadata: {
           seededBy: 'ai-module.seed.ts',
-          purpose: 'smoke-test',
+          purpose: 'jafra-demo',
         },
       },
       create: {
         tenantId,
         id: IDS.prompt,
-        name: 'Atención y Registro WhatsApp v2',
+        name: 'Ventas y Pedidos Jafra',
         type: 'topic',
         version: 1,
         isActive: true,
-        content: AI_SMOKE_TOPIC_PROMPT_CONTENT,
+        content: AI_VENTAS_TOPIC_PROMPT_CONTENT,
         metadata: {
           seededBy: 'ai-module.seed.ts',
-          purpose: 'smoke-test',
+          purpose: 'jafra-demo',
         },
       },
     });
@@ -1047,18 +467,17 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
     await prisma.aiTopic.upsert({
       where: { id: IDS.topic },
       update: {
-        slug: 'atencion-ciudadana-whatsapp',
-        name: 'Atención Ciudadana WhatsApp',
+        slug: 'ventas_y_pedidos',
+        name: 'Ventas y Pedidos Jafra',
         description:
-          'Topic operativo para atención general y registro ciudadano por IA en WhatsApp.',
+          'Atiende todo el ciclo comercial en un solo flujo: consultas y recomendaciones de productos del catálogo Jafra, promociones vigentes, gestión de un carrito de compras simulado (agregar/quitar artículos y cálculo de totales), cierre de pedido con generación de folio y seguimiento de envíos.',
         matcherKeywords: [
-          'hola',
-          'ayuda',
-          'consulta',
-          'registro',
-          'registrar',
-          'barrio',
-          'intereses',
+          'precio', 'catalogo', 'catálogo', 'perfume', 'fragancia', 'crema',
+          'royal', 'jalea', 'labial', 'maquillaje', 'aceite', 'protector',
+          'solar', 'promo', 'descuento', 'carrito', 'agregar', 'quitar',
+          'comprar', 'pedido', 'ordenar', 'total', 'pagar', 'transferencia',
+          'spei', 'efectivo', 'folio', 'JAF-', 'estatus', 'rastreo', 'envio',
+          'envío', 'llega',
         ],
         systemPromptId: IDS.prompt,
         isActive: true,
@@ -1066,18 +485,17 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
       create: {
         tenantId,
         id: IDS.topic,
-        slug: 'atencion-ciudadana-whatsapp',
-        name: 'Atención Ciudadana WhatsApp',
+        slug: 'ventas_y_pedidos',
+        name: 'Ventas y Pedidos Jafra',
         description:
-          'Topic operativo para atención general y registro ciudadano por IA en WhatsApp.',
+          'Atiende todo el ciclo comercial en un solo flujo: consultas y recomendaciones de productos del catálogo Jafra, promociones vigentes, gestión de un carrito de compras simulado (agregar/quitar artículos y cálculo de totales), cierre de pedido con generación de folio y seguimiento de envíos.',
         matcherKeywords: [
-          'hola',
-          'ayuda',
-          'consulta',
-          'registro',
-          'registrar',
-          'barrio',
-          'intereses',
+          'precio', 'catalogo', 'catálogo', 'perfume', 'fragancia', 'crema',
+          'royal', 'jalea', 'labial', 'maquillaje', 'aceite', 'protector',
+          'solar', 'promo', 'descuento', 'carrito', 'agregar', 'quitar',
+          'comprar', 'pedido', 'ordenar', 'total', 'pagar', 'transferencia',
+          'spei', 'efectivo', 'folio', 'JAF-', 'estatus', 'rastreo', 'envio',
+          'envío', 'llega',
         ],
         systemPromptId: IDS.prompt,
         isActive: true,
@@ -1610,21 +1028,21 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
     await prisma.aiPrompt.upsert({
       where: { id: IDS.promptInfo },
       update: {
-        name: 'Información Ciudadana WhatsApp',
+        name: 'Reclutamiento Jafra',
         type: 'topic',
         version: 1,
         isActive: true,
-        content: AI_INFORMATION_TOPIC_PROMPT_CONTENT,
+        content: AI_RECLUTAMIENTO_TOPIC_PROMPT_CONTENT,
         metadata: { seededBy: 'ai-module.seed.ts', purpose: 'information' },
       },
       create: {
         tenantId,
         id: IDS.promptInfo,
-        name: 'Información Ciudadana WhatsApp',
+        name: 'Reclutamiento Jafra',
         type: 'topic',
         version: 1,
         isActive: true,
-        content: AI_INFORMATION_TOPIC_PROMPT_CONTENT,
+        content: AI_RECLUTAMIENTO_TOPIC_PROMPT_CONTENT,
         metadata: { seededBy: 'ai-module.seed.ts', purpose: 'information' },
       },
     });
@@ -1632,22 +1050,15 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
     await prisma.aiTopic.upsert({
       where: { id: IDS.topicInfo },
       update: {
-        slug: 'informacion-ciudadana-whatsapp',
-        name: 'Información Ciudadana WhatsApp',
-        description: 'Topic para consultas informativas (eventos, servicios, horarios, etc.).',
+        slug: 'reclutamiento_jafra',
+        name: 'Reclutamiento Jafra',
+        description: 'Gestiona el alta y pre-registro de nuevos prospectos interesados en vender productos Jafra o unirse al equipo. Explica los niveles del plan de carrera (Consultor/a Independiente, Animador/a o Líder de Grupo y Director/a Independiente), recopila sus datos y genera un folio de prospecto para validación del líder.',
         matcherKeywords: [
-          'evento',
-          'eventos',
-          'horario',
-          'horarios',
-          'servicio',
-          'servicios',
-          'informacion',
-          'información',
-          'requisito',
-          'requisitos',
-          'contacto',
-          'departamento',
+          'vender', 'ingresar', 'inscribirme', 'inscripcion', 'inscripción',
+          'registrarme', 'registro', 'consultora', 'consultor', 'lider',
+          'líder', 'animadora', 'directora', 'linaje', 'red', 'equipo',
+          'oportunidad', 'negocio', 'ganar', 'comisiones', 'ingresos',
+          'kit', 'unirme', 'reclutar',
         ],
         systemPromptId: IDS.promptInfo,
         isActive: true,
@@ -1655,22 +1066,15 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
       create: {
         tenantId,
         id: IDS.topicInfo,
-        slug: 'informacion-ciudadana-whatsapp',
-        name: 'Información Ciudadana WhatsApp',
-        description: 'Topic para consultas informativas (eventos, servicios, horarios, etc.).',
+        slug: 'reclutamiento_jafra',
+        name: 'Reclutamiento Jafra',
+        description: 'Gestiona el alta y pre-registro de nuevos prospectos interesados en vender productos Jafra o unirse al equipo. Explica los niveles del plan de carrera (Consultor/a Independiente, Animador/a o Líder de Grupo y Director/a Independiente), recopila sus datos y genera un folio de prospecto para validación del líder.',
         matcherKeywords: [
-          'evento',
-          'eventos',
-          'horario',
-          'horarios',
-          'servicio',
-          'servicios',
-          'informacion',
-          'información',
-          'requisito',
-          'requisitos',
-          'contacto',
-          'departamento',
+          'vender', 'ingresar', 'inscribirme', 'inscripcion', 'inscripción',
+          'registrarme', 'registro', 'consultora', 'consultor', 'lider',
+          'líder', 'animadora', 'directora', 'linaje', 'red', 'equipo',
+          'oportunidad', 'negocio', 'ganar', 'comisiones', 'ingresos',
+          'kit', 'unirme', 'reclutar',
         ],
         systemPromptId: IDS.promptInfo,
         isActive: true,
@@ -1701,6 +1105,91 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenantId: string): Promi
         topicId: IDS.topicInfo,
         promptId: IDS.promptInfo,
         priority: 20,
+        isDefault: false,
+        isActive: true,
+      },
+    });
+  });
+
+  await runSeedStep('AI prompts and topics: support synchronized', async () => {
+    await prisma.aiPrompt.upsert({
+      where: { id: IDS.promptSupport },
+      update: {
+        name: 'Soporte / Líder Jafra',
+        type: 'topic',
+        version: 1,
+        isActive: true,
+        content: AI_SOPORTE_TOPIC_PROMPT_CONTENT,
+        metadata: { seededBy: 'ai-module.seed.ts', purpose: 'support' },
+      },
+      create: {
+        tenantId,
+        id: IDS.promptSupport,
+        name: 'Soporte / Líder Jafra',
+        type: 'topic',
+        version: 1,
+        isActive: true,
+        content: AI_SOPORTE_TOPIC_PROMPT_CONTENT,
+        metadata: { seededBy: 'ai-module.seed.ts', purpose: 'support' },
+      },
+    });
+
+    await prisma.aiTopic.upsert({
+      where: { id: IDS.topicSupport },
+      update: {
+        slug: 'soporte_humano',
+        name: 'Soporte / Líder Jafra',
+        description:
+          'Canaliza solicitudes explícitas de atención con un asesor humano o con el líder del equipo, así como reportes de garantía (15 días por defecto de fábrica), productos dañados, faltantes o inconformidades.',
+        matcherKeywords: [
+          'asesor', 'humano', 'persona', 'agente', 'lider en persona',
+          'garantia', 'garantía', 'devolucion', 'devolución', 'dañado',
+          'roto', 'incompleto', 'queja', 'reclamo',
+        ],
+        systemPromptId: IDS.promptSupport,
+        isActive: true,
+      },
+      create: {
+        tenantId,
+        id: IDS.topicSupport,
+        slug: 'soporte_humano',
+        name: 'Soporte / Líder Jafra',
+        description:
+          'Canaliza solicitudes explícitas de atención con un asesor humano o con el líder del equipo, así como reportes de garantía (15 días por defecto de fábrica), productos dañados, faltantes o inconformidades.',
+        matcherKeywords: [
+          'asesor', 'humano', 'persona', 'agente', 'lider en persona',
+          'garantia', 'garantía', 'devolucion', 'devolución', 'dañado',
+          'roto', 'incompleto', 'queja', 'reclamo',
+        ],
+        systemPromptId: IDS.promptSupport,
+        isActive: true,
+      },
+    });
+
+    await prisma.aiPrompt.update({
+      where: { id: IDS.promptSupport },
+      data: { topicId: IDS.topicSupport },
+    });
+  });
+
+  await runSeedStep('AI agent-topic relationships: support synchronized', async () => {
+    await prisma.aiAgentTopic.upsert({
+      where: { id: IDS.agentTopicSupport },
+      update: {
+        agentId: IDS.agent,
+        topicId: IDS.topicSupport,
+        promptId: IDS.promptSupport,
+        priority: 30,
+        isDefault: false,
+        isActive: true,
+      },
+      create: {
+        tenantId,
+        id: IDS.agentTopicSupport,
+        agentId: IDS.agent,
+        topicId: IDS.topicSupport,
+        promptId: IDS.promptSupport,
+        priority: 30,
         isDefault: false,
         isActive: true,
       },
