@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import { CampaignStatusService } from '../../services/campaigns/campaign-status.service';
 import { CampaignWorkerService } from '../../services/campaigns/campaign-worker.service';
 import { CampaignService } from '../../services/campaigns/campaign.service';
+import { AuthorizationService } from '../../services/authorization.service';
 import { WhatsAppLineConfigResolver } from '../../services/whatsapp/whatsapp-line-config.resolver';
 import { runWithTenant } from '../../database/tenant-context';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
@@ -17,6 +18,9 @@ describe('campaigns — real PostgreSQL', () => {
   let admin: PrismaClient, prisma: PrismaClient, tenantId: string;
   beforeEach(() => {
     jest.spyOn(CampaignMessageService.prototype, 'sync').mockResolvedValue(undefined);
+    jest.spyOn(AuthorizationService.prototype, 'getUserPermissionSlugs').mockResolvedValue([
+      'campanas_whatsapp.create',
+    ]);
   });
   beforeAll(async () => {
     admin = new PrismaClient();

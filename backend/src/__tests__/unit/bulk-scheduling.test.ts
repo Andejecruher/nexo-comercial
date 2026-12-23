@@ -27,7 +27,7 @@ describe('BulkActionWorker scheduling', () => {
     await new Promise((r) => realSetTimeout(r, 50));
     const delays = spy.mock.calls.map((c) => c[1]);
     expect(delays).toContain(BULK_POLL_INTERVAL_MS);
-    worker.stop();
+    await worker.stop();
     spy.mockRestore();
   });
 });
