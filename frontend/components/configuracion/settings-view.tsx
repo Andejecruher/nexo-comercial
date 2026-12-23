@@ -4,7 +4,7 @@ import { usePermissions } from '@/hooks/shared/usePermissions';
 import type { Permission } from '@/lib/shared/auth-guards';
 import type { UserRole } from '@/lib/shared/auth-storage';
 import { motion } from 'framer-motion';
-import { Bot, Building2, KeyRound, MapPin, Shield, ShieldUserIcon, Tag, Users } from 'lucide-react';
+import { Bot, Building2, KeyRound, Shield, ShieldUserIcon, Tag, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
 
@@ -30,12 +30,6 @@ const SETTINGS_LINKS: SettingsLink[] = [
     title: 'Departamentos',
     description: 'Routing de atención ciudadana y reglas operativas de áreas.',
     icon: Building2,
-  },
-  {
-    href: '/admin/barrios',
-    title: 'Territorio y barrios',
-    description: 'Catálogo territorial usado para segmentación y atención ciudadana.',
-    icon: MapPin,
   },
   {
     href: '/admin/etiquetas',

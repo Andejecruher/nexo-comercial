@@ -57,10 +57,9 @@ Base REST: `/api/v1`. “Permiso” se refiere a permiso backend; actualmente to
 | Ruta/Endpoint | Auth | Rol | Permiso | Scope | Riesgo |
 | --- | --- | --- | --- | --- | --- |
 | `/admin/events*` todas las acciones | JWT | SUPERADMIN, COORDINADOR | Rol | Global/IDs | Sin ownership de organizer |
-| `GET /admin/neighborhoods` | JWT | SUPERADMIN, COORDINADOR | Rol | Global | — |
 | `GET /admin/tags` | JWT | SUPERADMIN, COORDINADOR | Rol | Global | — |
 | `GET /admin/departments` | JWT | SUPERADMIN, COORDINADOR | Rol | Global | — |
-| Mutaciones de neighborhoods/tags/departments | JWT | SUPERADMIN | Rol | Global/ID | Soft/hard según servicio |
+| Mutaciones de tags/departments | JWT | SUPERADMIN | Rol | Global/ID | Soft/hard según servicio |
 
 Las acciones de eventos incluyen listar, crear, ver, editar, invitar, registrar, listar registros, confirmar, check-in y listar asistentes (`backend/src/routes/events.routes.ts:25-59`).
 

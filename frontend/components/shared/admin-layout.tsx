@@ -111,10 +111,6 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
       title: 'Departamentos — Nexo Comercial',
       subtitle: 'Configuraciones · Departamentos para routing automático',
     },
-    '/admin/barrios': {
-      title: 'Barrios — Nexo Comercial',
-      subtitle: 'Configuraciones · Territorio y barrios sin cambiar la URL existente',
-    },
     '/admin/etiquetas': {
       title: 'Etiquetas — Nexo Comercial',
       subtitle: 'Configuraciones · Etiquetas para clasificación operativa',

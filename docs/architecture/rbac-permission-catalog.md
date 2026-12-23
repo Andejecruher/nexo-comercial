@@ -13,10 +13,10 @@
 | Metric | Value |
 |--------|-------|
 | Permission groups | 3 |
-| Modules | 18 |
-| Permissions | 70 |
+| Modules | 17 |
+| Permissions | 66 |
 | Roles | 5 |
-| Role-permission assignments | 141 |
+| Role-permission assignments | 133 |
 
 **Slug convention:** `{module}.{action}` (e.g. `tickets.view`, `users.create`).
 
@@ -28,7 +28,9 @@
 |-------|-------|---------|
 | `whatsapp` | Gestion de WhatsApp | 7 |
 | `campana` | Gestion de Campana | 1 |
-| `configuracion` | Configuracion de Plataforma | 10 |
+| `configuracion` | Configuracion de Plataforma | 9 |
+
+El módulo legado `barrios` ya no se siembra ni protege rutas administrativas. Los seeds son aditivos: no eliminan las filas ni las asignaciones preexistentes.
 
 ---
 
@@ -92,10 +94,6 @@
 | `departamentos` | `departamentos.create` | Crear departamentos | Crear registros del modulo departamentos. |
 | `departamentos` | `departamentos.update` | Actualizar departamentos | Editar registros del modulo departamentos. |
 | `departamentos` | `departamentos.delete` | Eliminar departamentos | Eliminar o desactivar registros del modulo departamentos. |
-| `barrios` | `barrios.view` | Ver barrios | Listar y consultar registros del modulo barrios. |
-| `barrios` | `barrios.create` | Crear barrios | Crear registros del modulo barrios. |
-| `barrios` | `barrios.update` | Actualizar barrios | Editar registros del modulo barrios. |
-| `barrios` | `barrios.delete` | Eliminar barrios | Eliminar o desactivar registros del modulo barrios. |
 | `etiquetas` | `etiquetas.view` | Ver etiquetas | Listar y consultar registros del modulo etiquetas. |
 | `etiquetas` | `etiquetas.create` | Crear etiquetas | Crear registros del modulo etiquetas. |
 | `etiquetas` | `etiquetas.update` | Actualizar etiquetas | Editar registros del modulo etiquetas. |
@@ -117,7 +115,7 @@
 | `permissions` | `permissions.manage` | Administrar permisos | Administrar asignaciones de permisos a roles. |
 | `permissions` | `permissions.deactivate` | Activar o desactivar permisos | Activar o desactivar permisos. |
 
-**Subtotal: 40 permissions across 10 modules.**
+**Subtotal: 36 permissions across 9 modules.**
 
 ---
 
@@ -127,8 +125,8 @@
 
 | Role name | Slug | Description | Permission count |
 |-----------|------|-------------|-----------------|
-| `SUPER_ADMIN` | `super-admin` | Acceso total al sistema. Gestion de usuarios, roles y configuracion. | 70 |
-| `COORDINADOR` | `coordinador` | Coordina operadores y gestiona WhatsApp, eventos y configuracion operativa. | 40 |
+| `SUPER_ADMIN` | `super-admin` | Acceso total al sistema. Gestion de usuarios, roles y configuracion. | 66 |
+| `COORDINADOR` | `coordinador` | Coordina operadores y gestiona WhatsApp, eventos y configuracion operativa. | 36 |
 | `CAPTURISTA` | `capturista` | Captura y gestiona jornadas y eventos. | 4 |
 | `OPERADOR_CHAT` | `operador-chat` | Atiende conversaciones de ciudadanos y gestiona WhatsApp. | 26 |
 | `LIDER` | `lider` | Consulta jornadas y eventos. | 1 |
@@ -179,10 +177,6 @@ Legend: **Y** = assigned, **-** = not assigned.
 | `departamentos.create` | Y | Y | - | - | - |
 | `departamentos.update` | Y | Y | - | - | - |
 | `departamentos.delete` | Y | Y | - | - | - |
-| `barrios.view` | Y | Y | - | - | - |
-| `barrios.create` | Y | Y | - | - | - |
-| `barrios.update` | Y | Y | - | - | - |
-| `barrios.delete` | Y | Y | - | - | - |
 | `etiquetas.view` | Y | Y | - | - | - |
 | `etiquetas.create` | Y | Y | - | - | - |
 | `etiquetas.update` | Y | Y | - | - | - |
@@ -207,8 +201,8 @@ The matrix is built programmatically in `role-permissions.seed.ts`:
 
 | Role | Logic |
 |------|-------|
-| `SUPER_ADMIN` | All 70 permissions (`PERMISSIONS.map(p => p.slug)`) |
-| `COORDINADOR` | All `whatsapp` group + `eventos.view` + `departamentos.*` + `barrios.*` + `etiquetas.*` + `analytics.view` |
+| `SUPER_ADMIN` | All 66 permissions (`PERMISSIONS.map(p => p.slug)`) |
+| `COORDINADOR` | All `whatsapp` group + `eventos.view` + `departamentos.*` + `etiquetas.*` + `analytics.view` |
 | `CAPTURISTA` | All `eventos.*` |
 | `OPERADOR_CHAT` | All `whatsapp` group |
 | `LIDER` | `eventos.view` |
@@ -253,10 +247,6 @@ The backend uses two guard mechanisms:
 | | `POST /:id/tags/:tagId` | `requirePermissions` (all) | `ciudadanos.update` |
 | | `DELETE /:id/tags/:tagId` | `requirePermissions` (all) | `ciudadanos.update` |
 | | `POST /tags/bulk` | `requirePermissions` (all) | `ciudadanos.update` |
-| `neighborhoods.routes.ts` | `GET /neighborhoods` | `requirePermissions` (all) | `barrios.view` |
-| | `POST /neighborhoods` | `requirePermissions` (all) | `barrios.create` |
-| | `PATCH /neighborhoods/:id` | `requirePermissions` (all) | `barrios.update` |
-| | `DELETE /neighborhoods/:id` | `requirePermissions` (all) | `barrios.delete` |
 | `tags.routes.ts` | `GET /tags` | `requirePermissions` (all) | `etiquetas.view` |
 | | `POST /tags` | `requirePermissions` (all) | `etiquetas.create` |
 | | `PATCH /tags/:id` | `requirePermissions` (all) | `etiquetas.update` |
@@ -394,7 +384,6 @@ Each sidebar item gates visibility via `requiredPermissions`. The
 | Configuracion | `/admin/configuracion` | `configuracion.view` |
 | Equipo | `/admin/equipo` | `users.view` |
 | Departamentos | `/admin/departamentos` | `departamentos.view` |
-| Territorio | `/admin/barrios` | `barrios.view` |
 | Etiquetas | `/admin/etiquetas` | `etiquetas.view` |
 | Canales e IA | `/admin/ai` | `ai.view` |
 | Roles | `/admin/accesos/roles` | `roles.view` AND `permissions.view` |

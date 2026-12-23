@@ -36,6 +36,11 @@ import {
   slugsForModule,
 } from '../../../prisma/seed/core/permissions.seed';
 
+it('does not seed permissions for the retired neighborhoods module', () => {
+  expect(slugsForModule('barrios')).toEqual([]);
+  expect(slugsForModule('departamentos')).toContain('departamentos.view');
+});
+
 /**
  * Matriz role→permisos espejo de `role-permissions.seed.ts`.
  * Las claves usan el UPPER_SNAKE del token de test (`Bearer role:COORDINADOR`),
@@ -47,7 +52,6 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     ...slugsForGroup('whatsapp'),
     ...slugsForGroup('campana'),
     ...slugsForModule('departamentos'),
-    ...slugsForModule('barrios'),
     ...slugsForModule('etiquetas'),
     ...slugsForModule('analytics'),
   ],

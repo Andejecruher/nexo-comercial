@@ -34,7 +34,7 @@ describe('SettingsView', () => {
     render(<SettingsView />);
 
     expect(screen.getByText('Centro de administración')).toBeInTheDocument();
-    expect(screen.getAllByRole('link')).toHaveLength(7);
+    expect(screen.getAllByRole('link')).toHaveLength(6);
     expect(screen.getByRole('link', { name: /equipo/i })).toHaveAttribute('href', '/admin/equipo');
     expect(screen.getByRole('link', { name: /administración de roles/i })).toHaveAttribute(
       'href',
@@ -69,10 +69,7 @@ describe('SettingsView', () => {
   it('keeps existing catalog and AI routes as configuration links', () => {
     render(<SettingsView />);
 
-    expect(screen.getByRole('link', { name: /territorio y barrios/i })).toHaveAttribute(
-      'href',
-      '/admin/barrios',
-    );
+    expect(screen.queryByRole('link', { name: /territorio y barrios/i })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /etiquetas/i })).toHaveAttribute(
       'href',
       '/admin/etiquetas',

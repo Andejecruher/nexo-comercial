@@ -19,7 +19,6 @@ const MODULE_LABELS: Record<string, string> = {
   configuracion: 'Configuración',
   users: 'Usuarios',
   departamentos: 'Departamentos',
-  barrios: 'Barrios',
   etiquetas: 'Etiquetas',
   ai: 'Canales e IA',
   analytics: 'Analítica',

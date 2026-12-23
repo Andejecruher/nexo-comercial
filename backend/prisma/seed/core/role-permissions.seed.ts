@@ -24,7 +24,6 @@ function buildMatrix(): Readonly<Record<string, readonly string[]>> {
 
   const coordinadorConfig = [
     ...slugsForModule('departamentos'),
-    ...slugsForModule('barrios'),
     ...slugsForModule('etiquetas'),
     ...slugsForModule('analytics'),
   ];

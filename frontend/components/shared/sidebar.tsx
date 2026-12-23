@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   Flag,
   KeyRound,
-  MapPin,
   Megaphone,
   MessageSquare,
   MessagesSquare,
@@ -134,12 +133,6 @@ const NAV_ITEMS: NavItem[] = [
             label: 'Departamentos',
             href: '/admin/departamentos',
             requiredPermissions: ['departamentos.view'],
-          },
-          {
-            icon: MapPin,
-            label: 'Territorio',
-            href: '/admin/barrios',
-            requiredPermissions: ['barrios.view'],
           },
           {
             icon: Tag,

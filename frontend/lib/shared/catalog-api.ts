@@ -1,5 +1,5 @@
 /**
- * Catalog API Client — Neighborhoods, Tags, Departments
+ * Catalog API Client — Tags, Departments
  *
  * Wrapper sobre apiClient para endpoints de catálogos maestros.
  * Tipado estricto para request/response payloads.
@@ -8,18 +8,6 @@
 import { apiClient } from '@/lib/shared/api-client';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
-
-export interface Neighborhood {
-  id: string;
-  name: string;
-  zone?: string;
-  postalCode?: string;
-  municipality?: string;
-  state: string;
-  stateCode: string;
-  createdAt: string;
-  updatedAt: string;
-}
 
 export interface Tag {
   id: string;
@@ -94,15 +82,6 @@ export interface PaginationMeta {
 
 // ─── Query Params ────────────────────────────────────────────────────────────
 
-export interface NeighborhoodQueryParams {
-  search?: string;
-  zone?: string;
-  cursor?: string;
-  limit?: number;
-  municipality?: string;
-  postalCode?: string;
-}
-
 export interface TagQueryParams {
   search?: string;
   color?: string;
@@ -118,20 +97,6 @@ export interface DepartmentQueryParams {
 }
 
 // ─── Request Payloads ────────────────────────────────────────────────────────
-
-export interface CreateNeighborhoodPayload {
-  name: string;
-  zone?: string;
-  postalCode?: string;
-  municipality?: string;
-}
-
-export interface UpdateNeighborhoodPayload {
-  name?: string;
-  zone?: string;
-  postalCode?: string;
-  municipality?: string;
-}
 
 export interface CreateTagPayload {
   name: string;
@@ -170,15 +135,6 @@ export interface UpdateDepartmentPayload {
 
 // ─── Response Wrappers ───────────────────────────────────────────────────────
 
-interface NeighborhoodListResponse {
-  neighborhoods: Neighborhood[];
-  meta: PaginationMeta;
-}
-
-interface NeighborhoodResponse {
-  neighborhood: Neighborhood;
-}
-
 interface TagListResponse {
   tags: Tag[];
   meta: PaginationMeta;
@@ -196,35 +152,6 @@ interface DepartmentListResponse {
 interface DepartmentResponse {
   department: Department;
 }
-
-// ─── Neighborhoods API ───────────────────────────────────────────────────────
-
-export const neighborhoodsApi = {
-  async list(params?: NeighborhoodQueryParams) {
-    const query = new URLSearchParams();
-    if (params?.search) query.set('search', params.search);
-    if (params?.zone) query.set('zone', params.zone);
-    if (params?.cursor) query.set('cursor', params.cursor);
-    if (params?.limit) query.set('limit', params.limit.toString());
-    if (params?.municipality) query.set('municipality', params.municipality);
-    if (params?.postalCode) query.set('postalCode', params.postalCode);
-
-    const path = `/admin/neighborhoods${query.toString() ? `?${query.toString()}` : ''}`;
-    return apiClient.get<NeighborhoodListResponse>(path);
-  },
-
-  async create(payload: CreateNeighborhoodPayload) {
-    return apiClient.post<NeighborhoodResponse>('/admin/neighborhoods', payload);
-  },
-
-  async update(id: string, payload: UpdateNeighborhoodPayload) {
-    return apiClient.patch<NeighborhoodResponse>(`/admin/neighborhoods/${id}`, payload);
-  },
-
-  async delete(id: string) {
-    return apiClient.delete(`/admin/neighborhoods/${id}`);
-  },
-};
 
 // ─── Tags API ────────────────────────────────────────────────────────────────
 

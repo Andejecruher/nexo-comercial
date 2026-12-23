@@ -71,7 +71,7 @@ describe('permission management', () => {
         1,
         [
           { module: 'ai', _count: { _all: 4 } },
-          { module: 'barrios', _count: { _all: 5 } },
+          { module: 'departamentos', _count: { _all: 5 } },
         ],
       ]),
     });
@@ -94,7 +94,7 @@ describe('permission management', () => {
     });
     expect(result.modules).toEqual([
       { module: 'ai', count: 4 },
-      { module: 'barrios', count: 5 },
+      { module: 'departamentos', count: 5 },
     ]);
   });
 

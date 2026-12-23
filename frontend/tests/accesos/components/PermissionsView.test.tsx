@@ -54,10 +54,10 @@ const catalog = vi.mocked(usePermissionsCatalog);
 function mockCatalog(overrides: Partial<ReturnType<typeof usePermissionsCatalog>> = {}) {
   const value = {
     permissions: [permission()],
-    modules: ['ai', 'barrios'],
+    modules: ['ai', 'departamentos'],
     moduleFacets: [
       { module: 'ai', count: 4 },
-      { module: 'barrios', count: 5 },
+      { module: 'departamentos', count: 5 },
     ],
     pagination: { page: 1, limit: 15, total: 83, totalPages: 6 },
     loading: false,
@@ -94,19 +94,21 @@ describe('PermissionsView', () => {
       'true',
     );
     expect(within(tabs).getByRole('tab', { name: 'Canales e IA (4)' })).toBeInTheDocument();
-    expect(within(tabs).getByRole('tab', { name: 'Barrios (5)' })).toBeInTheDocument();
+    expect(within(tabs).getByRole('tab', { name: 'Departamentos (5)' })).toBeInTheDocument();
   });
 
   it('filters the catalog by module when a tab is selected', async () => {
     mockCatalog();
     render(<PermissionsView />);
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Barrios (5)' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Departamentos (5)' }));
 
     await waitFor(() => {
-      expect(catalog).toHaveBeenLastCalledWith(expect.objectContaining({ module: 'barrios' }));
+      expect(catalog).toHaveBeenLastCalledWith(
+        expect.objectContaining({ module: 'departamentos' }),
+      );
     });
-    expect(screen.getByRole('tab', { name: 'Barrios (5)' })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: 'Departamentos (5)' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
