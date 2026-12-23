@@ -132,7 +132,7 @@ export function buildConversationListWhere(
         { name: { contains: token, mode: 'insensitive' } },
         { lastName: { contains: token, mode: 'insensitive' } },
         { phone: { contains: token, mode: 'insensitive' } },
-        { neighborhood: { contains: token, mode: 'insensitive' } },
+        { colonia: { contains: token, mode: 'insensitive' } },
       ];
       if (digits.length >= 3 && digits !== token) {
         citizenMatch.push({ phone: { contains: digits } });
@@ -176,8 +176,9 @@ const CONVERSATION_LIST_INCLUDE = {
       name: true,
       lastName: true,
       email: true,
-      neighborhoodId: true,
-      neighborhood: true,
+      colonia: true,
+      municipio: true,
+      codigoPostal: true,
       createdAt: true,
     },
   },

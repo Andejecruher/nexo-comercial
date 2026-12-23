@@ -31,10 +31,3 @@ export const QUEUE_CONFIG = {
 
 // ─── Ventana de 24h ───────────────────────────────────────────────────────────
 export const WINDOW_24H_SECONDS = 86_400;
-
-// ─── Localización / Municipio ─────────────────────────────────────────────────
-export const CINTALAPA_BOUNDS = {
-  /** Bounding box aproximado del municipio de Cintalapa, Chiapas */
-  lat: { min: 16.3, max: 16.9 },
-  lon: { min: -93.9, max: -93.4 },
-} as const;

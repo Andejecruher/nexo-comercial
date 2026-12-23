@@ -96,7 +96,8 @@ export interface EventDetailResponse {
 export interface InviteEventPayload {
   message: string;
   tagIds?: string[];
-  neighborhoodIds?: string[];
+  asentamientoIds?: string[];
+  codigoPostales?: string[];
 }
 
 export interface InviteEventResponse {

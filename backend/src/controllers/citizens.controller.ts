@@ -11,6 +11,7 @@ import {
 } from '../services/citizens.service';
 import type { TicketService } from '../services/tickets/ticket.service';
 import type { Ticket } from '../services/tickets/ticket.types';
+import { AppError } from '../utils/app-error';
 
 function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : String(value);
@@ -38,6 +39,9 @@ export class CitizensController {
 
   list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+      if ('neighborhoodId' in req.query) {
+        throw AppError.badRequest('Usa asentamientoId o codigoPostal para filtrar por ubicación');
+      }
       const filters = CitizenListFiltersSchema.parse(req.query);
       const result = await this.citizensService.list({
         cursor: req.pagination.cursor,

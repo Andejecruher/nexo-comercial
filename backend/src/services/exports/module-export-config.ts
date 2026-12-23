@@ -1,9 +1,9 @@
-import type { ExportModule, Prisma } from '@prisma/client';
+import type { ExportModule } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../../config/env.config';
 import type { ScopeContext } from '../../types/auth.types';
 import type { PrismaService } from '../prisma.service';
-import { CitizenListFiltersSchema } from '../citizens.service';
+import { citizenAddressWhere, CitizenListFiltersSchema } from '../citizens.service';
 
 const CitizenExportFiltersSchema = z.object(CitizenListFiltersSchema.shape).strict();
 
@@ -58,43 +58,41 @@ function validatedSchema<T extends z.ZodType<Record<string, unknown>>>(schema: T
 }
 
 const citizensConfig: ModuleExportConfig = {
-    module: 'citizens',
-    subfolder: 'citizens',
-    filterSchema: validatedSchema(CitizenExportFiltersSchema),
-    columns: [
-      { header: 'ID', key: 'id', numFmt: '@' },
-      { header: 'Nombre', key: 'name', numFmt: '@' },
-      { header: 'Teléfono', key: 'phone', numFmt: '@' },
-      { header: 'Correo', key: 'email', numFmt: '@' },
-      { header: 'Estatus del cliente potencial', key: 'leadStatus', numFmt: '@' },
-      { header: 'Colonia', key: 'neighborhood', numFmt: '@' },
-      { header: 'Fecha de registro', key: 'createdAt', numFmt: 'dd/mm/yyyy' },
-    ],
-    async fetchPage(prisma, _scope, filters, cursor) {
-      const where: Prisma.CitizenWhereInput = {};
-      if (filters.leadStatus) where.leadStatus = filters.leadStatus as never;
-      if (filters.sourceChannel) where.sourceChannel = filters.sourceChannel as never;
-      if (filters.neighborhoodId) where.neighborhoodId = filters.neighborhoodId as string;
-      if (filters.phone) where.phone = { contains: filters.phone as string };
-      if (filters.search)
-        where.OR = [
-          { name: { contains: filters.search as string, mode: 'insensitive' } },
-          { lastName: { contains: filters.search as string, mode: 'insensitive' } },
-          { email: { contains: filters.search as string, mode: 'insensitive' } },
-        ];
-      if (filters.tagIds)
-        where.citizenTags = { some: { tagId: { in: filters.tagIds as string[] } } };
-      const rows = await prisma.citizen.findMany({ where, ...pageArgs(cursor) });
-      return rows.map((row) => ({
-        id: row.id,
-        name: [row.name, row.lastName].filter(Boolean).join(' '),
-        phone: row.phone,
-        email: row.email,
-        leadStatus: row.leadStatus,
-        neighborhood: row.neighborhood,
-        createdAt: row.createdAt,
-      }));
-    },
+  module: 'citizens',
+  subfolder: 'citizens',
+  filterSchema: validatedSchema(CitizenExportFiltersSchema),
+  columns: [
+    { header: 'ID', key: 'id', numFmt: '@' },
+    { header: 'Nombre', key: 'name', numFmt: '@' },
+    { header: 'Teléfono', key: 'phone', numFmt: '@' },
+    { header: 'Correo', key: 'email', numFmt: '@' },
+    { header: 'Estatus del cliente potencial', key: 'leadStatus', numFmt: '@' },
+    { header: 'Colonia', key: 'colonia', numFmt: '@' },
+    { header: 'Fecha de registro', key: 'createdAt', numFmt: 'dd/mm/yyyy' },
+  ],
+  async fetchPage(prisma, _scope, filters, cursor) {
+    const where = citizenAddressWhere(filters);
+    if (filters.leadStatus) where.leadStatus = filters.leadStatus as never;
+    if (filters.sourceChannel) where.sourceChannel = filters.sourceChannel as never;
+    if (filters.phone) where.phone = { contains: filters.phone as string };
+    if (filters.search)
+      where.OR = [
+        { name: { contains: filters.search as string, mode: 'insensitive' } },
+        { lastName: { contains: filters.search as string, mode: 'insensitive' } },
+        { email: { contains: filters.search as string, mode: 'insensitive' } },
+      ];
+    if (filters.tagIds) where.citizenTags = { some: { tagId: { in: filters.tagIds as string[] } } };
+    const rows = await prisma.citizen.findMany({ where, ...pageArgs(cursor) });
+    return rows.map((row) => ({
+      id: row.id,
+      name: [row.name, row.lastName].filter(Boolean).join(' '),
+      phone: row.phone,
+      email: row.email,
+      leadStatus: row.leadStatus,
+      colonia: row.colonia,
+      createdAt: row.createdAt,
+    }));
+  },
 };
 
 export function resolveExportModule(value: string): ModuleExportConfig {

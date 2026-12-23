@@ -1,23 +1,19 @@
 import { z } from 'zod';
-import type { NeighborhoodRepository } from '../../repositories';
+import type { GeoRepository } from '../../repositories/geo.repository';
+import { neighborhoodMatchKey } from '../../utils/neighborhood-match-key';
 
 const validateNeighborhoodSchema = z.object({
   query: z.string().trim().min(2).max(120),
+  codigoPostal: z
+    .string()
+    .regex(/^[0-9]{5}$/)
+    .optional(),
 });
-
-function normalizeNeighborhood(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-}
 
 export class ValidateNeighborhoodTool {
   readonly key = 'validateNeighborhood';
 
-  constructor(private readonly neighborhoods: NeighborhoodRepository) {}
+  constructor(private readonly geo?: Pick<GeoRepository, 'findExactSettlements'>) {}
 
   async execute(input: unknown): Promise<unknown> {
     const parsed = validateNeighborhoodSchema.safeParse(input);
@@ -25,34 +21,35 @@ export class ValidateNeighborhoodTool {
       return { error: 'INVALID_INPUT', details: parsed.error.issues };
     }
 
-    const { query } = parsed.data;
-    const normalized = normalizeNeighborhood(query);
+    const { query, codigoPostal } = parsed.data;
+    const postalQuery = /^[0-9]{5}$/.test(query);
+    const settlements = await this.geo?.findExactSettlements(
+      postalQuery ? { cp: query } : { matchKey: neighborhoodMatchKey(query), cp: codigoPostal },
+    );
 
-    const exact = await this.neighborhoods.findByNameInsensitiveOrNameLower({
-      name: query,
-      nameLower: normalized,
-    });
-
-    if (exact) {
+    if (settlements?.length === 1) {
+      const [settlement] = settlements;
       return {
         valid: true,
-        neighborhoodId: exact.id,
-        neighborhoodName: exact.name,
+        asentamientoId: settlement.id,
+        colonia: settlement.nombre,
+        codigoPostal: settlement.codigoPostal,
+        estado: settlement.estado.nombre,
+        municipio: settlement.municipio.nombre,
         suggestions: [],
       };
     }
 
-    const suggestions = await this.neighborhoods.listSuggestions({
-      query,
-      normalizedQuery: normalized,
-      limit: 5,
-    });
-
     return {
       valid: false,
-      neighborhoodId: null,
-      neighborhoodName: null,
-      suggestions,
+      asentamientoId: null,
+      suggestions: (settlements ?? []).map((item) => ({
+        asentamientoId: item.id,
+        colonia: item.nombre,
+        codigoPostal: item.codigoPostal,
+        estado: item.estado.nombre,
+        municipio: item.municipio.nombre,
+      })),
     };
   }
 }

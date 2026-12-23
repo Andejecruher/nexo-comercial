@@ -23,7 +23,28 @@ describe('module export configuration', () => {
   });
 
   it('rejects unknown filters for citizens', () => {
-    expect(() => resolveExportModule('citizens').filterSchema.parse({ unknownField: true })).toThrow();
+    expect(() =>
+      resolveExportModule('citizens').filterSchema.parse({ unknownField: true }),
+    ).toThrow();
+  });
+
+  it('filters on SEPOMEX addresses and projects the canonical colony', async () => {
+    const config = resolveExportModule('citizens');
+    const filters = {
+      asentamientoId: '307d46d0-d982-427d-9f7c-2706f85a30b6',
+      codigoPostal: '03400',
+    };
+    const findMany = jest.fn(async () => [
+      { colonia: 'Centro' },
+      { colonia: 'La Candelaria' },
+    ]);
+    const rows = await config.fetchPage(
+      { citizen: { findMany } } as never,
+      { kind: 'admin' },
+      config.filterSchema.parse(filters),
+    );
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: filters }));
+    expect(rows.map((row) => row.colonia)).toEqual(['Centro', 'La Candelaria']);
   });
 
   it('queries citizens without a promoted territorial relation', async () => {

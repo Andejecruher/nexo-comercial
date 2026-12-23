@@ -39,8 +39,9 @@ export interface ConversationListCitizenApi {
   name?: string;
   lastName?: string;
   email?: string;
-  neighborhood?: string;
-  neighborhoodId?: string;
+  colonia?: string | null;
+  municipio?: string | null;
+  codigoPostal?: string | null;
   createdAt?: string;
 }
 
@@ -229,6 +230,8 @@ export interface InboxCitizen {
   name: string;
   phone: string;
   colonia: string;
+  municipio?: string;
+  codigoPostal?: string;
   interests: string[];
   registeredAt: string;
   lastName?: string;
@@ -293,7 +296,9 @@ export function mapConversationToInboxUi(row: ConversationListItemApi): InboxCon
       id: row.citizen.id,
       name: displayName,
       phone: row.citizen.phone,
-      colonia: row.citizen.neighborhood?.trim() || '—',
+      colonia: row.citizen.colonia?.trim() || '—',
+      municipio: row.citizen.municipio ?? undefined,
+      codigoPostal: row.citizen.codigoPostal ?? undefined,
       interests: [],
       registeredAt: row.citizen.createdAt ?? row.createdAt,
       lastName: row.citizen.lastName,

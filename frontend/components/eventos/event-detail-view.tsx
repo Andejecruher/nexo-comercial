@@ -4,6 +4,7 @@ import { AttendanceCheckinPanel } from '@/components/eventos/AttendanceCheckinPa
 import { EventRegistrationsTable } from '@/components/eventos/EventRegistrationsTable';
 import { EventStatsSummary } from '@/components/eventos/EventStatsSummary';
 import { InviteAudienceBuilder } from '@/components/eventos/InviteAudienceBuilder';
+import type { PostalArea } from '@/components/shared/catalogs/PostalAreaPicker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,7 +16,6 @@ import {
   useOperationalStats,
 } from '@/hooks/eventos/useEventAttendance';
 import { useEvents } from '@/hooks/eventos/useEvents';
-import { useNeighborhoods } from '@/hooks/shared/useNeighborhoods';
 import { usePermissions } from '@/hooks/shared/usePermissions';
 import { useTags } from '@/hooks/shared/useTags';
 import { citizensApi, type Citizen } from '@/lib/shared/citizens-api';
@@ -33,7 +33,6 @@ export function EventDetailView({ eventId }: EventDetailViewProps) {
   const { getEvent } = useEvents();
   const attendance = useEventAttendance(eventId);
   const tagsState = useTags({ pageSize: 100 });
-  const neighborhoodsState = useNeighborhoods({ pageSize: 100 });
   const { can } = usePermissions();
   const canWrite = can('eventos.update');
 
@@ -44,7 +43,7 @@ export function EventDetailView({ eventId }: EventDetailViewProps) {
   const [regsLoading, setRegsLoading] = useState(true);
 
   const [inviteTags, setInviteTags] = useState<string[]>([]);
-  const [inviteNeighborhoods, setInviteNeighborhoods] = useState<string[]>([]);
+  const [invitePostalAreas, setInvitePostalAreas] = useState<PostalArea[]>([]);
   const [inviteMessage, setInviteMessage] = useState('');
   const [inviteSending, setInviteSending] = useState(false);
 
@@ -98,10 +97,17 @@ export function EventDetailView({ eventId }: EventDetailViewProps) {
 
   const handleInvite = async () => {
     setInviteSending(true);
+    const asentamientoIds = invitePostalAreas
+      .filter((area) => area.kind === 'asentamientoId')
+      .map((area) => area.id);
+    const codigoPostales = invitePostalAreas
+      .filter((area) => area.kind === 'codigoPostal')
+      .map((area) => area.id);
     const payload = {
       message: inviteMessage.trim(),
       ...(inviteTags.length > 0 ? { tagIds: inviteTags } : {}),
-      ...(inviteNeighborhoods.length > 0 ? { neighborhoodIds: inviteNeighborhoods } : {}),
+      ...(asentamientoIds.length ? { asentamientoIds } : {}),
+      ...(codigoPostales.length ? { codigoPostales } : {}),
     };
     const res = await attendance.invite(payload);
     setInviteSending(false);
@@ -287,12 +293,11 @@ export function EventDetailView({ eventId }: EventDetailViewProps) {
         <TabsContent value="invitaciones" className="mt-0 pb-4 md:pb-6">
           <InviteAudienceBuilder
             tags={tagsState.tags}
-            neighborhoods={neighborhoodsState.neighborhoods}
             selectedTagIds={inviteTags}
-            selectedNeighborhoodIds={inviteNeighborhoods}
+            selectedPostalAreas={invitePostalAreas}
             message={inviteMessage}
             onTagsChange={setInviteTags}
-            onNeighborhoodsChange={setInviteNeighborhoods}
+            onPostalAreasChange={setInvitePostalAreas}
             onMessageChange={setInviteMessage}
             onSend={() => void handleInvite()}
             loading={inviteSending}

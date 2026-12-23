@@ -4,7 +4,24 @@ import { AppError } from '../../utils/app-error';
 import { formatPhoneForMeta } from '../../utils/phone-normalizer';
 
 export const MAX_RECIPIENTS = 2000;
-export const citizenFields = ['name', 'lastName', 'phone', 'email', 'neighborhood'] as const;
+export const citizenFields = [
+  'name',
+  'lastName',
+  'phone',
+  'email',
+  'colonia',
+  'municipio',
+  'codigoPostal',
+] as const;
+type CitizenField = (typeof citizenFields)[number];
+
+export function campaignCitizenVariables(
+  citizen: Record<CitizenField, string | null>,
+): Record<string, string> {
+  return Object.fromEntries(
+    citizenFields.map((field) => [field, citizen[field] ?? '']),
+  );
+}
 const mapping = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('static'), value: z.string().trim().min(1).max(1024) }).strict(),
   z.object({ mode: z.literal('dynamic'), field: z.string().min(1).max(100) }).strict(),

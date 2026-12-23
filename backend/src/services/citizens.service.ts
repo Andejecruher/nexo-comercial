@@ -8,19 +8,29 @@ import {
 } from '@prisma/client';
 import { z } from 'zod';
 import type { CitizenRecord, CitizenRepository, CitizenTagWithTag } from '../repositories';
+import type { CitizenAddressWrite } from '../repositories/citizen.repository';
 import { AppError } from '../utils/app-error';
 import { normalizePhoneForStorage } from '../utils/phone-normalizer';
 
 const sourceChannelValues = ['whatsapp', 'web', 'event', 'referral', 'other'] as const;
 const interestsSchema = z.array(z.string().trim().min(1).max(100)).max(20);
 const queryBooleanSchema = z.enum(['true', 'false']).transform((value) => value === 'true');
+const postalCodeSchema = z.string().regex(/^[0-9]{5}$/);
+
+export const citizenAddressFields = {
+  asentamientoId: z.string().uuid().nullish(),
+  codigoPostal: postalCodeSchema.nullish(),
+  estado: z.string().trim().min(1).max(100).nullish(),
+  municipio: z.string().trim().min(1).max(120).nullish(),
+  colonia: z.string().trim().min(1).max(255).nullish(),
+};
 
 export const CreateCitizenSchema = z.object({
   phone: z.string().trim().min(6).max(30),
   name: z.string().trim().min(1).max(255).optional(),
   lastName: z.string().trim().min(1).max(255).optional(),
   email: z.string().email().optional(),
-  neighborhoodId: z.string().uuid().optional(),
+  ...citizenAddressFields,
   interests: interestsSchema.optional(),
   consentGiven: z.boolean().optional(),
   sourceChannel: z.enum(sourceChannelValues).optional(),
@@ -32,7 +42,7 @@ export const UpdateCitizenSchema = z
     name: z.string().trim().min(1).max(255).nullable().optional(),
     lastName: z.string().trim().min(1).max(255).nullable().optional(),
     email: z.string().email().nullable().optional(),
-    neighborhoodId: z.string().uuid().optional(),
+    ...citizenAddressFields,
     interests: interestsSchema.optional(),
     consentGiven: z.boolean().optional(),
   })
@@ -49,7 +59,8 @@ export const CitizenListFiltersSchema = z.object({
   hasPhone: queryBooleanSchema.optional(),
   leadStatus: z.string().trim().min(1).max(50).optional(),
   sourceChannel: z.string().trim().min(1).max(50).optional(),
-  neighborhoodId: z.string().uuid().optional(),
+  asentamientoId: z.string().uuid().optional(),
+  codigoPostal: postalCodeSchema.optional(),
   tagIds: z
     .union([z.string().uuid(), z.array(z.string().uuid())])
     .transform((v) => (Array.isArray(v) ? v : [v]))
@@ -60,6 +71,14 @@ export const CitizenListFiltersSchema = z.object({
 type CreateCitizenInput = z.infer<typeof CreateCitizenSchema>;
 type UpdateCitizenInput = z.infer<typeof UpdateCitizenSchema>;
 type CitizenListFilters = z.infer<typeof CitizenListFiltersSchema>;
+
+export function citizenAddressWhere(filters: Record<string, unknown>): Prisma.CitizenWhereInput {
+  const { asentamientoId, codigoPostal } = filters;
+  return {
+    ...(typeof asentamientoId === 'string' && asentamientoId ? { asentamientoId } : {}),
+    ...(typeof codigoPostal === 'string' && codigoPostal ? { codigoPostal } : {}),
+  };
+}
 
 export const CitizenBulkTagSchema = z.object({
   citizenIds: z.array(z.string().uuid()).min(1).max(500),
@@ -80,7 +99,11 @@ export type CitizenResponse = {
   consentGiven: boolean;
   consentAt: Date | null | undefined;
   neighborhood: string | undefined;
-  neighborhoodId: string | undefined;
+  asentamientoId?: string;
+  codigoPostal?: string;
+  estado?: string;
+  municipio?: string;
+  colonia?: string;
   interests: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -148,7 +171,7 @@ export class CitizensService {
     limit: number;
     filters: CitizenListFilters;
   }): Promise<CitizenListResult> {
-    const where: Prisma.CitizenWhereInput = {};
+    const where = citizenAddressWhere(params.filters);
 
     if (params.filters.leadStatus !== undefined) {
       where.leadStatus = params.filters.leadStatus as LeadStatus;
@@ -156,10 +179,6 @@ export class CitizensService {
 
     if (params.filters.sourceChannel !== undefined) {
       where.sourceChannel = params.filters.sourceChannel as SourceChannel;
-    }
-
-    if (params.filters.neighborhoodId !== undefined) {
-      where.neighborhoodId = params.filters.neighborhoodId;
     }
 
     if (params.filters.tagIds !== undefined && params.filters.tagIds.length > 0) {
@@ -220,15 +239,7 @@ export class CitizensService {
     const existing = await this.citizens.findByNormalizedPhone(phone);
     if (existing) throw AppError.conflict('Ya existe un ciudadano con ese teléfono');
 
-    let neighborhoodLabel: string | undefined;
-    if (input.neighborhoodId !== undefined) {
-      const neighborhoodName = await this.citizens.findNeighborhoodNameById(input.neighborhoodId);
-      if (!neighborhoodName) {
-        throw AppError.badRequest('El barrio seleccionado no es válido');
-      }
-      neighborhoodLabel = neighborhoodName;
-    }
-
+    const address = await this.resolveAddress(input);
     const sourceChannel: SourceChannel | undefined = input.sourceChannel;
 
     const created = await this.citizens.createCitizen({
@@ -236,8 +247,7 @@ export class CitizensService {
       name: input.name,
       lastName: input.lastName,
       email: input.email,
-      neighborhoodId: input.neighborhoodId,
-      neighborhood: neighborhoodLabel,
+      ...address,
       interests: input.interests ?? [],
       consentGiven: input.consentGiven ?? false,
       sourceChannel,
@@ -253,7 +263,7 @@ export class CitizensService {
   }
 
   async update(id: string, input: UpdateCitizenInput): Promise<CitizenResponse> {
-    const existing = await this.citizens.findByIdMinimal(id);
+    const existing = await this.citizens.findById(id);
     if (!existing) throw AppError.notFound('Ciudadano no encontrado');
 
     if (input.phone !== undefined) {
@@ -268,12 +278,45 @@ export class CitizensService {
       name: input.name,
       lastName: input.lastName,
       email: input.email,
-      neighborhoodId: input.neighborhoodId,
+      ...(await this.resolveAddress(input)),
       interests: input.interests,
       consentGiven: input.consentGiven,
     });
 
     return this.toResponse(updated);
+  }
+
+  async resolveAddress({
+    asentamientoId,
+    codigoPostal,
+    estado,
+    municipio,
+    colonia,
+  }: Pick<UpdateCitizenInput, keyof typeof citizenAddressFields>): Promise<CitizenAddressWrite> {
+    if (asentamientoId) {
+      const settlement = await this.citizens.findSettlementAddress(asentamientoId);
+      if (!settlement) throw AppError.badRequest('El asentamiento seleccionado no es válido');
+      return {
+        asentamientoId,
+        codigoPostal: settlement.codigoPostal,
+        estado: settlement.estado.nombre,
+        municipio: settlement.municipio.nombre,
+        colonia: settlement.nombre,
+      };
+    }
+
+    const hasSnapshot = [codigoPostal, estado, municipio, colonia].some((v) => v !== undefined);
+    if (hasSnapshot || asentamientoId === null) {
+      return {
+        asentamientoId: null,
+        codigoPostal,
+        estado,
+        municipio,
+        colonia,
+      };
+    }
+
+    return {};
   }
 
   async deleteCitizen(id: string): Promise<CitizenResponse> {
@@ -465,8 +508,12 @@ export class CitizensService {
       leadStatus: item.leadStatus,
       consentGiven: item.consentGiven,
       consentAt: item.consentAt ?? undefined,
-      neighborhood: item.neighborhood ?? undefined,
-      neighborhoodId: item.neighborhoodId ?? undefined,
+      neighborhood: item.colonia ?? undefined,
+      asentamientoId: item.asentamientoId ?? undefined,
+      codigoPostal: item.codigoPostal ?? undefined,
+      estado: item.estado ?? undefined,
+      municipio: item.municipio ?? undefined,
+      colonia: item.colonia ?? undefined,
       interests: item.interests ?? [],
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,

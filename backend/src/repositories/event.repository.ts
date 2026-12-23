@@ -1,9 +1,4 @@
-import {
-  EventStatus,
-  EventVisibility,
-  Prisma,
-  RegistrationStatus,
-} from '@prisma/client';
+import { EventStatus, EventVisibility, Prisma, RegistrationStatus } from '@prisma/client';
 import { PrismaService } from '../services/prisma.service';
 import { requireTenantId } from '../database/tenant-context';
 
@@ -123,9 +118,15 @@ export class EventRepository {
     return rows.map((r) => r.citizenId);
   }
 
-  async findCitizenIdsByNeighborhoodIds(neighborhoodIds: string[]): Promise<string[]> {
+  async findCitizenIdsByGeoAreas(geo: {
+    asentamientoIds?: string[];
+    codigoPostales?: string[];
+  }): Promise<string[]> {
+    const areas: Prisma.CitizenWhereInput[] = [];
+    if (geo.asentamientoIds?.length) areas.push({ asentamientoId: { in: geo.asentamientoIds } });
+    if (geo.codigoPostales?.length) areas.push({ codigoPostal: { in: geo.codigoPostales } });
     const rows = await this.prisma.citizen.findMany({
-      where: { neighborhoodId: { in: neighborhoodIds } },
+      where: areas.length ? { OR: areas } : undefined,
       select: { id: true },
     });
     return rows.map((r) => r.id);

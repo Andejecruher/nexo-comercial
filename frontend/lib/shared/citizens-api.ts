@@ -8,7 +8,8 @@ export interface CitizenListQueryParams {
   consentGiven?: boolean;
   hasPhone?: boolean;
   leadStatus?: CitizenLeadStatus;
-  neighborhoodId?: string;
+  asentamientoId?: string;
+  codigoPostal?: string;
   tagIds?: string[];
   cursor?: string;
   limit?: number;
@@ -25,7 +26,11 @@ export interface Citizen {
   consentGiven: boolean;
   consentAt?: string;
   neighborhood?: string;
-  neighborhoodId?: string;
+  asentamientoId?: string | null;
+  codigoPostal?: string | null;
+  estado?: string | null;
+  municipio?: string | null;
+  colonia?: string | null;
   interests: string[];
   createdAt: string;
   updatedAt: string;
@@ -81,7 +86,12 @@ export interface CitizenRecentTicket {
   updatedAt: string;
 }
 
-export interface UpdateCitizenPayload {
+type CitizenAddressPayload = Pick<
+  Citizen,
+  'asentamientoId' | 'codigoPostal' | 'estado' | 'municipio' | 'colonia'
+>;
+
+export interface UpdateCitizenPayload extends CitizenAddressPayload {
   phone?: string;
   name?: string | null;
   lastName?: string | null;
@@ -129,7 +139,8 @@ function createQueryString(params?: CitizenListQueryParams) {
   if (params.consentGiven !== undefined) query.set('consentGiven', String(params.consentGiven));
   if (params.hasPhone !== undefined) query.set('hasPhone', String(params.hasPhone));
   if (params.leadStatus) query.set('leadStatus', params.leadStatus);
-  if (params.neighborhoodId) query.set('neighborhoodId', params.neighborhoodId);
+  if (params.asentamientoId) query.set('asentamientoId', params.asentamientoId);
+  if (params.codigoPostal) query.set('codigoPostal', params.codigoPostal);
   if (params.cursor) query.set('cursor', params.cursor);
   if (params.limit) query.set('limit', String(params.limit));
 
@@ -140,7 +151,7 @@ function createQueryString(params?: CitizenListQueryParams) {
   return query.toString();
 }
 
-export interface CreateCitizenPayload {
+export interface CreateCitizenPayload extends CitizenAddressPayload {
   phone: string;
   name?: string;
   lastName?: string;

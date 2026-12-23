@@ -140,8 +140,6 @@ export class MessageOrchestratorService {
       const citizenAlreadyRegistered = citizenHasCompleteRegistrationProfile({
         name: citizen.name,
         phone: citizen.phone,
-        neighborhoodId: citizen.neighborhoodId,
-        neighborhood: citizen.neighborhood,
       });
 
       await this.handleBotFlow(
@@ -235,8 +233,6 @@ export class MessageOrchestratorService {
     const citizenFullyRegistered = citizenHasCompleteRegistrationProfile({
       name: citizen.name,
       phone: citizen.phone,
-      neighborhoodId: citizen.neighborhoodId,
-      neighborhood: citizen.neighborhood,
     });
     // Guard de atención: métrica cuando el bot queda silenciado pese a que el
     // estado permitiría IA (p. ej. DEPARTMENT_ROUTING por handoff de plataforma).
@@ -491,8 +487,6 @@ export class MessageOrchestratorService {
     const citizenFullyRegistered = citizenHasCompleteRegistrationProfile({
       name: citizen.name,
       phone: citizen.phone,
-      neighborhoodId: citizen.neighborhoodId,
-      neighborhood: citizen.neighborhood,
     });
     // Guard de atención (batch): métrica cuando el bot queda silenciado.
     this.emitBotSkipMetric(conversation.id, flowState, freshCtx ?? ctx);

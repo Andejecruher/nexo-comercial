@@ -336,7 +336,7 @@ describe('PATCH /api/v1/admin/events/:id', () => {
 });
 
 describe('POST /api/v1/admin/events/:id/invite', () => {
-  it('devuelve 400 si falta tagIds y neighborhoodIds', async () => {
+  it('devuelve 400 si falta tagIds y criterios geográficos', async () => {
     const res = await request(app)
       .post(`/api/v1/admin/events/${EVENT_ID}/invite`)
       .set('Authorization', SUPERADMIN)
@@ -364,10 +364,26 @@ describe('POST /api/v1/admin/events/:id/invite', () => {
     const res = await request(app)
       .post(`/api/v1/admin/events/${EVENT_ID}/invite`)
       .set('Authorization', SUPERADMIN)
-      .send({ message: 'Hola vecinos', neighborhoodIds: ['eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'] });
+      .send({ message: 'Hola vecinos', asentamientoIds: ['eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'] });
 
     expect(res.status).toBe(200);
     expect(res.body.result).toEqual({ queued: 5, alreadyInvited: 2 });
+  });
+
+  it('allows SEPOMEX-only invite criteria and forwards both geographic filters', async () => {
+    eventService.invite.mockResolvedValue({ queued: 2, alreadyInvited: 0 });
+    const body = {
+      message: 'Hola vecinos',
+      asentamientoIds: ['eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'],
+      codigoPostales: ['03400'],
+    };
+    const res = await request(app)
+      .post(`/api/v1/admin/events/${EVENT_ID}/invite`)
+      .set('Authorization', SUPERADMIN)
+      .send(body);
+    expect(res.status).toBe(200);
+    expect(eventService.invite).toHaveBeenCalledWith(EVENT_ID, body);
+    expect(res.body.result).toEqual({ queued: 2, alreadyInvited: 0 });
   });
 });
 

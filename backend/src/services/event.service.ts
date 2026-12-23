@@ -111,13 +111,20 @@ export const InviteBodySchema = z
   .object({
     message: z.string().trim().min(1).max(1024),
     tagIds: z.array(z.string().uuid()).min(1).optional(),
-    neighborhoodIds: z.array(z.string().uuid()).min(1).optional(),
+    asentamientoIds: z.array(z.string().uuid()).min(1).optional(),
+    codigoPostales: z
+      .array(z.string().regex(/^[0-9]{5}$/))
+      .min(1)
+      .optional(),
   })
   .refine(
     (d) =>
       (d.tagIds !== undefined && d.tagIds.length > 0) ||
-      (d.neighborhoodIds !== undefined && d.neighborhoodIds.length > 0),
-    { message: 'Debe especificar al menos tagIds o neighborhoodIds para segmentar la invitación' },
+      Boolean(d.asentamientoIds?.length || d.codigoPostales?.length),
+    {
+      message:
+        'Debe especificar al menos tagIds, asentamientoIds o codigoPostales para segmentar la invitación',
+    },
   );
 
 type CreateEventInput = z.infer<typeof CreateEventSchema>;
@@ -283,12 +290,15 @@ export class EventService {
       input.tagIds && input.tagIds.length > 0
         ? await this.events.findCitizenIdsByTagIds(input.tagIds)
         : [];
-    const citizenIdsByNeighborhood =
-      input.neighborhoodIds && input.neighborhoodIds.length > 0
-        ? await this.events.findCitizenIdsByNeighborhoodIds(input.neighborhoodIds)
+    const citizenIdsByGeo =
+      input.asentamientoIds?.length || input.codigoPostales?.length
+        ? await this.events.findCitizenIdsByGeoAreas({
+            asentamientoIds: input.asentamientoIds,
+            codigoPostales: input.codigoPostales,
+          })
         : [];
 
-    const allCitizenIds = [...new Set([...citizenIdsByTag, ...citizenIdsByNeighborhood])];
+    const allCitizenIds = [...new Set([...citizenIdsByTag, ...citizenIdsByGeo])];
     if (allCitizenIds.length === 0) return { queued: 0, alreadyInvited: 0 };
 
     const { registrations: existingRegs, citizens } =

@@ -18,7 +18,7 @@ function citizen(id: string, name: string) {
     phone: '521999888777',
     email: `${name.toLowerCase()}@example.com`,
     leadStatus: 'new',
-    neighborhood: 'Centro',
+    colonia: 'Centro',
     createdAt: new Date('2026-09-07T10:00:00Z'),
   };
 }

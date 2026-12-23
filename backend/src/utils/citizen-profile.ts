@@ -8,8 +8,6 @@
 export function citizenHasCompleteRegistrationProfile(citizen: {
   name: string | null | undefined;
   phone?: string | null | undefined;
-  neighborhoodId?: string | null | undefined;
-  neighborhood?: string | null | undefined;
 }): boolean {
   return !!citizen.name?.trim() && !!citizen.phone?.trim();
 }

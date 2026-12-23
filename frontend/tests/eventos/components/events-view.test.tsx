@@ -32,16 +32,6 @@ vi.mock('@/hooks/eventos/useEvents', () => ({
   }),
 }));
 
-vi.mock('@/components/shared/catalogs/BarrioSelectCombobox', () => ({
-  formatBarrioLabel: (name: string, municipality?: string | null) =>
-    municipality ? `${name}, ${municipality}` : name,
-  BarrioSelectCombobox: ({ id }: { id?: string }) => (
-    <button type="button" id={id}>
-      Barrio / Colonia
-    </button>
-  ),
-}));
-
 vi.mock('@/hooks/shared/usePermissions', () => ({
   usePermissions: () => ({
     can: () => true,

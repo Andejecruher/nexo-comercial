@@ -24,9 +24,23 @@ import { MAX_CAMPAIGN_RECIPIENTS, validateCampaignRows } from '@/lib/shared/camp
 import { CsvAudience, VariableMapping, selectClass } from '@/components/shared/CsvAudienceMapping';
 
 const steps = ['Configuración', 'Audiencia', 'Variables', 'Resumen'];
-const fields = ['name', 'lastName', 'phone', 'email', 'neighborhood'];
+const fields = [
+  'name',
+  'lastName',
+  'phone',
+  'email',
+  'colonia',
+  'municipio',
+  'codigoPostal',
+  'neighborhood',
+] as const;
 function citizenRow(c: Citizen): Row {
-  return Object.fromEntries(fields.map((k) => [k, String(c[k as keyof Citizen] ?? '')]));
+  return Object.fromEntries(
+    fields.map((field) => [
+      field,
+      (field === 'colonia' ? (c.colonia ?? c.neighborhood) : c[field]) ?? '',
+    ]),
+  );
 }
 export function CampaignWizard() {
   const router = useRouter();
@@ -356,7 +370,7 @@ export function CampaignWizard() {
               )}
               <VariableMapping
                 variables={variables}
-                fields={source === 'csv' ? headers : fields}
+                fields={source === 'csv' ? headers : [...fields]}
                 mappings={mappings}
                 onChange={setMappings}
               />

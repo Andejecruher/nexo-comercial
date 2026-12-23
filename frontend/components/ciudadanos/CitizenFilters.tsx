@@ -1,9 +1,6 @@
 'use client';
 
-import {
-  BarrioSelectCombobox,
-  formatBarrioLabel,
-} from '@/components/shared/catalogs/BarrioSelectCombobox';
+import { PostalAreaPicker, type PostalArea } from '@/components/shared/catalogs/PostalAreaPicker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -31,11 +28,12 @@ interface CitizenFiltersProps {
   search: string;
   phone: string;
   leadStatus?: CitizenLeadStatus;
-  neighborhood?: string;
+  asentamientoId?: string;
+  codigoPostal?: string;
   selectedCitizenIds?: string[];
   onSearchChange: (value: string) => void;
   onLeadStatusChange: (value?: CitizenLeadStatus) => void;
-  onNeighborhoodChange: (value?: string) => void;
+  onPostalAreaChange: (area?: PostalArea) => void;
   onClear: () => void;
 }
 
@@ -51,20 +49,21 @@ export function CitizenFilters({
   search,
   phone,
   leadStatus,
-  neighborhood,
+  asentamientoId,
+  codigoPostal,
   selectedCitizenIds = [],
   onSearchChange,
   onLeadStatusChange,
-  onNeighborhoodChange,
+  onPostalAreaChange,
   onClear,
 }: CitizenFiltersProps) {
   const { can } = usePermissions();
-  const [neighborhoodLabel, setNeighborhoodLabel] = useState<string | undefined>();
+  const [postalLabel, setPostalLabel] = useState<PostalArea>();
   const activeFiltersCount =
     (search.trim() ? 1 : 0) +
     (phone.trim() ? 1 : 0) +
     (leadStatus ? 1 : 0) +
-    (neighborhood ? 1 : 0);
+    (asentamientoId || codigoPostal ? 1 : 0);
 
   return (
     <div className="min-w-0 space-y-3">
@@ -78,22 +77,6 @@ export function CitizenFilters({
             placeholder="Buscar por nombre, email o teléfono"
           />
         </div>
-
-        <BarrioSelectCombobox
-          value={neighborhood}
-          selectedLabel={neighborhoodLabel}
-          placeholder="Todos los barrios"
-          noneLabel="Todos los barrios"
-          emptyLabel="No se encontraron barrios"
-          className="min-w-0 grow basis-full sm:basis-48 sm:max-w-64"
-          triggerClassName="h-9 rounded-md"
-          onChange={(option) => {
-            setNeighborhoodLabel(
-              option ? formatBarrioLabel(option.name, option.municipality) : undefined,
-            );
-            onNeighborhoodChange(option?.id);
-          }}
-        />
 
         <Select
           value={leadStatus ?? 'all'}
@@ -139,6 +122,20 @@ export function CitizenFilters({
         )}
       </div>
 
+      <details className="rounded-md border px-3">
+        <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+          Filtrar por código postal o colonia
+        </summary>
+        <div className="pb-3">
+          <PostalAreaPicker
+            onSelect={(area) => {
+              setPostalLabel(area);
+              onPostalAreaChange(area);
+            }}
+          />
+        </div>
+      </details>
+
       {activeFiltersCount > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {search.trim() && <Badge variant="secondary">Búsqueda: {search.trim()}</Badge>}
@@ -149,18 +146,18 @@ export function CitizenFilters({
               {LEAD_STATUS_OPTIONS.find((item) => item.value === leadStatus)?.label ?? leadStatus}
             </Badge>
           )}
-          {neighborhood && (
-            <Badge variant="secondary">Barrio: {neighborhoodLabel ?? 'Seleccionado'}</Badge>
+          {codigoPostal && <Badge variant="secondary">CP: {codigoPostal}</Badge>}
+          {asentamientoId && (
+            <Badge variant="secondary">
+              Colonia: {postalLabel?.id === asentamientoId ? postalLabel.label : 'Seleccionada'}
+            </Badge>
           )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1"
-            onClick={() => {
-              setNeighborhoodLabel(undefined);
-              onClear();
-            }}
-          >
+          {(codigoPostal || asentamientoId) && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => onPostalAreaChange()}>
+              Quitar filtro postal
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" className="gap-1" onClick={onClear}>
             <X className="size-3.5" />
             Limpiar filtros
           </Button>

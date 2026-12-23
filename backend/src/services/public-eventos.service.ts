@@ -154,8 +154,6 @@ export class PublicEventosService {
     const profileComplete = citizenHasCompleteRegistrationProfile({
       name: citizen.name,
       phone: citizen.phone,
-      neighborhoodId: citizen.neighborhoodId,
-      neighborhood: citizen.neighborhood,
     });
 
     return {

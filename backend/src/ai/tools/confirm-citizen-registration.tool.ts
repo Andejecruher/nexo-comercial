@@ -59,8 +59,6 @@ export class ConfirmCitizenRegistrationTool {
     const profileComplete = citizenHasCompleteRegistrationProfile({
       name: citizen.name,
       phone: citizen.phone,
-      neighborhoodId: citizen.neighborhoodId,
-      neighborhood: citizen.neighborhood,
     });
     if (!profileComplete) {
       return {

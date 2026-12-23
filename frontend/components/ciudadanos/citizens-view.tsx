@@ -131,7 +131,8 @@ export function CitizensView() {
                 search: citizensState.filters.search || undefined,
                 phone: citizensState.filters.phone || undefined,
                 leadStatus: citizensState.filters.leadStatus,
-                neighborhoodId: citizensState.filters.neighborhood,
+                asentamientoId: citizensState.filters.asentamientoId,
+                codigoPostal: citizensState.filters.codigoPostal,
               }}
             />
           </div>
@@ -141,11 +142,12 @@ export function CitizensView() {
           search={citizensState.filters.search}
           phone={citizensState.filters.phone}
           leadStatus={citizensState.filters.leadStatus}
-          neighborhood={citizensState.filters.neighborhood}
+          asentamientoId={citizensState.filters.asentamientoId}
+          codigoPostal={citizensState.filters.codigoPostal}
           selectedCitizenIds={citizensState.selectedCitizenIds}
           onSearchChange={citizensState.setSearch}
           onLeadStatusChange={citizensState.setLeadStatus}
-          onNeighborhoodChange={citizensState.setNeighborhood}
+          onPostalAreaChange={citizensState.setPostalArea}
           onClear={citizensState.clearFilters}
         />
 

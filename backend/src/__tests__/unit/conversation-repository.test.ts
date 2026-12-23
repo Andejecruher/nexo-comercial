@@ -495,7 +495,7 @@ describe('ConversationRepository.listWithContext', () => {
               citizen: {
                 OR: expect.arrayContaining([
                   { name: { contains: 'Juan', mode: 'insensitive' } },
-                  { neighborhood: { contains: 'Juan', mode: 'insensitive' } },
+                  { colonia: { contains: 'Juan', mode: 'insensitive' } },
                 ]),
               },
             },
@@ -782,7 +782,7 @@ describe('buildConversationListWhere', () => {
               { name: { contains: 'juan', mode: 'insensitive' } },
               { lastName: { contains: 'juan', mode: 'insensitive' } },
               { phone: { contains: 'juan', mode: 'insensitive' } },
-              { neighborhood: { contains: 'juan', mode: 'insensitive' } },
+              { colonia: { contains: 'juan', mode: 'insensitive' } },
             ],
           },
         },
@@ -792,7 +792,7 @@ describe('buildConversationListWhere', () => {
               { name: { contains: 'centro', mode: 'insensitive' } },
               { lastName: { contains: 'centro', mode: 'insensitive' } },
               { phone: { contains: 'centro', mode: 'insensitive' } },
-              { neighborhood: { contains: 'centro', mode: 'insensitive' } },
+              { colonia: { contains: 'centro', mode: 'insensitive' } },
             ],
           },
         },

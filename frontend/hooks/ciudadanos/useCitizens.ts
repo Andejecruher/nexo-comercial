@@ -9,7 +9,8 @@ interface ParsedFilters {
   search: string;
   phone: string;
   leadStatus?: CitizenLeadStatus;
-  neighborhood?: string;
+  asentamientoId?: string;
+  codigoPostal?: string;
   cursor?: string;
 }
 
@@ -17,7 +18,6 @@ const DEFAULT_PAGE_SIZE = 20;
 
 function parseFilters(searchParams: URLSearchParams): ParsedFilters {
   const leadStatus = searchParams.get('leadStatus') ?? undefined;
-  const neighborhood = searchParams.get('neighborhood') ?? undefined;
   const search = searchParams.get('search') ?? '';
   const phone = searchParams.get('phone') ?? '';
   const cursor = searchParams.get('cursor') ?? undefined;
@@ -25,7 +25,8 @@ function parseFilters(searchParams: URLSearchParams): ParsedFilters {
   return {
     search,
     phone,
-    neighborhood,
+    asentamientoId: searchParams.get('asentamientoId') ?? undefined,
+    codigoPostal: searchParams.get('codigoPostal') ?? undefined,
     leadStatus: leadStatus as CitizenLeadStatus | undefined,
     cursor,
   };
@@ -69,8 +70,11 @@ export function useCitizens() {
       if (merged.leadStatus) next.set('leadStatus', merged.leadStatus);
       else next.delete('leadStatus');
 
-      if (merged.neighborhood) next.set('neighborhood', merged.neighborhood);
-      else next.delete('neighborhood');
+      for (const field of ['asentamientoId', 'codigoPostal'] as const) {
+        const value = merged[field];
+        if (value) next.set(field, value);
+        else next.delete(field);
+      }
 
       const finalCursor = resetCursor ? undefined : merged.cursor;
       if (finalCursor) next.set('cursor', finalCursor);
@@ -89,7 +93,8 @@ export function useCitizens() {
       limit: DEFAULT_PAGE_SIZE,
       cursor: parsedFilters.cursor,
       leadStatus: parsedFilters.leadStatus,
-      neighborhoodId: parsedFilters.neighborhood,
+      asentamientoId: parsedFilters.asentamientoId,
+      codigoPostal: parsedFilters.codigoPostal,
       search: parsedFilters.search.trim() || undefined,
       phone: parsedFilters.phone.trim() || undefined,
     });
@@ -121,7 +126,8 @@ export function useCitizens() {
       search: '',
       phone: '',
       leadStatus: undefined,
-      neighborhood: undefined,
+      asentamientoId: undefined,
+      codigoPostal: undefined,
     });
   }, [setUrlFilters]);
 
@@ -149,10 +155,13 @@ export function useCitizens() {
     [setUrlFilters],
   );
 
-  const setNeighborhood = useCallback(
-    (value?: string) => {
+  const setPostalArea = useCallback(
+    (area?: { kind: 'asentamientoId' | 'codigoPostal'; id: string }) => {
       setCursorHistory([]);
-      setUrlFilters({ neighborhood: value });
+      setUrlFilters({
+        asentamientoId: area?.kind === 'asentamientoId' ? area.id : undefined,
+        codigoPostal: area?.kind === 'codigoPostal' ? area.id : undefined,
+      });
     },
     [setUrlFilters],
   );
@@ -228,7 +237,7 @@ export function useCitizens() {
     setSearch,
     setPhone,
     setLeadStatus,
-    setNeighborhood,
+    setPostalArea,
     clearFilters,
     refresh: fetchCitizens,
 

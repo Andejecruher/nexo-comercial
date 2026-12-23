@@ -2,18 +2,31 @@ import { CreateEventModal } from '@/components/eventos/create-event-modal';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/components/shared/catalogs/BarrioSelectCombobox', () => ({
-  formatBarrioLabel: (name: string, municipality?: string | null) =>
-    municipality ? `${name}, ${municipality}` : name,
-  BarrioSelectCombobox: ({
+vi.mock('@/components/shared/catalogs/PostalAddressLookup', () => ({
+  PostalAddressLookup: ({
     onChange,
-    id,
   }: {
-    id?: string;
-    onChange: (option: { id: string; name: string } | null) => void;
+    onChange: (value: {
+      asentamientoId: string;
+      codigoPostal: string;
+      colonia: string;
+      estado: string;
+      municipio: string;
+    }) => void;
   }) => (
-    <button type="button" id={id} onClick={() => onChange({ id: 'n1', name: 'Centro' })}>
-      Barrio / Colonia
+    <button
+      type="button"
+      onClick={() =>
+        onChange({
+          asentamientoId: 'geo',
+          codigoPostal: '30400',
+          colonia: 'Colonia SEPOMEX',
+          estado: 'Chiapas',
+          municipio: 'Cintalapa',
+        })
+      }
+    >
+      Elegir colonia de prueba
     </button>
   ),
 }));
@@ -48,7 +61,9 @@ describe('CreateEventModal', () => {
     fireEvent.change(screen.getByLabelText('Título'), {
       target: { value: 'Jornada en Centro' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Barrio / Colonia' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Barrio / Colonia' }), {
+      target: { value: 'Centro' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Crear evento' }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
@@ -83,6 +98,26 @@ describe('CreateEventModal', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('usa la colonia SEPOMEX como texto de ubicación sin cambiar el contrato del evento', async () => {
+    const onSubmit = vi.fn().mockResolvedValue({ ok: true });
+    render(
+      <CreateEventModal
+        open
+        onOpenChange={vi.fn()}
+        initialDate={new Date(2026, 4, 10)}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Jornada vecinal' } });
+    fireEvent.click(screen.getByText('Buscar colonia por código postal'));
+    fireEvent.click(screen.getByRole('button', { name: 'Elegir colonia de prueba' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Usar esta colonia' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Crear evento' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ neighborhood: 'Colonia SEPOMEX, Cintalapa' });
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('asentamientoId');
   });
 
   it('puebla el formulario y guarda cambios en modo edición', async () => {

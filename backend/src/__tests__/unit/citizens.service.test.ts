@@ -1,6 +1,11 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { CitizenRepository } from '../../repositories';
-import { CitizenListFiltersSchema, CitizensService } from '../../services/citizens.service';
+import {
+  CitizenListFiltersSchema,
+  CitizensService,
+  CreateCitizenSchema,
+  UpdateCitizenSchema,
+} from '../../services/citizens.service';
 import { runWithTenant } from '../../database/tenant-context';
 
 function makePrismaMock() {
@@ -23,6 +28,16 @@ function makePrismaMock() {
       }),
       findFirst: asyncMock(),
       findMany: asyncMock(),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: object }) => {
+        const current = Object.values(store).find((citizen) => citizen.id === where.id);
+        return Object.assign(current, data);
+      }),
+    },
+    neighborhood: {
+      findUnique: asyncMock<{ name: string } | null>(),
+    },
+    geoAsentamiento: {
+      findUnique: asyncMock(),
     },
     tag: {
       findUnique: asyncMock(),
@@ -53,6 +68,77 @@ const itTenant = (name: string, fn: () => unknown): void => {
 };
 
 describe('CitizensService — unit', () => {
+  itTenant('builds a WHERE clause from SEPOMEX filters and strips the retired barrio filter', async () => {
+    const prisma = makePrismaMock();
+    prisma.citizen.findMany.mockResolvedValue([]);
+    const svc = new CitizensService(new CitizenRepository(prisma as never));
+    const filters = {
+      asentamientoId: '4850e55c-4270-4a13-8ffb-b38df3b65847',
+      codigoPostal: '03400',
+    };
+    const parsed = CitizenListFiltersSchema.parse({
+      ...filters,
+      neighborhoodId: '6a1db9a4-de16-46db-8981-5d38a2e8d680',
+    });
+    expect(parsed).toEqual(filters);
+    await svc.list({
+      cursor: undefined,
+      limit: 20,
+      filters: parsed,
+    });
+    expect(prisma.citizen.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: filters }),
+    );
+  });
+  itTenant('writes canonical SEPOMEX snapshots on create and update', async () => {
+    const prisma = makePrismaMock();
+    const svc = new CitizensService(new CitizenRepository(prisma as never));
+    const asignado = '8e50bb2b-92fd-4581-9eb7-d6ee35de5599';
+    const nuevo = 'd70d54c6-9858-4ee6-93de-9b80e866eee8';
+    prisma.geoAsentamiento.findUnique
+      .mockResolvedValueOnce({
+        codigoPostal: '03400',
+        estado: { nombre: 'Chiapas' },
+        municipio: { nombre: 'Cintalapa' },
+        nombre: 'Centro',
+      })
+      .mockResolvedValueOnce({
+        codigoPostal: '30401',
+        estado: { nombre: 'Chiapas' },
+        municipio: { nombre: 'Jiquipilas' },
+        nombre: 'La Unión',
+      });
+    const created = await svc.create(
+      CreateCitizenSchema.parse({
+        phone: '521234567891',
+        asentamientoId: asignado,
+        colonia: 'No oficial',
+      }),
+    );
+    expect(created).toMatchObject({
+      asentamientoId: asignado,
+      codigoPostal: '03400',
+      estado: 'Chiapas',
+      municipio: 'Cintalapa',
+      colonia: 'Centro',
+      neighborhood: 'Centro',
+    });
+    const updated = await svc.update(
+      created.id,
+      UpdateCitizenSchema.parse({
+        asentamientoId: nuevo,
+        codigoPostal: '00000',
+      }),
+    );
+    expect(updated).toMatchObject({
+      asentamientoId: nuevo,
+      codigoPostal: '30401',
+      municipio: 'Jiquipilas',
+      colonia: 'La Unión',
+      neighborhood: 'La Unión',
+    });
+  });
+
   itTenant('crea un ciudadano normalizando el teléfono', async () => {
     const prisma = makePrismaMock();
     // @ts-ignore

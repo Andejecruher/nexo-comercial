@@ -7,6 +7,7 @@ import { requireTenantId } from '../../database/tenant-context';
 import { AppError } from '../../utils/app-error';
 import {
   CampaignInput,
+  campaignCitizenVariables,
   campaignMediaType,
   citizenFields,
   normalizePhone,
@@ -106,17 +107,15 @@ export class CampaignService {
           lastName: true,
           phone: true,
           email: true,
-          neighborhood: true,
+          colonia: true,
+          municipio: true,
+          codigoPostal: true,
         },
       });
       if (citizens.length !== ids.length)
         throw AppError.badRequest('Hay ciudadanos sin teléfono, consentimiento o inexistentes');
       for (const citizen of citizens)
-        add(
-          Object.fromEntries(citizenFields.map((k) => [k, citizen[k] ?? ''])),
-          citizen.phone!,
-          citizen.id,
-        );
+        add(campaignCitizenVariables(citizen), citizen.phone!, citizen.id);
     } else {
       for (const row of input.audience.rows) {
         if (Object.keys(row).length > 100) throw AppError.badRequest('Máximo 100 columnas');

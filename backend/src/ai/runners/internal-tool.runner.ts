@@ -14,9 +14,10 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
  *  2. Instanciarla e inyectarla en el constructor.
  *  3. Registrarla en `toolMap` con su `key`.
  */
-import { DepartmentRepository, EventRepository, NeighborhoodRepository } from '../../repositories';
+import { DepartmentRepository, EventRepository } from '../../repositories';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
+import { GeoRepository } from '../../repositories/geo.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { AuditService } from '../../services/audit.service';
 import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
@@ -74,12 +75,9 @@ export class InternalToolRunner {
     const departmentRepo = new DepartmentRepository(deps.prisma);
     const getMunicipalInfoTool = new GetMunicipalInfoTool(eventRepo, departmentRepo);
     const getWeeklyEventsTool = new GetWeeklyEventsTool(eventRepo, eventRepo);
-    const neighborhoodRepo = new NeighborhoodRepository(deps.prisma);
-    const validateNeighborhoodTool = new ValidateNeighborhoodTool(neighborhoodRepo);
-    const updateCitizenProfileTool = new UpdateCitizenProfileTool(
-      deps.citizenRepo,
-      neighborhoodRepo,
-    );
+    const geoRepo = new GeoRepository(deps.prisma);
+    const validateNeighborhoodTool = new ValidateNeighborhoodTool(geoRepo);
+    const updateCitizenProfileTool = new UpdateCitizenProfileTool(deps.citizenRepo, geoRepo);
     const confirmCitizenRegistrationTool = new ConfirmCitizenRegistrationTool(
       deps.citizenRepo,
       deps.ticketService,

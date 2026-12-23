@@ -92,10 +92,19 @@ export function CitizenProfile({ citizen }: CitizenProfileProps) {
                 ) : (
                   <></>
                 )}
-                {citizen.neighborhood ? (
+                {(citizen.colonia ??
+                citizen.neighborhood ??
+                citizen.municipio ??
+                citizen.codigoPostal) ? (
                   <span className="inline-flex items-center justify-center gap-1.5 sm:justify-start">
                     <MapPin className="size-3.5" />
-                    {citizen.neighborhood}
+                    {[
+                      citizen.colonia ?? citizen.neighborhood,
+                      citizen.municipio,
+                      citizen.codigoPostal,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 ) : (
                   <></>

@@ -1031,7 +1031,9 @@ export class MessageService {
         lastName: true,
         phone: true,
         email: true,
-        neighborhood: true,
+        colonia: true,
+        municipio: true,
+        codigoPostal: true,
       },
     });
     if (!citizen) throw AppError.notFound('Ciudadano no encontrado');
@@ -1044,6 +1046,7 @@ export class MessageService {
 
     const phone = normalizeContactPhone(citizen.phone);
     if (!phone) throw AppError.badRequest('El teléfono del ciudadano no es válido');
+    const street = citizen.colonia?.trim();
 
     const contact = {
       name: {
@@ -1053,9 +1056,7 @@ export class MessageService {
       },
       phones: [{ phone, type: 'CELL', wa_id: phone }],
       ...(citizen.email?.trim() ? { emails: [{ email: citizen.email.trim(), type: 'WORK' }] } : {}),
-      ...(citizen.neighborhood?.trim()
-        ? { addresses: [{ street: citizen.neighborhood.trim(), type: 'HOME' }] }
-        : {}),
+      ...(street ? { addresses: [{ street, type: 'HOME' }] } : {}),
     };
     const contacts = contactsSchema.parse([contact]);
 

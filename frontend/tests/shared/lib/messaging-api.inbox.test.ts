@@ -44,6 +44,17 @@ function baseRow(overrides: Partial<ConversationListItemApi> = {}): Conversation
 }
 
 describe('mapConversationToInboxUi', () => {
+  it('maps the SEPOMEX colonia and shows a placeholder when it is absent', () => {
+    const citizen = { ...baseRow().citizen, colonia: null };
+    expect(mapConversationToInboxUi(baseRow({ citizen })).citizen.colonia).toBe('—');
+    expect(
+      mapConversationToInboxUi(
+        baseRow({
+          citizen: { ...citizen, colonia: 'Centro', municipio: 'Cintalapa', codigoPostal: '03400' },
+        }),
+      ).citizen,
+    ).toMatchObject({ colonia: 'Centro', municipio: 'Cintalapa', codigoPostal: '03400' });
+  });
   it('mapea último mensaje, estado derivado y responsable del agente', () => {
     const mapped = mapConversationToInboxUi(
       baseRow({

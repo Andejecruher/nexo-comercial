@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import type { CitizenRepository, NeighborhoodRepository } from '../../repositories';
+import type { CitizenRepository } from '../../repositories';
+import type { CitizenAddressWrite } from '../../repositories/citizen.repository';
+import type { GeoRepository } from '../../repositories/geo.repository';
+import { CitizensService } from '../../services/citizens.service';
+import { neighborhoodMatchKey } from '../../utils/neighborhood-match-key';
 import { normalizePhoneForStorage } from '../../utils/phone-normalizer';
 
 const updateCitizenProfileSchema = z
@@ -8,6 +12,10 @@ const updateCitizenProfileSchema = z
     phone: z.string().trim().min(7).max(20).optional(),
     name: z.string().trim().min(2).max(80).optional(),
     neighborhood: z.string().trim().min(2).max(120).optional(),
+    codigoPostal: z
+      .string()
+      .regex(/^[0-9]{5}$/)
+      .optional(),
     email: z.string().trim().email().max(255).optional(),
     interests: z.array(z.string().trim().min(1).max(80)).min(1).max(10).optional(),
   })
@@ -32,15 +40,6 @@ const updateCitizenProfileSchema = z
     }
   });
 
-function normalizeNeighborhood(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-}
-
 function normalizeInterests(interests: string[]): string[] {
   return [
     ...new Set(interests.map((value) => value.trim().toLowerCase().replace(/\s+/g, '_'))),
@@ -52,7 +51,7 @@ export class UpdateCitizenProfileTool {
 
   constructor(
     private readonly citizens: CitizenRepository,
-    private readonly neighborhoods: NeighborhoodRepository,
+    private readonly geo?: Pick<GeoRepository, 'findExactSettlements'>,
   ) {}
 
   async execute(input: unknown): Promise<unknown> {
@@ -73,29 +72,26 @@ export class UpdateCitizenProfileTool {
       return { error: 'CITIZEN_NOT_FOUND' };
     }
 
-    let neighborhoodId: string | undefined;
-    let neighborhoodName: string | null | undefined;
-
+    let address: CitizenAddressWrite = {};
     if (data.neighborhood !== undefined) {
-      const normalizedNeighborhood = normalizeNeighborhood(data.neighborhood);
-      const neighborhood = await this.neighborhoods.findByNameInsensitiveOrNameLower({
-        name: data.neighborhood,
-        nameLower: normalizedNeighborhood,
+      const settlements = await this.geo?.findExactSettlements({
+        matchKey: neighborhoodMatchKey(data.neighborhood),
+        cp: data.codigoPostal,
       });
-
-      if (!neighborhood) {
+      const settlement = settlements?.length === 1 ? settlements[0] : undefined;
+      if (!settlement) {
         return { error: 'INVALID_NEIGHBORHOOD', query: data.neighborhood };
       }
 
-      neighborhoodId = neighborhood.id;
-      neighborhoodName = neighborhood.name;
+      address = await new CitizensService(this.citizens).resolveAddress({
+        asentamientoId: settlement.id,
+      });
     }
 
     const updated = await this.citizens.updateCitizen(citizen.id, {
       name: data.name,
       email: data.email,
-      neighborhoodId,
-      neighborhood: neighborhoodName,
+      ...address,
       interests: data.interests ? normalizeInterests(data.interests) : undefined,
     });
 

@@ -1,22 +1,22 @@
 'use client';
 
+import { PostalAreaPicker, type PostalArea } from '@/components/shared/catalogs/PostalAreaPicker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
-import type { Neighborhood, Tag } from '@/lib/shared/catalog-api';
+import type { Tag } from '@/lib/shared/catalog-api';
 import { Filter, Loader2, Send } from 'lucide-react';
 
 interface InviteAudienceBuilderProps {
   tags: Tag[];
-  neighborhoods: Neighborhood[];
   selectedTagIds: string[];
-  selectedNeighborhoodIds: string[];
+  selectedPostalAreas: PostalArea[];
   message: string;
   onTagsChange: (ids: string[]) => void;
-  onNeighborhoodsChange: (ids: string[]) => void;
+  onPostalAreasChange: (areas: PostalArea[]) => void;
   onMessageChange: (value: string) => void;
   onSend: () => void;
   loading?: boolean;
@@ -25,28 +25,22 @@ interface InviteAudienceBuilderProps {
 
 export function InviteAudienceBuilder({
   tags,
-  neighborhoods,
   selectedTagIds,
-  selectedNeighborhoodIds,
+  selectedPostalAreas,
   message,
   onTagsChange,
-  onNeighborhoodsChange,
+  onPostalAreasChange,
   onMessageChange,
   onSend,
   loading,
   disabled,
 }: InviteAudienceBuilderProps) {
-  const hasSegment = selectedTagIds.length > 0 || selectedNeighborhoodIds.length > 0;
+  const hasSegment = selectedTagIds.length > 0 || selectedPostalAreas.length > 0;
   const canSend = hasSegment && message.trim().length > 0 && !disabled;
 
   const toggleTag = (id: string, checked: boolean) => {
     if (checked) onTagsChange([...selectedTagIds, id]);
     else onTagsChange(selectedTagIds.filter((t) => t !== id));
-  };
-
-  const toggleNeighborhood = (id: string, checked: boolean) => {
-    if (checked) onNeighborhoodsChange([...selectedNeighborhoodIds, id]);
-    else onNeighborhoodsChange(selectedNeighborhoodIds.filter((n) => n !== id));
   };
 
   return (
@@ -56,45 +50,11 @@ export function InviteAudienceBuilder({
         Invitación segmentada (WhatsApp)
       </div>
       <p className="text-xs text-muted-foreground">
-        Elegí al menos un criterio: etiquetas y/o barrios. El backend une ambos conjuntos y encola
-        mensajes al endpoint de invitación existente.
+        Elige etiquetas, colonias o códigos postales. Cada persona que cumpla al menos un criterio
+        recibirá una sola invitación.
       </p>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label>Barrios</Label>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="outline" className="w-full justify-start gap-2" type="button">
-                <Filter className="size-4" />
-                Barrios
-                {selectedNeighborhoodIds.length > 0 && (
-                  <Badge variant="secondary">{selectedNeighborhoodIds.length}</Badge>
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-80 p-3" align="start">
-              <div className="space-y-2 max-h-56 overflow-y-auto">
-                {neighborhoods.length === 0 && (
-                  <p className="text-sm text-muted-foreground">No hay barrios cargados.</p>
-                )}
-                {neighborhoods.map((n) => {
-                  const checked = selectedNeighborhoodIds.includes(n.id);
-                  return (
-                    <label key={n.id} className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={checked}
-                        onCheckedChange={(c) => toggleNeighborhood(n.id, Boolean(c))}
-                      />
-                      <span>{n.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            </PopoverContent>
-          </Popover>
-        </div>
-
         <div className="space-y-2">
           <Label>Etiquetas</Label>
           <Popover>
@@ -129,6 +89,44 @@ export function InviteAudienceBuilder({
           </Popover>
         </div>
       </div>
+
+      <details className="rounded-md border px-3">
+        <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+          Agregar colonia o código postal
+        </summary>
+        <div className="pb-3">
+          <PostalAreaPicker
+            disabled={disabled || loading}
+            onSelect={(area) => {
+              if (
+                !selectedPostalAreas.some((item) => item.kind === area.kind && item.id === area.id)
+              ) {
+                onPostalAreasChange([...selectedPostalAreas, area]);
+              }
+            }}
+          />
+        </div>
+      </details>
+      {selectedPostalAreas.length > 0 && (
+        <ul className="flex flex-wrap gap-2" aria-label="Criterios postales seleccionados">
+          {selectedPostalAreas.map((area) => (
+            <li key={`${area.kind}:${area.id}`}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={disabled || loading}
+                aria-label={`Quitar ${area.kind === 'codigoPostal' ? 'código postal' : 'colonia'} ${area.label}`}
+                onClick={() =>
+                  onPostalAreasChange(selectedPostalAreas.filter((item) => item !== area))
+                }
+              >
+                {area.kind === 'codigoPostal' ? 'CP' : 'Colonia'}: {area.label} ×
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="space-y-2">
         <Label htmlFor="invite-msg">Mensaje *</Label>

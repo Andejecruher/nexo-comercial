@@ -54,7 +54,7 @@ beforeEach(() => {
     setSearch: vi.fn(),
     setPhone: vi.fn(),
     setLeadStatus: vi.fn(),
-    setNeighborhood: vi.fn(),
+    setPostalArea: vi.fn(),
     nextPage: vi.fn(),
     previousPage: vi.fn(),
     firstPage: vi.fn(),

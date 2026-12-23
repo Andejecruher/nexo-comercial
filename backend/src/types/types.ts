@@ -23,7 +23,6 @@ export interface BotSessionData {
   state: BotFsmState;
   name?: string;
   lastName?: string;
-  neighborhoodId?: string;
   interests?: string[];
 }
 

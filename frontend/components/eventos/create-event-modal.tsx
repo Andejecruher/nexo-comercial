@@ -1,9 +1,6 @@
 'use client';
 
-import {
-  BarrioSelectCombobox,
-  formatBarrioLabel,
-} from '@/components/shared/catalogs/BarrioSelectCombobox';
+import { PostalAddressLookup } from '@/components/shared/catalogs/PostalAddressLookup';
 import { Button } from '@/components/ui/button';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
 import {
@@ -25,6 +22,7 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { withDefaultTime } from '@/lib/shared/date-time-picker';
+import type { GeoAddressValue } from '@/lib/shared/geo-api';
 import type {
   CreateEventPayload,
   EventRecord,
@@ -34,7 +32,7 @@ import type {
 } from '@/lib/eventos/events-api';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Loader2 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Controller, type DefaultValues, type Resolver, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 
@@ -68,7 +66,6 @@ export const createEventFormSchema = z
     endsAt: z.date().optional(),
     capacity: z.string(),
     locationName: z.string(),
-    neighborhoodId: z.string(),
     neighborhood: z.string(),
     address: z.string(),
     description: z.string(),
@@ -95,6 +92,41 @@ export type CreateEventFormValues = z.infer<typeof createEventFormSchema>;
 function optional(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+function EventPostalLocation({
+  disabled,
+  onSelect,
+}: {
+  disabled: boolean;
+  onSelect: (colony: string) => void;
+}) {
+  const [value, setValue] = useState<GeoAddressValue | null>(null);
+  return (
+    <details className="rounded-md border px-3 sm:col-span-2">
+      <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+        Buscar colonia por código postal
+      </summary>
+      <div className="space-y-3 pb-3">
+        <PostalAddressLookup value={value} onChange={setValue} disabled={disabled} />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled || !value?.colonia}
+          onClick={() => {
+            if (value?.colonia) {
+              const label = value.municipio
+                ? `${value.colonia}, ${value.municipio}`
+                : value.colonia;
+              onSelect(label.length <= 255 ? label : value.colonia);
+            }
+          }}
+        >
+          Usar esta colonia
+        </Button>
+      </div>
+    </details>
+  );
 }
 
 function toPayload(values: CreateEventFormValues): CreateEventPayload {
@@ -124,7 +156,6 @@ function emptyFormValues(initialDate?: Date): DefaultValues<CreateEventFormValue
     endsAt: undefined,
     capacity: '',
     locationName: '',
-    neighborhoodId: '',
     neighborhood: '',
     address: '',
     description: '',
@@ -141,7 +172,6 @@ function eventToFormValues(event: EventRecord): CreateEventFormValues {
     endsAt: event.endsAt ? new Date(event.endsAt) : undefined,
     capacity: event.capacity !== undefined ? String(event.capacity) : '',
     locationName: event.locationName ?? '',
-    neighborhoodId: '',
     neighborhood: event.neighborhood ?? '',
     address: event.address ?? '',
     description: event.description ?? '',
@@ -173,7 +203,6 @@ export function CreateEventModal({
       defaultValues: eventData ? eventToFormValues(eventData) : emptyFormValues(initialDate),
     });
 
-  const neighborhoodLabel = useWatch({ control, name: 'neighborhood' });
   const visibilityValue = useWatch({ control, name: 'visibility' });
 
   useEffect(() => {
@@ -371,35 +400,24 @@ export function CreateEventModal({
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="create-event-neighborhood">Barrio / Colonia</Label>
-                    <Controller
-                      control={control}
-                      name="neighborhoodId"
-                      render={({ field }) => (
-                        <BarrioSelectCombobox
-                          id="create-event-neighborhood"
-                          value={field.value || null}
-                          selectedLabel={neighborhoodLabel || null}
-                          allowNone
-                          placeholder="Buscar barrio o colonia..."
-                          noneLabel="Sin barrio / colonia"
-                          isDisabled={busy}
-                          triggerClassName="h-9 rounded-md"
-                          onChange={(option) => {
-                            field.onChange(option?.id ?? '');
-                            setValue(
-                              'neighborhood',
-                              option ? formatBarrioLabel(option.name, option.municipality) : '',
-                              { shouldDirty: true },
-                            );
-                          }}
-                        />
-                      )}
+                    <Input
+                      id="create-event-neighborhood"
+                      maxLength={255}
+                      {...register('neighborhood')}
                     />
                   </div>
                   <div className="space-y-2 sm:col-span-2">
                     <Label htmlFor="create-event-address">Dirección completa</Label>
                     <Input id="create-event-address" {...register('address')} />
                   </div>
+                  {open && (
+                    <EventPostalLocation
+                      disabled={busy}
+                      onSelect={(colony) => {
+                        setValue('neighborhood', colony, { shouldDirty: true });
+                      }}
+                    />
+                  )}
                 </div>
               </section>
 

@@ -3,6 +3,7 @@ import { WebhookController } from '../../controllers/webhook.controller';
 import { createIdempotencyMiddleware } from '../../middlewares/idempotency.middleware';
 import {
   buildCampaignPayload,
+  campaignCitizenVariables,
   createCampaignSchema,
   normalizePhone,
   resolveVariables,
@@ -73,6 +74,27 @@ const itTenant = (name: string, fn: () => unknown): void => {
 };
 
 describe('Campaign contract', () => {
+  it('exposes SEPOMEX colonia variables without the legacy neighborhood field', () => {
+    const citizen = {
+      name: 'Ana',
+      lastName: null,
+      phone: '525512345678',
+      email: null,
+      colonia: 'Centro',
+      municipio: 'Cintalapa',
+      codigoPostal: '03400',
+    };
+    expect(campaignCitizenVariables(citizen)).toMatchObject({
+      colonia: 'Centro',
+      municipio: 'Cintalapa',
+      codigoPostal: '03400',
+    });
+    expect(campaignCitizenVariables({ ...citizen, colonia: null })).toMatchObject({
+      colonia: '',
+      municipio: 'Cintalapa',
+      codigoPostal: '03400',
+    });
+  });
   itTenant('orders numeric positions within their components and evaluates mappings', () => {
     const vars = templateVariables(template);
     const values = resolveVariables(
@@ -114,25 +136,28 @@ describe('Campaign contract', () => {
       ).template.components,
     ).toEqual([]);
   });
-  itTenant('rejects unapproved/unsupported templates, missing values, inherited fields and invalid phones', () => {
-    expect(() => templateVariables({ ...template, status: 'PAUSED' })).toThrow();
-    expect(() =>
-      templateVariables({ ...template, components: [{ type: 'HEADER', format: 'LOCATION' }] }),
-    ).toThrow();
-    expect(() =>
-      resolveVariables(
-        [{ key: 'body.1', component: 'body', parameter: '1' }],
-        { 'body.1': { mode: 'dynamic', field: 'toString' } },
-        {},
-      ),
-    ).toThrow();
-    expect(() => normalizePhone('123abc456789')).toThrow();
-    expect(() => normalizePhone('')).toThrow();
-    expect(normalizePhone('+52 (55) 1234-5678')).toBe('5215512345678');
-    expect(normalizePhone('55 1234-5678')).toBe('5215512345678');
-    expect(normalizePhone('5215512345678')).toBe('5215512345678');
-    expect(normalizePhone('34600123456')).toBe('34600123456');
-  });
+  itTenant(
+    'rejects unapproved/unsupported templates, missing values, inherited fields and invalid phones',
+    () => {
+      expect(() => templateVariables({ ...template, status: 'PAUSED' })).toThrow();
+      expect(() =>
+        templateVariables({ ...template, components: [{ type: 'HEADER', format: 'LOCATION' }] }),
+      ).toThrow();
+      expect(() =>
+        resolveVariables(
+          [{ key: 'body.1', component: 'body', parameter: '1' }],
+          { 'body.1': { mode: 'dynamic', field: 'toString' } },
+          {},
+        ),
+      ).toThrow();
+      expect(() => normalizePhone('123abc456789')).toThrow();
+      expect(() => normalizePhone('')).toThrow();
+      expect(normalizePhone('+52 (55) 1234-5678')).toBe('5215512345678');
+      expect(normalizePhone('55 1234-5678')).toBe('5215512345678');
+      expect(normalizePhone('5215512345678')).toBe('5215512345678');
+      expect(normalizePhone('34600123456')).toBe('34600123456');
+    },
+  );
 });
 
 describe('Campaign creation durability', () => {
@@ -146,42 +171,44 @@ describe('Campaign creation durability', () => {
     audience: { source: 'csv', phoneColumn: 'tel', rows: [{ tel: '525512345678' }] },
   });
   afterEach(() => jest.restoreAllMocks());
-  itTenant('commits all rows before enqueue; queue outage leaves a recoverable campaign', async () => {
-    jest.spyOn(TemplateManagementService.prototype, 'config').mockResolvedValue(config as never);
-    jest
-      .spyOn(TemplateManagementService.prototype, 'assertOwnership')
-      .mockResolvedValue({ ...template, components: [{ type: 'BODY', text: 'Hola' }] });
-    let committed = false;
-    const create = jest.fn().mockResolvedValue({});
-    const createMany = jest.fn().mockResolvedValue({ count: 1 });
-    const prisma = {
-      campaign: { findUnique: jest.fn().mockResolvedValue(null) },
-      $transaction: jest.fn(async (fn) => {
-        await fn({ campaign: { create }, campaignRecipient: { createMany } });
-        committed = true;
-      }),
-    };
-    const dispatchCampaign = jest.fn(async () => {
-      expect(committed).toBe(true);
-      throw new Error('queue down');
-    });
-    const result = await new CampaignService(prisma as never, { dispatchCampaign } as never).create(
-      input,
-      id,
-      id,
-    );
-    expect(result.total).toBe(1);
-    expect(createMany).toHaveBeenCalledTimes(1);
-    expect(createMany).toHaveBeenCalledWith({
-      data: [
-        expect.objectContaining({
-          campaignId: expect.any(String),
-          phone: '5215512345678',
+  itTenant(
+    'commits all rows before enqueue; queue outage leaves a recoverable campaign',
+    async () => {
+      jest.spyOn(TemplateManagementService.prototype, 'config').mockResolvedValue(config as never);
+      jest
+        .spyOn(TemplateManagementService.prototype, 'assertOwnership')
+        .mockResolvedValue({ ...template, components: [{ type: 'BODY', text: 'Hola' }] });
+      let committed = false;
+      const create = jest.fn().mockResolvedValue({});
+      const createMany = jest.fn().mockResolvedValue({ count: 1 });
+      const prisma = {
+        campaign: { findUnique: jest.fn().mockResolvedValue(null) },
+        $transaction: jest.fn(async (fn) => {
+          await fn({ campaign: { create }, campaignRecipient: { createMany } });
+          committed = true;
         }),
-      ],
-    });
-    expect(dispatchCampaign).toHaveBeenCalledWith(result.id);
-  });
+      };
+      const dispatchCampaign = jest.fn(async () => {
+        expect(committed).toBe(true);
+        throw new Error('queue down');
+      });
+      const result = await new CampaignService(
+        prisma as never,
+        { dispatchCampaign } as never,
+      ).create(input, id, id);
+      expect(result.total).toBe(1);
+      expect(createMany).toHaveBeenCalledTimes(1);
+      expect(createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({
+            campaignId: expect.any(String),
+            phone: '5215512345678',
+          }),
+        ],
+      });
+      expect(dispatchCampaign).toHaveBeenCalledWith(result.id);
+    },
+  );
   itTenant('normalizes citizen phones before persisting campaign recipients', async () => {
     jest.spyOn(TemplateManagementService.prototype, 'config').mockResolvedValue(config as never);
     jest
@@ -244,14 +271,19 @@ describe('Campaign creation durability', () => {
     await expect(service.create(duplicateInput, id, id)).rejects.toMatchObject({ statusCode: 400 });
     expect(transaction).not.toHaveBeenCalled();
   });
-  itTenant('rejects reuse of an idempotency key with different content before doing external work', async () => {
-    const prisma = {
-      campaign: { findUnique: jest.fn().mockResolvedValue({ requestHash: 'different' }) },
-    };
-    await expect(new CampaignService(prisma as never).create(input, id, id)).rejects.toMatchObject({
-      statusCode: 409,
-    });
-  });
+  itTenant(
+    'rejects reuse of an idempotency key with different content before doing external work',
+    async () => {
+      const prisma = {
+        campaign: { findUnique: jest.fn().mockResolvedValue({ requestHash: 'different' }) },
+      };
+      await expect(
+        new CampaignService(prisma as never).create(input, id, id),
+      ).rejects.toMatchObject({
+        statusCode: 409,
+      });
+    },
+  );
 });
 
 function sqlText(query: unknown): string {
@@ -301,7 +333,13 @@ function workerFixture(options: { claimAttempts?: number | null } = {}) {
     $queryRaw: queryRaw,
     $executeRaw: executeRaw,
   };
-  return { prisma, updateMany, executeRaw, queryRaw, worker: new CampaignWorkerService(prisma as never) };
+  return {
+    prisma,
+    updateMany,
+    executeRaw,
+    queryRaw,
+    worker: new CampaignWorkerService(prisma as never),
+  };
 }
 describe('Campaign worker', () => {
   beforeEach(() => {
@@ -344,16 +382,19 @@ describe('Campaign worker', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
   });
-  itTenant('keeps a timeout uncertain instead of automatically duplicating the message', async () => {
-    jest.spyOn(global, 'fetch').mockRejectedValue(new Error('timeout'));
-    const { worker, updateMany } = workerFixture();
-    await worker.processBatch(id);
-    expect(updateMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        data: { dispatchState: 'uncertain', errorCode: 'NETWORK_OUTCOME_UNKNOWN' },
-      }),
-    );
-  });
+  itTenant(
+    'keeps a timeout uncertain instead of automatically duplicating the message',
+    async () => {
+      jest.spyOn(global, 'fetch').mockRejectedValue(new Error('timeout'));
+      const { worker, updateMany } = workerFixture();
+      await worker.processBatch(id);
+      expect(updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: { dispatchState: 'uncertain', errorCode: 'NETWORK_OUTCOME_UNKNOWN' },
+        }),
+      );
+    },
+  );
   itTenant('reschedules explicit throttling and respects Retry-After', async () => {
     jest.spyOn(global, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: { code: 130429 } }), {
@@ -390,21 +431,24 @@ describe('Campaign webhooks', () => {
     expect(allowedPreviousStatuses('failed')).not.toContain('delivered');
     expect(allowedPreviousStatuses('delivered')).toContain('failed');
   });
-  itTenant('correlates a webhook arriving before the HTTP response using callback and number scope', async () => {
-    jest.spyOn(CampaignMessageService.prototype, 'sync').mockResolvedValue(undefined);
-    const findFirst = jest.fn().mockResolvedValue({ id, campaignId: id });
-    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
-    await new CampaignStatusService({
-      campaignRecipient: { findFirst, updateMany },
-      $executeRaw: jest.fn(),
-    } as never).ingest(body('read') as never);
-    expect(findFirst.mock.calls[0][0].where).toMatchObject({
-      campaign: { phoneNumberId: '12345' },
-      phone: { in: expect.arrayContaining(['525512345678', '5215512345678']) },
-      OR: expect.arrayContaining([expect.objectContaining({ id, messageId: null })]),
-    });
-    expect(updateMany.mock.calls[1][0].data.status).toBe('read');
-  });
+  itTenant(
+    'correlates a webhook arriving before the HTTP response using callback and number scope',
+    async () => {
+      jest.spyOn(CampaignMessageService.prototype, 'sync').mockResolvedValue(undefined);
+      const findFirst = jest.fn().mockResolvedValue({ id, campaignId: id });
+      const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      await new CampaignStatusService({
+        campaignRecipient: { findFirst, updateMany },
+        $executeRaw: jest.fn(),
+      } as never).ingest(body('read') as never);
+      expect(findFirst.mock.calls[0][0].where).toMatchObject({
+        campaign: { phoneNumberId: '12345' },
+        phone: { in: expect.arrayContaining(['525512345678', '5215512345678']) },
+        OR: expect.arrayContaining([expect.objectContaining({ id, messageId: null })]),
+      });
+      expect(updateMany.mock.calls[1][0].data.status).toBe('read');
+    },
+  );
   itTenant('correlates legacy stored phones when Meta returns the 521 format', async () => {
     const findFirst = jest.fn().mockResolvedValue({ id, campaignId: id });
     await new CampaignStatusService({
@@ -418,19 +462,24 @@ describe('Campaign webhooks', () => {
       in: expect.arrayContaining(['5215512345678', '525512345678']),
     });
   });
-  itTenant('does not discard statuses in a mixed batch with duplicate inbound messages', async () => {
-    const payload = body('read');
-    (payload.entry[0].changes[0].value as Record<string, unknown>).messages = [{ id: 'existing' }];
-    const next = jest.fn();
-    const findMany = jest.fn();
-    await createIdempotencyMiddleware({ inboxEvent: { findMany } } as never)(
-      { body: payload } as never,
-      {} as never,
-      next,
-    );
-    expect(next).toHaveBeenCalledTimes(1);
-    expect(findMany).not.toHaveBeenCalled();
-  });
+  itTenant(
+    'does not discard statuses in a mixed batch with duplicate inbound messages',
+    async () => {
+      const payload = body('read');
+      (payload.entry[0].changes[0].value as Record<string, unknown>).messages = [
+        { id: 'existing' },
+      ];
+      const next = jest.fn();
+      const findMany = jest.fn();
+      await createIdempotencyMiddleware({ inboxEvent: { findMany } } as never)(
+        { body: payload } as never,
+        {} as never,
+        next,
+      );
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(findMany).not.toHaveBeenCalled();
+    },
+  );
   itTenant('returns 500 when campaign status persistence fails so Meta retries', async () => {
     const prisma = {
       campaignRecipient: { findFirst: jest.fn().mockRejectedValue(new Error('DB down')) },

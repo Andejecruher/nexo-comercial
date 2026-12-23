@@ -25,8 +25,11 @@ const citizenSelect = {
   leadStatus: true,
   consentGiven: true,
   consentAt: true,
-  neighborhood: true,
-  neighborhoodId: true,
+  asentamientoId: true,
+  codigoPostal: true,
+  estado: true,
+  municipio: true,
+  colonia: true,
   interests: true,
   createdAt: true,
   updatedAt: true,
@@ -41,6 +44,21 @@ const tagSelect = {
 } as const;
 
 export type CitizenRecord = Prisma.CitizenGetPayload<{ select: typeof citizenSelect }>;
+
+export type CitizenAddressWrite = Partial<
+  Pick<Citizen, 'asentamientoId' | 'codigoPostal' | 'estado' | 'municipio' | 'colonia'>
+>;
+
+function addressData(data: CitizenAddressWrite): CitizenAddressWrite {
+  const { asentamientoId, codigoPostal, estado, municipio, colonia } = data;
+  return {
+    ...(asentamientoId !== undefined ? { asentamientoId } : {}),
+    ...(codigoPostal !== undefined ? { codigoPostal } : {}),
+    ...(estado !== undefined ? { estado } : {}),
+    ...(municipio !== undefined ? { municipio } : {}),
+    ...(colonia !== undefined ? { colonia } : {}),
+  };
+}
 
 export type CitizenTagWithTag = Prisma.CitizenTagGetPayload<{
   include: {
@@ -151,17 +169,17 @@ export class CitizenRepository {
     });
   }
 
-  async createCitizen(data: {
-    phone: string;
-    name?: string;
-    lastName?: string;
-    email?: string;
-    neighborhoodId?: string;
-    neighborhood?: string;
-    interests: string[];
-    consentGiven: boolean;
-    sourceChannel?: SourceChannel;
-  }): Promise<CitizenRecord> {
+  async createCitizen(
+    data: {
+      phone: string;
+      name?: string;
+      lastName?: string;
+      email?: string;
+      interests: string[];
+      consentGiven: boolean;
+      sourceChannel?: SourceChannel;
+    } & CitizenAddressWrite,
+  ): Promise<CitizenRecord> {
     return this.prisma.citizen.create({
       data: {
         tenantId: requireTenantId(),
@@ -169,8 +187,7 @@ export class CitizenRepository {
         name: data.name,
         lastName: data.lastName,
         email: data.email,
-        neighborhoodId: data.neighborhoodId,
-        neighborhood: data.neighborhood,
+        ...addressData(data),
         interests: data.interests,
         consentGiven: data.consentGiven,
         ...(data.sourceChannel !== undefined ? { sourceChannel: data.sourceChannel } : {}),
@@ -196,11 +213,9 @@ export class CitizenRepository {
       name?: string | null;
       lastName?: string | null;
       email?: string | null;
-      neighborhoodId?: string;
-      neighborhood?: string | null;
       interests?: string[];
       consentGiven?: boolean;
-    },
+    } & CitizenAddressWrite,
   ): Promise<CitizenRecord> {
     return this.prisma.citizen.update({
       where: { id },
@@ -209,8 +224,7 @@ export class CitizenRepository {
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.lastName !== undefined ? { lastName: data.lastName } : {}),
         ...(data.email !== undefined ? { email: data.email } : {}),
-        ...(data.neighborhoodId !== undefined ? { neighborhoodId: data.neighborhoodId } : {}),
-        ...(data.neighborhood !== undefined ? { neighborhood: data.neighborhood } : {}),
+        ...addressData(data),
         ...(data.interests !== undefined ? { interests: data.interests } : {}),
         ...(data.consentGiven !== undefined ? { consentGiven: data.consentGiven } : {}),
       },
@@ -222,12 +236,16 @@ export class CitizenRepository {
     await this.prisma.citizen.delete({ where: { id } });
   }
 
-  async findNeighborhoodNameById(id: string): Promise<string | null> {
-    const row = await this.prisma.neighborhood.findUnique({
+  findSettlementAddress(id: string) {
+    return this.prisma.geoAsentamiento.findUnique({
       where: { id },
-      select: { name: true },
+      select: {
+        codigoPostal: true,
+        estado: { select: { nombre: true } },
+        municipio: { select: { nombre: true } },
+        nombre: true,
+      },
     });
-    return row?.name ?? null;
   }
 
   async findTagById(tagId: string) {

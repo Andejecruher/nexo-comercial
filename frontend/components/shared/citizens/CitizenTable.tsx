@@ -82,7 +82,7 @@ export function CitizenTable({
               </TableHead>
               <TableHead>Ciudadano</TableHead>
               <TableHead>Teléfono</TableHead>
-              <TableHead>Barrio</TableHead>
+              <TableHead>Colonia</TableHead>
               <TableHead>Estado de seguimiento</TableHead>
               <TableHead>Canal</TableHead>
               <TableHead className="text-right">Acciones</TableHead>
@@ -119,7 +119,14 @@ export function CitizenTable({
                       )}
                     </TableCell>
                     <TableCell className="text-muted-foreground">{citizen.phone}</TableCell>
-                    <TableCell>{citizen.neighborhood ?? '—'}</TableCell>
+                    <TableCell>
+                      {citizen.colonia ?? citizen.neighborhood ?? '—'}
+                      {(citizen.municipio || citizen.codigoPostal) && (
+                        <div className="text-xs text-muted-foreground">
+                          {[citizen.municipio, citizen.codigoPostal].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Badge variant="secondary">{getLeadStatusLabel(citizen.leadStatus)}</Badge>
                     </TableCell>
