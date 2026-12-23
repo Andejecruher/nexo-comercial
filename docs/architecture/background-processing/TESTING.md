@@ -196,3 +196,17 @@ Validación integral con laboratorio aislado y procesos reales. Línea base ante
 ## W5.2
 - Nuevo test `w5-rate-limit-maintenance.postgres.test.ts` (6 tests PASS).
 - Validación: typecheck, typecheck:test, lint (0 errores), build OK; unit 206/1994 PASS (2 skipped); postgres 19/120 PASS (1 skipped); `git diff --check` OK.
+
+## W6.0
+- Regresión integral ejecutada en laboratorio aislado `nexo-w60-lab`.
+- Backend unit: 207/207 suites, 1997/1997 tests PASS (con emulador).
+- Backend postgres: 18/19 suites, 122/123 tests PASS; `realtime-ingress.postgres.test.ts` falló de forma intermitente (2/13) por timing/PubSub en el entorno.
+- Frontend: 111/111 archivos, 675/675 tests PASS.
+- Typecheck/lint/build/format OK; Compose config dev/QA/prod OK; `git diff --check` OK.
+- Benchmark (W6.0-F) no ejecutado.
+
+## W6.0-R2
+- Laboratorio aislado `nexo-w6r2-lab` (PostgreSQL 16 `127.0.0.1:25480`, Pub/Sub `127.0.0.1:28720`, `pg_stat_statements`, 68 migraciones).
+- PostgreSQL completo (`--runInBand`): 3 corridas consecutivas 19/19 suites, 123/123 tests (113,97 s / 102,44 s / 105,45 s). Ejecución paralela 19/19, 123/123 (31,13 s). `realtime-ingress.postgres.test.ts` 5/5 (13/13). Causa de flakiness previa clasificada como ambiental; sin cambios de código ni de configuración de Jest.
+- Benchmark B01/B02: 3 muestras × 60 s por escenario (ver `W6_FINAL_PERFORMANCE_BENCHMARK.md`). B03: 3 tenants × 30 items (90 items), 0 fallos, 0 backlog, 18 ticks, 12,289 s.
+- Regresión focalizada: Prisma validate OK, migrate status 68/68, `git diff --check` OK. Backend unit/frontend no re-ejecutados (sin cambios funcionales; evidencia W6.0 vigente).

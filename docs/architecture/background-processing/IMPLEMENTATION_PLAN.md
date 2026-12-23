@@ -1,6 +1,6 @@
 # Plan por fases · W2-A diseñado, W2-B0/W2-B1 ejecutados
 
-**Estado:** W0/W1/W1.1/W2-A/W2-B0…W2-B8 y W3.0–W3.6 completados en alcance local/versionado. W2 y W3 técnicamente completados (local). W4–W6 no autorizados.
+**Estado:** W0–W6.0 completados en alcance local/versionado. W6.1 reconvertido a cierre documental. W6.2–W6.4 diferidos. No despliegue GCP.
 
 ## 1. Estado de fases
 
@@ -12,9 +12,9 @@
 | W2-B1 | Completada en laboratorio; sin despliegue real | Propiedad realtime única en Docker dev/QA/prod, validación de flags del relay dedicado, puertos health coherentes y gracia Docker 20 s; ver [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md). |
 | W2-B2–B8 | **No autorizados** | Cambios pequeños y verificables de la §2. |
 | W3 · Separar wiring y adaptadores | Completado local/versionado | Activación canónica, lifecycle, señales tempranas, adaptadores por ID, despacho post-commit de media, reconciliación/paginación durables, validación integral y cierre. Ver `W3_FINAL_VALIDATION.md`, `W3_RELEASE_READINESS.md`. |
-| W4 · Coste/señal/métricas | Futuro | Optimizar polling/bulk/relay con mediciones comparables. |
-| W5 · SaaS/equidad ampliada | Futuro | Revisar capabilities/scopes y aislamiento entre tenants. |
-| W6 · Integración/despliegue | Futuro | Smoke Docker/seed/GCP con entorno autorizado. |
+| W4 · Coste/señal/métricas | Completado local/versionado | Baseline, optimización SQL, intervalos, validación experimental, bulk optimization (W4.0–W4.4). |
+| W5 · SaaS/equidad ampliada | Completado local/versionado | Auditoría SaaS, aislamiento, autorización diferida, fairness, retención (W5.0–W5.4). |
+| W6 · Integración/despliegue | Completado en alcance local; GCP diferido | Smoke Docker, benchmark definitivo, cierre documental (W6.0–W6.1). W6.2–W6.4 diferidos. |
 
 ## 2. W2-B dividida en cambios verificables
 

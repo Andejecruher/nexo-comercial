@@ -35,3 +35,10 @@ Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/ea
 - Anomalía documentada: relay dedicado con Pub/Sub caído no completó apagado limpio y salió por timeout (código 1, ~10 s); el trabajo durable se recuperó al volver el broker.
 - Concurrencia/fault injection y benchmark: `W3_CONCURRENCY_VALIDATION.md` y `W3_RUNTIME_BENCHMARK.md`.
 - W5.2: limpieza de rate_limit_counters disponible en `/tasks/cron/cleanup-rate-limits`. Cutoff 24 h, lotes 1000. Owner: worker. Ver `W5_RATE_LIMIT_MAINTENANCE.md`.
+
+## W6.0
+Laboratorio aislado retirado. Stack habitual intacto. Sin cambios operativos aplicados.
+
+## W6.1 (reconvertido)
+
+Despliegue GCP diferido por decisión del proyecto. No se consultaron recursos GCP reales. Guía de reanudación futura en `GCP_DEPLOYMENT_RESUME_GUIDE.md`. Checklist de pendientes en `GCP_DEPLOYMENT_READINESS.md`. Reporte final en `FINAL_PROJECT_REPORT.md`.

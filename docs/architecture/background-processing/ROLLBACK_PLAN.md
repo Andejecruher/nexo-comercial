@@ -126,3 +126,10 @@ Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/ea
 ## W5.2
 - Código funcional modificado: `postgres-rate-limiter.service.ts` (pruneAll), `worker.ts` (cleanupRateLimits), `worker-app.ts` (ruta cron).
 - Rollback: revertir cambios de pruneAll, cleanupRateLimits y ruta cron. Sin migraciones. Reservas WhatsApp no tocadas. Nuevo test `w5-rate-limit-maintenance.postgres.test.ts` eliminable.
+
+## W6.0
+Sin cambios de rollback. Laboratorio aislado retirado sin afectar producción ni stack habitual.
+
+## W6.1 (reconvertido)
+
+Despliegue GCP diferido por decisión del proyecto. Estrategia de rollback documentada en `ROLLBACK_PLAN.md` y `GCP_DEPLOYMENT_READINESS.md` §16. Guía de reanudación en `GCP_DEPLOYMENT_RESUME_GUIDE.md`.

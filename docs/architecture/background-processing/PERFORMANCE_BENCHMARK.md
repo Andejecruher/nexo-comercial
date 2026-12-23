@@ -123,3 +123,16 @@ Experimentos de intervalos e índices en laboratorio aislado `nexo-w43-lab`. Det
 - No se aplicaron cambios permanentes. Realtime/inbox/outbox conservados.
 - W5.1-B2: no se implementó optimización de fairness. Comportamiento actual conservado. Referencias W4 (454/818 SQL/min) no reutilizadas como resultados actuales. Ver `W5_FAIRNESS_BENCHMARK.md`.
 - W5.2: limpieza de rate_limit_counters implementada (cutoff 24 h, lotes 1000). Owner: worker. Impacto: acotado por lote, sin interferencia con consumo normal. Ver `W5_RATE_LIMIT_MAINTENANCE.md`.
+
+## W6.0
+
+Benchmark definitivo no ejecutado en esta sesión (sin `pg_stat_statements` aislado). Ver `W6_FINAL_PERFORMANCE_BENCHMARK.md`. Referencias históricas W0/W4/W5 conservadas; no se atribuyen al código actual.
+
+## W6.0-R2
+
+Benchmark definitivo ejecutado en laboratorio aislado `nexo-w6r2-lab` (PostgreSQL 16 + `pg_stat_statements`, Pub/Sub emulador, 68 migraciones). Detalle en `W6_FINAL_PERFORMANCE_BENCHMARK.md`.
+
+- B01 Worker autónomo (3 × 60 s): mediana **456 SQL/min** (456, 454, 457), SQL acumulado 41,73/47,12/16,45 ms, realtime 122/120/120 SQL/min, RSS ~161 MB.
+- B02 Worker + relay dedicado (3 × 60 s): mediana **814 SQL/min** (820, 813, 814), SQL acumulado 68,90/50,22/25,66 ms, realtime 481/478/478 SQL/min, RSS worker ~161 MB + relay ~128 MB.
+- B03 Carga activa (procesador bulk): 3 tenants × 30 items = 90 items, 0 fallos, 0 backlog, 18 ticks, 12,289 s, 7,32 items/s. Latencias (n=91): p50 6,808 s, p95 12,288 s, p99 12,288 s. Autorización diferida ejercitada por item.
+- Sin nuevas optimizaciones. Sin cambios de intervalos, cuotas ni índices.

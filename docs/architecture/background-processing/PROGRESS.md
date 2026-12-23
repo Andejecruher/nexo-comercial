@@ -138,3 +138,45 @@
 - Documentos creados: `W5_FINAL_VALIDATION.md`, `W5_RELEASE_READINESS.md`.
 - Defectos corregidos: type error en w53 test, admission control en prune, await worker.stop().
 - Próxima autorización requerida: W6.
+
+## Avance W6.0
+
+- **W6.0 · Integración y validación local** — PARCIAL en alcance local/versionado.
+- Laboratorio aislado `nexo-w60-lab` creado y retirado (PostgreSQL 16 `127.0.0.1:25460`, Pub/Sub `127.0.0.1:28690`, 68 migraciones, seed OK).
+- Regresión: backend unit 207/1997 PASS; backend postgres 18/19 (122/123) con 1 suite flaky; frontend 111/675 PASS; Compose config OK; `git diff --check` OK.
+- Benchmark definitivo (W6.0-F) y validación exhaustiva de recuperación/shutdown (W6.0-E) no ejecutados en este bloque.
+- Documentos creados: `W6_LOCAL_INTEGRATION_VALIDATION.md`, `W6_FINAL_PERFORMANCE_BENCHMARK.md`, `W6_RELEASE_GATE.md`.
+- Stack habitual intacto; laboratorio retirado.
+- Próxima acción: solicitar autorización exclusiva para W6.1. No avanzar automáticamente.
+
+## Avance W6.0-R
+
+- **W6.0-R · Cierre de evidencias pendientes** — PARCIAL en alcance local/versionado.
+- R1: reconciliación Git OK (sin commits nuevos, working tree limpio salvo docs).
+- R2: fallo PostgreSQL/PubSub clasificado como ambiental demostrada (concurrencia/timing bajo carga); suites individuales PASS.
+- R3: shutdown/recuperación evidencia reutilizada de W3.5/W5.3.
+- R4: benchmark B01=343 SQL/min, B02=818 SQL/min (1 repetición c/u); B03 no ejecutado.
+- R5: regresión consolidada sin doble contabilización.
+- Documento creado: `W6_LOCAL_VALIDATION_CLOSURE.md`.
+- Laboratorio `nexo-w60r-lab` retirado; stack habitual intacto.
+- Próxima acción: solicitar autorización exclusiva para W6.1 solo si se supera el gate local.
+
+## Avance W6.0-R2
+
+- **W6.0-R2 · Cierre focalizado de pruebas y rendimiento** — COMPLETADO EN ALCANCE LOCAL.
+- Bloque A: PostgreSQL completo estable en `--runInBand`: 3 corridas consecutivas 19/19, 123/123 (102–114 s); paralelo 19/19, 123/123 (31 s). Causa confirmada ambiental (contención/timing). Estrategia reproducible: `pnpm --dir backend test:postgres`. Sin cambios de código ni de configuración de Jest.
+- Bloque B: benchmark definitivo B01 mediana 456 SQL/min (456, 454, 457) ×3; B02 mediana 814 SQL/min (820, 813, 814) ×3. Realtime 120 y 478 SQL/min respectivamente.
+- Bloque C: B03 bulk activo — 3 tenants × 30 items = 90 items, 0 fallos, 0 backlog, 18 ticks, 12,289 s, 7,32 items/s; preflight claim+deferred auth+persistencia exitosa; latencias p50 6,808 s, p95 12,288 s, p99 12,288 s (n=91).
+- Bloque D: shutdown vigente por reutilización justificada (código sin cambios desde checkpoint).
+- Regresión: Prisma validate/migrate status OK (68); `git diff --check` OK. Laboratorio `nexo-w6r2-lab` retirado; stack habitual intacto.
+- Clasificación: W6.0 = COMPLETADO EN ALCANCE LOCAL.
+
+## Avance W6.1 (reconvertido)
+
+- **W6.1 · Cierre documental y diferimiento de despliegue GCP** — COMPLETADO EN ALCANCE LOCAL/VERSIONADO.
+- No se consultaron recursos GCP reales (autorización de proyecto Nexo Comercial no otorgada).
+- Auditoría reconvertida a cierre documental: contraste versionado de `deploy-infrastructure.sh`, `docs/deploy/deploy-gcp.yml`, Dockerfiles, Cloud Tasks, Pub/Sub, activación, variables de entorno, IAM/Scheduler esperados.
+- Documentos creados: `FINAL_PROJECT_REPORT.md`, `GCP_DEPLOYMENT_READINESS.md`, `GCP_DEPLOYMENT_RESUME_GUIDE.md`.
+- Documentos actualizados: `PROGRESS.md`, `IMPLEMENTATION_PLAN.md`, `W6_RELEASE_GATE.md`, `OPERATIONS_RUNBOOK.md`, `ROLLBACK_PLAN.md`.
+- W6.2, W6.3 y W6.4 quedan DIFERIDOS, no cancelados.
+- Clasificación final: Background Processing = COMPLETADO EN ALCANCE LOCAL Y VERSIONADO. Docker = VALIDADO. GCP = DIFERIDO. Producción = CONDICIONAL/PENDIENTE. Autorización comercial = NO OTORGADA.
