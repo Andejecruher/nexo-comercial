@@ -1,7 +1,7 @@
 # W4_QUERY_COST_ANALYSIS.md — Atribución de consultas PostgreSQL (W4.0-E/F)
 
-**Estado:** W4.0 medición local/versionado.  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68.  
+**Estado:** W4.0 medición local/versionado.
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68.
 **Herramienta:** `pg_stat_statements` (solo laboratorio; no se incorpora al proyecto).
 
 ## 1. Metodología

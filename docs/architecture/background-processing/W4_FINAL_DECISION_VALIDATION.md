@@ -1,6 +1,6 @@
 # W4_FINAL_DECISION_VALIDATION.md — Validación final de decisión (W4.3-R)
 
-**Estado:** W4.3-R ejecutado en alcance local/versionado.  
+**Estado:** W4.3-R ejecutado en alcance local/versionado.
 **Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68.
 
 ## 1. Configuraciones realmente ejecutadas

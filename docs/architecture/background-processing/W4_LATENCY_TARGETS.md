@@ -1,6 +1,6 @@
 # W4_LATENCY_TARGETS.md — Objetivos de latencia por responsabilidad (W4.2)
 
-**Estado:** W4.2 ejecutado en alcance local/versionado.  
+**Estado:** W4.2 ejecutado en alcance local/versionado.
 **Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.
 
 ## 1. Propósito

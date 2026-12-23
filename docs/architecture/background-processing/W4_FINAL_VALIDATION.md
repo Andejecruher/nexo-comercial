@@ -1,7 +1,7 @@
 # W4_FINAL_VALIDATION.md — Validación definitiva W4 (W4.4)
 
-**Estado:** W4.4 ejecutado en alcance local/versionado.  
-**Rama:** `develop` · **HEAD inicial:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.  
+**Estado:** W4.4 ejecutado en alcance local/versionado.
+**Rama:** `develop` · **HEAD inicial:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.
 **Migraciones:** 68 (sin cambios).
 
 ## 1. Gate de scheduling bulk

@@ -1,7 +1,7 @@
 # W4_OPTIMIZATION_BACKLOG.md — Backlog priorizado de optimizaciones (W4.0-K)
 
-**Estado:** W4.0 medición + W4.1 ejecutado (sin cambios funcionales; índices experimentales retirados).  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.  
+**Estado:** W4.0 medición + W4.1 ejecutado (sin cambios funcionales; índices experimentales retirados).
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.
 **Actualización W4.1:** los candidatos P1 #1 (realtime), #2 (export), #8 (inbox), #9 (outbox) se contrastaron en PostgreSQL desechable. Resultado: inbox, realtime COUNT y export queued-id recomendables; realtime claim y outbox claim no se usan por el planner en la consulta efectiva. Ver `W4_INDEX_EXPERIMENTS.md`.
 
 **Actualización W4.2:** candidatos de intervalo P1 #3 (campañas 1→2 s), #4 (bulk 1→5 s), #5 (media/delivery 5→10 s), #7 (reconciliador, conservar) evaluados conceptualmente. Ningún default modificado; cambios con compromiso de latencia presentados para autorización. Ver `W4_POLLING_OPTIMIZATION.md`, `W4_LATENCY_TARGETS.md`.

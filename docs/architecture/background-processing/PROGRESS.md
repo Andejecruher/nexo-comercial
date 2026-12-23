@@ -75,6 +75,66 @@
 - Optimización aplicada: bulk polling 1→5 s. Candidatos aplazados documentados.
 - Checkpoint Git local autorizado.
 
-## Próxima acción
+## Avance W5.0
 
-Solicitar autorización específica para aplicar las optimizaciones seleccionadas (intervalos: bulk, campañas, media; índices: inbox, realtime pending/failed, export queued id) antes de iniciar W4.4. No avanzar automáticamente.
+- **W5.0 · Auditoría SaaS, capabilities, scopes y aislamiento multi-tenant** — COMPLETADO en alcance local/versionado (solo lectura). No se implementó fairness, no se modificaron permisos, no se habilitaron capabilities, no se crearon migraciones ni se alteró infraestructura.
+- Documentos creados: `W5_TENANT_ISOLATION_AUDIT.md`, `W5_CAPABILITIES_AND_SCOPES.md`, `W5_FAIRNESS_AUDIT.md`, `W5_AUTHORIZATION_MATRIX.md`, `W5_IMPLEMENTATION_PROPOSAL.md`.
+- Validación: Prisma validate OK; migrate status 68/68; backend/frontend typecheck OK; bulk/tenant/cuota postgres tests PASS; `git diff --check` OK.
+
+## Avance W5.1-A
+
+- **W5.1-A · Validación de aislamiento, autorización y fronteras de confianza** — COMPLETADO en alcance local/versionado (auditoría + documentación; sin cambios de código).
+- Documentos creados: `W5_RAW_SQL_ISOLATION_VALIDATION.md`, `W5_DEFERRED_AUTHORIZATION_VALIDATION.md`, `W5_STORAGE_AND_REALTIME_ISOLATION.md`, `W5_SECURITY_VALIDATION.md`.
+- Validación: Prisma validate OK; migrate status 68/68; backend/frontend typecheck OK; `git diff --check` OK.
+- Próxima acción: solicitar autorización exclusiva para W5.1-B. No avanzar automáticamente.
+
+## Avance W5.1-B1
+
+- **W5.1-B1 · Políticas de suspensión, autorización diferida y validación negativa** — COMPLETADO en alcance local/versionado.
+- Código modificado: tenant-resolver, outbox, campaigns, bulk, exports, tool runner, bulk-scheduling test (await).
+- Documentos creados: `W5_TENANT_SUSPENSION_POLICY.md`, `W5_DEFERRED_AUTHORIZATION_POLICY.md`, `W5_SECURITY_ACCEPTANCE.md`.
+- Validación: typecheck, typecheck:test, lint (0 errores), build, unit 204/1992 PASS, postgres 17/109 PASS, `git diff --check` OK.
+- Próxima acción: solicitar autorización exclusiva para W5.1-B2. No avanzar automáticamente.
+
+## Avance W5.1-B2
+
+- **W5.1-B2 · Validación de seguridad y fairness multi-tenant** — COMPLETADO en alcance local/versionado.
+- B2-A: pruebas negativas S01–S20 ejecutadas con PostgreSQL real. Suspensión y reactivación validadas. Autorización diferida verificada. Nuevo test `w5-b2a-suspension.postgres.test.ts` (5 tests) + `ai-tool-runner-suspension.test.ts` (1 test).
+- B2-B: escenarios F01–F10 ejecutados con tests existentes. Sesgo temporal documentado, sin starvation permanente. Decisión: conservar comportamiento actual (sin optimización).
+- Documentos creados: `W5_SECURITY_ACCEPTANCE_RESULTS.md`, `W5_FAIRNESS_DESIGN.md`, `W5_FAIRNESS_VALIDATION.md`, `W5_FAIRNESS_BENCHMARK.md`.
+- Validación: typecheck, typecheck:test, lint (0 errores), build, unit 206/1994 PASS, postgres 18/114 PASS, `git diff --check` OK.
+- Próxima acción: solicitar autorización exclusiva para W5.2. No avanzar automáticamente.
+
+## Avance W5.2
+
+- **W5.2 · Retención segura, idempotencia y mantenimiento** — COMPLETADO CON IMPLEMENTACIÓN.
+- Implementación: `PostgresRateLimiter.pruneAll()` con cutoff 24 h, reloj de DB, lotes acotados (1000). Integrado en worker como `cleanupRateLimits` (ruta `/tasks/cron/cleanup-rate-limits`).
+- Reservas WhatsApp: no purgadas (todos los estados protegidos).
+- Nuevo test: `w5-rate-limit-maintenance.postgres.test.ts` (6 tests PASS).
+- Documentos creados: `W5_RETENTION_POLICY.md`, `W5_RATE_LIMIT_MAINTENANCE.md`, `W5_RESERVATION_RETENTION_ANALYSIS.md`, `W5_RETENTION_VALIDATION.md`.
+- Validación: typecheck, typecheck:test, lint (0 errores), build, unit 206/1994 PASS, postgres 19/120 PASS, `git diff --check` OK.
+- Próxima acción: solicitar autorización exclusiva para W5.3. No avanzar automáticamente.
+
+## Avance W5.3
+
+- **W5.3 · Validación integral multi-tenant y preparación de liberación** — COMPLETADO en alcance local.
+- Laboratorio aislado creado y retirado (PostgreSQL 16 + Pub/Sub emulador, 68 migraciones, seed OK).
+- Pruebas S11/S12/S14/S15 ejecutables añadidas/validadas.
+- Suspensión, autorización diferida, fairness continua y mantenimiento validados.
+- Docker smoke aislado OK; regresión integral OK.
+- Documentos creados: `W5_INTEGRAL_VALIDATION.md`, `W5_RUNTIME_VALIDATION.md`, `W5_SECURITY_FINAL_GATE.md`, `W5_OPERATIONAL_BENCHMARK.md`.
+- Resultados: backend 207/1997, postgres 19/121, frontend 111/675 (total 2793).
+- Próxima acción: solicitar autorización exclusiva para W5.4. No avanzar automáticamente.
+
+## Avance W5.4
+
+- **W5.4 · Revisión independiente, cierre técnico y checkpoint Git** — COMPLETADO en alcance local/versionado.
+- Revisión independiente del diff desde W4: clasificado por 13 áreas; sin dependencias nuevas, sin migraciones nuevas, schema sin cambios, sin secretos ni artefactos.
+- Autorización diferida: outbox bloqueado por suspensión de tenant (sin actor persistido, limitación residual); IA write tools bloqueados por suspensión (sin revalidación por actor, limitación residual); campaigns/exports/bulk revalidan permisos vigentes.
+- Mantenimiento: `prune`/`pruneAll` acotados a 1000/invocación, reloj PostgreSQL, `assertAdmissionOpen()` añadido; benchmark de 100k interpretado como múltiples invocaciones.
+- Endpoint `/tasks/cron/cleanup-rate-limits`: admission control corregido; Scheduler GCP documentado como pendiente.
+- Fairness: garantías demostradas conservadas; sin universalización.
+- Validación final: Prisma validate/generate/migrate status OK (68); backend typecheck/typecheck:test/lint/build OK; unit 207/1997; postgres 19/121; frontend 111/675; Compose config OK; `git diff --check` OK. Total 2793.
+- Documentos creados: `W5_FINAL_VALIDATION.md`, `W5_RELEASE_READINESS.md`.
+- Defectos corregidos: type error en w53 test, admission control en prune, await worker.stop().
+- Próxima autorización requerida: W6.

@@ -1,6 +1,6 @@
 # W4_WORKLOAD_FIXTURE_RECOVERY.md — Recuperación de fixtures y validación focalizada (W4.3-R)
 
-**Estado:** W4.3-R ejecutado en alcance local/versionado.  
+**Estado:** W4.3-R ejecutado en alcance local/versionado.
 **Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68.
 
 ## 1. Causa raíz de los fixtures inválidos

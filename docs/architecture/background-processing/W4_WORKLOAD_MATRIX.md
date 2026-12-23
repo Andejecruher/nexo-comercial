@@ -1,6 +1,6 @@
 # W4_WORKLOAD_MATRIX.md — Matriz de cargas sintéticas e inventario de intervalos (W4.0-D/H)
 
-**Estado:** W4.0 medición local/versionado.  
+**Estado:** W4.0 medición local/versionado.
 **Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.
 
 ## 1. Escenarios sintéticos definidos (W4.0-D)

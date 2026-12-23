@@ -1,7 +1,7 @@
 # W4_INDEX_EXPERIMENTS.md — Experimentos de índices (W4.1-F)
 
-**Estado:** W4.1 ejecutado en alcance local/versionado.  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68 (sin cambios).  
+**Estado:** W4.1 ejecutado en alcance local/versionado.
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68 (sin cambios).
 **Lab:** PostgreSQL 16 aislado (`postgres:16`), puerto `127.0.0.1:25441`, DB `nexo_w41_bench`, usuario `nexo_w41`. `pg_stat_statements` habilitado. 68 migraciones aplicadas. Stack habitual no modificado. Laboratorio retirado al cierre.
 
 ## 1. Datos sintéticos

@@ -15,3 +15,9 @@
 **Cambios W1:** la reconciliación de atención corre por tenant en ALS; la supresión por claim completado en ventanas correlaciona `tenant_id`; el despacho de bulk/media valida el registro persistido antes de ejecutar en el tenant dueño.
 
 **Estado W1:** no se concedieron permisos, no se habilitó envío comercial, no se cambiaron flags ni se sembraron clientes; el estado efectivo de capacidades comerciales en instalaciones reales no se comprobó. Mantener separación entre ownership del tenant y permisos operativos. Referencias existentes: [seguridad](../../saas/tenant-management/SECURITY_BOUNDARIES.md), [provisión](../../saas/tenant-management/OWNER_PROVISIONING.md) y [matriz por procesador](RESPONSIBILITY_MATRIX.md).
+
+**W5.0:** auditoría de aislamiento documentada en `W5_TENANT_ISOLATION_AUDIT.md`. No se deshabilitó fail-closed ni se concedieron permisos. Garantías raw SQL, suspensión y revocación quedan como riesgos residuales para W5.1.
+
+**W5.1-A:** validación documentada en `W5_RAW_SQL_ISOLATION_VALIDATION.md` y `W5_SECURITY_VALIDATION.md`. No se confirmó defecto de aislamiento en raw SQL por auditoría estática; suspensión y revocación quedan como decisiones pendientes.
+
+**W5.1-B2-A:** validación de seguridad completada. Suspensión, revocación y autorización diferida validadas con PostgreSQL real. Ver `W5_SECURITY_ACCEPTANCE_RESULTS.md`.

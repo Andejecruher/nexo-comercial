@@ -1,7 +1,7 @@
 # W4_OPTIMIZATION_DECISION_GATE.md — Matriz de decisión (W4.3-J)
 
-**Estado:** W4.3 + W4.3-R3. Bulk implementado (polling 1→5 s, cooldown preservado a 1 s). Demás candidatos sin aplicación permanente.  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.  
+**Estado:** W4.3 + W4.3-R3. Bulk implementado (polling 1→5 s, cooldown preservado a 1 s). Demás candidatos sin aplicación permanente.
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.
 **Migraciones:** 68 (sin cambios). **No se aplicaron defaults experimentales ni índices fuera del laboratorio.**
 
 ## 1. Intervalos candidatos (recomendación)

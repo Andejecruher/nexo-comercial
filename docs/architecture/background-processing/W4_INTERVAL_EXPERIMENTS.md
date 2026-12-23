@@ -1,7 +1,7 @@
 # W4_INTERVAL_EXPERIMENTS.md — Experimentos de intervalos (W4.3-C)
 
-**Estado:** W4.3 ejecutado en alcance local/versionado.  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68 (sin cambios).  
+**Estado:** W4.3 ejecutado en alcance local/versionado.
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68 (sin cambios).
 **Laboratorio:** `nexo-w43-lab` (PostgreSQL 16 `127.0.0.1:25450`, Pub/Sub `127.0.0.1:28700`, proyecto `nexo-w43-7c2b`). Stack habitual no modificado.
 
 ## 1. Método

@@ -61,6 +61,8 @@ Evidencia y límites en [W2_B0_B1_VALIDATION.md](W2_B0_B1_VALIDATION.md).
 
 Referencias: [inventario con paths](WORKER_AUDIT.md), [declaraciones por entorno](EXECUTION_MODES.md) y [efectos inciertos](IDEMPOTENCY_AND_RECOVERY.md).
 
+**W5.0:** autorización de trabajos diferidos documentada en `W5_AUTHORIZATION_MATRIX.md`. No se cambió política. Riesgos residuales: campañas/export en curso tras revocación, scope persistido vs permisos vigentes.
+
 
 ## Cambios aplicados en W2-B7
 
@@ -70,3 +72,5 @@ Referencias: [inventario con paths](WORKER_AUDIT.md), [declaraciones por entorno
 - No se modificó IAM real ni se ejecutó infraestructura GCP.
 - La continuidad del relay dedicado en GCP sigue bloqueada por `min-instances=0` + `--cpu-throttling`; se documenta como decisión pendiente (ver W2_B7).
 - W4.2: inventario de activación y matriz de intervalos antes/después documentados en `W4_POLLING_OPTIMIZATION.md` y `W4_LATENCY_TARGETS.md`. Sin cambios de configuración aplicados.
+- W5.1-B2: validación de seguridad y fairness completada. Suspensión, revocación y autorización diferida validadas. Fairness: comportamiento actual conservado (sin optimización). Ver `W5_SECURITY_ACCEPTANCE_RESULTS.md`, `W5_FAIRNESS_DESIGN.md`.
+- W5.2: retención de rate_limit_counters implementada (cutoff 24 h, lotes 1000). Reservas WhatsApp protegidas. Owner: worker (cleanupRateLimits). Ver `W5_RETENTION_POLICY.md`, `W5_RATE_LIMIT_MAINTENANCE.md`.

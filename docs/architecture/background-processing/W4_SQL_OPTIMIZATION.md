@@ -1,7 +1,7 @@
 # W4_SQL_OPTIMIZATION.md — Optimización SQL basada en evidencia (W4.1)
 
-**Estado:** W4.1 ejecutado en alcance local/versionado.  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68 (sin cambios).  
+**Estado:** W4.1 ejecutado en alcance local/versionado.
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68 (sin cambios).
 **Fecha:** 2026-12-22.
 
 ## 1. Alcance y resultado

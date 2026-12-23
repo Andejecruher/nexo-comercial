@@ -1,7 +1,7 @@
 # W4_BASELINE.md — Línea base de rendimiento W4.0 (reposo)
 
-**Estado:** W4.0 en ejecución local/versionado (fase de medición; sin cambios funcionales).  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68.  
+**Estado:** W4.0 en ejecución local/versionado (fase de medición; sin cambios funcionales).
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68.
 **Fecha de medición:** 2026-12-22.
 
 ## 1. Laboratorio (W4.0-A)

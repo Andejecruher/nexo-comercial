@@ -121,3 +121,5 @@ Experimentos de intervalos e índices en laboratorio aislado `nexo-w43-lab`. Det
 - W4.3-R3: bulk polling implementado (1→5 s) con cooldown preservado (1 s). Archivo: `backend/src/services/bulk/bulk-action-worker.service.ts`. Validación: typecheck/test/build OK, 11/11 tests PASS. Ver `W4_BULK_OPTIMIZATION_VALIDATION.md`.
 - Índices (10.000 filas, EXPLAIN ANALYZE): inbox claim buffers 29→23, exec 0,350→0,164 ms; realtime COUNT buffers 78→13 (con VACUUM), exec 1,148→0,707 ms; export discovery buffers 4→3, exec 0,116→0,063 ms.
 - No se aplicaron cambios permanentes. Realtime/inbox/outbox conservados.
+- W5.1-B2: no se implementó optimización de fairness. Comportamiento actual conservado. Referencias W4 (454/818 SQL/min) no reutilizadas como resultados actuales. Ver `W5_FAIRNESS_BENCHMARK.md`.
+- W5.2: limpieza de rate_limit_counters implementada (cutoff 24 h, lotes 1000). Owner: worker. Impacto: acotado por lote, sin interferencia con consumo normal. Ver `W5_RATE_LIMIT_MAINTENANCE.md`.

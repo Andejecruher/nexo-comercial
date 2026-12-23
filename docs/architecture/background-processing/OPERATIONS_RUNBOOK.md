@@ -34,3 +34,4 @@ Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/ea
 - SIGTERM: worker en reposo 29 ms, API 37 ms, relay 21 ms; worker con operación activa 4.414 ms y exit 0; timeout forzado sale 1. Señales repetidas registran `worker.shutdown_signal_ignored`.
 - Anomalía documentada: relay dedicado con Pub/Sub caído no completó apagado limpio y salió por timeout (código 1, ~10 s); el trabajo durable se recuperó al volver el broker.
 - Concurrencia/fault injection y benchmark: `W3_CONCURRENCY_VALIDATION.md` y `W3_RUNTIME_BENCHMARK.md`.
+- W5.2: limpieza de rate_limit_counters disponible en `/tasks/cron/cleanup-rate-limits`. Cutoff 24 h, lotes 1000. Owner: worker. Ver `W5_RATE_LIMIT_MAINTENANCE.md`.

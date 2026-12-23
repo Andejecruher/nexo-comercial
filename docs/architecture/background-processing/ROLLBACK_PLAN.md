@@ -108,3 +108,21 @@ Coordinación de inicialización/ciclo de vida extraída a `backend/src/utils/ea
 - Se modificó código funcional: bulk polling 1→5 s (cooldown preservado a 1 s). Rollback: revertir 2 líneas en `backend/src/services/bulk/bulk-action-worker.service.ts` (restaurar `setTimeout(run, BULK_INTERVAL_MS)`).
 - Sin migraciones, sin cambios de schema.
 - Validación: typecheck, typecheck:test, lint, build OK; tests bulk 11/11 PASS; `git diff --check` OK.
+
+## W5.0
+- No se realizaron cambios funcionales, migraciones ni configuración. Rollback no aplica.
+- Laboratorio aislado retirado (`nexo-w50-lab-pg`). Stack habitual intacto.
+
+## W5.1-A
+- No se realizaron cambios funcionales, migraciones ni configuración. Rollback no aplica.
+
+## W5.1-B1
+- Código funcional modificado. Rollback: revertir cambios de suspensión/autorización en resolver, outbox, campaigns, bulk, exports, tool runner. Sin migraciones.
+
+## W5.1-B2
+- Código funcional: nuevo test `w5-b2a-suspension.postgres.test.ts` y `ai-tool-runner-suspension.test.ts`. Sin cambios de producción adicionales a W5.1-B1.
+- Rollback: eliminar tests nuevos. Sin migraciones. Fairness: sin cambios de código.
+
+## W5.2
+- Código funcional modificado: `postgres-rate-limiter.service.ts` (pruneAll), `worker.ts` (cleanupRateLimits), `worker-app.ts` (ruta cron).
+- Rollback: revertir cambios de pruneAll, cleanupRateLimits y ruta cron. Sin migraciones. Reservas WhatsApp no tocadas. Nuevo test `w5-rate-limit-maintenance.postgres.test.ts` eliminable.

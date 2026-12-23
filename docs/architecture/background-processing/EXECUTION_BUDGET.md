@@ -148,6 +148,7 @@ Medición de línea base en reposo (laboratorio aislado, PostgreSQL 16, Pub/Sub 
 - Media: 37 SQL en 54 ms, señal inmediata 33 ms, recuperación 28 ms.
 - Shutdown/leases: sin cambios; los valores medidos (worker en reposo ~29 ms de apagado) se mantienen coherentes con W3.5.
 - No se fijan SLA numéricos nuevos ni se declara gracia Cloud Run verificada.
+- W5.2: limpieza de rate_limit_counters acotada a 1000 registros por ejecución. Sin impacto en presupuesto de ejecución. Ver `W5_RATE_LIMIT_MAINTENANCE.md`.
 
 ## W4.2
 
@@ -165,3 +166,4 @@ Experimentos ejecutados sin cambios de leases ni timeouts. Intervalos candidatos
 - Relay con ciclo activo salió 22 ms después de liberar el lock; `realtime_relay.stopped:true`.
 - Límite observado: relay con Pub/Sub caído no completó apagado limpio dentro del presupuesto y salió por timeout (código 1, ~10.021 ms). El trabajo durable se recuperó al volver el broker.
 - No se fijan SLA numéricos nuevos ni se declara gracia Cloud Run verificada.
+- W5.2: limpieza de rate_limit_counters acotada a 1000 registros por ejecución. Sin impacto en presupuesto de ejecución. Ver `W5_RATE_LIMIT_MAINTENANCE.md`.

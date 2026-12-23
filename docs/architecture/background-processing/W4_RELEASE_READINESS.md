@@ -1,10 +1,10 @@
 # W4_RELEASE_READINESS.md — Cierre técnico W4 (W4.4)
 
-**Estado:** W4 cerrado en alcance local/versionado.  
-**Rama:** `develop`.  
-**Migraciones:** 68.  
-**Tests:** backend 1992 PASS (2 skipped), frontend 675 PASS.  
-**Optimización aplicada:** bulk polling 1→5 s (cooldown preservado).  
+**Estado:** W4 cerrado en alcance local/versionado.
+**Rama:** `develop`.
+**Migraciones:** 68.
+**Tests:** backend 1992 PASS (2 skipped), frontend 675 PASS.
+**Optimización aplicada:** bulk polling 1→5 s (cooldown preservado).
 **Optimizaciones aplazadas:** campañas, media, export, índices, purgas, cuota.
 
 ## Compatibilidad

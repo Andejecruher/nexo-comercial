@@ -1,6 +1,6 @@
 # W4_SQL_VALIDATION.md — Validación W4.1
 
-**Estado:** W4.1 ejecutado en alcance local/versionado.  
+**Estado:** W4.1 ejecutado en alcance local/versionado.
 **Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68.
 
 ## 1. Cambios de código

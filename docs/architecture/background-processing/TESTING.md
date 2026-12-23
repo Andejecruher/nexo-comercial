@@ -175,3 +175,24 @@ Validación integral con laboratorio aislado y procesos reales. Línea base ante
 - W4.2: no se modificó código funcional ni intervalos; se reutiliza evidencia W4.1/W4.0. Laboratorio aislado en `127.0.0.1:25442`, retirado. Validación: `W4_POLLING_VALIDATION.md`.
 - W4.3: no se modificó código funcional versionado. Laboratorio aislado `nexo-w43-lab` (`127.0.0.1:25450`/`28700`), retirado al cierre. Experimentos: intervalos (5 candidatos + combinado, 3 rep × 60 s) e índices (3 candidatos, EXPLAIN ANALYZE en 10.000 filas). Validación integral re-ejecutada: Prisma validate/generate/migrate status OK (68 migraciones); backend typecheck, lint (0 errores, 1 warning preexistente), build OK; frontend typecheck, lint, format:check OK; Compose config dev/QA/prod OK; `git diff --check` OK. Evidencia: `W4_MIXED_WORKLOAD_VALIDATION.md`, `W4_INTERVAL_EXPERIMENTS.md`, `W4_INDEX_FINAL_EVALUATION.md`, `W4_OPTIMIZATION_DECISION_GATE.md`.
 - W4.3-R3: se modificó código funcional (bulk polling 1→5 s, cooldown preservado). Validación: Prisma validate, typecheck, typecheck:test, lint (0 errores, 1 warning), build OK; tests bulk 11/11 PASS; `git diff --check` OK. Evidencia: `W4_BULK_OPTIMIZATION_VALIDATION.md`.
+
+## W5.0
+- W5.0 (auditoría, sin cambios funcionales): Prisma validate OK; migrate status 68/68; backend/frontend typecheck OK; bulk postgres 3/3 PASS; tenant isolation postgres PASS; conversation-line isolation PASS; whatsapp quota postgres 8/8 PASS; `git diff --check` OK.
+- Laboratorio aislado: PostgreSQL 16 en `127.0.0.1:25499`, migraciones aplicadas, recursos retirados al cierre.
+
+## W5.1-A
+- W5.1-A (auditoría + documentación, sin cambios de código): Prisma validate OK; migrate status 68/68; backend/frontend typecheck OK; `git diff --check` OK.
+- No se ejecutaron suites nuevas; se reutilizó evidencia existente.
+
+## W5.1-B1
+- Código funcional modificado (suspensión + autorización diferida). Validación: typecheck, typecheck:test, lint (0 errores), build OK; unit 204/1992 PASS; postgres 17/109 PASS; `git diff --check` OK.
+- Laboratorio aislado retirado.
+
+## W5.1-B2
+- Pruebas negativas S01–S20 ejecutadas con PostgreSQL real. Nuevo test `w5-b2a-suspension.postgres.test.ts` (5 tests) + `ai-tool-runner-suspension.test.ts` (1 test).
+- Validación: typecheck, typecheck:test, lint (0 errores), build OK; unit 206/1994 PASS (2 skipped); postgres 18/114 PASS (1 skipped); `git diff --check` OK.
+- Fairness: escenarios F01–F10 ejecutados con tests existentes. Comportamiento actual conservado.
+
+## W5.2
+- Nuevo test `w5-rate-limit-maintenance.postgres.test.ts` (6 tests PASS).
+- Validación: typecheck, typecheck:test, lint (0 errores), build OK; unit 206/1994 PASS (2 skipped); postgres 19/120 PASS (1 skipped); `git diff --check` OK.

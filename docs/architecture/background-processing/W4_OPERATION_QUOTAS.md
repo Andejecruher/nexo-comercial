@@ -1,6 +1,6 @@
 # W4_OPERATION_QUOTAS.md — Cuota por operación WhatsApp (W4.2-G/H)
 
-**Estado:** W4.2 ejecutado en alcance local/versionado.  
+**Estado:** W4.2 ejecutado en alcance local/versionado.
 **Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.
 
 ## 1. Inventario de caminos WhatsApp efectivos

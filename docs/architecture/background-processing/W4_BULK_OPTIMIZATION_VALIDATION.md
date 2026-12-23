@@ -1,7 +1,7 @@
 # W4_BULK_OPTIMIZATION_VALIDATION.md — Optimización de bulk (W4.3-R3)
 
-**Estado:** W4.3-R3 ejecutado en alcance local/versionado.  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.  
+**Estado:** W4.3-R3 ejecutado en alcance local/versionado.
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.
 **Migraciones:** 68 (sin cambios).
 
 ## 1. Semántica del intervalo de bulk

@@ -1,25 +1,25 @@
 # W4_MIXED_WORKLOAD_VALIDATION.md — Validación bajo carga mixta (W4.3-B)
 
-**Estado:** W4.3 ejecutado parcialmente en alcance local/versionado.  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.  
+**Estado:** W4.3 ejecutado parcialmente en alcance local/versionado.
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af`.
 **Laboratorio:** `nexo-w43-lab` (PostgreSQL 16 `127.0.0.1:25450`, Pub/Sub `127.0.0.1:28700`).
 
 ## 1. Escenarios definidos (W4.3-B)
 
-1. Reposo.  
-2. Tráfico conversacional normal.  
-3. Ráfagas de inbox/outbox.  
-4. Campaña con destinatarios elegibles.  
-5. Campaña con destinatarios no elegibles temporalmente.  
-6. Campaña `needs_review`.  
-7. Bulk con backlog superior al tamaño de lote.  
-8. Exportaciones concurrentes.  
-9. Media con dispatch inmediato.  
-10. Media sin señal.  
-11. Realtime concurrente.  
-12. Backlog multi-tenant equilibrado.  
-13. Backlog multi-tenant desbalanceado.  
-14. Proveedor simulado lento.  
+1. Reposo.
+2. Tráfico conversacional normal.
+3. Ráfagas de inbox/outbox.
+4. Campaña con destinatarios elegibles.
+5. Campaña con destinatarios no elegibles temporalmente.
+6. Campaña `needs_review`.
+7. Bulk con backlog superior al tamaño de lote.
+8. Exportaciones concurrentes.
+9. Media con dispatch inmediato.
+10. Media sin señal.
+11. Realtime concurrente.
+12. Backlog multi-tenant equilibrado.
+13. Backlog multi-tenant desbalanceado.
+14. Proveedor simulado lento.
 15. Tráfico mixto.
 
 ## 2. Ejecución en esta sesión

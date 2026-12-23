@@ -1,7 +1,7 @@
 # W4_INDEX_FINAL_EVALUATION.md — Validación final de índices (W4.3-D)
 
-**Estado:** W4.3 ejecutado en alcance local/versionado.  
-**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68 (sin cambios).  
+**Estado:** W4.3 ejecutado en alcance local/versionado.
+**Rama:** `develop` · **HEAD:** `ef470eeb164f263dbfe2827ab73f46c6e65747af` · **Migraciones:** 68 (sin cambios).
 **Laboratorio:** PostgreSQL 16 `127.0.0.1:25450`, DB `nexo_w43_bench`, 3 tenants, 10.000 filas por tabla (realtime_outbox_events, inbox_events, outbox_events, export_jobs), `pg_stat_statements` habilitado. Índices creados/eliminados solo en laboratorio (`CREATE/DROP INDEX CONCURRENTLY`); sin migración ni cambio de `schema.prisma`.
 
 ## 1. Reconfirmación de candidatos (schema real)

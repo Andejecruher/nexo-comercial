@@ -84,3 +84,7 @@ Herramientas IA de escritura con resultado incierto no se reejecutan automática
 ## B4-R5
 
 Identidad recuperable de artefactos externos (media/export/GCS/Drive) por tenant + operación + intento, con referencia durable (path/fileId/storageKey). Propietarios obsoletos no sobrescriben el resultado oficial (fencing por claim + precondiciones GCS). Exportaciones inciertas no se reintentan ciegamente. Ver `W2_B4_R5_ARTIFACT_SAFETY_VALIDATION.md`.
+
+## W5.2
+
+Retención de rate_limit_counters implementada (cutoff 24 h, lotes 1000, reloj de DB). Reservas WhatsApp no purgadas. Idempotencia de cuota preservada. Ver `W5_RETENTION_POLICY.md`, `W5_RATE_LIMIT_MAINTENANCE.md`.
