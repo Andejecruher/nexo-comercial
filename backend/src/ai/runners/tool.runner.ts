@@ -4,12 +4,14 @@ import type { FsmRouterV2 } from '../fsm/fsm-router-v2';
 import { TRANSITION_TOOL_KEYS } from '../fsm/fsm-transitions';
 import { AILogger } from '../logging/ai.logger';
 import { PrismaService } from '../../services/prisma.service';
-import { requireTenantId } from '../../database/tenant-context';
+import { getCurrentTenantId, requireTenantId } from '../../database/tenant-context';
 import {
   classifyToolEffect,
   isUncertaintySensitive,
+  isWriteEffect,
   UNCERTAIN_EXTERNAL_EFFECT_CODE,
 } from '../security/tool-effect-classification';
+import { AppError } from '../../utils/app-error';
 import { ExternalToolRunner } from './external-tool.runner';
 import { InternalToolRunner } from './internal-tool.runner';
 
@@ -52,6 +54,20 @@ export class ToolRunner {
     }
 
     const effectClass = classifyToolEffect(tool);
+
+    const currentTenantId = getCurrentTenantId();
+    if (currentTenantId && isWriteEffect(effectClass) && this.prisma) {
+      const tenant =
+        typeof this.prisma.tenant?.findUnique === 'function'
+          ? await this.prisma.tenant.findUnique({
+              where: { id: currentTenantId },
+              select: { status: true },
+            })
+          : null;
+      if (tenant?.status === 'suspended') {
+        throw new AppError('Tenant is suspended', 403, 'TENANT_ACCESS_DENIED');
+      }
+    }
 
     // Guardia de reejecución: si ya existe un resultado incierto previo O una
     // fila running (activa o abandonada) para la misma operación lógica

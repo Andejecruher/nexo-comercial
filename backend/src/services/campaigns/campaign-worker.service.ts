@@ -12,6 +12,7 @@ import type { MetaTemplate } from '../templates/template-management.service';
 import { WhatsAppLineConfigResolver } from '../whatsapp/whatsapp-line-config.resolver';
 import { buildCampaignPayload } from './campaign-contract';
 import { runAsSystem, runWithTenant, requireTenantId } from '../../database/tenant-context';
+import { AuthorizationService } from '../authorization.service';
 import { assertAdmissionOpen } from '../../utils/process-lifecycle';
 import { createStructuredLogger } from '../../utils/structured-logger';
 
@@ -63,12 +64,29 @@ export class CampaignWorkerService {
   private async processCampaign(campaign: {
     id: string;
     tenantId: string;
+    createdBy: string;
     lineId: string;
     phoneNumberId: string;
     templateSnapshot: unknown;
   }): Promise<BackgroundTaskResult> {
     const id = campaign.id;
     const tenantId = campaign.tenantId;
+    const tenant =
+      typeof this.prisma.tenant?.findUnique === 'function'
+        ? await this.prisma.tenant.findUnique({
+            where: { id: tenantId },
+            select: { status: true },
+          })
+        : null;
+    if (tenant?.status === 'suspended') return 'noop';
+    const authz =
+      typeof this.prisma.user?.findUnique === 'function'
+        ? new AuthorizationService(this.prisma)
+        : null;
+    if (authz) {
+      const permissions = await authz.getUserPermissionSlugs(campaign.createdBy);
+      if (!permissions.includes('campanas_whatsapp.create')) return 'noop';
+    }
     // Never replay an HTTP call whose outcome may already exist at Meta.
     await this.prisma.$executeRaw`
       UPDATE campaign_recipients

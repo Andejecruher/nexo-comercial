@@ -148,6 +148,14 @@ export class OutboxProcessorService {
 
     const tenantId = event.tenantId;
     return runWithTenant(tenantId, async () => {
+      const tenant =
+        typeof this.prisma.tenant?.findUnique === 'function'
+          ? await this.prisma.tenant.findUnique({
+              where: { id: tenantId },
+              select: { status: true },
+            })
+          : null;
+      if (tenant?.status === 'suspended') return 'noop';
       const claim = await this.claimOutboxEvent(outboxEventId, event.retryCount);
       if (!claim.claimed) {
         if (claim.active) throw new Error('Outbox event is still being sent');

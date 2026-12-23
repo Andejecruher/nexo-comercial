@@ -15,11 +15,13 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const log = createStructuredLogger('ExportProcessorService');
 
 export class ExportProcessorService {
+  private readonly prisma: PrismaService;
   private readonly jobs: ExportJobService;
   private readonly writer: XlsxExportWriter;
   private readonly storage: GCSFileStorageProvider;
 
   constructor(prisma: PrismaService, storage = new GCSFileStorageProvider()) {
+    this.prisma = prisma;
     this.jobs = new ExportJobService(prisma);
     this.writer = new XlsxExportWriter(prisma);
     this.storage = storage;
@@ -59,6 +61,27 @@ export class ExportProcessorService {
     const job = await runAsSystem(() => this.jobs.getById(id), 'export:load-job');
     if (!job) return 'not_found';
     return runWithTenant(job.tenantId, async (): Promise<'processed' | 'noop'> => {
+      const tenant =
+        typeof this.prisma.tenant?.findUnique === 'function'
+          ? await this.prisma.tenant.findUnique({
+              where: { id: job.tenantId },
+              select: { status: true },
+            })
+          : null;
+      if (tenant?.status === 'suspended') return 'noop';
+      const user =
+        typeof this.prisma.user?.findUnique === 'function'
+          ? await this.prisma.user.findUnique({
+              where: { id: job.requestedByUserId },
+              select: { userRoles: { select: { role: { select: { name: true } } } } },
+            })
+          : null;
+      if (user) {
+        const roleNames = user.userRoles.map((ur) => ur.role.name);
+        if (!roleNames.includes('SUPER_ADMIN') && !roleNames.includes('CAPTURISTA')) {
+          return 'noop';
+        }
+      }
       const claimToken = await this.jobs.claim(id);
       if (!claimToken) return 'noop';
       try {

@@ -108,6 +108,20 @@ async function resolveInner(
         403,
       );
     }
+    const tenant =
+      typeof client.tenant?.findUnique === 'function'
+        ? await client.tenant.findUnique({
+            where: { id: candidate },
+            select: { status: true },
+          })
+        : null;
+    if (tenant?.status === 'suspended') {
+      throw new TenantSecurityError(
+        'Tenant is suspended',
+        'TENANT_ACCESS_DENIED',
+        403,
+      );
+    }
     return {
       tenantId: candidate,
       source: headerTenantId !== null ? 'header' : 'claim',
@@ -128,6 +142,16 @@ async function resolveInner(
     );
   }
   if (memberships.length === 1) {
+    const tenant =
+      typeof client.tenant?.findUnique === 'function'
+        ? await client.tenant.findUnique({
+            where: { id: memberships[0]!.tenantId },
+            select: { status: true },
+          })
+        : null;
+    if (tenant?.status === 'suspended') {
+      throw new TenantSecurityError('Tenant is suspended', 'TENANT_ACCESS_DENIED', 403);
+    }
     return { tenantId: memberships[0]!.tenantId, source: 'membership' };
   }
 

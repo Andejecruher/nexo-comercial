@@ -121,6 +121,22 @@ export class BulkActionWorker {
     );
     for (const item of claimed) {
       await runWithTenant(item.tenantId, async () => {
+        const tenant =
+          typeof this.prisma.tenant?.findUnique === 'function'
+            ? await this.prisma.tenant.findUnique({
+                where: { id: item.tenantId },
+                select: { status: true },
+              })
+            : null;
+        if (tenant?.status === 'suspended') {
+          if (typeof this.prisma.conversationBulkItem?.updateMany === 'function') {
+            await this.prisma.conversationBulkItem.updateMany({
+              where: { id: item.id, status: 'running', claimToken: item.claimToken ?? undefined },
+              data: { status: 'pending', claimToken: null, claimedAt: null },
+            });
+          }
+          return;
+        }
         // Refresh the entire batch lease while progressing through slow domain services.
         await this.prisma.conversationBulkItem.updateMany({
           where: { id: { in: claimed.map((entry) => entry.id) }, status: 'running' },
