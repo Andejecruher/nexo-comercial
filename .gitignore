@@ -52,6 +52,7 @@ pnpm-debug.log*
 Thumbs.db
 
 # Caches
+*.tsbuildinfo
 .cache/
 backend/.tmp/
 .parcel-cache/

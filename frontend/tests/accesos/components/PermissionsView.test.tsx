@@ -77,40 +77,37 @@ describe('PermissionsView', () => {
     catalog.mockReset();
   });
 
-  it('renders the toolbar, backend note and module tabs with facet counts', async () => {
+  it('renders the consolidated module filter, backend note and catalog count', async () => {
     mockCatalog();
     render(<PermissionsView />);
 
     expect(screen.getByRole('heading', { name: 'Administración de permisos' })).toBeInTheDocument();
     expect(screen.getByText(/permisos registrados/)).toHaveTextContent('83 permisos registrados');
+    expect(screen.getByRole('heading', { name: 'Todos los permisos' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Filtrar por módulo' })).toHaveTextContent(
+      'Todos los módulos',
+    );
+    expect(screen.queryByRole('tablist', { name: 'Módulos de permisos' })).not.toBeInTheDocument();
     expect(
       screen.getByText(/no asigna automáticamente la regla de autorización en el backend/i),
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Validación en backend')).toBeChecked();
-
-    const tabs = screen.getByRole('tablist', { name: 'Módulos de permisos' });
-    expect(within(tabs).getByRole('tab', { name: 'General' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(within(tabs).getByRole('tab', { name: 'Canales e IA (4)' })).toBeInTheDocument();
-    expect(within(tabs).getByRole('tab', { name: 'Departamentos (5)' })).toBeInTheDocument();
   });
 
-  it('filters the catalog by module when a tab is selected', async () => {
+  it('filters the catalog by a searchable module selector', async () => {
     mockCatalog();
     render(<PermissionsView />);
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Departamentos (5)' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filtrar por módulo' }));
+    fireEvent.click(await screen.findByRole('option', { name: /Departamentos 5/ }));
 
     await waitFor(() => {
       expect(catalog).toHaveBeenLastCalledWith(
         expect.objectContaining({ module: 'departamentos' }),
       );
     });
-    expect(screen.getByRole('tab', { name: 'Departamentos (5)' })).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(screen.getByRole('combobox', { name: 'Filtrar por módulo' })).toHaveTextContent(
+      'Departamentos',
     );
   });
 
