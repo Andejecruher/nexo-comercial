@@ -62,6 +62,7 @@ type WorkerAppDependencies = {
   syncDeliveryStatus: CronTask;
   processBulkActions: CronTask;
   cleanupExports: CronTask;
+  cleanupRateLimits?: CronTask;
   reconcileCareMode: CronTask;
   reconcileBackgroundTasks: () => Promise<BackgroundTaskReconciliationResult>;
   healthMetadata: Record<string, unknown>;
@@ -167,6 +168,12 @@ export function createWorkerApp(deps: WorkerAppDependencies): Express {
   registerCronRoute(app, '/tasks/cron/cleanup-exports', () =>
     track('cron:cleanup-exports', deps.cleanupExports),
   );
+  if (deps.cleanupRateLimits) {
+    const cleanupRateLimits = deps.cleanupRateLimits;
+    registerCronRoute(app, '/tasks/cron/cleanup-rate-limits', () =>
+      track('cron:cleanup-rate-limits', cleanupRateLimits),
+    );
+  }
   registerCronRoute(app, '/tasks/cron/reconcile-care-mode', () =>
     track('cron:reconcile-care-mode', deps.reconcileCareMode),
   );

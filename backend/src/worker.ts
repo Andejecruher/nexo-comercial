@@ -272,6 +272,7 @@ async function startWorker(): Promise<void> {
       deliveryStatusService.reconcile(DELIVERY_STATUS_CRON_RECONCILE_BATCH_SIZE),
     processBulkActions: () => bulkWorker.tick(BULK_CRON_CHUNK_SIZE),
     cleanupExports: () => exportProcessor.reconcile(EXPORT_RECONCILE_BATCH_SIZE),
+    cleanupRateLimits: () => rateLimiter.pruneAll(24, 1000),
     reconcileCareMode,
     reconcileBackgroundTasks,
     healthMetadata: {

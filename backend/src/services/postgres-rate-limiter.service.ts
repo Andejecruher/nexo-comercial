@@ -7,6 +7,7 @@
  * por lo que es seguro usarlo desde múltiples instancias concurrentes.
  */
 import type { PrismaClient } from '@prisma/client';
+import { assertAdmissionOpen } from '../utils/process-lifecycle';
 
 export class PostgresRateLimiter {
   constructor(private readonly prisma: PrismaClient) {}
@@ -37,14 +38,65 @@ export class PostgresRateLimiter {
 
   /**
    * Purguea buckets viejos de un scope. Devuelve la cantidad de filas borradas.
-   * Programar a diario (ej. en el boot del worker) para evitar acumulación.
+   * Usa el reloj de la base de datos para evitar desfases de reloj.
+   * El cutoff por defecto es 24 h, ampliamente superior a cualquier ventana
+   * de rate limit utilizada (máxima ~15 min).
    */
-  async prune(scope: string, olderThanHours = 24): Promise<number> {
-    const cutoff = new Date(Date.now() - olderThanHours * 3_600_000);
-    const result = await this.prisma.rateLimitCounter.deleteMany({
+  async prune(scope: string, olderThanHours = 24, limit = 1000): Promise<number> {
+    assertAdmissionOpen();
+    const rows = await this.prisma.$queryRaw<Array<{ now: Date }>>`
+      SELECT clock_timestamp() AS now
+    `;
+    const now = rows[0].now;
+    const cutoff = new Date(now.getTime() - olderThanHours * 3_600_000);
+    // Acotar por lote usando una subconsulta para evitar escaneos globales.
+    const candidates = await this.prisma.rateLimitCounter.findMany({
       where: { scope, windowStart: { lt: cutoff } },
+      select: { scope: true, bucketKey: true, windowStart: true },
+      orderBy: { windowStart: 'asc' },
+      take: limit,
     });
-    return result.count;
+    if (candidates.length === 0) return 0;
+    const deleted = await this.prisma.rateLimitCounter.deleteMany({
+      where: {
+        OR: candidates.map((c) => ({
+          scope: c.scope,
+          bucketKey: c.bucketKey,
+          windowStart: c.windowStart,
+        })),
+      },
+    });
+    return deleted.count;
+  }
+
+  /**
+   * Purguea contadores viejos de todos los scopes. Acotado por lote.
+   * Reutiliza el cutoff de 24 h. Idempotente y seguro para ejecución concurrente.
+   */
+  async pruneAll(olderThanHours = 24, limit = 1000): Promise<number> {
+    assertAdmissionOpen();
+    const rows = await this.prisma.$queryRaw<Array<{ now: Date }>>`
+      SELECT clock_timestamp() AS now
+    `;
+    const now = rows[0].now;
+    const cutoff = new Date(now.getTime() - olderThanHours * 3_600_000);
+    const candidates = await this.prisma.rateLimitCounter.findMany({
+      where: { windowStart: { lt: cutoff } },
+      select: { scope: true, bucketKey: true, windowStart: true },
+      orderBy: { windowStart: 'asc' },
+      take: limit,
+    });
+    if (candidates.length === 0) return 0;
+    const deleted = await this.prisma.rateLimitCounter.deleteMany({
+      where: {
+        OR: candidates.map((c) => ({
+          scope: c.scope,
+          bucketKey: c.bucketKey,
+          windowStart: c.windowStart,
+        })),
+      },
+    });
+    return deleted.count;
   }
 
   private windowStart(windowSeconds: number): Date {
