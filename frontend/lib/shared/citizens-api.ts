@@ -204,7 +204,12 @@ export interface CreateCitizenPayload extends CitizenAddressPayload {
   phone: string;
   name?: string;
   lastName?: string;
+  email?: string;
   sourceChannel?: string;
+  crmStage?: CitizenCrmStage;
+  assignedUserId?: string | null;
+  consentGiven?: boolean;
+  notes?: string;
 }
 
 export const citizensApi = {
