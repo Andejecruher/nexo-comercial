@@ -40,18 +40,17 @@ describe('CitizenProfile', () => {
 
     expect(screen.getByText('Opt-in WhatsApp')).toBeInTheDocument();
     expect(screen.getByText('Etapa: Cliente')).toBeInTheDocument();
+    expect(screen.getByText('Seguimiento: Nuevo')).toBeInTheDocument();
+    expect(screen.getByText('Origen: WhatsApp')).toBeInTheDocument();
     expect(screen.getByText('Dueño: Juan Agente')).toBeInTheDocument();
     expect(screen.getByText('hace 3 d')).toBeInTheDocument();
   });
 
   it('muestra "Sin opt-in" cuando no hay consentimiento y sin dueño', () => {
-    render(
-      <CitizenProfile
-        citizen={makeCitizen({ consentGiven: false, consentAt: undefined, assignedUserId: null })}
-      />,
-    );
+    render(<CitizenProfile citizen={makeCitizen({ consentGiven: false, assignedUserId: null })} />);
 
     expect(screen.getByText('Sin opt-in de WhatsApp')).toBeInTheDocument();
+    expect(screen.queryByText(/Opt-in desde:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Dueño:/)).not.toBeInTheDocument();
   });
 });

@@ -7,9 +7,16 @@ vi.mock('@/hooks/shared/usePermissions', () => ({
 }));
 
 vi.mock('@/components/shared/catalogs/PostalAreaPicker', () => ({
-  PostalAreaPicker: ({ onSelect }: { onSelect: (area: object) => void }) => (
+  PostalAreaPicker: ({
+    onSelect,
+    layout,
+  }: {
+    onSelect: (area: object) => void;
+    layout?: string;
+  }) => (
     <button
       type="button"
+      data-layout={layout}
       onClick={() => onSelect({ kind: 'codigoPostal', id: '03400', label: '03400' })}
     >
       Seleccionar código postal
@@ -40,13 +47,23 @@ it('filters by SEPOMEX postal areas without a legacy barrio selector', () => {
 
   expect(screen.queryByText(/barrio/i)).not.toBeInTheDocument();
   expect(screen.getByText('CP: 03400')).toBeInTheDocument();
-  fireEvent.click(screen.getByText('Filtrar por código postal o colonia'));
-  fireEvent.click(screen.getByRole('button', { name: 'Seleccionar código postal' }));
+  const toggle = screen.getByRole('button', { name: 'Filtros de ubicación (1)' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Seleccionar código postal' })).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const postal = screen.getByRole('button', { name: 'Seleccionar código postal' });
+  expect(postal).toHaveAttribute('data-layout', 'filter');
+  fireEvent.click(postal);
   expect(onPostalAreaChange).toHaveBeenCalledWith({
     kind: 'codigoPostal',
     id: '03400',
     label: '03400',
   });
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Seleccionar código postal' })).toBeNull();
+  expect(screen.getByText('CP: 03400')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
   expect(onClear).toHaveBeenCalledOnce();
 });
@@ -56,6 +73,7 @@ it('shows CRM filters (etapa, dueño, etiquetas) as active badges', () => {
     <CitizenFilters
       search=""
       phone=""
+      leadStatus="engaged"
       crmStage="lead"
       assignedUserId="unassigned"
       tagIds={['t1']}
@@ -74,4 +92,9 @@ it('shows CRM filters (etapa, dueño, etiquetas) as active badges', () => {
   expect(screen.getByText('Etapa: Lead')).toBeInTheDocument();
   expect(screen.getByText('Dueño: Sin asignar')).toBeInTheDocument();
   expect(screen.getByText('VIP')).toBeInTheDocument();
+  expect(screen.getByText('Estatus: En seguimiento')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Filtros de ubicación' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
 });

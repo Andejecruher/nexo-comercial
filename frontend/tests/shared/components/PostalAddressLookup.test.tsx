@@ -47,7 +47,7 @@ function requestedPaths() {
 function renderLookup(
   props: Pick<
     React.ComponentProps<typeof PostalAddressLookup>,
-    'defaultCp' | 'disabled' | 'error' | 'required'
+    'defaultCp' | 'disabled' | 'error' | 'required' | 'layout' | 'onEdit'
   > = {},
 ) {
   const onChange = vi.fn();
@@ -131,6 +131,31 @@ describe('PostalAddressLookup', () => {
     expect(trigger).toHaveTextContent('Las Flores');
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(requestedPaths()).toEqual([`${apiRoot}/cp/03400`]);
+  });
+
+  it('uses compact filter labels without removing search by colony', async () => {
+    respond('/estados', [estado]);
+    renderLookup({ layout: 'filter' });
+
+    expect(screen.getByLabelText('CP')).toBeInTheDocument();
+    expect(screen.getByLabelText('Estado')).toBeInTheDocument();
+    expect(screen.getByLabelText('Municipio')).toBeInTheDocument();
+    expect(screen.getByLabelText('Colonia')).toBeInTheDocument();
+    expect(screen.queryByText('No sé mi código postal')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar por colonia' }));
+    expect(await screen.findByRole('option', { name: 'Chiapas' })).toBeInTheDocument();
+    expect(screen.getByLabelText('CP')).toHaveAttribute('readonly');
+  });
+
+  it('does not mark a saved postal code as edited when the catalog hydrates it', async () => {
+    respond('/cp/03400', { estado, municipio, asentamientos: [colonia] });
+    const onEdit = vi.fn();
+    renderLookup({ defaultCp: '03400', onEdit });
+
+    expect(await screen.findByDisplayValue('Centro')).toBeInTheDocument();
+    expect(onEdit).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Código postal'), { target: { value: '' } });
+    expect(onEdit).toHaveBeenCalledOnce();
   });
 
   it('shows an unknown postal code and lets the user enter a colony without a catalog ID', async () => {

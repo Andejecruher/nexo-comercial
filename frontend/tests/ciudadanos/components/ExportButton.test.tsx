@@ -5,7 +5,7 @@ import { ExportButton } from '@/components/ciudadanos/ExportButton';
 describe('ExportButton', () => {
   it('exposes an accessible outline export button', () => {
     render(<ExportButton module="citizens" filters={{}} enabled />);
-    expect(screen.getByRole('button', { name: 'Exportar Ciudadanos a Excel' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Exportar Contactos a Excel' })).toHaveAttribute(
       'aria-busy',
       'false',
     );
