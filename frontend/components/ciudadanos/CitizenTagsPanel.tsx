@@ -41,7 +41,7 @@ export function CitizenTagsPanel({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Tagging</CardTitle>
+        <CardTitle>Etiquetas</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <div>
@@ -94,7 +94,7 @@ export function CitizenTagsPanel({
           <div className="space-y-2 border rounded-xl p-3 bg-muted/20">
             <p className="text-sm font-medium">Asignación masiva</p>
             <p className="text-xs text-muted-foreground">
-              Ciudadanos seleccionados: {selectedCitizenIds.length}
+              Contactos seleccionados: {selectedCitizenIds.length}
             </p>
 
             <div className="grid sm:grid-cols-2 gap-2">

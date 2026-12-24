@@ -1,5 +1,7 @@
 'use client';
 
+import { CONTACT_PROFILE_PAGE_COPY, CONTACTS_PAGE_COPY } from '@/lib/shared/citizen-page-copy';
+
 import { NotificationsBell } from '@/components/shared/notifications-bell';
 import { AdminSidebar } from '@/components/shared/sidebar';
 import { TenantSwitcher } from '@/components/shared/tenant-switcher';
@@ -79,10 +81,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
       title: 'Casos — Nexo Comercial',
       subtitle: 'Gestión de whatsapp · Reportes ciudadanos y seguimiento operativo',
     },
-    '/admin/ciudadanos': {
-      title: 'Directorio Ciudadano — Nexo Comercial',
-      subtitle: 'Gestión de whatsapp · Personas registradas para atención y participación',
-    },
+    '/admin/ciudadanos': CONTACTS_PAGE_COPY,
     '/admin/campanas': {
       title: 'Campañas — Nexo Comercial',
       subtitle: 'Gestión de whatsapp · Campañas y seguimiento operativo',
@@ -159,10 +158,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
       : pathname.startsWith('/admin/ai/')
         ? PAGE_TITLES['/admin/ai']
         : pathname.startsWith('/admin/ciudadanos/')
-          ? {
-              title: 'Perfil de ciudadano — Nexo Comercial',
-              subtitle: 'Detalle CRM del ciudadano seleccionado',
-            }
+          ? CONTACT_PROFILE_PAGE_COPY
           : pathname.startsWith('/admin/tickets/')
             ? {
                 title: 'Ticket — Nexo Comercial',

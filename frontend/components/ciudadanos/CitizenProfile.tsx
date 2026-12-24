@@ -5,57 +5,16 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import type { Citizen } from '@/lib/shared/citizens-api';
-import { CRM_STAGE_LABELS, type CitizenCrmStage } from '@/lib/shared/citizens-api';
+import {
+  getCrmStageLabel,
+  getLeadStatusLabel,
+  getSourceChannelLabel,
+} from '@/lib/shared/citizen-labels';
 import { formatDateTime, formatRelativeTime } from '@/lib/ciudadanos/date-utils';
 import type { PanelUserDto } from '@/lib/shared/admin-users-api';
 import { whatsappHref } from '@/lib/shared/phone-utils';
 import { Mail, MapPin, Phone } from 'lucide-react';
 import { WhatsAppIcon } from '@/components/ciudadanos/citizen-whatsapp-actions';
-
-function leadStatusLabel(status: string) {
-  switch (status) {
-    case 'new':
-      return 'Nuevo Reporte';
-    case 'contacted':
-      return 'En Gestión';
-    case 'engaged':
-      return 'Canalizado';
-    case 'converted':
-      return 'Caso Resuelto';
-    case 'unsubscribed':
-      return 'Sin seguimiento';
-    default:
-      return status;
-  }
-}
-
-function crmStageLabel(stage?: string) {
-  if (!stage) return '—';
-  return CRM_STAGE_LABELS[stage as CitizenCrmStage] ?? stage;
-}
-
-function sourceChannelLabel(channel: string) {
-  switch (channel) {
-    case 'whatsapp':
-      return 'WhatsApp Directo';
-    case 'web':
-      return 'Sitio Web';
-    case 'event':
-      return 'Jornada o Evento';
-    case 'referral':
-      return 'Referido';
-    case 'campaign':
-      return 'Campaña';
-    case 'manual':
-      return 'Manual';
-    case 'import':
-      return 'Importado';
-    case 'other':
-      return 'Otro';
-    default:
-      return channel;
-  }
-}
 
 function initials(name?: string, lastName?: string) {
   const letters = [name, lastName]
@@ -131,13 +90,13 @@ export function CitizenProfile({ citizen, agentsMap }: CitizenProfileProps) {
                 <Badge variant={citizen.consentGiven ? 'default' : 'outline'}>
                   {citizen.consentGiven ? 'Opt-in WhatsApp' : 'Sin opt-in de WhatsApp'}
                 </Badge>
-                <Badge variant="secondary">Etapa: {crmStageLabel(citizen.crmStage)}</Badge>
+                <Badge variant="secondary">Etapa: {getCrmStageLabel(citizen.crmStage)}</Badge>
                 <Badge variant="secondary">
-                  Seguimiento: {leadStatusLabel(citizen.leadStatus)}
+                  Seguimiento: {getLeadStatusLabel(citizen.leadStatus)}
                 </Badge>
                 {ownerLabel && <Badge variant="outline">Dueño: {ownerLabel}</Badge>}
                 <Badge variant="outline">
-                  Canal de registro: {sourceChannelLabel(citizen.sourceChannel)}
+                  Origen: {getSourceChannelLabel(citizen.sourceChannel)}
                 </Badge>
               </div>
             </div>
@@ -169,7 +128,9 @@ export function CitizenProfile({ citizen, agentsMap }: CitizenProfileProps) {
             >
               {formatRelativeTime(citizen.lastInteractionAt)}
             </time>
-            {citizen.consentAt ? ` · Opt-in desde: ${formatDateTime(citizen.consentAt)}` : ''}
+            {citizen.consentGiven && citizen.consentAt
+              ? ` · Opt-in desde: ${formatDateTime(citizen.consentAt)}`
+              : ''}
           </p>
         </div>
       </CardContent>

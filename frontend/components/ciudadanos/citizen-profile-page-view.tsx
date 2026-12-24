@@ -104,9 +104,9 @@ export function CitizenProfilePageView({ citizenId }: CitizenProfilePageViewProp
   if (!profile) {
     return (
       <div className="p-6 space-y-3">
-        <p className="text-muted-foreground">No se encontró el ciudadano solicitado.</p>
+        <p className="text-muted-foreground">No se encontró el contacto solicitado.</p>
         <Button asChild variant="outline">
-          <Link href="/admin/ciudadanos">Volver al CRM</Link>
+          <Link href="/admin/ciudadanos">Volver a contactos</Link>
         </Button>
       </div>
     );
@@ -116,7 +116,7 @@ export function CitizenProfilePageView({ citizenId }: CitizenProfilePageViewProp
     <div className="h-full overflow-y-auto p-4 md:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button asChild variant="outline">
-          <Link href="/admin/ciudadanos">Volver al CRM</Link>
+          <Link href="/admin/ciudadanos">Volver a contactos</Link>
         </Button>
         <Button
           variant="outline"
@@ -147,7 +147,7 @@ export function CitizenProfilePageView({ citizenId }: CitizenProfilePageViewProp
           error={tickets.error}
           agentsMap={agentsMap}
           hideCitizenColumn
-          emptyMessage="Este ciudadano todavía no tiene tickets registrados."
+          emptyMessage="Este contacto todavía no tiene tickets registrados."
           onRetry={() => void tickets.refresh()}
           footer={
             tickets.hasNextPage ? (

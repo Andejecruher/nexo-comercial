@@ -76,7 +76,7 @@ const NAV_ITEMS: NavItem[] = [
       },
       {
         icon: Users,
-        label: 'Ciudadanos',
+        label: 'Contactos',
         href: '/admin/ciudadanos',
         requiredPermissions: ['ciudadanos.view'],
       },
