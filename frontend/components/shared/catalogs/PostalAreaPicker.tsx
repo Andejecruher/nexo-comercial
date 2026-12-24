@@ -14,16 +14,18 @@ export type PostalArea = {
 export function PostalAreaPicker({
   onSelect,
   disabled = false,
+  layout,
 }: {
   onSelect: (area: PostalArea) => void;
   disabled?: boolean;
+  layout?: 'filter';
 }) {
   const [draft, setDraft] = useState<GeoAddressValue | null>(null);
   const codigoPostal = draft?.codigoPostal ?? '';
   const asentamientoId = draft?.asentamientoId;
   return (
     <div className="min-w-0 space-y-3">
-      <PostalAddressLookup value={draft} onChange={setDraft} disabled={disabled} />
+      <PostalAddressLookup value={draft} onChange={setDraft} disabled={disabled} layout={layout} />
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"

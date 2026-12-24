@@ -22,10 +22,15 @@ export interface PostalAddressLookupProps {
   value: GeoAddressValue | null;
   /** Emite también valores parciales mientras se completa la dirección. */
   onChange: (value: GeoAddressValue) => void;
+  /** Indica una edición del usuario, no la hidratación automática de un CP precargado. */
+  onEdit?: () => void;
+  /** Indica que la consulta de CP sigue en curso o no pudo completarse. */
+  onLookupBlockedChange?: (blocked: boolean) => void;
   disabled?: boolean;
   error?: string;
   required?: boolean;
   defaultCp?: string;
+  layout?: 'filter';
 }
 
 const emptyAddress: GeoAddressValue = {
@@ -38,6 +43,7 @@ const emptyAddress: GeoAddressValue = {
 const inputClass = 'h-11 rounded-lg bg-background';
 const selectClass = `border-input w-full min-w-0 rounded-md border px-3 text-base shadow-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 md:text-sm ${inputClass}`;
 const locationGrid = 'grid min-w-0 gap-3 @sm:grid-cols-2';
+const filterGrid = 'grid min-w-0 grid-cols-2 items-start gap-3 @2xl:grid-cols-4';
 
 function postalDigits(input: string) {
   return input.replace(/[^0-9]/g, '').slice(0, 5);
@@ -74,10 +80,13 @@ function useGeoRequest<T>(load: (() => Promise<ApiResponse<T>>) | undefined) {
 export function PostalAddressLookup({
   value,
   onChange,
+  onEdit,
+  onLookupBlockedChange,
   disabled = false,
   error,
   required = false,
   defaultCp,
+  layout,
 }: PostalAddressLookupProps) {
   const id = useId();
   const errorId = error ? `${id}-error` : undefined;
@@ -87,6 +96,8 @@ export function PostalAddressLookup({
   const [manualCp, setManualCp] = useState<string>();
   const manualInput = useRef<HTMLInputElement>(null);
   const cp = current.codigoPostal || initialCp;
+  const compact = layout === 'filter';
+  const gridNotice = compact ? 'col-span-full order-last empty:absolute' : undefined;
   const lookup = useCallback(() => geoApi.getByPostalCode(cp), [cp]);
   const { response, loading } = useGeoRequest(
     !reverse && !disabled && /^[0-9]{5}$/.test(cp) ? lookup : undefined,
@@ -133,131 +144,159 @@ export function PostalAddressLookup({
     }
   }, [cp, current, initialCp, notFound, onChange, postal]);
 
+  useEffect(() => {
+    onLookupBlockedChange?.(loading || lookupFailed);
+  }, [loading, lookupFailed, onLookupBlockedChange]);
+
   function editCp(input: string) {
     const nextCp = postalDigits(input);
     if (nextCp === cp) return;
     setInitialCp('');
     setManualCp(undefined);
-    onChange({ ...emptyAddress, codigoPostal: nextCp });
+    editAddress({ ...emptyAddress, codigoPostal: nextCp });
   }
+
+  function editAddress(address: GeoAddressValue) {
+    onEdit?.();
+    onChange(address);
+  }
+
+  const switchSearch = (
+    <Button
+      type="button"
+      variant="ghost"
+      className={cn(
+        'min-h-11 max-w-full px-2 text-primary whitespace-normal',
+        compact && 'col-span-full justify-self-start',
+      )}
+      onClick={() => {
+        setReverse(
+          reverse
+            ? undefined
+            : {
+                cEstado: postal?.estado.clave ?? '',
+                municipioId: postal?.municipio.id ?? '',
+              },
+        );
+      }}
+    >
+      {reverse
+        ? 'Volver a buscar por código postal'
+        : compact
+          ? 'Buscar por colonia'
+          : 'No sé mi código postal'}
+    </Button>
+  );
 
   return (
     <fieldset disabled={disabled} className="@container min-w-0 space-y-3">
       <legend className="sr-only">Dirección postal</legend>
-      <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
-        <div className="min-w-0 flex-1 basis-32 space-y-1.5">
-          <Label htmlFor={`${id}-cp`}>Código postal</Label>
-          <Input
-            id={`${id}-cp`}
-            className={inputClass}
-            autoComplete="postal-code"
-            inputMode="numeric"
-            value={reverse ? current.codigoPostal : cp}
-            readOnly={Boolean(reverse)}
-            required={required && !reverse}
-            pattern="[0-9]{5}"
-            aria-invalid={Boolean((error && !reverse) || (notFound && !manual))}
-            aria-describedby={cpDescription || undefined}
-            onChange={(event) => editCp(event.target.value)}
-          />
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          className="min-h-11 max-w-full px-2 text-primary whitespace-normal"
-          onClick={() => {
-            if (reverse) {
-              setReverse(undefined);
-            } else {
-              setReverse({
-                cEstado: postal?.estado.clave ?? '',
-                municipioId: postal?.municipio.id ?? '',
-              });
-            }
-          }}
-        >
-          {reverse ? 'Volver a buscar por código postal' : 'No sé mi código postal'}
-        </Button>
-      </div>
-
-      {reverse ? (
-        <ReverseFields
-          id={id}
-          initial={reverse}
-          current={current}
-          onChange={onChange}
-          disabled={disabled}
-          errorId={errorId}
-          required={required}
-        />
-      ) : (
-        <>
-          <div role="status" className="text-sm text-muted-foreground">
-            {loading && 'Buscando el código postal…'}
-            {notFound && (
-              <span id={`${id}-not-found`}>No encontramos el código postal en el catálogo.</span>
-            )}
-          </div>
-          {lookupFailed && (
-            <p role="alert" className="text-sm text-destructive">
-              No pudimos consultar el código postal. Puedes buscar por estado y municipio.
-            </p>
-          )}
-
-          <div className={locationGrid}>
-            <ReadOnlyField id={`${id}-state`} label="Estado" value={current.estado} />
-            <ReadOnlyField id={`${id}-municipality`} label="Municipio" value={current.municipio} />
-          </div>
-
-          {postal && postal.asentamientos.length > 1 ? (
-            <ColonyPicker
-              key={cp}
-              id={`${id}-colony`}
-              selected={current}
-              items={postal.asentamientos}
-              disabled={disabled}
-              required={required}
-              errorId={errorId}
-              onSelect={(colony) => onChange(withColony(current, colony))}
+      <div className={compact ? filterGrid : 'space-y-3'}>
+        <div className={compact ? 'contents' : 'flex flex-wrap items-end gap-x-3 gap-y-1'}>
+          <div className="min-w-0 flex-1 basis-32 space-y-1.5">
+            <Label htmlFor={`${id}-cp`}>{compact ? 'CP' : 'Código postal'}</Label>
+            <Input
+              id={`${id}-cp`}
+              className={inputClass}
+              autoComplete={compact ? 'off' : 'postal-code'}
+              inputMode="numeric"
+              value={reverse ? current.codigoPostal : cp}
+              readOnly={Boolean(reverse)}
+              required={required && !reverse}
+              pattern="[0-9]{5}"
+              aria-invalid={Boolean((error && !reverse) || (notFound && !manual))}
+              aria-describedby={cpDescription || undefined}
+              onChange={(event) => editCp(event.target.value)}
             />
-          ) : manual ? (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-colony`}>Colonia</Label>
-              <Input
-                ref={manualInput}
-                id={`${id}-colony`}
-                className={inputClass}
-                required={required}
-                value={current.colonia}
-                aria-invalid={Boolean(error)}
-                aria-describedby={errorId}
-                onChange={(event) =>
-                  onChange({ ...emptyAddress, codigoPostal: cp, colonia: event.target.value })
-                }
+          </div>
+          {!compact && switchSearch}
+        </div>
+
+        {reverse ? (
+          <ReverseFields
+            id={id}
+            initial={reverse}
+            current={current}
+            onChange={editAddress}
+            disabled={disabled}
+            errorId={errorId}
+            required={required}
+            compact={compact}
+          />
+        ) : (
+          <>
+            <div role="status" className={cn('text-sm text-muted-foreground', gridNotice)}>
+              {loading && 'Buscando el código postal…'}
+              {notFound && (
+                <span id={`${id}-not-found`}>No encontramos el código postal en el catálogo.</span>
+              )}
+            </div>
+            {lookupFailed && (
+              <p role="alert" className={cn('text-sm text-destructive', gridNotice)}>
+                No pudimos consultar el código postal. Puedes buscar por estado y municipio.
+              </p>
+            )}
+
+            <div className={compact ? 'contents' : locationGrid}>
+              <ReadOnlyField id={`${id}-state`} label="Estado" value={current.estado} />
+              <ReadOnlyField
+                id={`${id}-municipality`}
+                label="Municipio"
+                value={current.municipio}
               />
             </div>
-          ) : (
-            <ReadOnlyField id={`${id}-colony`} label="Colonia" value={current.colonia} />
-          )}
 
-          {notFound && !manual && (
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11"
-              onClick={() => setManualCp(cp)}
-            >
-              Escribir colonia
-            </Button>
-          )}
-        </>
-      )}
+            {postal && postal.asentamientos.length > 1 ? (
+              <ColonyPicker
+                key={cp}
+                id={`${id}-colony`}
+                selected={current}
+                items={postal.asentamientos}
+                disabled={disabled}
+                required={required}
+                errorId={errorId}
+                onSelect={(colony) => editAddress(withColony(current, colony))}
+              />
+            ) : manual ? (
+              <div className="space-y-1.5">
+                <Label htmlFor={`${id}-colony`}>Colonia</Label>
+                <Input
+                  ref={manualInput}
+                  id={`${id}-colony`}
+                  className={inputClass}
+                  required={required}
+                  value={current.colonia}
+                  aria-invalid={Boolean(error)}
+                  aria-describedby={errorId}
+                  onChange={(event) =>
+                    editAddress({ ...emptyAddress, codigoPostal: cp, colonia: event.target.value })
+                  }
+                />
+              </div>
+            ) : (
+              <ReadOnlyField id={`${id}-colony`} label="Colonia" value={current.colonia} />
+            )}
 
-      {error && (
-        <p id={errorId} role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+            {notFound && !manual && (
+              <Button
+                type="button"
+                variant="outline"
+                className={cn('h-11', compact && 'col-span-full justify-self-start')}
+                onClick={() => setManualCp(cp)}
+              >
+                Escribir colonia
+              </Button>
+            )}
+          </>
+        )}
+
+        {compact && switchSearch}
+        {error && (
+          <p id={errorId} role="alert" className={cn('text-sm text-destructive', gridNotice)}>
+            {error}
+          </p>
+        )}
+      </div>
     </fieldset>
   );
 }
@@ -278,6 +317,7 @@ interface ReverseFieldsProps extends Pick<PostalAddressLookupProps, 'onChange'> 
   disabled: boolean;
   required: boolean;
   errorId?: string;
+  compact: boolean;
 }
 
 function ReverseFields({
@@ -288,6 +328,7 @@ function ReverseFields({
   disabled,
   required,
   errorId,
+  compact,
 }: ReverseFieldsProps) {
   const [{ cEstado, municipioId }, setScope] = useState(initial);
   const states = useGeoRequest(disabled ? undefined : geoApi.getEstados);
@@ -300,7 +341,7 @@ function ReverseFields({
 
   return (
     <>
-      <div className={locationGrid}>
+      <div className={compact ? 'contents' : locationGrid}>
         <div className="min-w-0 space-y-1.5">
           <Label htmlFor={`${id}-state`}>Estado</Label>
           <select
@@ -357,7 +398,13 @@ function ReverseFields({
           </select>
         </div>
       </div>
-      <div role="status" className="text-sm text-muted-foreground">
+      <div
+        role="status"
+        className={cn(
+          'text-sm text-muted-foreground',
+          compact && 'col-span-full order-last empty:absolute',
+        )}
+      >
         {states.loading && 'Cargando estados…'}
         {municipalities.loading && 'Cargando municipios…'}
         {municipalities.response?.ok &&
@@ -365,7 +412,10 @@ function ReverseFields({
           'No hay municipios disponibles para este estado.'}
       </div>
       {(states.response?.ok === false || municipalities.response?.ok === false) && (
-        <p role="alert" className="text-sm text-destructive">
+        <p
+          role="alert"
+          className={cn('text-sm text-destructive', compact && 'col-span-full order-last')}
+        >
           {states.response?.ok === false
             ? 'No pudimos cargar los estados.'
             : 'No pudimos cargar los municipios.'}

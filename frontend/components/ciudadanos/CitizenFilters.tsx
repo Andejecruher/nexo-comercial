@@ -21,10 +21,19 @@ import {
 import { usePermissions } from '@/hooks/shared/usePermissions';
 import type { PanelUserDto } from '@/lib/shared/admin-users-api';
 import type { Tag } from '@/lib/shared/catalog-api';
-import type { CitizenCrmStage, CitizenLeadStatus } from '@/lib/shared/citizens-api';
-import { ChevronDown, Search, X } from 'lucide-react';
+import {
+  getCrmStageLabel,
+  getLeadStatusLabel,
+  LEAD_STATUS_LABELS,
+} from '@/lib/shared/citizen-labels';
+import {
+  CRM_STAGES,
+  type CitizenCrmStage,
+  type CitizenLeadStatus,
+} from '@/lib/shared/citizens-api';
+import { ChevronDown, MapPin, Search, X } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { campaignUrl, WhatsAppIcon } from '@/components/ciudadanos/citizen-whatsapp-actions';
 
 interface CitizenFiltersProps {
@@ -48,22 +57,7 @@ interface CitizenFiltersProps {
   onClear: () => void;
 }
 
-const LEAD_STATUS_OPTIONS: Array<{ value: CitizenLeadStatus; label: string }> = [
-  { value: 'new', label: 'Nuevo Reporte' },
-  { value: 'contacted', label: 'En Gestión' },
-  { value: 'engaged', label: 'Canalizado' },
-  { value: 'converted', label: 'Caso Resuelto' },
-  { value: 'unsubscribed', label: 'Sin seguimiento' },
-];
-
-const CRM_STAGE_OPTIONS: Array<{ value: CitizenCrmStage; label: string }> = [
-  { value: 'lead', label: 'Lead' },
-  { value: 'prospect', label: 'Prospecto' },
-  { value: 'customer', label: 'Cliente' },
-  { value: 'inactive', label: 'Inactivo' },
-  { value: 'blocked', label: 'Bloqueado' },
-];
-
+const filterControl = 'w-fit min-h-11 min-w-0 max-w-full sm:min-h-9';
 const AGENT_LABEL_MAX = 40;
 
 function agentLabel(agent?: PanelUserDto): string {
@@ -93,9 +87,12 @@ export function CitizenFilters({
   onClear,
 }: CitizenFiltersProps) {
   const { can } = usePermissions();
+  const [locationOpen, setLocationOpen] = useState(false);
   const [postalLabel, setPostalLabel] = useState<PostalArea>();
+  const locationId = useId();
 
   const selectedAgent = agents.find((agent) => agent.id === assignedUserId);
+  const locationFilterCount = Number(Boolean(asentamientoId)) + Number(Boolean(codigoPostal));
   const activeFiltersCount =
     (search.trim() ? 1 : 0) +
     (phone.trim() ? 1 : 0) +
@@ -103,7 +100,7 @@ export function CitizenFilters({
     (crmStage ? 1 : 0) +
     (assignedUserId ? 1 : 0) +
     (tagIds.length > 0 ? 1 : 0) +
-    (asentamientoId || codigoPostal ? 1 : 0);
+    locationFilterCount;
 
   const toggleTag = (tagId: string) => {
     const next = tagIds.includes(tagId) ? tagIds.filter((id) => id !== tagId) : [...tagIds, tagId];
@@ -112,14 +109,15 @@ export function CitizenFilters({
 
   return (
     <div className="min-w-0 space-y-3">
-      <div className="flex min-w-0 flex-wrap items-stretch gap-3">
-        <div className="relative min-w-0 grow basis-full sm:basis-[18rem]">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="relative min-w-0 grow basis-full sm:basis-56">
           <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
           <Input
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
-            className="min-w-0 pl-9"
-            placeholder="Buscar por nombre, email o teléfono"
+            className="min-h-11 min-w-0 pl-9 sm:min-h-9"
+            aria-label="Buscar contactos"
+            placeholder="Nombre, correo o teléfono"
           />
         </div>
 
@@ -129,14 +127,14 @@ export function CitizenFilters({
             onLeadStatusChange(value === 'all' ? undefined : (value as CitizenLeadStatus))
           }
         >
-          <SelectTrigger className="w-full min-w-0 grow basis-full sm:basis-40 sm:max-w-56">
-            <SelectValue placeholder="Estado de seguimiento" />
+          <SelectTrigger aria-label="Estatus de seguimiento" className={filterControl}>
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Todos los estatus</SelectItem>
-            {LEAD_STATUS_OPTIONS.map((status) => (
-              <SelectItem key={status.value} value={status.value}>
-                {status.label}
+            <SelectItem value="all">Estatus: todos</SelectItem>
+            {Object.entries(LEAD_STATUS_LABELS).map(([status, label]) => (
+              <SelectItem key={status} value={status}>
+                {label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -148,14 +146,14 @@ export function CitizenFilters({
             onCrmStageChange(value === 'all' ? undefined : (value as CitizenCrmStage))
           }
         >
-          <SelectTrigger className="w-full min-w-0 grow basis-full sm:basis-36 sm:max-w-48">
-            <SelectValue placeholder="Etapa" />
+          <SelectTrigger aria-label="Etapa" className={filterControl}>
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Todas las etapas</SelectItem>
-            {CRM_STAGE_OPTIONS.map((stage) => (
-              <SelectItem key={stage.value} value={stage.value}>
-                {stage.label}
+            <SelectItem value="all">Etapa: todas</SelectItem>
+            {CRM_STAGES.map((stage) => (
+              <SelectItem key={stage} value={stage}>
+                {getCrmStageLabel(stage)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -165,12 +163,15 @@ export function CitizenFilters({
           value={assignedUserId ?? 'all'}
           onValueChange={(value) => onAssignedUserIdChange(value === 'all' ? undefined : value)}
         >
-          <SelectTrigger className="w-full min-w-0 grow basis-full sm:basis-40 sm:max-w-56">
-            <SelectValue placeholder="Dueño" />
+          <SelectTrigger aria-label="Dueño" className={`${filterControl} sm:max-w-44`}>
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Todos los dueños</SelectItem>
+            <SelectItem value="all">Dueño: todos</SelectItem>
             <SelectItem value="unassigned">Sin asignar</SelectItem>
+            {assignedUserId && assignedUserId !== 'unassigned' && !selectedAgent && (
+              <SelectItem value={assignedUserId}>Agente asignado</SelectItem>
+            )}
             {agents.map((agent) => (
               <SelectItem key={agent.id} value={agent.id}>
                 {agentLabel(agent)}
@@ -181,10 +182,7 @@ export function CitizenFilters({
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              className="w-full min-w-0 gap-2 grow basis-full sm:w-auto sm:grow-0"
-            >
+            <Button variant="outline" className={filterControl}>
               Etiquetas {tagIds.length > 0 ? `(${tagIds.length})` : ''}
               <ChevronDown className="size-4" />
             </Button>
@@ -207,12 +205,24 @@ export function CitizenFilters({
           </DropdownMenuContent>
         </DropdownMenu>
 
+        <Button
+          type="button"
+          variant="outline"
+          className={filterControl}
+          aria-expanded={locationOpen}
+          aria-controls={locationId}
+          onClick={() => setLocationOpen((open) => !open)}
+        >
+          <MapPin aria-hidden="true" />
+          Filtros de ubicación{locationFilterCount > 0 ? ` (${locationFilterCount})` : ''}
+        </Button>
+
         {(can('campanas_whatsapp.create') || can('plantillas.view')) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="outline"
-                className="ml-auto w-full gap-2 border-primary bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary sm:w-auto"
+                className="min-h-11 gap-2 border-primary bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary sm:ml-auto sm:min-h-9"
               >
                 <WhatsAppIcon className="size-4" />
                 Acciones WhatsApp
@@ -232,38 +242,30 @@ export function CitizenFilters({
         )}
       </div>
 
-      <details className="rounded-md border px-3">
-        <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
-          Filtrar por código postal o colonia
-        </summary>
-        <div className="pb-3">
-          <PostalAreaPicker
-            onSelect={(area) => {
-              setPostalLabel(area);
-              onPostalAreaChange(area);
-            }}
-          />
-        </div>
-      </details>
+      <div id={locationId} hidden={!locationOpen} className="rounded-md border p-3">
+        <PostalAreaPicker
+          layout="filter"
+          onSelect={(area) => {
+            setPostalLabel(area);
+            onPostalAreaChange(area);
+          }}
+        />
+      </div>
 
       {activeFiltersCount > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {search.trim() && <Badge variant="secondary">Búsqueda: {search.trim()}</Badge>}
           {phone.trim() && <Badge variant="secondary">Tel: {phone.trim()}</Badge>}
           {leadStatus && (
-            <Badge variant="secondary">
-              Estado:{' '}
-              {LEAD_STATUS_OPTIONS.find((item) => item.value === leadStatus)?.label ?? leadStatus}
-            </Badge>
+            <Badge variant="secondary">Estatus: {getLeadStatusLabel(leadStatus)}</Badge>
           )}
-          {crmStage && (
-            <Badge variant="secondary">
-              Etapa: {CRM_STAGE_OPTIONS.find((item) => item.value === crmStage)?.label ?? crmStage}
-            </Badge>
-          )}
+          {crmStage && <Badge variant="secondary">Etapa: {getCrmStageLabel(crmStage)}</Badge>}
           {assignedUserId && (
             <Badge variant="secondary">
-              Dueño: {assignedUserId === 'unassigned' ? 'Sin asignar' : agentLabel(selectedAgent)}
+              Dueño:{' '}
+              {assignedUserId === 'unassigned'
+                ? 'Sin asignar'
+                : agentLabel(selectedAgent) || 'Agente asignado'}
             </Badge>
           )}
           {tagIds.length > 0 &&
