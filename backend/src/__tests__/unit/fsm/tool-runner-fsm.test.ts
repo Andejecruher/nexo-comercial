@@ -11,10 +11,10 @@ import { AIToolCall, AIToolDefinition } from '../../../ai/core/types';
 function makeTool(overrides?: Partial<AIToolDefinition>): AIToolDefinition {
   return {
     id: 'tool-1',
-    name: 'createCitizen',
+    name: 'upsertContactProfile',
     description: 'Crea ciudadano',
     kind: 'internal',
-    internalKey: 'createCitizen',
+    internalKey: 'upsertContactProfile',
     timeoutMs: 5000,
     allowlistDomains: [],
     ...overrides,
@@ -24,8 +24,8 @@ function makeTool(overrides?: Partial<AIToolDefinition>): AIToolDefinition {
 function makeCall(overrides?: Partial<AIToolCall>): AIToolCall {
   return {
     id: 'call-1',
-    name: 'createCitizen',
-    input: { phone: '5491100001111' },
+    name: 'upsertContactProfile',
+    input: { name: 'Ana' },
     ...overrides,
   };
 }
@@ -33,6 +33,9 @@ function makeCall(overrides?: Partial<AIToolCall>): AIToolCall {
 function makeContext(overrides?: Partial<ToolRunnerContext>): ToolRunnerContext {
   return {
     conversationId: 'conv-1',
+    tenantId: 'tenant-1',
+    citizenId: 'citizen-1',
+    phone: '5491100001111',
     correlationId: 'corr-1',
     ...overrides,
   };
@@ -79,7 +82,7 @@ describe('ToolRunner — ejecución básica', () => {
     const result = await runner.execute('run-1', call, [tool]);
 
     expect(result).toMatchObject({ citizenId: 'c-1' });
-    expect(internal.execute).toHaveBeenCalledWith('createCitizen', call.input);
+    expect(internal.execute).toHaveBeenCalledWith('upsertContactProfile', call.input, undefined);
   });
 
   it('debe lanzar error si tool no está en allowedTools', async () => {
@@ -128,7 +131,7 @@ describe('ToolRunner — timeout por tool', () => {
 });
 
 describe('ToolRunner — integración FSM post-ejecución', () => {
-  it('debe llamar executeToolTransition para confirmCitizenRegistration cuando hay contexto', async () => {
+  it('debe llamar executeToolTransition para confirmContactRegistration cuando hay contexto', async () => {
     const internal = {
       execute: jest.fn(async () => ({ confirmed: true })),
     };
@@ -143,22 +146,22 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
       fsmRouter as never,
     );
     const tool = makeTool({
-      name: 'confirmCitizenRegistration',
-      internalKey: 'confirmCitizenRegistration',
+      name: 'confirmContactRegistration',
+      internalKey: 'confirmContactRegistration',
     });
-    const call = makeCall({ name: 'confirmCitizenRegistration' });
+    const call = makeCall({ name: 'confirmContactRegistration' });
     const ctx = makeContext();
 
     await runner.execute('run-1', call, [tool], ctx);
 
     expect(fsmRouter.executeToolTransition).toHaveBeenCalledWith(
       'conv-1',
-      'confirmCitizenRegistration',
+      'confirmContactRegistration',
       'corr-1',
     );
   });
 
-  it('NO debe llamar executeToolTransition para confirmCitizenRegistration si confirmed=false', async () => {
+  it('NO debe llamar executeToolTransition para confirmContactRegistration si confirmed=false', async () => {
     const internal = {
       execute: jest.fn(async () => ({ confirmed: false, error: 'INCOMPLETE_PROFILE' })),
     };
@@ -173,10 +176,10 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
       fsmRouter as never,
     );
     const tool = makeTool({
-      name: 'confirmCitizenRegistration',
-      internalKey: 'confirmCitizenRegistration',
+      name: 'confirmContactRegistration',
+      internalKey: 'confirmContactRegistration',
     });
-    const call = makeCall({ name: 'confirmCitizenRegistration' });
+    const call = makeCall({ name: 'confirmContactRegistration' });
     const ctx = makeContext();
 
     await runner.execute('run-1', call, [tool], ctx);
@@ -184,7 +187,7 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
     expect(fsmRouter.executeToolTransition).not.toHaveBeenCalled();
   });
 
-  it('debe llamar executeToolTransition para closeConversation', async () => {
+  it('debe llamar executeToolTransition para escalateToHuman', async () => {
     const internal = {
       execute: jest.fn(async () => ({ conversationId: 'conv-1', closed: true })),
     };
@@ -198,20 +201,20 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
       logger as never,
       fsmRouter as never,
     );
-    const tool = makeTool({ name: 'closeConversation', internalKey: 'closeConversation' });
-    const call = makeCall({ name: 'closeConversation', input: { conversationId: 'conv-1' } });
+    const tool = makeTool({ name: 'escalateToHuman', internalKey: 'escalateToHuman' });
+    const call = makeCall({ name: 'escalateToHuman', input: { reason: 'user_request' } });
     const ctx = makeContext();
 
     await runner.execute('run-1', call, [tool], ctx);
 
     expect(fsmRouter.executeToolTransition).toHaveBeenCalledWith(
       'conv-1',
-      'closeConversation',
+      'escalateToHuman',
       'corr-1',
     );
   });
 
-  it('closeConversation: el resultado que ve el orquestador incluye flowState cuando la transición devuelve estado', async () => {
+  it('escalateToHuman: el resultado incluye el estado efectivo de la transición', async () => {
     const internal = {
       execute: jest.fn(async () => ({ conversationId: 'conv-1', closed: true })),
     };
@@ -227,8 +230,8 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
       logger as never,
       fsmRouter as never,
     );
-    const tool = makeTool({ name: 'closeConversation', internalKey: 'closeConversation' });
-    const call = makeCall({ name: 'closeConversation', input: { conversationId: 'conv-1' } });
+    const tool = makeTool({ name: 'escalateToHuman', internalKey: 'escalateToHuman' });
+    const call = makeCall({ name: 'escalateToHuman', input: {} });
     const ctx = makeContext();
 
     const result = await runner.execute('run-1', call, [tool], ctx);
@@ -255,8 +258,8 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
       logger as never,
       fsmRouter as never,
     );
-    const tool = makeTool({ name: 'sendMessage', internalKey: 'sendMessage' });
-    const call = makeCall({ name: 'sendMessage' });
+    const tool = makeTool({ name: 'closeTicket', internalKey: 'closeTicket' });
+    const call = makeCall({ name: 'closeTicket' });
     const ctx = makeContext();
 
     await runner.execute('run-1', call, [tool], ctx);
@@ -264,7 +267,7 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
     expect(fsmRouter.executeToolTransition).not.toHaveBeenCalled();
   });
 
-  it('tool sin transición (p. ej. getMunicipalInfo): el resultado no incluye flowState', async () => {
+  it('tool sin transición (validateNeighborhood): el resultado no incluye flowState', async () => {
     const internal = {
       execute: jest.fn(async () => ({ found: true, items: [] })),
     };
@@ -278,8 +281,8 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
       logger as never,
       fsmRouter as never,
     );
-    const tool = makeTool({ name: 'getMunicipalInfo', internalKey: 'getMunicipalInfo' });
-    const call = makeCall({ name: 'getMunicipalInfo', input: { category: 'servicios' } });
+    const tool = makeTool({ name: 'validateNeighborhood', internalKey: 'validateNeighborhood' });
+    const call = makeCall({ name: 'validateNeighborhood', input: { query: 'Centro' } });
     const ctx = makeContext();
 
     const result = await runner.execute('run-1', call, [tool], ctx);
@@ -302,10 +305,10 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
       fsmRouter as never,
     );
     const tool = makeTool({
-      name: 'confirmCitizenRegistration',
-      internalKey: 'confirmCitizenRegistration',
+      name: 'confirmContactRegistration',
+      internalKey: 'confirmContactRegistration',
     });
-    const call = makeCall({ name: 'confirmCitizenRegistration' });
+    const call = makeCall({ name: 'confirmContactRegistration' });
 
     // Sin context → no llama transición
     await runner.execute('run-1', call, [tool]);
@@ -334,10 +337,10 @@ describe('ToolRunner — integración FSM post-ejecución', () => {
       fsmRouter as never,
     );
     const tool = makeTool({
-      name: 'confirmCitizenRegistration',
-      internalKey: 'confirmCitizenRegistration',
+      name: 'confirmContactRegistration',
+      internalKey: 'confirmContactRegistration',
     });
-    const call = makeCall({ name: 'confirmCitizenRegistration' });
+    const call = makeCall({ name: 'confirmContactRegistration' });
     const ctx = makeContext();
 
     const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);

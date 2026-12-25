@@ -4,7 +4,7 @@
  * RED: verifica que al escalar, el ticket activo pasa a IN_PROGRESS
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { EscalateToHumanTool } from '../../../ai/tools/escalate-to-human.tool';
+import { EscalateToHumanTool } from '../../helpers/tool-session';
 import { TicketService } from '../../../services/tickets/ticket.service';
 import { TicketStatus } from '../../../services/tickets/ticket.types';
 
@@ -24,6 +24,7 @@ function makeTicketServiceMock() {
 
 function makePrismaMock() {
   return {
+    conversation: { update: asyncMock() },
     conversationMeta: {
       findUnique: asyncMock(),
       update: asyncMock(),

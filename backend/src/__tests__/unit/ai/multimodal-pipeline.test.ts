@@ -7,6 +7,8 @@ import {
 } from '../../../ai/config/multimodal-prompts';
 import { AIExecutionContext } from '../../../ai/core/types';
 import type { WaInboundMessage } from '../../../types/whatsapp.types';
+import { runWithTenant } from '../../../database/tenant-context';
+import { TEST_TENANT_ID } from '../../setup/tenant-stub';
 
 const createMock = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const transcribeMock = jest.fn<(...args: unknown[]) => Promise<string>>();
@@ -141,7 +143,10 @@ describe('Pipeline multimedia → Nemotron → outbox', () => {
   ])('procesa $kind y entrega la respuesta por la línea original', async ({ message, tag }) => {
     const { service, context, enqueue, persist, logger } = setup();
     context.inboundMessages = [message];
-    expect(await service.handleMessage(context)).toEqual({ handled: true, runId: 'run-1' });
+    expect(await runWithTenant(TEST_TENANT_ID, () => service.handleMessage(context))).toEqual({
+      handled: true,
+      runId: 'run-1',
+    });
     const chatPayload = createMock.mock.calls
       .map(
         ([payload]) => payload as { model: string; messages: { role: string; content: string }[] },
@@ -167,7 +172,7 @@ describe('Pipeline multimedia → Nemotron → outbox', () => {
     const { service, context, enqueue } = setup();
     context.inboundMessages = [audio, image];
     context.batchGeneration = 42;
-    await service.handleMessage(context);
+    await runWithTenant(TEST_TENANT_ID, () => service.handleMessage(context));
     const payload = createMock.mock.calls.at(-1)?.[0] as { messages: { content: string }[] };
     expect(payload.messages.at(-1)?.content).toContain('[TIPO: AUDIO_TRANSCRITO]');
     expect(payload.messages.at(-1)?.content).toContain('[TIPO: IMAGEN_ANALIZADA]');
@@ -181,7 +186,7 @@ describe('Pipeline multimedia → Nemotron → outbox', () => {
     context.inboundMessages = [
       { type: 'text', id: 'wa-text', from: '52', timestamp: '1', text: { body: 'Hay un bache' } },
     ];
-    await service.handleMessage(context);
+    await runWithTenant(TEST_TENANT_ID, () => service.handleMessage(context));
     expect(get).not.toHaveBeenCalled();
     expect(transcribeMock).not.toHaveBeenCalled();
     expect(createMock).toHaveBeenCalledTimes(1);

@@ -9,6 +9,7 @@ export class AuditRepository {
 
   async insertAuditLog(params: {
     id: string;
+    tenantId?: string;
     actorId: string | null;
     action: string;
     targetType: string;
@@ -20,9 +21,9 @@ export class AuditRepository {
   }): Promise<void> {
     await this.prisma.$executeRawUnsafe(
       `INSERT INTO audit_logs
-         (id, actor_id, action, target_type, target_id, metadata, ip, user_agent, created_at)
+         (id, actor_id, action, target_type, target_id, metadata, ip, user_agent, created_at, tenant_id)
        VALUES
-         ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7, $8, $9::timestamptz)`,
+         ($1::uuid, $2::uuid, $3, $4, $5, $6::jsonb, $7, $8, $9::timestamptz, $10::uuid)`,
       params.id,
       params.actorId,
       params.action,
@@ -32,6 +33,7 @@ export class AuditRepository {
       params.ip,
       params.userAgent,
       params.createdAt,
+      params.tenantId ?? null,
     );
   }
 }

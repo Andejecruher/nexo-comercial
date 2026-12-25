@@ -4,7 +4,7 @@
  * RED: verifica que al asignar departamento, el ticket activo recibe departmentSlug
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { AssignDepartmentV2Tool } from '../../../ai/tools/assign-department-v2.tool';
+import { AssignDepartmentV2Tool } from '../../helpers/tool-session';
 import { TicketService } from '../../../services/tickets/ticket.service';
 import { TicketStatus } from '../../../services/tickets/ticket.types';
 

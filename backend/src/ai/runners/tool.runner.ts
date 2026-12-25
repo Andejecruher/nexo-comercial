@@ -14,9 +14,9 @@ import {
 import { AppError } from '../../utils/app-error';
 import { ExternalToolRunner } from './external-tool.runner';
 import { InternalToolRunner } from './internal-tool.runner';
+import type { ToolExecutionContext } from '../core/tool-execution-context';
 
-export interface ToolRunnerContext {
-  conversationId: string;
+export interface ToolRunnerContext extends ToolExecutionContext {
   correlationId: string;
   fsmLockToken?: string;
 }
@@ -100,7 +100,7 @@ export class ToolRunner {
         const startedAt = Date.now();
         const timeoutMs = tool.timeoutMs > 0 ? tool.timeoutMs : 30_000;
         try {
-          const result = await this.executeWithTimeout(tool, call, timeoutMs);
+          const result = await this.executeWithTimeout(tool, call, timeoutMs, context);
 
           await this.logger.completeToolCall(callId, result, Date.now() - startedAt);
 
@@ -134,7 +134,9 @@ export class ToolRunner {
           const uncertain =
             (tool.kind === 'external' && isNetworkOrTimeout) ||
             (isUncertaintySensitive(effectClass) && isNetworkOrTimeout);
-          const recordedMessage = uncertain ? `${UNCERTAIN_EXTERNAL_EFFECT_CODE}: ${message}` : message;
+          const recordedMessage = uncertain
+            ? `${UNCERTAIN_EXTERNAL_EFFECT_CODE}: ${message}`
+            : message;
           await this.logger.failToolCall(callId, recordedMessage, Date.now() - startedAt);
           const thrown = new Error(recordedMessage);
           if (error instanceof Error) thrown.stack = error.stack;
@@ -149,7 +151,7 @@ export class ToolRunner {
     const timeoutMs = tool.timeoutMs > 0 ? tool.timeoutMs : 30_000;
 
     try {
-      const result = await this.executeWithTimeout(tool, call, timeoutMs);
+      const result = await this.executeWithTimeout(tool, call, timeoutMs, context);
 
       await this.logger.completeToolCall(callId, result, Date.now() - startedAt);
 
@@ -204,7 +206,12 @@ export class ToolRunner {
     const useTx = typeof (this.prisma as any)?.$transaction === 'function';
     if (!useTx) {
       // Fallback (tests / PG no disponible): check then create via logger.
-      const prior = await this.findPriorUncertainToolCall(context.conversationId, call, tool, tenantId);
+      const prior = await this.findPriorUncertainToolCall(
+        context.conversationId,
+        call,
+        tool,
+        tenantId,
+      );
       if (prior) return { priorId: prior.id };
       const callId = await this.logger.startToolCall(runId, tool.id, tool.name, call.input);
       return { callId };
@@ -244,7 +251,12 @@ export class ToolRunner {
       });
     } catch {
       // Si falla la transacción (PG no disponible), conservar comportamiento previo.
-      const prior = await this.findPriorUncertainToolCall(context.conversationId, call, tool, tenantId);
+      const prior = await this.findPriorUncertainToolCall(
+        context.conversationId,
+        call,
+        tool,
+        tenantId,
+      );
       if (prior) return { priorId: prior.id };
       const callId = await this.logger.startToolCall(runId, tool.id, tool.name, call.input);
       return { callId };
@@ -291,10 +303,11 @@ export class ToolRunner {
     tool: AIToolDefinition,
     call: AIToolCall,
     timeoutMs: number,
+    context?: ToolRunnerContext,
   ): Promise<Record<string, unknown>> {
     const executionPromise =
       tool.kind === 'internal'
-        ? this.internalRunner.execute(tool.internalKey ?? '', call.input)
+        ? this.internalRunner.execute(tool.internalKey ?? '', call.input, context)
         : this.externalRunner.execute(tool, call.input);
 
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -317,7 +330,7 @@ export class ToolRunner {
 
   // ─── FSM transition post-tool ─────────────────────────────────────────────
   private shouldTriggerTransition(toolKey: string, result: Record<string, unknown>): boolean {
-    if (toolKey === 'confirmCitizenRegistration') {
+    if (toolKey === 'confirmContactRegistration') {
       return result['confirmed'] === true;
     }
 

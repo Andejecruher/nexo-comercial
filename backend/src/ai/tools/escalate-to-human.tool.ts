@@ -11,6 +11,7 @@
  * No lanza AppError — devuelve error estructurado { error } para que el orchestrador lo maneje.
  */
 import { z } from 'zod';
+import { requireToolExecutionContext, ToolExecutionContext } from '../core/tool-execution-context';
 import { VALID_TRANSITIONS } from '../../config/conversation-states';
 import { PrismaService } from '../../services/prisma.service';
 import { TicketService } from '../../services/tickets/ticket.service';
@@ -19,7 +20,6 @@ import { ConversationFlowState } from '../../types/whatsapp.types';
 import { InvalidFsmTransitionError } from '../fsm/fsm-transitions';
 
 export const escalateToHumanSchema = z.object({
-  conversationId: z.string().min(1, 'conversationId is required'),
   reason: z.string().max(500).optional(),
 });
 
@@ -28,6 +28,7 @@ export type EscalateToHumanInput = z.infer<typeof escalateToHumanSchema>;
 export type EscalateToHumanOutput = {
   conversationId: string;
   escalated: boolean;
+  aiActive: false;
   flowState: 'ESCALATED';
   reason: string | undefined;
 };
@@ -57,19 +58,20 @@ export class EscalateToHumanTool {
     private readonly ticketService?: TicketService,
   ) {}
 
-  async execute(input: unknown): Promise<unknown> {
+  async execute(input: unknown, context?: ToolExecutionContext): Promise<unknown> {
+    const { tenantId, conversationId } = requireToolExecutionContext(context);
     const parsed = escalateToHumanSchema.safeParse(input);
     if (!parsed.success) {
       log('warn', 'fsm_v2.escalate.invalid_input', { errors: parsed.error.issues });
       return { error: 'INVALID_INPUT', details: parsed.error.issues };
     }
 
-    const { conversationId, reason } = parsed.data;
+    const { reason } = parsed.data;
 
     try {
       // Read current state to validate transition before any side effect
       const meta = await this.prisma.conversationMeta.findUnique({
-        where: { conversationId },
+        where: { conversationId, tenantId },
         select: { flowState: true },
       });
 
@@ -103,6 +105,11 @@ export class EscalateToHumanTool {
         }
       }
 
+      await this.prisma.conversation.update({
+        where: { id: conversationId, tenantId },
+        data: { botEnabled: false, attendanceMode: 'human' },
+      });
+
       log('info', 'fsm_v2.escalate.success', {
         conversationId,
         fromState,
@@ -113,6 +120,7 @@ export class EscalateToHumanTool {
       const result: EscalateToHumanOutput = {
         conversationId,
         escalated: true,
+        aiActive: false,
         flowState: 'ESCALATED',
         reason,
       };

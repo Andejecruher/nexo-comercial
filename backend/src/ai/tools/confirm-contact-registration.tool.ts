@@ -3,17 +3,9 @@ import { z } from 'zod';
 import type { CitizenRepository } from '../../repositories';
 import { TicketService } from '../../services/tickets/ticket.service';
 import { citizenHasCompleteRegistrationProfile } from '../../utils/citizen-profile';
-import { normalizePhoneForStorage } from '../../utils/phone-normalizer';
+import { requireToolExecutionContext, ToolExecutionContext } from '../core/tool-execution-context';
 
-const confirmCitizenRegistrationSchema = z.object({
-  citizenId: z.string().uuid().optional(),
-  phone: z.string().trim().min(7).max(20).optional(),
-  /**
-   * ID de la conversación activa. Si se provee y hay TicketService inyectado,
-   * el ticket de registro activo se cierra con trazabilidad al confirmar.
-   */
-  conversationId: z.string().min(1).optional(),
-});
+export const confirmContactRegistrationSchema = z.object({});
 
 /** Motivo de cierre del ticket cuando el registro se completa correctamente. */
 const REGISTRATION_CLOSE_REASON = 'REGISTRATION_COMPLETED';
@@ -22,7 +14,7 @@ function log(level: 'info' | 'warn', event: string, data?: Record<string, unknow
   const entry = {
     ts: new Date().toISOString(),
     level,
-    service: 'ConfirmCitizenRegistrationTool',
+    service: 'ConfirmContactRegistrationTool',
     event,
     ...data,
   };
@@ -30,30 +22,26 @@ function log(level: 'info' | 'warn', event: string, data?: Record<string, unknow
   console[level](JSON.stringify(entry));
 }
 
-export class ConfirmCitizenRegistrationTool {
-  readonly key = 'confirmCitizenRegistration';
+export class ConfirmContactRegistrationTool {
+  readonly key = 'confirmContactRegistration';
 
   constructor(
     private readonly citizens: CitizenRepository,
     private readonly ticketService?: TicketService,
   ) {}
 
-  async execute(input: unknown): Promise<unknown> {
-    const parsed = confirmCitizenRegistrationSchema.safeParse(input);
+  async execute(input: unknown, context?: ToolExecutionContext): Promise<unknown> {
+    const session = requireToolExecutionContext(context);
+    const parsed = confirmContactRegistrationSchema.safeParse(input);
     if (!parsed.success) {
       return { error: 'INVALID_INPUT', details: parsed.error.issues };
     }
 
-    const { citizenId, phone, conversationId } = parsed.data;
-    const normalizedPhone = phone ? normalizePhoneForStorage(phone) : undefined;
+    const { citizenId, conversationId } = session;
+    const citizen = citizenId ? await this.citizens.findById(citizenId) : undefined;
 
-    const citizen = await this.citizens.findByIdOrPhone({
-      citizenId,
-      normalizedPhone,
-    });
-
-    if (!citizen) {
-      return { error: 'CITIZEN_NOT_FOUND' };
+    if (!citizen || citizen.tenantId !== session.tenantId) {
+      return { error: 'CONTACT_NOT_FOUND' };
     }
 
     const profileComplete = citizenHasCompleteRegistrationProfile({
@@ -81,7 +69,7 @@ export class ConfirmCitizenRegistrationTool {
         if (activeTicket) {
           await this.ticketService.closeTicket(activeTicket.id, {
             reason: REGISTRATION_CLOSE_REASON,
-            summary: 'Registro ciudadano completado y confirmado.',
+            summary: 'Registro de contacto completado y confirmado.',
           });
           ticketClosed = true;
           log('info', 'registration.ticket_closed', {

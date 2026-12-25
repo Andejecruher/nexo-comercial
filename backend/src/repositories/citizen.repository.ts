@@ -17,6 +17,7 @@ import { requireTenantId } from '../database/tenant-context';
 
 const citizenSelect = {
   id: true,
+  tenantId: true,
   phone: true,
   name: true,
   lastName: true,
@@ -132,13 +133,13 @@ export class CitizenRepository {
 
   async findByEmailInsensitive(email: string): Promise<Citizen | null> {
     return this.prisma.citizen.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
+      where: { tenantId: requireTenantId(), email: { equals: email, mode: 'insensitive' } },
     });
   }
 
   async findById(id: string): Promise<CitizenRecord | null> {
     return this.prisma.citizen.findUnique({
-      where: { id },
+      where: { id, tenantId: requireTenantId() },
       select: citizenSelect,
     });
   }
@@ -147,6 +148,7 @@ export class CitizenRepository {
     citizenId?: string;
     normalizedPhone?: string;
   }): Promise<CitizenRecord | null> {
+    requireTenantId();
     if (params.citizenId) {
       return this.findById(params.citizenId);
     }
@@ -161,7 +163,10 @@ export class CitizenRepository {
   }
 
   async findByIdMinimal(id: string): Promise<{ id: string } | null> {
-    return this.prisma.citizen.findUnique({ where: { id }, select: { id: true } });
+    return this.prisma.citizen.findUnique({
+      where: { id, tenantId: requireTenantId() },
+      select: { id: true },
+    });
   }
 
   async list(params: {
@@ -170,7 +175,7 @@ export class CitizenRepository {
     limit: number;
   }): Promise<CitizenListRecord[]> {
     const rows = await this.prisma.citizen.findMany({
-      where: params.where,
+      where: { AND: [params.where, { tenantId: requireTenantId() }] },
       orderBy: { id: 'asc' },
       take: params.limit + 1,
       ...(params.cursor !== undefined ? { cursor: { id: params.cursor }, skip: 1 } : {}),
@@ -182,7 +187,7 @@ export class CitizenRepository {
     // Resolución batcheada de tags para los chips de la tabla (una sola query).
     const citizenIds = rows.map((row) => row.id);
     const links = await this.prisma.citizenTag.findMany({
-      where: { citizenId: { in: citizenIds } },
+      where: { tenantId: requireTenantId(), citizenId: { in: citizenIds } },
       include: { tag: { select: tagSelect } },
     });
     const tagsByCitizen = new Map<string, CitizenTagInfo[]>();
@@ -233,7 +238,7 @@ export class CitizenRepository {
     excludedId: string,
   ): Promise<{ id: string } | null> {
     return this.prisma.citizen.findFirst({
-      where: { phone, NOT: { id: excludedId } },
+      where: { tenantId: requireTenantId(), phone, NOT: { id: excludedId } },
       select: { id: true },
     });
   }
@@ -253,7 +258,7 @@ export class CitizenRepository {
     } & CitizenAddressWrite,
   ): Promise<CitizenRecord> {
     return this.prisma.citizen.update({
-      where: { id },
+      where: { id, tenantId: requireTenantId() },
       data: {
         ...(data.phone !== undefined ? { phone: data.phone } : {}),
         ...(data.name !== undefined ? { name: data.name } : {}),
@@ -271,10 +276,12 @@ export class CitizenRepository {
   }
 
   async deleteCitizen(id: string): Promise<void> {
-    await this.prisma.citizen.delete({ where: { id } });
+    await this.prisma.citizen.delete({ where: { id, tenantId: requireTenantId() } });
   }
 
   findSettlementAddress(id: string) {
+    // Catálogo geográfico global; aun así el acceso de negocio exige un tenant.
+    requireTenantId();
     return this.prisma.geoAsentamiento.findUnique({
       where: { id },
       select: {
@@ -288,13 +295,15 @@ export class CitizenRepository {
 
   async findTagById(tagId: string) {
     return this.prisma.tag.findUnique({
-      where: { id: tagId },
+      where: { id: tagId, tenantId: requireTenantId() },
       select: tagSelect,
     });
   }
 
   async findCitizenTag(citizenId: string, tagId: string): Promise<CitizenTag | null> {
-    return this.prisma.citizenTag.findFirst({ where: { citizenId, tagId } });
+    return this.prisma.citizenTag.findFirst({
+      where: { tenantId: requireTenantId(), citizenId, tagId },
+    });
   }
 
   async createCitizenTag(
@@ -309,12 +318,12 @@ export class CitizenRepository {
   }
 
   async deleteCitizenTag(id: string): Promise<void> {
-    await this.prisma.citizenTag.delete({ where: { id } });
+    await this.prisma.citizenTag.delete({ where: { id, tenantId: requireTenantId() } });
   }
 
   async listExistingCitizenIds(ids: string[]): Promise<Set<string>> {
     const rows = await this.prisma.citizen.findMany({
-      where: { id: { in: ids } },
+      where: { tenantId: requireTenantId(), id: { in: ids } },
       select: { id: true },
     });
     return new Set(rows.map((c) => c.id));
@@ -322,7 +331,7 @@ export class CitizenRepository {
 
   async listExistingTagIds(ids: string[]): Promise<Set<string>> {
     const rows = await this.prisma.tag.findMany({
-      where: { id: { in: ids } },
+      where: { tenantId: requireTenantId(), id: { in: ids } },
       select: { id: true },
     });
     return new Set(rows.map((t) => t.id));
@@ -330,7 +339,7 @@ export class CitizenRepository {
 
   async getProfileBase(id: string): Promise<CitizenProfileRecord | null> {
     return this.prisma.citizen.findUnique({
-      where: { id },
+      where: { id, tenantId: requireTenantId() },
       include: {
         citizenTags: {
           include: {
@@ -346,6 +355,7 @@ export class CitizenRepository {
   async countConversations(citizenId: string, status?: ConversationStatus): Promise<number> {
     return this.prisma.conversation.count({
       where: {
+        tenantId: requireTenantId(),
         citizenId,
         ...(status !== undefined ? { status } : {}),
       },
@@ -354,7 +364,7 @@ export class CitizenRepository {
 
   async findLastConversation(citizenId: string): Promise<LastConversationRecord | null> {
     return this.prisma.conversation.findFirst({
-      where: { citizenId },
+      where: { tenantId: requireTenantId(), citizenId },
       orderBy: { updatedAt: 'desc' },
       select: {
         id: true,
@@ -372,7 +382,7 @@ export class CitizenRepository {
 
   async findParticipationHistory(citizenId: string, take = 20): Promise<ParticipationRecord[]> {
     return this.prisma.eventRegistration.findMany({
-      where: { citizenId },
+      where: { tenantId: requireTenantId(), citizenId },
       orderBy: { createdAt: 'desc' },
       take,
       select: {
@@ -428,14 +438,14 @@ export class CitizenRepository {
 
   async updateLeadStatus(citizenId: string, status: LeadStatus): Promise<Citizen> {
     return this.prisma.citizen.update({
-      where: { id: citizenId },
+      where: { id: citizenId, tenantId: requireTenantId() },
       data: { leadStatus: status },
     });
   }
 
   async giveConsent(citizenId: string): Promise<Citizen> {
     return this.prisma.citizen.update({
-      where: { id: citizenId },
+      where: { id: citizenId, tenantId: requireTenantId() },
       data: { consentGiven: true, consentAt: new Date() },
     });
   }

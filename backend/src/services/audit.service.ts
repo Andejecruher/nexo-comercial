@@ -70,6 +70,7 @@ export type AuditAction =
   | 'tenant.logo.delete';
 
 export interface AuditEntry {
+  tenantId?: string;
   actorId?: string | null;
   action: AuditAction;
   targetType: string;
@@ -124,6 +125,7 @@ export class AuditService {
 
       await this.repository.insertAuditLog({
         id,
+        tenantId: entry.tenantId,
         actorId: entry.actorId ?? null,
         action: entry.action,
         targetType: entry.targetType,

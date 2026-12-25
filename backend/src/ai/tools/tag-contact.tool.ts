@@ -1,5 +1,5 @@
 /**
- * TagCitizenTool — internal AI tool.
+ * TagContactTool — internal AI tool.
  *
  * Responsabilidad:
  *  - Validar que el ciudadano exista.
@@ -13,7 +13,7 @@
  * No lanza AppError — devuelve error estructurado { error } para que el orchestrador lo maneje.
  *
  * Diseño extensible (sin implementación ahora):
- *  - untagCitizen: remover tags con acción `citizen.tag.remove`
+ *  - eliminación de tags con acción `citizen.tag.remove`
  *  - bulkTag: asignar tags a múltiples ciudadanos
  *  - hierarchicalTags: tag.parentId para jerarquías
  *  - tagScoring: peso/score por tag asignada
@@ -24,12 +24,12 @@ import { CitizenRepository } from '../../repositories/citizen.repository';
 import { TaggingRepository } from '../../repositories/tagging.repository';
 import { AuditService } from '../../services/audit.service';
 import { PrismaService } from '../../services/prisma.service';
+import { requireTenantId } from '../../database/tenant-context';
+import { requireToolExecutionContext, ToolExecutionContext } from '../core/tool-execution-context';
 
 // ── Schema de entrada ──────────────────────────────────────────────────────────
 
-export const tagCitizenSchema = z.object({
-  /** UUID del ciudadano al que se asignan las tags. */
-  citizenId: z.string().uuid({ message: 'citizenId must be a valid UUID' }),
+export const tagContactSchema = z.object({
   /**
    * Lista de nombres de tags a asignar.
    * Cada elemento debe ser una cadena no vacía (post-trim). El array debe
@@ -39,15 +39,13 @@ export const tagCitizenSchema = z.object({
   tags: z
     .array(z.string().min(1, { message: 'Each tag must be a non-empty string' }))
     .min(1, { message: 'tags must contain at least one element' }),
-  /** Fuente de la asignación; por defecto "ai". */
-  source: z.string().trim().min(1).max(100).optional(),
 });
 
-export type TagCitizenInput = z.infer<typeof tagCitizenSchema>;
+export type TagContactInput = z.infer<typeof tagContactSchema>;
 
 // ── Tipos de salida ────────────────────────────────────────────────────────────
 
-export type TagCitizenOutput = {
+export type TagContactOutput = {
   success: boolean;
   /** Tags efectivamente asignadas en esta llamada. */
   assigned: string[];
@@ -57,7 +55,7 @@ export type TagCitizenOutput = {
 
 // ── Structured metrics helper ──────────────────────────────────────────────────
 
-type TagCitizenErrorCode =
+type TagContactErrorCode =
   | 'INVALID_INPUT'
   | 'CITIZEN_NOT_FOUND'
   | 'ALL_TAGS_EMPTY'
@@ -75,20 +73,20 @@ function emitMetric(
   event: string,
   fields: Record<string, unknown>,
 ): void {
-  const payload = { tool: 'tagCitizen', event, ...fields };
+  const payload = { tool: 'tagContact', event, ...fields };
   if (level === 'info') {
-    console.log('[TagCitizenTool]', JSON.stringify(payload));
+    console.log('[TagContactTool]', JSON.stringify(payload));
   } else if (level === 'warn') {
-    console.warn('[TagCitizenTool]', JSON.stringify(payload));
+    console.warn('[TagContactTool]', JSON.stringify(payload));
   } else {
-    console.error('[TagCitizenTool]', JSON.stringify(payload));
+    console.error('[TagContactTool]', JSON.stringify(payload));
   }
 }
 
 // ── Tool ───────────────────────────────────────────────────────────────────────
 
-export class TagCitizenTool {
-  readonly key = 'tagCitizen';
+export class TagContactTool {
+  readonly key = 'tagContact';
   private readonly citizens: CitizenRepository;
   private readonly tagging: TaggingRepository;
 
@@ -100,32 +98,35 @@ export class TagCitizenTool {
     this.tagging = new TaggingRepository(prisma);
   }
 
-  async execute(input: unknown): Promise<unknown> {
+  async execute(input: unknown, context?: ToolExecutionContext): Promise<unknown> {
+    const session = requireToolExecutionContext(context);
     const startedAt = Date.now();
 
     // ── 1. Input contract validation ─────────────────────────────────────────
 
-    const parsed = tagCitizenSchema.safeParse(input);
+    const parsed = tagContactSchema.safeParse(input);
     if (!parsed.success) {
       const issues = parsed.error.issues;
       emitMetric('warn', 'validation_failed', {
-        error_code: 'INVALID_INPUT' satisfies TagCitizenErrorCode,
+        error_code: 'INVALID_INPUT' satisfies TagContactErrorCode,
         issue_count: issues.length,
         issues: issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       });
       return { error: 'INVALID_INPUT', details: issues };
     }
 
-    const data = parsed.data;
+    const data = { ...parsed.data, citizenId: session.citizenId, source: 'ai' };
 
     try {
       // ── 2. Validate citizen exists ─────────────────────────────────────────
 
-      const citizen = await this.citizens.findByIdMinimal(data.citizenId);
+      const citizen = data.citizenId
+        ? await this.citizens.findByIdMinimal(data.citizenId)
+        : undefined;
 
       if (!citizen) {
         emitMetric('warn', 'citizen_not_found', {
-          error_code: 'CITIZEN_NOT_FOUND' satisfies TagCitizenErrorCode,
+          error_code: 'CITIZEN_NOT_FOUND' satisfies TagContactErrorCode,
           citizen_id: data.citizenId,
         });
         return { error: 'CITIZEN_NOT_FOUND', citizenId: data.citizenId };
@@ -139,7 +140,7 @@ export class TagCitizenTool {
 
       if (normalizedRequested.length === 0) {
         emitMetric('warn', 'all_tags_empty_after_normalization', {
-          error_code: 'ALL_TAGS_EMPTY' satisfies TagCitizenErrorCode,
+          error_code: 'ALL_TAGS_EMPTY' satisfies TagContactErrorCode,
           citizen_id: data.citizenId,
           raw_tag_count: data.tags.length,
         });
@@ -158,13 +159,14 @@ export class TagCitizenTool {
       // ── 4. Resolve & assign inside a single transaction ───────────────────
 
       const { assigned, skipped } = await this.tagging.assignTagsToCitizen({
-        citizenId: data.citizenId,
+        citizenId: citizen.id,
         normalizedTagNames: normalizedRequested,
       });
 
       // ── 5. Write audit log (non-blocking — audit failures must not abort the operation) ──
 
       await this.auditService.log({
+        tenantId: requireTenantId(),
         actorId: undefined,
         action: 'citizen.tag.assign',
         targetType: 'Citizen',
@@ -187,13 +189,13 @@ export class TagCitizenTool {
         source: data.source ?? 'ai',
       });
 
-      const result: TagCitizenOutput = { success: true, assigned, skipped };
+      const result: TagContactOutput = { success: true, assigned, skipped };
       return result;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       const durationMs = Date.now() - startedAt;
       emitMetric('error', 'execution_error', {
-        error_code: 'EXECUTION_ERROR' satisfies TagCitizenErrorCode,
+        error_code: 'EXECUTION_ERROR' satisfies TagContactErrorCode,
         citizen_id: data.citizenId,
         error_message: message,
         duration_ms: durationMs,

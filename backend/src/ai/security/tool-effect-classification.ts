@@ -17,20 +17,14 @@ import { AIToolDefinition, ToolEffectClass } from '../core/types';
  */
 const INTERNAL_TOOL_EFFECT_CLASS: Record<string, ToolEffectClass> = {
   // Lecturas verificadas
-  getMunicipalInfo: 'verified_read',
-  getWeeklyEvents: 'verified_read',
   validateNeighborhood: 'verified_read',
-  // Escrituras con idempotencia demostrada (delegan en outbox con clave durable)
-  sendMessage: 'idempotent_write',
   // Escrituras sin idempotencia demostrada (mutaciones de dominio/estado)
-  createCitizen: 'non_idempotent_write',
-  updateCitizenProfile: 'non_idempotent_write',
-  tagCitizen: 'non_idempotent_write',
-  closeConversation: 'non_idempotent_write',
+  upsertContactProfile: 'non_idempotent_write',
+  tagContact: 'non_idempotent_write',
   closeTicket: 'non_idempotent_write',
   assignDepartment: 'non_idempotent_write',
   escalateToHuman: 'non_idempotent_write',
-  confirmCitizenRegistration: 'non_idempotent_write',
+  confirmContactRegistration: 'non_idempotent_write',
 };
 
 export function classifyToolEffect(tool: AIToolDefinition): ToolEffectClass {

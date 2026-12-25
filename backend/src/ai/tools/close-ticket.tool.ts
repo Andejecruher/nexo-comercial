@@ -11,19 +11,12 @@
  */
 import { z } from 'zod';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { requireToolExecutionContext, ToolExecutionContext } from '../core/tool-execution-context';
 
-export const closeTicketSchema = z
-  .object({
-    ticketId: z.string().uuid().optional(),
-    conversationId: z.string().uuid().optional(),
-    reason: z
-      .enum(['resolved', 'spam', 'duplicate', 'timeout', 'user_request', 'other'])
-      .optional(),
-    summary: z.string().max(500).optional(),
-  })
-  .refine((data) => Boolean(data.ticketId || data.conversationId), {
-    message: 'Se requiere ticketId o conversationId',
-  });
+export const closeTicketSchema = z.object({
+  reason: z.enum(['resolved', 'spam', 'duplicate', 'timeout', 'user_request', 'other']).optional(),
+  summary: z.string().max(500).optional(),
+});
 
 export type CloseTicketInput = z.infer<typeof closeTicketSchema>;
 
@@ -39,7 +32,8 @@ export class CloseTicketTool {
 
   constructor(private readonly ticketService?: TicketService) {}
 
-  async execute(input: unknown): Promise<unknown> {
+  async execute(input: unknown, context?: ToolExecutionContext): Promise<unknown> {
+    const session = requireToolExecutionContext(context);
     const parsed = closeTicketSchema.safeParse(input);
     if (!parsed.success) {
       return { error: 'INVALID_INPUT', details: parsed.error.issues };
@@ -54,8 +48,7 @@ export class CloseTicketTool {
     try {
       const result = await this.ticketService.closeActiveTicketByRef(
         {
-          ...(data.ticketId !== undefined && { ticketId: data.ticketId }),
-          ...(data.conversationId !== undefined && { conversationId: data.conversationId }),
+          conversationId: session.conversationId,
         },
         {
           ...(data.reason !== undefined && { reason: data.reason }),
