@@ -15,9 +15,12 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
  *  3. Registrarla en `toolMap` con su `key`.
  */
 import { DepartmentRepository } from '../../repositories';
+import { CatalogRepository } from '../../repositories/catalog.repository';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { GeoRepository } from '../../repositories/geo.repository';
+import { KnowledgeRepository } from '../../repositories/knowledge.repository';
+import { LeadRepository } from '../../repositories/lead.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { AuditService } from '../../services/audit.service';
 import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
@@ -26,8 +29,11 @@ import { TicketService } from '../../services/tickets/ticket.service';
 import { AssignDepartmentV2Tool } from '../tools/assign-department-v2.tool';
 import { CloseTicketTool } from '../tools/close-ticket.tool';
 import { ConfirmContactRegistrationTool } from '../tools/confirm-contact-registration.tool';
+import { CreateLeadTool } from '../tools/create-lead.tool';
 import { UpsertContactProfileTool } from '../tools/upsert-contact-profile.tool';
 import { EscalateToHumanTool } from '../tools/escalate-to-human.tool';
+import { SearchCatalogTool } from '../tools/search-catalog.tool';
+import { SearchKnowledgeBaseTool } from '../tools/search-knowledge-base.tool';
 import { TagContactTool } from '../tools/tag-contact.tool';
 import { ValidateNeighborhoodTool } from '../tools/validate-neighborhood.tool';
 import { requireToolExecutionContext, ToolExecutionContext } from '../core/tool-execution-context';
@@ -63,6 +69,13 @@ export class InternalToolRunner {
       deps.ticketService,
     );
 
+    const knowledgeRepo = new KnowledgeRepository(deps.prisma);
+    const catalogRepo = new CatalogRepository(deps.prisma);
+    const leadRepo = new LeadRepository(deps.prisma);
+    const searchKnowledgeBaseTool = new SearchKnowledgeBaseTool(knowledgeRepo);
+    const searchCatalogTool = new SearchCatalogTool(catalogRepo);
+    const createLeadTool = new CreateLeadTool(leadRepo, catalogRepo, departmentRepo);
+
     const assignDepartmentV2Tool = new AssignDepartmentV2Tool(deps.ticketService, departmentRepo);
 
     const escalateToHumanTool = new EscalateToHumanTool(deps.prisma, deps.ticketService);
@@ -73,6 +86,9 @@ export class InternalToolRunner {
       [confirmContactRegistrationTool.key, confirmContactRegistrationTool],
       [tagContactTool.key, tagContactTool],
       [closeTicketTool.key, closeTicketTool],
+      [searchKnowledgeBaseTool.key, searchKnowledgeBaseTool],
+      [searchCatalogTool.key, searchCatalogTool],
+      [createLeadTool.key, createLeadTool],
     ];
 
     const v2Tools: [string, InternalTool][] = [

@@ -2,7 +2,10 @@ import { z } from 'zod';
 import { assignDepartmentV2Schema } from '../tools/assign-department-v2.tool';
 import { closeTicketSchema } from '../tools/close-ticket.tool';
 import { confirmContactRegistrationSchema } from '../tools/confirm-contact-registration.tool';
+import { createLeadSchema } from '../tools/create-lead.tool';
 import { escalateToHumanSchema } from '../tools/escalate-to-human.tool';
+import { searchCatalogSchema } from '../tools/search-catalog.tool';
+import { searchKnowledgeBaseSchema } from '../tools/search-knowledge-base.tool';
 import { tagContactSchema } from '../tools/tag-contact.tool';
 import { upsertContactProfileSchema } from '../tools/upsert-contact-profile.tool';
 
@@ -35,6 +38,18 @@ export const INTERNAL_TOOL_CATALOG = {
   closeTicket: entry(
     'Cierra el ticket activo de la conversación actual usando un motivo y un resumen. Devuelve su folio y no cierra la conversación.',
     closeTicketSchema,
+  ),
+  searchKnowledgeBase: entry(
+    'Busca información oficial del negocio: preguntas frecuentes, horarios, sucursales, políticas de envío, devoluciones, garantías, métodos de pago o requisitos. Úsala siempre antes de responder políticas o datos operativos. NO la uses para consultar precios ni stock de productos (para eso usa searchCatalog).',
+    searchKnowledgeBaseSchema,
+  ),
+  searchCatalog: entry(
+    'Busca productos o servicios activos del catálogo del negocio para consultar precios, descripciones, promociones o disponibilidad. Úsala cuando el cliente pregunte qué venden, cuánto cuesta algo o busque una recomendación.',
+    searchCatalogSchema,
+  ),
+  createLead: entry(
+    'Registra una oportunidad comercial, solicitud de cotización o intención de pedido para el contacto actual cuando haya mostrado interés concreto en comprar, cotizar o ser contactado por ventas. No la llames para consultas genéricas sin intención de compra.',
+    createLeadSchema,
   ),
   // Se conserva la tool geográfica sin cambios; solo los tópicos de dirección la habilitan.
   validateNeighborhood: {

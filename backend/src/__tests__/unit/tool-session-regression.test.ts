@@ -540,6 +540,9 @@ describe('Session isolation and rejected-operation state preservation', () => {
       assignDepartment: ['departmentSlug'],
       escalateToHuman: ['reason'],
       closeTicket: ['reason', 'summary'],
+      createLead: ['intentType', 'summary', 'items', 'estimatedBudget', 'preferredContactTime'],
+      searchCatalog: ['query', 'category', 'maxPrice', 'onlyInStock', 'limit'],
+      searchKnowledgeBase: ['query', 'category', 'limit'],
       validateNeighborhood: ['query', 'codigoPostal'],
     };
     expect(Object.keys(INTERNAL_TOOL_CATALOG).sort()).toEqual(Object.keys(keys).sort());

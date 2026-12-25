@@ -6,6 +6,8 @@ export interface ToolExecutionContext {
   conversationId: string;
   citizenId?: string;
   phone: string;
+  /** Tópico de IA resuelto por el orquestador; opcional y nunca aceptado del modelo. */
+  topicId?: string;
 }
 
 export function requireToolExecutionContext(

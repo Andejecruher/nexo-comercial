@@ -138,6 +138,7 @@ export class AIOrchestrator {
       conversationId: input.context.conversationId,
       citizenId: input.context.citizenId,
       phone: input.context.phone,
+      topicId: topicPrompt.topicId,
       correlationId: input.context.correlationId,
       ...(input.context.fsmLockToken ? { fsmLockToken: input.context.fsmLockToken } : {}),
     };

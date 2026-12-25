@@ -15,12 +15,18 @@ export type {
   LastConversationRecord,
   ParticipationRecord,
 } from './citizen.repository';
+export { CatalogRepository } from './catalog.repository';
+export type { CatalogSearchItem, CatalogSearchParams, CatalogSearchResult } from './catalog.repository';
 export { ConversationRepository } from './conversation.repository';
 export type { ConversationContext } from './conversation.repository';
 export { DepartmentRepository } from './department.repository';
 export type { DepartmentRecord, DepartmentTx } from './department.repository';
 export { EventRepository } from './event.repository';
 export type { EventRecord, PublicEventRow } from './event.repository';
+export { KnowledgeRepository } from './knowledge.repository';
+export type { KnowledgeCategory, KnowledgeSearchHit, KnowledgeSearchParams } from './knowledge.repository';
+export { LeadRepository } from './lead.repository';
+export type { LeadCreateInput, LeadIntentType, LeadRecord, LeadUpdateInput } from './lead.repository';
 export { MessageRepository } from './message.repository';
 export type { CreateMessageInput, MessageWithStatuses } from './message.repository';
 export { NewsletterRepository } from './newsletter.repository';
