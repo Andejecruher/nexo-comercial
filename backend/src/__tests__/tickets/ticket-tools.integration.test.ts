@@ -2,15 +2,16 @@
  * Tests de integración ticket ↔ tools.
  *
  * Cubre:
- * - sendMessage: asocia outbound message al ticket activo
+ * - Outbound message: asociación al ticket activo
  * - assignDepartment: asegura ticket activo + set departmentSlug
  * - escalateToHuman: ticket.status = IN_PROGRESS
- * - closeConversation: ticket.status = CLOSED
+ * - closeTicket: ticket.status = CLOSED
  */
 
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 import { TicketService } from '../../services/tickets/ticket.service';
-import {  TicketStatus,
+import {
+  TicketStatus,
   TicketPriority,
   TicketSource,
   TicketActorType,
@@ -82,46 +83,46 @@ describe('TicketService — integración con tools', () => {
   });
 
   // ──────────────────────────────────────────────────────────────────────────
-  // sendMessage — asocia outbound message al ticket activo
+  // Mensajes salientes — asociación al ticket activo
   // ──────────────────────────────────────────────────────────────────────────
 
-  describe('sendMessage integration: attachMessageToTicket', () => {
+  describe('outbound integration: attachMessageToTicket', () => {
     it('asocia mensaje outbound al ticket activo (idempotente)', () =>
       runWithTenant(TEST_TENANT_ID, async () => {
-      const ticket = makeTicketMock();
-      // findFirst para idempotencia → no existe aún
-      prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
-      prisma.ticket.findUnique.mockResolvedValue(ticket as never);
-      const tm = {
-        id: 'tm-1',
-        ticketId: 'ticket-uuid-1',
-        messageId: 'outbound-msg-1',
-        actorType: TicketActorType.BOT,
-        createdAt: new Date(),
-      };
-      prisma.ticketMessage.create.mockResolvedValue(tm as never);
+        const ticket = makeTicketMock();
+        // findFirst para idempotencia → no existe aún
+        prisma.ticketMessage.findFirst.mockResolvedValue(null as never);
+        prisma.ticket.findUnique.mockResolvedValue(ticket as never);
+        const tm = {
+          id: 'tm-1',
+          ticketId: 'ticket-uuid-1',
+          messageId: 'outbound-msg-1',
+          actorType: TicketActorType.BOT,
+          createdAt: new Date(),
+        };
+        prisma.ticketMessage.create.mockResolvedValue(tm as never);
 
-      const result = await service.attachMessageToTicket('ticket-uuid-1', 'outbound-msg-1');
+        const result = await service.attachMessageToTicket('ticket-uuid-1', 'outbound-msg-1');
 
-      expect(result.ticketId).toBe('ticket-uuid-1');
-      expect(result.messageId).toBe('outbound-msg-1');
+        expect(result.ticketId).toBe('ticket-uuid-1');
+        expect(result.messageId).toBe('outbound-msg-1');
       }));
 
     it('no duplica TicketMessage en segundo attach', () =>
       runWithTenant(TEST_TENANT_ID, async () => {
-      const existing = {
-        id: 'tm-1',
-        ticketId: 'ticket-uuid-1',
-        messageId: 'outbound-msg-1',
-        actorType: TicketActorType.BOT,
-        createdAt: new Date(),
-      };
-      prisma.ticketMessage.findFirst.mockResolvedValue(existing as never);
+        const existing = {
+          id: 'tm-1',
+          ticketId: 'ticket-uuid-1',
+          messageId: 'outbound-msg-1',
+          actorType: TicketActorType.BOT,
+          createdAt: new Date(),
+        };
+        prisma.ticketMessage.findFirst.mockResolvedValue(existing as never);
 
-      const result = await service.attachMessageToTicket('ticket-uuid-1', 'outbound-msg-1');
+        const result = await service.attachMessageToTicket('ticket-uuid-1', 'outbound-msg-1');
 
-      expect(result.id).toBe('tm-1');
-      expect(prisma.ticketMessage.create).not.toHaveBeenCalled();
+        expect(result.id).toBe('tm-1');
+        expect(prisma.ticketMessage.create).not.toHaveBeenCalled();
       }));
   });
 
@@ -132,26 +133,26 @@ describe('TicketService — integración con tools', () => {
   describe('assignDepartment integration: assignTicket', () => {
     it('asigna departmentSlug al ticket activo', () =>
       runWithTenant(TEST_TENANT_ID, async () => {
-      const updated = makeTicketMock({ departmentSlug: 'obras-publicas' });
-      prisma.ticket.update.mockResolvedValue(updated as never);
+        const updated = makeTicketMock({ departmentSlug: 'obras-publicas' });
+        prisma.ticket.update.mockResolvedValue(updated as never);
 
-      const result = await service.assignTicket('ticket-uuid-1', {
-        departmentSlug: 'obras-publicas',
-      });
+        const result = await service.assignTicket('ticket-uuid-1', {
+          departmentSlug: 'obras-publicas',
+        });
 
-      expect(result.departmentSlug).toBe('obras-publicas');
+        expect(result.departmentSlug).toBe('obras-publicas');
       }));
 
     it('getOrCreateActiveTicket retorna ticket existente para assignDepartment', () =>
       runWithTenant(TEST_TENANT_ID, async () => {
-      const existing = makeTicketMock();
-      prisma.ticket.findFirst.mockResolvedValue(existing as never);
+        const existing = makeTicketMock();
+        prisma.ticket.findFirst.mockResolvedValue(existing as never);
 
-      const result = await service.getOrCreateActiveTicket(CONVERSATION_ID, 'citizen-uuid-1');
+        const result = await service.getOrCreateActiveTicket(CONVERSATION_ID, 'citizen-uuid-1');
 
-      expect(result.ticket.id).toBe('ticket-uuid-1');
-      expect(result.created).toBe(false);
-      expect(prisma.ticket.create).not.toHaveBeenCalled();
+        expect(result.ticket.id).toBe('ticket-uuid-1');
+        expect(result.created).toBe(false);
+        expect(prisma.ticket.create).not.toHaveBeenCalled();
       }));
   });
 
@@ -162,40 +163,40 @@ describe('TicketService — integración con tools', () => {
   describe('escalateToHuman integration: updateStatus → IN_PROGRESS', () => {
     it('transiciona ticket a IN_PROGRESS al escalar', () =>
       runWithTenant(TEST_TENANT_ID, async () => {
-      const current = makeTicketMock({ status: TicketStatus.OPEN });
-      prisma.ticket.findUnique.mockResolvedValue(current as never);
-      const updated = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
-      prisma.ticket.update.mockResolvedValue(updated as never);
+        const current = makeTicketMock({ status: TicketStatus.OPEN });
+        prisma.ticket.findUnique.mockResolvedValue(current as never);
+        const updated = makeTicketMock({ status: TicketStatus.IN_PROGRESS });
+        prisma.ticket.update.mockResolvedValue(updated as never);
 
-      const result = await service.updateStatus('ticket-uuid-1', TicketStatus.IN_PROGRESS);
+        const result = await service.updateStatus('ticket-uuid-1', TicketStatus.IN_PROGRESS);
 
-      expect(result.status).toBe(TicketStatus.IN_PROGRESS);
+        expect(result.status).toBe(TicketStatus.IN_PROGRESS);
       }));
   });
 
   // ──────────────────────────────────────────────────────────────────────────
-  // closeConversation — ticket.status = CLOSED
+  // closeTicket — ticket.status = CLOSED
   // ──────────────────────────────────────────────────────────────────────────
 
-  describe('closeConversation integration: closeTicket', () => {
+  describe('closeTicket integration', () => {
     it('cierra el ticket cuando se cierra la conversación', () =>
       runWithTenant(TEST_TENANT_ID, async () => {
-      const closed = makeTicketMock({ status: TicketStatus.CLOSED, closedAt: new Date() });
-      prisma.ticket.update.mockResolvedValue(closed as never);
+        const closed = makeTicketMock({ status: TicketStatus.CLOSED, closedAt: new Date() });
+        prisma.ticket.update.mockResolvedValue(closed as never);
 
-      const result = await service.closeTicket('ticket-uuid-1');
+        const result = await service.closeTicket('ticket-uuid-1');
 
-      expect(result.status).toBe(TicketStatus.CLOSED);
-      expect(result.closedAt).toBeDefined();
+        expect(result.status).toBe(TicketStatus.CLOSED);
+        expect(result.closedAt).toBeDefined();
       }));
 
     it('getActiveTicketByConversation retorna undefined después del cierre', () =>
       runWithTenant(TEST_TENANT_ID, async () => {
-      prisma.ticket.findFirst.mockResolvedValue(null as never);
+        prisma.ticket.findFirst.mockResolvedValue(null as never);
 
-      const result = await service.getActiveTicketByConversation(CONVERSATION_ID);
+        const result = await service.getActiveTicketByConversation(CONVERSATION_ID);
 
-      expect(result).toBeUndefined();
+        expect(result).toBeUndefined();
       }));
   });
 });

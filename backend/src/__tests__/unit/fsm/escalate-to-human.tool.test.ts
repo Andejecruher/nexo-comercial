@@ -7,7 +7,7 @@
  *  - Input inválido retorna error estructurado
  */
 import { describe, expect, it, jest } from '@jest/globals';
-import { EscalateToHumanTool } from '../../../ai/tools/escalate-to-human.tool';
+import { EscalateToHumanTool } from '../../helpers/tool-session';
 
 function makePrismaMock(currentFlowState = 'DEPARTMENT_ROUTING') {
   const updateMock = jest.fn(async () => ({ flowState: 'ESCALATED' }));
@@ -19,6 +19,7 @@ function makePrismaMock(currentFlowState = 'DEPARTMENT_ROUTING') {
   };
   const $transaction = jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(txClient));
   return {
+    conversation: { update: jest.fn(async () => ({})) },
     $transaction,
     conversationMeta: {
       update: updateMock,
@@ -86,7 +87,7 @@ describe('EscalateToHumanTool — execute', () => {
     const prisma = makePrismaMock();
     const tool = new EscalateToHumanTool(prisma as never);
 
-    const result = await tool.execute({ conversationId: '' });
+    const result = await tool.execute({ conversationId: 'conv-1', reason: 'x'.repeat(501) });
 
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
   });

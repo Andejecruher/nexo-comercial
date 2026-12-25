@@ -180,7 +180,7 @@ export class EventRepository {
 
   /**
    * Lista próximos eventos publicados (a partir de `fromUtc`, por defecto ahora),
-   * ordenados por fecha de inicio ascendente. Usado por la IA (getMunicipalInfo).
+   * ordenados por fecha de inicio ascendente.
    */
   async listUpcomingPublished(
     limit: number,
@@ -212,7 +212,7 @@ export class EventRepository {
 
   /**
    * Lista eventos publicados dentro de una semana calendario (rango UTC),
-   * con extremo superior EXCLUSIVO (`lt`). Usado por la IA (getWeeklyEvents).
+   * con extremo superior EXCLUSIVO (`lt`).
    */
   async listPublishedInWeek(
     weekStartUtc: Date,

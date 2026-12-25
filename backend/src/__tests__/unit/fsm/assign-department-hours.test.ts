@@ -13,10 +13,8 @@
  *  - Transición FSM gateada por ToolRunner (assigned=true requerido)
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import {
-  AssignDepartmentV2Tool,
-  DepartmentHoursSource,
-} from '../../../ai/tools/assign-department-v2.tool';
+import { DepartmentHoursSource } from '../../../ai/tools/assign-department-v2.tool';
+import { AssignDepartmentV2Tool } from '../../helpers/tool-session';
 import { TicketService } from '../../../services/tickets/ticket.service';
 import { TicketStatus } from '../../../services/tickets/ticket.types';
 
@@ -425,11 +423,11 @@ describe('AssignDepartmentV2Tool — validación de horario laboral', () => {
   });
 
   describe('input inválido', () => {
-    it('devuelve error estructurado para conversationId vacío', async () => {
+    it('devuelve error estructurado para departmentSlug vacío', async () => {
       const tool = new AssignDepartmentV2Tool();
       const result = (await tool.execute({
-        conversationId: '',
-        departmentSlug: 'obras_publicas',
+        conversationId: 'conv-1',
+        departmentSlug: '',
       })) as Record<string, unknown>;
 
       expect(result.error).toBe('INVALID_INPUT');

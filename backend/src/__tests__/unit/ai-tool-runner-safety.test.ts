@@ -5,10 +5,10 @@ import { AIToolCall, AIToolDefinition } from '../../ai/core/types';
 function makeTool(overrides?: Partial<AIToolDefinition>): AIToolDefinition {
   return {
     id: 'tool-1',
-    name: 'createCitizen',
+    name: 'upsertContactProfile',
     description: 'Crea ciudadano',
     kind: 'internal',
-    internalKey: 'createCitizen',
+    internalKey: 'upsertContactProfile',
     timeoutMs: 5000,
     allowlistDomains: [],
     ...overrides,
@@ -18,8 +18,8 @@ function makeTool(overrides?: Partial<AIToolDefinition>): AIToolDefinition {
 function makeCall(overrides?: Partial<AIToolCall>): AIToolCall {
   return {
     id: 'call-1',
-    name: 'createCitizen',
-    input: { phone: '5491100001111' },
+    name: 'upsertContactProfile',
+    input: { name: 'Ana' },
     ...overrides,
   };
 }
@@ -27,6 +27,9 @@ function makeCall(overrides?: Partial<AIToolCall>): AIToolCall {
 function makeContext(overrides?: Partial<ToolRunnerContext>): ToolRunnerContext {
   return {
     conversationId: 'conv-1',
+    tenantId: 'tenant-1',
+    citizenId: 'citizen-1',
+    phone: '5491100001111',
     correlationId: 'corr-1',
     ...overrides,
   };
@@ -51,7 +54,7 @@ describe('ToolRunner — seguridad de escritura (B4-R4)', () => {
     const logger = makeLoggerMock();
 
     const runner = new ToolRunner(internal as never, external as never, logger as never);
-    const tool = makeTool(); // createCitizen -> non_idempotent_write
+    const tool = makeTool(); // upsertContactProfile -> non_idempotent_write
     const call = makeCall();
     const ctx = makeContext();
 

@@ -184,21 +184,21 @@ Transiciones por tool: `backend/src/ai/fsm/fsm-transitions.ts`
 
 ### Tools de registro incorporadas
 
-- `createCitizen` (bootstrap por teléfono)
+- `upsertContactProfile` (creación o actualización del contacto de sesión)
 - `validateNeighborhood`
-- `updateCitizenProfile`
-- `confirmCitizenRegistration`
+- `tagContact`
+- `confirmContactRegistration`
 
 Archivos:
-- `backend/src/ai/tools/create-citizen.tool.ts`
+- `backend/src/ai/tools/upsert-contact-profile.tool.ts`
 - `backend/src/ai/tools/validate-neighborhood.tool.ts`
-- `backend/src/ai/tools/update-citizen-profile.tool.ts`
-- `backend/src/ai/tools/confirm-citizen-registration.tool.ts`
+- `backend/src/ai/tools/tag-contact.tool.ts`
+- `backend/src/ai/tools/confirm-contact-registration.tool.ts`
 
 ### Cierre de registro
 
-La transición `REGISTERING -> BOT_FLOW` se dispara con:
-- `confirmCitizenRegistration` (no con `createCitizen`).
+La transición `REGISTERING -> CLOSED` se dispara con:
+- `confirmContactRegistration` (no con `upsertContactProfile`).
 
 ---
 
@@ -256,5 +256,5 @@ npm run prisma:seed:ai
 - [ ] La línea apunta a `agentId` válido.
 - [ ] El agente tiene `AiAgentTopic` activo y default.
 - [ ] El topic tiene prompt activo resoluble.
-- [ ] El topic tiene tools necesarias (`createCitizen`, `validateNeighborhood`, `updateCitizenProfile`, `confirmCitizenRegistration`).
+- [ ] El topic tiene las tools necesarias (`upsertContactProfile`, `confirmContactRegistration`, `tagContact`); `validateNeighborhood` es opcional solo si captura dirección.
 - [ ] El seed AI fue aplicado en el entorno (`npm run prisma:seed:ai`).

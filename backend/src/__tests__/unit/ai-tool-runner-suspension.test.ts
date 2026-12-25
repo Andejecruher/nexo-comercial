@@ -5,17 +5,17 @@ import { ToolRunner } from '../../ai/runners/tool.runner';
 function makeTool() {
   return {
     id: 'tool-1',
-    name: 'createCitizen',
+    name: 'upsertContactProfile',
     description: 'Crea ciudadano',
     kind: 'internal',
-    internalKey: 'createCitizen',
+    internalKey: 'upsertContactProfile',
     timeoutMs: 5000,
     allowlistDomains: [],
   };
 }
 
 function makeCall() {
-  return { id: 'call-1', name: 'createCitizen', input: { phone: '5491100001111' } };
+  return { id: 'call-1', name: 'upsertContactProfile', input: { name: 'Ana' } };
 }
 
 function makeLogger() {
@@ -36,11 +36,22 @@ describe('ToolRunner — suspensión de tenant (B2-A)', () => {
     const internal = { execute: jest.fn(async () => ({})) };
     const external = { execute: jest.fn(async () => ({})) };
     const logger = makeLogger();
-    const runner = new ToolRunner(internal as never, external as never, logger as never, undefined, prisma as never);
+    const runner = new ToolRunner(
+      internal as never,
+      external as never,
+      logger as never,
+      undefined,
+      prisma as never,
+    );
 
     await runWithTenant('tenant-1', async () => {
       await expect(
-        runner.execute('run-1', makeCall() as never, [makeTool()] as never, { conversationId: 'conv-1', correlationId: 'corr-1' } as never),
+        runner.execute(
+          'run-1',
+          makeCall() as never,
+          [makeTool()] as never,
+          { conversationId: 'conv-1', correlationId: 'corr-1' } as never,
+        ),
       ).rejects.toThrow(/Tenant is suspended/);
     });
     expect(internal.execute).not.toHaveBeenCalled();

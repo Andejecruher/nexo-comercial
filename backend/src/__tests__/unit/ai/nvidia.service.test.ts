@@ -135,7 +135,7 @@ describe('NvidiaService', () => {
       tools: [
         {
           id: 'tool-1',
-          name: 'createCitizen',
+          name: 'upsertContactProfile',
           description: 'Crear ciudadano',
           kind: 'internal' as const,
           timeoutMs: 5000,

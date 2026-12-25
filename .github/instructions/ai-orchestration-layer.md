@@ -66,11 +66,11 @@ ai/
 │ ├── routing.agent.ts
 │ └── events.agent.ts
 ├── tools/
-│ ├── create-citizen.tool.ts
-│ ├── get-citizen.tool.ts
-│ ├── assign-department.tool.ts
-│ ├── create-event-registration.tool.ts
-│ └── send-message.tool.ts
+│ ├── upsert-contact-profile.tool.ts
+│ ├── confirm-contact-registration.tool.ts
+│ ├── assign-department-v2.tool.ts
+│ ├── tag-contact.tool.ts
+│ └── close-ticket.tool.ts
 
 ````
 
@@ -205,8 +205,8 @@ Ejemplo:
 
 createEventRegistration
 assignDepartment
-createCitizen
-sendMessage
+upsertContactProfile
+closeTicket
 
 IMPORTANTE:
 

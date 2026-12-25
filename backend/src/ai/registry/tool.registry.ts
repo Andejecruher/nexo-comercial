@@ -1,5 +1,6 @@
 import { PrismaService } from '../../services/prisma.service';
 import { AIToolDefinition } from '../core/types';
+import { getInternalToolContract } from './internal-tool.catalog';
 
 const toMethod = (value: string | undefined): 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' => {
   if (
@@ -59,7 +60,7 @@ export class ToolRegistry {
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
 
-    return links.map((link) => {
+    const definitions: AIToolDefinition[] = links.map((link) => {
       const config = asObject(link.tool.config) ?? {};
 
       const resolvedKind =
@@ -127,6 +128,19 @@ export class ToolRegistry {
           return allowed.includes(ec ?? '') ? (ec as AIToolDefinition['effectClass']) : undefined;
         })(),
       };
+    });
+    return definitions.flatMap((definition) => {
+      if (definition.kind === 'external') return [definition];
+      const contract = getInternalToolContract(definition.internalKey);
+      if (!contract) return [];
+      // Un seed viejo o una configuración persistida no puede reabrir el input de identidad.
+      return [
+        {
+          ...definition,
+          description: contract.description,
+          inputSchema: contract.inputSchema,
+        },
+      ];
     });
   }
 }

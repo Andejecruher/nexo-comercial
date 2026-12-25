@@ -4,9 +4,9 @@
 
 El backend usa **únicamente FSM V2** para enrutar conversaciones:
 
-- `assignDepartment -> DEPARTMENT_ROUTING` (IA sigue activa)
+- `assignDepartment -> DEPARTMENT_ROUTING` (atención humana, bot desactivado)
 - `escalateToHuman -> ESCALATED`
-- `confirmCitizenRegistration -> BOT_FLOW`
+- `confirmContactRegistration -> CLOSED`
 
 No existe feature flag para alternar versiones.
 

@@ -13,6 +13,7 @@
  * No lanza AppError — devuelve error estructurado { error } para que el orchestrador lo maneje.
  */
 import { z } from 'zod';
+import { requireToolExecutionContext, ToolExecutionContext } from '../core/tool-execution-context';
 import { TicketService } from '../../services/tickets/ticket.service';
 import { isOpenAt, parseServiceSchedule } from '../../utils/department-hours';
 import {
@@ -21,7 +22,6 @@ import {
 } from '../../utils/department-slug';
 
 export const assignDepartmentV2Schema = z.object({
-  conversationId: z.string().min(1, 'conversationId is required'),
   departmentSlug: z.string().min(1, 'departmentSlug is required'),
 });
 
@@ -110,7 +110,8 @@ export class AssignDepartmentV2Tool {
     private readonly fallbackTz: string = 'America/Mexico_City',
   ) {}
 
-  async execute(input: unknown): Promise<unknown> {
+  async execute(input: unknown, context?: ToolExecutionContext): Promise<unknown> {
+    const { conversationId } = requireToolExecutionContext(context);
     const parsed = assignDepartmentV2Schema.safeParse(input);
     if (!parsed.success) {
       log('warn', 'fsm_v2.assign_department.invalid_input', {
@@ -119,7 +120,7 @@ export class AssignDepartmentV2Tool {
       return { error: 'INVALID_INPUT', details: parsed.error.issues };
     }
 
-    const { conversationId, departmentSlug: requestedDepartmentSlug } = parsed.data;
+    const { departmentSlug: requestedDepartmentSlug } = parsed.data;
 
     const resolution = await this.resolveDepartment(conversationId, requestedDepartmentSlug);
     if ('assigned' in resolution) {

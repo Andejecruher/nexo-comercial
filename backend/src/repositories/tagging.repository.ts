@@ -10,8 +10,13 @@ export class TaggingRepository {
   }): Promise<{ assigned: string[]; skipped: string[] }> {
     const tenantId = requireTenantId();
     return this.prisma.$transaction(async (tx) => {
+      await tx.citizen.findUniqueOrThrow({
+        where: { id: params.citizenId, tenantId },
+        select: { id: true },
+      });
       const existingTags = await tx.tag.findMany({
         where: {
+          tenantId,
           name: { in: params.normalizedTagNames, mode: 'insensitive' },
         },
         select: { id: true, name: true },
@@ -41,6 +46,7 @@ export class TaggingRepository {
 
       const alreadyAssigned = await tx.citizenTag.findMany({
         where: {
+          tenantId,
           citizenId: params.citizenId,
           tagId: { in: resolvedTagIds.map((t) => t.id) },
         },

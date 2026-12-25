@@ -21,21 +21,25 @@ function tool(overrides: Partial<AIToolDefinition> = {}): AIToolDefinition {
 
 describe('ToolEffectClass classification', () => {
   it('classifies known internal reads as verified_read', () => {
-    expect(classifyToolEffect(tool({ name: 'getMunicipalInfo', internalKey: 'getMunicipalInfo' }))).toBe(
-      'verified_read',
-    );
+    expect(
+      classifyToolEffect(
+        tool({ name: 'validateNeighborhood', internalKey: 'validateNeighborhood' }),
+      ),
+    ).toBe('verified_read');
   });
 
-  it('classifies sendMessage as idempotent_write', () => {
-    expect(classifyToolEffect(tool({ name: 'sendMessage', internalKey: 'sendMessage' }))).toBe(
-      'idempotent_write',
+  it('classifies tagContact as non_idempotent_write', () => {
+    expect(classifyToolEffect(tool({ name: 'tagContact', internalKey: 'tagContact' }))).toBe(
+      'non_idempotent_write',
     );
   });
 
   it('classifies internal mutations without demonstrated idempotency as non_idempotent_write', () => {
-    expect(classifyToolEffect(tool({ name: 'createCitizen', internalKey: 'createCitizen' }))).toBe(
-      'non_idempotent_write',
-    );
+    expect(
+      classifyToolEffect(
+        tool({ name: 'upsertContactProfile', internalKey: 'upsertContactProfile' }),
+      ),
+    ).toBe('non_idempotent_write');
   });
 
   it('defaults unknown tools to unknown (conservative)', () => {

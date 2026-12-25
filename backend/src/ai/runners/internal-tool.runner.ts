@@ -14,7 +14,7 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
  *  2. Instanciarla e inyectarla en el constructor.
  *  3. Registrarla en `toolMap` con su `key`.
  */
-import { DepartmentRepository, EventRepository } from '../../repositories';
+import { DepartmentRepository } from '../../repositories';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { GeoRepository } from '../../repositories/geo.repository';
@@ -24,17 +24,13 @@ import { OutboxProcessorService } from '../../services/events/outbox-processor.s
 import { PrismaService } from '../../services/prisma.service';
 import { TicketService } from '../../services/tickets/ticket.service';
 import { AssignDepartmentV2Tool } from '../tools/assign-department-v2.tool';
-import { CloseConversationTool } from '../tools/close-conversation.tool';
 import { CloseTicketTool } from '../tools/close-ticket.tool';
-import { ConfirmCitizenRegistrationTool } from '../tools/confirm-citizen-registration.tool';
-import { CreateCitizenTool } from '../tools/create-citizen.tool';
+import { ConfirmContactRegistrationTool } from '../tools/confirm-contact-registration.tool';
+import { UpsertContactProfileTool } from '../tools/upsert-contact-profile.tool';
 import { EscalateToHumanTool } from '../tools/escalate-to-human.tool';
-import { GetMunicipalInfoTool } from '../tools/get-municipal-info.tool';
-import { GetWeeklyEventsTool } from '../tools/get-weekly-events.tool';
-import { SendMessageTool } from '../tools/send-message.tool';
-import { TagCitizenTool } from '../tools/tag-citizen.tool';
-import { UpdateCitizenProfileTool } from '../tools/update-citizen-profile.tool';
+import { TagContactTool } from '../tools/tag-contact.tool';
 import { ValidateNeighborhoodTool } from '../tools/validate-neighborhood.tool';
+import { requireToolExecutionContext, ToolExecutionContext } from '../core/tool-execution-context';
 
 interface InternalToolDeps {
   citizenRepo: CitizenRepository;
@@ -49,36 +45,20 @@ interface InternalToolDeps {
 }
 
 interface InternalTool {
-  execute(input: unknown): Promise<unknown>;
+  execute(input: unknown, context: ToolExecutionContext): Promise<unknown>;
 }
 
 export class InternalToolRunner {
   private readonly toolMap: Map<string, InternalTool>;
 
   constructor(deps: InternalToolDeps) {
-    const createCitizenTool = new CreateCitizenTool(deps.citizenRepo, deps.conversationRepo);
-
-    const sendMessageTool = new SendMessageTool(
-      deps.citizenRepo,
-      deps.conversationRepo,
-      deps.outboxProcessor,
-      deps.prisma,
-      deps.ticketService,
-      deps.realtimeNotifier,
-    );
-
-    const tagCitizenTool = new TagCitizenTool(deps.prisma, deps.auditService);
-
-    const closeConversationTool = new CloseConversationTool(deps.ticketService);
+    const tagContactTool = new TagContactTool(deps.prisma, deps.auditService);
     const closeTicketTool = new CloseTicketTool(deps.ticketService);
-    const eventRepo = new EventRepository(deps.prisma);
     const departmentRepo = new DepartmentRepository(deps.prisma);
-    const getMunicipalInfoTool = new GetMunicipalInfoTool(eventRepo, departmentRepo);
-    const getWeeklyEventsTool = new GetWeeklyEventsTool(eventRepo, eventRepo);
     const geoRepo = new GeoRepository(deps.prisma);
     const validateNeighborhoodTool = new ValidateNeighborhoodTool(geoRepo);
-    const updateCitizenProfileTool = new UpdateCitizenProfileTool(deps.citizenRepo, geoRepo);
-    const confirmCitizenRegistrationTool = new ConfirmCitizenRegistrationTool(
+    const upsertContactProfileTool = new UpsertContactProfileTool(deps.citizenRepo, geoRepo);
+    const confirmContactRegistrationTool = new ConfirmContactRegistrationTool(
       deps.citizenRepo,
       deps.ticketService,
     );
@@ -88,16 +68,11 @@ export class InternalToolRunner {
     const escalateToHumanTool = new EscalateToHumanTool(deps.prisma, deps.ticketService);
 
     const baseTools: [string, InternalTool][] = [
-      [createCitizenTool.key, createCitizenTool],
+      [upsertContactProfileTool.key, upsertContactProfileTool],
       [validateNeighborhoodTool.key, validateNeighborhoodTool],
-      [updateCitizenProfileTool.key, updateCitizenProfileTool],
-      [confirmCitizenRegistrationTool.key, confirmCitizenRegistrationTool],
-      [sendMessageTool.key, sendMessageTool],
-      [tagCitizenTool.key, tagCitizenTool],
-      [closeConversationTool.key, closeConversationTool],
+      [confirmContactRegistrationTool.key, confirmContactRegistrationTool],
+      [tagContactTool.key, tagContactTool],
       [closeTicketTool.key, closeTicketTool],
-      [getMunicipalInfoTool.key, getMunicipalInfoTool],
-      [getWeeklyEventsTool.key, getWeeklyEventsTool],
     ];
 
     const v2Tools: [string, InternalTool][] = [
@@ -108,11 +83,17 @@ export class InternalToolRunner {
     this.toolMap = new Map<string, InternalTool>([...baseTools, ...v2Tools]);
   }
 
-  async execute(toolKey: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async execute(
+    toolKey: string,
+    input: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ): Promise<Record<string, unknown>> {
+    const session = requireToolExecutionContext(context);
     // Delegación a tools registradas
     const tool = this.toolMap.get(toolKey);
     if (tool) {
-      const result = await tool.execute(input);
+      // No merge con input: incluso claves de identidad inesperadas quedan fuera del contexto.
+      const result = await tool.execute(input, session);
       return result as Record<string, unknown>;
     }
 

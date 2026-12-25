@@ -71,28 +71,31 @@ const itTenant = (name: string, fn: () => unknown): void => {
 };
 
 describe('CitizensService — unit', () => {
-  itTenant('builds a WHERE clause from SEPOMEX filters and strips the retired barrio filter', async () => {
-    const prisma = makePrismaMock();
-    prisma.citizen.findMany.mockResolvedValue([]);
-    const svc = new CitizensService(new CitizenRepository(prisma as never));
-    const filters = {
-      asentamientoId: '4850e55c-4270-4a13-8ffb-b38df3b65847',
-      codigoPostal: '03400',
-    };
-    const parsed = CitizenListFiltersSchema.parse({
-      ...filters,
-      neighborhoodId: '6a1db9a4-de16-46db-8981-5d38a2e8d680',
-    });
-    expect(parsed).toEqual(filters);
-    await svc.list({
-      cursor: undefined,
-      limit: 20,
-      filters: parsed,
-    });
-    expect(prisma.citizen.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: filters }),
-    );
-  });
+  itTenant(
+    'builds a WHERE clause from SEPOMEX filters and strips the retired barrio filter',
+    async () => {
+      const prisma = makePrismaMock();
+      prisma.citizen.findMany.mockResolvedValue([]);
+      const svc = new CitizensService(new CitizenRepository(prisma as never));
+      const filters = {
+        asentamientoId: '4850e55c-4270-4a13-8ffb-b38df3b65847',
+        codigoPostal: '03400',
+      };
+      const parsed = CitizenListFiltersSchema.parse({
+        ...filters,
+        neighborhoodId: '6a1db9a4-de16-46db-8981-5d38a2e8d680',
+      });
+      expect(parsed).toEqual(filters);
+      await svc.list({
+        cursor: undefined,
+        limit: 20,
+        filters: parsed,
+      });
+      expect(prisma.citizen.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { AND: [filters, { tenantId: TEST_TENANT_ID }] } }),
+      );
+    },
+  );
   itTenant('writes canonical SEPOMEX snapshots on create and update', async () => {
     const prisma = makePrismaMock();
     const svc = new CitizensService(new CitizenRepository(prisma as never));
@@ -220,8 +223,7 @@ describe('CitizensService — unit', () => {
     expect(prisma.citizen.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          consentGiven: true,
-          phone: { not: null },
+          AND: [{ consentGiven: true, phone: { not: null } }, { tenantId: TEST_TENANT_ID }],
         },
         take: 51,
       }),
@@ -237,9 +239,10 @@ describe('CitizensService — unit', () => {
     await svc.list({ cursor: undefined, limit: 20, filters: { search: 'Ana' } });
 
     const call = (prisma.citizen.findMany as jest.Mock).mock.calls[0][0] as {
-      where: { OR: Array<Record<string, unknown>> };
+      where: { AND: [{ OR: Array<Record<string, unknown>> }, { tenantId: string }] };
     };
-    expect(call.where.OR).toEqual([
+    expect(call.where.AND[1]).toEqual({ tenantId: TEST_TENANT_ID });
+    expect(call.where.AND[0].OR).toEqual([
       { name: { contains: 'Ana', mode: 'insensitive' } },
       { lastName: { contains: 'Ana', mode: 'insensitive' } },
       { email: { contains: 'Ana', mode: 'insensitive' } },
@@ -259,9 +262,10 @@ describe('CitizensService — unit', () => {
     });
 
     const call = (prisma.citizen.findMany as jest.Mock).mock.calls[0][0] as {
-      where: { OR: Array<Record<string, unknown>> };
+      where: { AND: [{ OR: Array<Record<string, unknown>> }, { tenantId: string }] };
     };
-    expect(call.where.OR).toContainEqual({ phone: { contains: '529611234567' } });
+    expect(call.where.AND[1]).toEqual({ tenantId: TEST_TENANT_ID });
+    expect(call.where.AND[0].OR).toContainEqual({ phone: { contains: '529611234567' } });
   });
 
   itTenant('parsea filtros booleanos desde query params HTTP', () => {
@@ -322,13 +326,19 @@ describe('CitizensService — unit', () => {
 
     const call = (prisma.citizen.findMany as jest.Mock).mock.calls[0][0] as {
       where: {
-        phone?: { contains: string };
-        citizenTags?: { some: { tagId: { in: string[] } } };
+        AND: [
+          {
+            phone?: { contains: string };
+            citizenTags?: { some: { tagId: { in: string[] } } };
+          },
+          { tenantId: string },
+        ];
       };
     };
 
-    expect(call.where.phone).toEqual({ contains: '529661234567' });
-    expect(call.where.citizenTags).toEqual({
+    expect(call.where.AND[1]).toEqual({ tenantId: TEST_TENANT_ID });
+    expect(call.where.AND[0].phone).toEqual({ contains: '529661234567' });
+    expect(call.where.AND[0].citizenTags).toEqual({
       some: {
         tagId: { in: ['tag-1'] },
       },
@@ -408,8 +418,10 @@ describe('CitizensService — unit', () => {
     expect(prisma.citizen.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          crmStage: 'customer',
-          assignedUserId: '8e50bb2b-92fd-4581-9eb7-d6ee35de5599',
+          AND: [
+            { crmStage: 'customer', assignedUserId: '8e50bb2b-92fd-4581-9eb7-d6ee35de5599' },
+            { tenantId: TEST_TENANT_ID },
+          ],
         },
       }),
     );
@@ -426,7 +438,9 @@ describe('CitizensService — unit', () => {
     await svc.list({ cursor: undefined, limit: 20, filters });
 
     expect(prisma.citizen.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { assignedUserId: null } }),
+      expect.objectContaining({
+        where: { AND: [{ assignedUserId: null }, { tenantId: TEST_TENANT_ID }] },
+      }),
     );
   });
 

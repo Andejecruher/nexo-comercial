@@ -34,6 +34,7 @@ export class DepartmentRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   transaction<T>(fn: (tx: DepartmentTx) => Promise<T>): Promise<T> {
+    requireTenantId();
     return this.prisma.$transaction(fn);
   }
 
@@ -43,7 +44,7 @@ export class DepartmentRepository {
     limit: number;
   }): Promise<DepartmentRecord[]> {
     return this.prisma.department.findMany({
-      where: params.where,
+      where: { AND: [params.where, { tenantId: requireTenantId() }] },
       orderBy: { id: 'asc' },
       take: params.limit + 1,
       ...(params.cursor !== undefined ? { cursor: { id: params.cursor }, skip: 1 } : {}),
@@ -53,7 +54,7 @@ export class DepartmentRepository {
 
   async listActive(limit: number): Promise<DepartmentRecord[]> {
     return this.prisma.department.findMany({
-      where: { isActive: true },
+      where: { tenantId: requireTenantId(), isActive: true },
       orderBy: { name: 'asc' },
       take: limit,
       select: departmentSelect,
@@ -62,7 +63,7 @@ export class DepartmentRepository {
 
   async listActiveForResolution(): Promise<Array<{ slug: string; name: string }>> {
     return this.prisma.department.findMany({
-      where: { isActive: true },
+      where: { tenantId: requireTenantId(), isActive: true },
       orderBy: { name: 'asc' },
       select: { slug: true, name: true },
     });
@@ -116,19 +117,26 @@ export class DepartmentRepository {
   }
 
   async findById(id: string): Promise<DepartmentRecord | null> {
-    return this.prisma.department.findUnique({ where: { id }, select: departmentSelect });
+    return this.prisma.department.findUnique({
+      where: { id, tenantId: requireTenantId() },
+      select: departmentSelect,
+    });
   }
 
   async findByIds(ids: string[]): Promise<{ id: string; slug: string; isActive: boolean }[]> {
+    const tenantId = requireTenantId();
     if (ids.length === 0) return [];
     return this.prisma.department.findMany({
-      where: { id: { in: ids } },
+      where: { tenantId, id: { in: ids } },
       select: { id: true, slug: true, isActive: true },
     });
   }
 
   async findByIdWithSlug(id: string): Promise<{ id: string; slug: string } | null> {
-    return this.prisma.department.findUnique({ where: { id }, select: { id: true, slug: true } });
+    return this.prisma.department.findUnique({
+      where: { id, tenantId: requireTenantId() },
+      select: { id: true, slug: true },
+    });
   }
 
   async create(
@@ -162,7 +170,7 @@ export class DepartmentRepository {
     tx: DepartmentTx = this.prisma,
   ): Promise<DepartmentRecord> {
     return tx.department.update({
-      where: { id },
+      where: { id, tenantId: requireTenantId() },
       data: {
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.description !== undefined ? { description: data.description } : {}),
@@ -184,7 +192,10 @@ export class DepartmentRepository {
     }>,
     tx: DepartmentTx,
   ): Promise<void> {
-    await tx.departmentSchedule.deleteMany({ where: { departmentId } });
+    const tenantId = requireTenantId();
+    // Tablas hijas sin tenantId: validar el padre antes de cualquier escritura.
+    await tx.department.findUniqueOrThrow({ where: { id: departmentId, tenantId } });
+    await tx.departmentSchedule.deleteMany({ where: { departmentId, department: { tenantId } } });
     for (const day of schedule) {
       await tx.departmentSchedule.create({
         data: {
@@ -217,7 +228,11 @@ export class DepartmentRepository {
     }>,
     tx: DepartmentTx,
   ): Promise<void> {
-    await tx.departmentScheduleException.deleteMany({ where: { departmentId } });
+    const tenantId = requireTenantId();
+    await tx.department.findUniqueOrThrow({ where: { id: departmentId, tenantId } });
+    await tx.departmentScheduleException.deleteMany({
+      where: { departmentId, department: { tenantId } },
+    });
     for (const item of exceptions) {
       await tx.departmentScheduleException.create({
         data: {

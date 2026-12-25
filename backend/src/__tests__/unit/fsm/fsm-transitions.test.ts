@@ -13,23 +13,23 @@ import {
 import { ConversationFlowState } from '../../../types/whatsapp.types';
 
 describe('fsm-transitions — resolveToolTransition', () => {
-  describe('confirmCitizenRegistration', () => {
+  describe('confirmContactRegistration', () => {
     it('debe retornar transición a CLOSED desde REGISTERING (registro completa y cierra la conversación)', () => {
-      const result = resolveToolTransition('confirmCitizenRegistration', 'REGISTERING');
+      const result = resolveToolTransition('confirmContactRegistration', 'REGISTERING');
       expect(result.shouldTransition).toBe(true);
       if (result.shouldTransition) {
         expect(result.toState).toBe('CLOSED');
-        expect(result.toolKey).toBe('confirmCitizenRegistration');
+        expect(result.toolKey).toBe('confirmContactRegistration');
       }
     });
 
     it('no debe transicionar desde BOT_FLOW (no aplica)', () => {
-      const result = resolveToolTransition('confirmCitizenRegistration', 'BOT_FLOW');
+      const result = resolveToolTransition('confirmContactRegistration', 'BOT_FLOW');
       expect(result.shouldTransition).toBe(false);
     });
 
     it('no debe transicionar desde HUMAN_FLOW', () => {
-      const result = resolveToolTransition('confirmCitizenRegistration', 'HUMAN_FLOW');
+      const result = resolveToolTransition('confirmContactRegistration', 'HUMAN_FLOW');
       expect(result.shouldTransition).toBe(false);
     });
   });
@@ -65,13 +65,10 @@ describe('fsm-transitions — resolveToolTransition', () => {
     });
   });
 
-  describe('closeConversation', () => {
-    it('debe transicionar a CLOSED desde cualquier estado', () => {
-      const result = resolveToolTransition('closeConversation', 'HUMAN_FLOW');
-      expect(result.shouldTransition).toBe(true);
-      if (result.shouldTransition) {
-        expect(result.toState).toBe('CLOSED');
-      }
+  describe('closeTicket', () => {
+    it('no cierra la conversación al cerrar un ticket', () => {
+      const result = resolveToolTransition('closeTicket', 'HUMAN_FLOW');
+      expect(result.shouldTransition).toBe(false);
     });
   });
 
@@ -114,8 +111,8 @@ describe('fsm-transitions — assertValidTransition', () => {
 });
 
 describe('fsm-transitions — TOOL_TRANSITIONS cobertura', () => {
-  it('debe definir regla para confirmCitizenRegistration', () => {
-    expect(TOOL_TRANSITIONS['confirmCitizenRegistration']).toBeDefined();
+  it('debe definir regla para confirmContactRegistration', () => {
+    expect(TOOL_TRANSITIONS['confirmContactRegistration']).toBeDefined();
   });
 
   it('debe definir regla para assignDepartment', () => {
@@ -126,24 +123,18 @@ describe('fsm-transitions — TOOL_TRANSITIONS cobertura', () => {
     expect(TOOL_TRANSITIONS['escalateToHuman']).toBeDefined();
   });
 
-  it('debe definir regla para closeConversation', () => {
-    expect(TOOL_TRANSITIONS['closeConversation']).toBeDefined();
-  });
-
   it('assignDepartment y escalateToHuman deben aceptar desde cualquier estado (*)', () => {
     expect(TOOL_TRANSITIONS['assignDepartment'].from).toBe('*');
     expect(TOOL_TRANSITIONS['assignDepartment'].to).toBe('DEPARTMENT_ROUTING');
     expect(TOOL_TRANSITIONS['escalateToHuman'].from).toBe('*');
-    expect(TOOL_TRANSITIONS['closeConversation'].from).toBe('*');
   });
 });
 
 describe('fsm-transitions — TRANSITION_TOOL_KEYS', () => {
-  it('debe contener exactamente las 4 transition-tool keys (fuente única)', () => {
+  it('debe contener exactamente las 3 transition-tool keys (fuente única)', () => {
     expect([...TRANSITION_TOOL_KEYS].sort()).toEqual([
       'assignDepartment',
-      'closeConversation',
-      'confirmCitizenRegistration',
+      'confirmContactRegistration',
       'escalateToHuman',
     ]);
   });

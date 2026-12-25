@@ -9,7 +9,15 @@
  */
 import { describe, expect, it, jest } from '@jest/globals';
 import { AIExecutionContext } from '../../../ai/core/types';
-import { AIOrchestrator } from '../../../ai/orchestrator/orchestrator';
+import { AIOrchestrator as BaseOrchestrator } from '../../../ai/orchestrator/orchestrator';
+import { runWithTenant } from '../../../database/tenant-context';
+import { TOOL_TEST_SESSION } from '../../helpers/tool-session';
+
+class AIOrchestrator extends BaseOrchestrator {
+  override run(input: Parameters<BaseOrchestrator['run']>[0]) {
+    return runWithTenant(TOOL_TEST_SESSION.tenantId, () => super.run(input));
+  }
+}
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -54,10 +62,10 @@ function makeToolRegistryMock() {
     getToolsForTopic: jest.fn(async () => [
       {
         id: 'tool-1',
-        name: 'createCitizen',
+        name: 'upsertContactProfile',
         description: 'Crea ciudadano',
         kind: 'internal' as const,
-        internalKey: 'createCitizen',
+        internalKey: 'upsertContactProfile',
         timeoutMs: 5000,
         allowlistDomains: [],
       },
@@ -77,10 +85,10 @@ function makeTransitionToolRegistryMock() {
     getToolsForTopic: jest.fn(async () => [
       {
         id: 'tool-close',
-        name: 'closeConversation',
+        name: 'confirmContactRegistration',
         description: 'Cierra la conversación',
         kind: 'internal' as const,
-        internalKey: 'closeConversation',
+        internalKey: 'confirmContactRegistration',
         timeoutMs: 5000,
         allowlistDomains: [],
       },
@@ -175,7 +183,7 @@ describe('AIOrchestrator — maxIterations guardrail', () => {
   it('debe cortar el loop y retornar guardReason=max_iterations cuando se agotan las iteraciones', async () => {
     // Cada llamada al provider devuelve tool calls (nunca texto final)
     // → el loop se ejecuta maxIterations veces y se corta
-    const toolCall = { id: 'tc-1', name: 'createCitizen', input: { phone: '5491100001111' } };
+    const toolCall = { id: 'tc-1', name: 'upsertContactProfile', input: { name: 'Ana' } };
     const responses = [
       { toolCalls: [toolCall] },
       { toolCalls: [toolCall] },
@@ -230,7 +238,7 @@ describe('AIOrchestrator — maxIterations guardrail', () => {
   });
 
   it('debe respetar maxIterations=1 (una sola llamada al provider)', async () => {
-    const toolCall = { id: 'tc-1', name: 'createCitizen', input: {} };
+    const toolCall = { id: 'tc-1', name: 'upsertContactProfile', input: {} };
     const providerFactory = makeProviderFactoryMock([
       { toolCalls: [toolCall] },
       { toolCalls: [toolCall] }, // no debería ejecutarse
@@ -258,7 +266,7 @@ describe('AIOrchestrator — maxIterations guardrail', () => {
 
 describe('AIOrchestrator — maxToolCalls guardrail', () => {
   it('debe cortar y retornar guardReason=max_tool_calls cuando se superan las tool calls', async () => {
-    const toolCall = { id: 'tc-1', name: 'createCitizen', input: {} };
+    const toolCall = { id: 'tc-1', name: 'upsertContactProfile', input: {} };
     // Provider siempre devuelve 3 tool calls en cada iteración
     const responses = [
       { toolCalls: [toolCall, toolCall, toolCall] },
@@ -288,7 +296,7 @@ describe('AIOrchestrator — maxToolCalls guardrail', () => {
   });
 
   it('NO debe retornar guardReason si las tool calls están dentro del límite', async () => {
-    const toolCall = { id: 'tc-1', name: 'createCitizen', input: {} };
+    const toolCall = { id: 'tc-1', name: 'upsertContactProfile', input: {} };
     const providerFactory = makeProviderFactoryMock([
       { toolCalls: [toolCall] },
       { text: 'Listo, ciudadano creado.', toolCalls: [] },
@@ -314,7 +322,7 @@ describe('AIOrchestrator — maxToolCalls guardrail', () => {
   });
 
   it('debe cortar loop de tool duplicada y responder fallback para no quedar en silencio', async () => {
-    const toolCall = { id: 'tc-dup-1', name: 'createCitizen', input: { phone: '5213223188252' } };
+    const toolCall = { id: 'tc-dup-1', name: 'upsertContactProfile', input: { name: 'Ana' } };
     const providerFactory = makeProviderFactoryMock([
       { toolCalls: [toolCall] },
       { toolCalls: [toolCall] },
@@ -345,7 +353,7 @@ describe('AIOrchestrator — maxToolCalls guardrail', () => {
   });
 
   it('permite ajustar duplicateToolLoopThreshold para tolerar más reintentos legítimos', async () => {
-    const toolCall = { id: 'tc-dup-1', name: 'createCitizen', input: { phone: '5213223188252' } };
+    const toolCall = { id: 'tc-dup-1', name: 'upsertContactProfile', input: { name: 'Ana' } };
     const providerFactory = makeProviderFactoryMock([
       { toolCalls: [toolCall] },
       { toolCalls: [toolCall] },
@@ -495,7 +503,7 @@ describe('AIOrchestrator — prompt and output guardrails', () => {
 
     await orchestrator.run(BASE_INPUT);
 
-    expect(systemPrompt).toContain('Control Estricto de Contexto para Agente IA Nexo Comercial');
+    expect(systemPrompt).toContain('Control Estricto y Seguridad de Plataforma');
     expect(systemPrompt).toContain('PROMPT DE NEGOCIO');
   });
 
@@ -552,7 +560,7 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
   it('al recibir flowState CLOSED: la siguiente iteración recibe tools=[] y UNA sola nota [SISTEMA]', async () => {
     const closeCall = {
       id: 'tc-close-1',
-      name: 'closeConversation',
+      name: 'confirmContactRegistration',
       input: { conversationId: 'conv-1' },
     };
     const { factory, calls } = makeCapturingProviderFactoryMock([
@@ -595,12 +603,12 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
   it('skipea sin ejecutar una tool call alucinada después del estado terminal', async () => {
     const closeCall = {
       id: 'tc-close-1',
-      name: 'closeConversation',
+      name: 'confirmContactRegistration',
       input: { conversationId: 'conv-1' },
     };
     const hallucinatedCall = {
       id: 'tc-hack-1',
-      name: 'createCitizen',
+      name: 'upsertContactProfile',
       input: { phone: '5491100001111' },
     };
     const { factory, calls } = makeCapturingProviderFactoryMock([
@@ -624,11 +632,11 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
 
     const result = await orchestrator.run(BASE_INPUT);
 
-    // La tool alucinada NO se ejecuta: sólo corrió closeConversation
+    // La tool alucinada NO se ejecuta: sólo corrió la confirmación
     expect(toolRunner.execute).toHaveBeenCalledTimes(1);
     expect(toolRunner.execute).toHaveBeenCalledWith(
       'run-1',
-      expect.objectContaining({ name: 'closeConversation' }),
+      expect.objectContaining({ name: 'confirmContactRegistration' }),
       expect.any(Array),
       expect.any(Object),
     );
@@ -742,7 +750,10 @@ describe('AIOrchestrator — guard de estado terminal (AI-bloqueado)', () => {
     expect(result.guardReason).toBeUndefined();
     expect(calls).toHaveLength(2);
     // La iteración siguiente conserva la lista completa de tools
-    expect(calls[1]?.tools.map((t) => t.name)).toEqual(['closeConversation', 'assignDepartment']);
+    expect(calls[1]?.tools.map((t) => t.name)).toEqual([
+      'confirmContactRegistration',
+      'assignDepartment',
+    ]);
     // No se agregó ninguna nota [SISTEMA]
     const sistemaNotes = (calls[1]?.messages ?? []).filter(
       (m) => m.role === 'user' && m.content.startsWith('[SISTEMA]'),

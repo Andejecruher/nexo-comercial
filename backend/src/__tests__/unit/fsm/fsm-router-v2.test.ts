@@ -387,7 +387,7 @@ describe('FsmRouterV2 — Transición inválida DEPARTMENT_ROUTING → BOT_FLOW'
   });
 });
 
-describe('FsmRouterV2 — closeConversation: CLOSED + status=closed', () => {
+describe('FsmRouterV2 — confirmContactRegistration: CLOSED + status=closed', () => {
   let conversationRepo: ReturnType<typeof makeConversationRepoMock>;
   let stateMachine: ReturnType<typeof makeStateMachineMock>;
   let fsmLock: ReturnType<typeof makeFsmLockMock>;
@@ -407,12 +407,17 @@ describe('FsmRouterV2 — closeConversation: CLOSED + status=closed', () => {
     );
   });
 
-  it('closeConversation transiciona FSM a CLOSED', async () => {
-    conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('BOT_FLOW', 1));
+  it('confirmContactRegistration transiciona FSM a CLOSED', async () => {
+    conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('REGISTERING', 1));
 
-    const result = await router.executeToolTransition('conv-1', 'closeConversation', 'corr-close', {
-      lockToken: 'lock-token-1',
-    });
+    const result = await router.executeToolTransition(
+      'conv-1',
+      'confirmContactRegistration',
+      'corr-close',
+      {
+        lockToken: 'lock-token-1',
+      },
+    );
 
     expect(stateMachine.transition).toHaveBeenCalledWith(
       'conv-1',
@@ -423,10 +428,10 @@ describe('FsmRouterV2 — closeConversation: CLOSED + status=closed', () => {
     expect(result).toBe('CLOSED');
   });
 
-  it('closeConversation delega el cierre de status/tickets a la ConversationStateMachine (no lo hace directamente)', async () => {
-    conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('BOT_FLOW', 1));
+  it('la confirmación delega el cierre de status/tickets a la ConversationStateMachine', async () => {
+    conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('REGISTERING', 1));
 
-    await router.executeToolTransition('conv-1', 'closeConversation', 'corr-close', {
+    await router.executeToolTransition('conv-1', 'confirmContactRegistration', 'corr-close', {
       lockToken: 'lock-token-1',
     });
 
@@ -439,10 +444,10 @@ describe('FsmRouterV2 — closeConversation: CLOSED + status=closed', () => {
     expect(conversationRepo.updateConversationStatus).not.toHaveBeenCalled();
   });
 
-  it('confirmCitizenRegistration transiciona a CLOSED delegando el cierre en la state machine', async () => {
+  it('confirmContactRegistration transiciona a CLOSED delegando el cierre en la state machine', async () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('REGISTERING', 1));
 
-    await router.executeToolTransition('conv-1', 'confirmCitizenRegistration', 'corr-reg', {
+    await router.executeToolTransition('conv-1', 'confirmContactRegistration', 'corr-reg', {
       lockToken: 'lock-token-1',
     });
 
@@ -498,30 +503,23 @@ describe('FsmRouterV2 — idempotencia de transition-tools (re-invocación sobre
       .filter(Boolean);
   }
 
-  it('closeConversation desde CLOSED es no-op idempotente: no lanza, no valida grafo ni transiciona', async () => {
+  it('la confirmación fuera de REGISTERING no produce transición', async () => {
     conversationRepo.getConversationContext.mockResolvedValue(makeMetaContext('CLOSED', 2));
     const consoleSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
 
     const result = await router.executeToolTransition(
       'conv-1',
-      'closeConversation',
+      'confirmContactRegistration',
       'corr-idem-close',
       { lockToken: 'lock-token-1' },
     );
 
-    // No-op exitoso: retorna el estado actual, sin tocar el state machine
-    expect(result).toBe('CLOSED');
+    // La confirmación conserva su regla existente: solo aplica desde REGISTERING.
+    expect(result).toBeUndefined();
     expect(stateMachine.transition).not.toHaveBeenCalled();
     // No cuenta como transición inválida ni como transición aplicada
     expect(getFsmV2Metrics().invalidTransitionCount).toBe(0);
     expect(getFsmV2Metrics().transitionCount).toBe(0);
-
-    const idempotentLog = parseStructuredLogs(consoleSpy).find(
-      (entry) => entry?.event === 'fsm_v2.tool_transition.idempotent',
-    );
-    expect(idempotentLog).toBeDefined();
-    expect(idempotentLog?.toolKey).toBe('closeConversation');
-    expect(idempotentLog?.currentState).toBe('CLOSED');
 
     consoleSpy.mockRestore();
   });

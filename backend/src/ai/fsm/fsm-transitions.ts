@@ -5,27 +5,24 @@
  * Ninguna respuesta textual de IA puede cambiar el flowState.
  *
  * Transiciones habilitadas:
- *   confirmCitizenRegistration : REGISTERING → CLOSED
+ *   confirmContactRegistration : REGISTERING → CLOSED
  *   assignDepartment           : * → DEPARTMENT_ROUTING
  *   escalateToHuman            : * → ESCALATED
- *   closeConversation          : * → CLOSED
  */
 import { VALID_TRANSITIONS } from '../../config/conversation-states';
 import { ConversationFlowState } from '../../types/whatsapp.types';
 
 /** Tool keys que pueden producir transiciones de estado */
 export type TransitionToolKey =
-  | 'confirmCitizenRegistration'
+  | 'confirmContactRegistration'
   | 'assignDepartment'
-  | 'escalateToHuman'
-  | 'closeConversation';
+  | 'escalateToHuman';
 
 /** Tool keys que pueden producir transiciones de estado (fuente única). */
 export const TRANSITION_TOOL_KEYS: ReadonlySet<string> = new Set<TransitionToolKey>([
-  'confirmCitizenRegistration',
+  'confirmContactRegistration',
   'assignDepartment',
   'escalateToHuman',
-  'closeConversation',
 ]);
 
 /** Resultado de evaluar si una tool debe disparar una transición */
@@ -41,7 +38,7 @@ export const TOOL_TRANSITIONS: Record<
   TransitionToolKey,
   { from: ConversationFlowState[] | '*'; to: ConversationFlowState }
 > = {
-  confirmCitizenRegistration: {
+  confirmContactRegistration: {
     from: ['REGISTERING'],
     to: 'CLOSED',
   },
@@ -52,10 +49,6 @@ export const TOOL_TRANSITIONS: Record<
   escalateToHuman: {
     from: '*',
     to: 'ESCALATED',
-  },
-  closeConversation: {
-    from: '*',
-    to: 'CLOSED',
   },
 };
 

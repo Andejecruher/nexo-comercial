@@ -7,7 +7,7 @@
  *  - Input inválido retorna error estructurado
  */
 import { describe, expect, it } from '@jest/globals';
-import { AssignDepartmentV2Tool } from '../../../ai/tools/assign-department-v2.tool';
+import { AssignDepartmentV2Tool } from '../../helpers/tool-session';
 
 describe('AssignDepartmentV2Tool — execute', () => {
   it('key debe ser "assignDepartment"', () => {
@@ -45,7 +45,7 @@ describe('AssignDepartmentV2Tool — execute', () => {
   it('debe retornar error estructurado en input inválido', async () => {
     const tool = new AssignDepartmentV2Tool();
 
-    const result = await tool.execute({ conversationId: '', departmentSlug: 'x' });
+    const result = await tool.execute({ conversationId: 'conv-1', departmentSlug: '' });
 
     expect(result).toMatchObject({ error: 'INVALID_INPUT' });
   });

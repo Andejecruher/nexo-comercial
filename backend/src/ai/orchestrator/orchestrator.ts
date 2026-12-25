@@ -1,4 +1,5 @@
 import { STATE_LABELS } from '../../config/conversation-states';
+import { requireTenantId } from '../../database/tenant-context';
 import { ConversationFlowState } from '../../types/whatsapp.types';
 import { renderPrompt } from '../core/agent';
 import { AIExecutionContext, AIMessage, AIStreamChunk } from '../core/types';
@@ -133,7 +134,10 @@ export class AIOrchestrator {
     ];
 
     const toolContext: ToolRunnerContext = {
+      tenantId: requireTenantId(),
       conversationId: input.context.conversationId,
+      citizenId: input.context.citizenId,
+      phone: input.context.phone,
       correlationId: input.context.correlationId,
       ...(input.context.fsmLockToken ? { fsmLockToken: input.context.fsmLockToken } : {}),
     };
@@ -144,8 +148,7 @@ export class AIOrchestrator {
     let guardReason: OrchestratorResult['guardReason'];
     const toolLoopCounter = new Map<string, number>();
     // Estado terminal AI-bloqueado observado en el resultado de una transition-tool.
-    // Una vez seteado, el modelo no debe invocar más tools (incidente: closeConversation
-    // re-invocada sobre CLOSED).
+    // Una vez seteado, el modelo no debe invocar más tools sobre el estado terminal.
     let terminalFlowState: ConversationFlowState | undefined;
 
     try {
@@ -215,7 +218,7 @@ export class AIOrchestrator {
         for (const call of response.toolCalls) {
           // Skip gracioso post-transición terminal: si la conversación quedó en un
           // estado AI-bloqueado, cualquier tool adicional es inválida (incidente:
-          // closeConversation re-invocada sobre CLOSED). No se ejecuta, no cuenta
+          // una transición re-invocada sobre CLOSED). No se ejecuta, no cuenta
           // como tool call ni como firma duplicada; se responde con un marcador
           // para que el modelo redacte su mensaje final.
           if (terminalFlowState !== undefined) {
@@ -243,8 +246,8 @@ export class AIOrchestrator {
           toolLoopCounter.set(toolSignature, repeatedCount);
 
           // Threshold 2 para transition-tools: una repetición idéntica dentro del
-          // mismo run siempre es un loop — closeConversation/escalateToHuman/
-          // confirmCitizenRegistration son single-shot por contrato. Corta ANTES
+          // mismo run siempre es un loop — escalateToHuman/
+          // confirmContactRegistration son single-shot por contrato. Corta ANTES
           // de ejecutar la 2ª llamada idéntica.
           const duplicateThreshold = TRANSITION_TOOL_KEYS.has(call.name)
             ? 2

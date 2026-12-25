@@ -132,7 +132,7 @@ Diseno:
 
 - `ToolRegistry` trae tools permitidas por topic desde `ai_topic_tools` + `ai_tools`.
 - `ToolRunner` valida pertenencia de la tool al topic activo antes de ejecutar.
-- `InternalToolRunner` ejecuta llaves internas reales (`createCitizen`, `assignDepartment`, `escalateToHuman`).
+- `InternalToolRunner` ejecuta llaves internas reales (`upsertContactProfile`, `assignDepartment`, `escalateToHuman`) con identidad de sesión resuelta por el servidor.
 - `ExternalToolRunner` ejecuta HTTP tool con politicas de seguridad y timeout.
 
 Validaciones:
@@ -185,7 +185,7 @@ Referencia base: `.github/instructions/ai-orchestration-layer.md`.
 | Tools ejecutan logica real y con validacion                               | Cumplido | `backend/src/ai/runners/internal-tool.runner.ts`, `backend/src/ai/validators/tool.schemas.ts`                                                                          |
 | Prisma en services, controllers sin logica AI                             | Parcial  | sin AI en controllers (OK), pero acceso Prisma directo en registries/logger: `backend/src/ai/registry/*.ts`, `backend/src/ai/logging/ai.logger.ts`                     |
 | Estructura exacta propuesta en `src/services/ai`                          | Parcial  | implementado en `backend/src/ai/*` (misma idea, ubicacion distinta)                                                                                                    |
-| Context builder + memory service explicitos                               | Parcial  | hay resolucion de topic/agent por DB, pero no `context-builder.service.ts` ni un cache de contexto dedicado                                                                   |
+| Context builder + memory service explicitos                               | Parcial  | hay resolucion de topic/agent por DB, pero no `context-builder.service.ts` ni un cache de contexto dedicado                                                            |
 | Seleccion de agente por reglas de contexto                                | Parcial  | seleccion por `communication_lines` (`AgentRegistry`) y topic por keywords/default (`TopicRegistry`)                                                                   |
 | Limite de loops de tools (max 3)                                          | Parcial  | existe limite, pero configurado en `maxToolCalls = 6` y `maxSteps = 4`                                                                                                 |
 | Testing AI (seleccion agente, tools, flujo completo)                      | Parcial  | no hay suite AI dedicada en `backend/src/__tests__`                                                                                                                    |
@@ -315,7 +315,7 @@ Incluye (idempotente por `upsert`):
 - 1 agent activo
 - 1 prompt de topic
 - 1 topic
-- tools internas de registro y routing (`createCitizen`, `assignDepartment`, `escalateToHuman`)
+- tools internas de registro y routing (`upsertContactProfile`, `assignDepartment`, `escalateToHuman`)
 - relaciones `ai_agent_topics` y `ai_topic_tools`
 - 1 `communication_line` activa con AI habilitada
 
