@@ -5,7 +5,6 @@ import type { DepartmentRecord, DepartmentRepository, DepartmentTx } from '../re
 import { AppError } from '../utils/app-error';
 import {
   containsMinute,
-  DEFAULT_DEPARTMENT_TIMEZONE,
   DepartmentDayOfWeek,
   DepartmentScheduleExceptionType,
   DepartmentExceptionRecurrenceType,
@@ -22,6 +21,7 @@ import {
   timeToMinutes,
   zonedDateTimeIso,
 } from '../utils/department-schedule';
+import { resolveTenantTimeZone } from '../utils/timezone';
 
 const SlugSchema = z
   .string()
@@ -348,6 +348,7 @@ function exceptionsConflict(a: ExceptionInput, b: ExceptionInput): boolean {
 
 function scheduleToLegacyJson(
   schedule: ScheduleDayInput[] | undefined,
+  timezone: string,
 ): Prisma.InputJsonValue | undefined {
   if (!schedule) return undefined;
   const days: Record<string, Array<{ open: string; close: string }>> = {};
@@ -364,7 +365,7 @@ function scheduleToLegacyJson(
     if (day.isOpen)
       days[String(index)] = day.intervals.map((i) => ({ open: i.startTime, close: i.endTime }));
   }
-  return { timezone: DEFAULT_DEPARTMENT_TIMEZONE, days };
+  return { timezone, days };
 }
 
 function toDateOnlyString(value: Date): string {
@@ -378,6 +379,11 @@ function intervalsFrom(row: {
 
 export class DepartmentsService {
   constructor(private readonly departments: DepartmentRepository) {}
+
+  /** Zona horaria del tenant activo; fallback seguro si el valor falta o es inválido. */
+  private async resolveTimezone(): Promise<string> {
+    return resolveTenantTimeZone(this.departments);
+  }
 
   async list(params: {
     cursor: string | undefined;
@@ -413,6 +419,7 @@ export class DepartmentsService {
     const exceptions = validateExceptions(input.scheduleExceptions);
     const existing = await this.departments.findBySlug(input.slug);
     if (existing) throw AppError.conflict('Ya existe un departamento con ese slug');
+    const timezone = await this.resolveTimezone();
     return this.runTransaction(async (tx) => {
       const created = await this.departments.create(
         {
@@ -421,7 +428,7 @@ export class DepartmentsService {
           description: input.description,
           isActive: input.isActive ?? true,
           keywords: normalizeKeywords(input.keywords) ?? [],
-          serviceSchedule: scheduleToLegacyJson(schedule),
+          serviceSchedule: scheduleToLegacyJson(schedule, timezone),
         },
         tx,
       );
@@ -457,6 +464,7 @@ export class DepartmentsService {
     const exceptions = validateExceptions(input.scheduleExceptions);
     const existing = await this.departments.findByIdWithSlug(id);
     if (!existing) throw AppError.notFound('Departamento no encontrado');
+    const timezone = await this.resolveTimezone();
     return this.runTransaction(async (tx) => {
       const updatedRow = await this.departments.update(
         id,
@@ -467,7 +475,7 @@ export class DepartmentsService {
           keywords:
             input.keywords !== undefined ? (normalizeKeywords(input.keywords) ?? []) : undefined,
           ...(schedule !== undefined
-            ? { serviceSchedule: scheduleToLegacyJson(schedule) ?? Prisma.JsonNull }
+            ? { serviceSchedule: scheduleToLegacyJson(schedule, timezone) ?? Prisma.JsonNull }
             : {}),
         },
         tx,
@@ -510,7 +518,8 @@ export class DepartmentsService {
   }
 
   async availability(slug: string, at: string): Promise<DepartmentAvailabilityResponse> {
-    const parsed = parseAvailabilityInstant(at, DEFAULT_DEPARTMENT_TIMEZONE);
+    const timezone = await this.resolveTimezone();
+    const parsed = parseAvailabilityInstant(at, timezone);
     const localDateObj = parseDateOnly(parsed.localDate);
     const department = await this.departments.findForAvailabilityBySlug(slug, localDateObj);
     if (!department) throw AppError.notFound('Departamento no encontrado');
@@ -520,6 +529,7 @@ export class DepartmentsService {
       parsed.localDate,
       parsed.dayOfWeek,
       parsed.minute,
+      timezone,
     );
   }
 
@@ -536,6 +546,7 @@ export class DepartmentsService {
     localDate: string,
     dayOfWeek: DepartmentDayOfWeek,
     minute: number,
+    timezone: string,
   ): DepartmentAvailabilityResponse {
     const base = {
       department: {
@@ -545,7 +556,7 @@ export class DepartmentsService {
         status: department.isActive ? ('ACTIVE' as const) : ('INACTIVE' as const),
       },
       requestedAt,
-      timezone: DEFAULT_DEPARTMENT_TIMEZONE,
+      timezone,
     };
     if (!department.isActive)
       return {
@@ -575,11 +586,7 @@ export class DepartmentsService {
               recurrenceType: exception.recurrenceType as DepartmentExceptionRecurrenceType,
             }
           : {}),
-        nextChangeAt: zonedDateTimeIso(
-          localDate,
-          currentInterval.endTime,
-          DEFAULT_DEPARTMENT_TIMEZONE,
-        ),
+        nextChangeAt: zonedDateTimeIso(localDate, currentInterval.endTime, timezone),
       };
     return {
       ...base,
@@ -593,7 +600,7 @@ export class DepartmentsService {
             recurrenceType: exception.recurrenceType as DepartmentExceptionRecurrenceType,
           }
         : {}),
-      nextAvailableAt: this.nextAvailableAt(department, localDate, minute),
+      nextAvailableAt: this.nextAvailableAt(department, localDate, minute, timezone),
     };
   }
 
@@ -632,6 +639,7 @@ export class DepartmentsService {
     department: DepartmentRecord,
     localDate: string,
     minute: number,
+    timezone: string,
   ): string | null {
     for (let offset = 0; offset <= NEXT_AVAILABILITY_HORIZON_DAYS; offset += 1) {
       const date = addDays(parseDateOnly(localDate), offset).toISOString().slice(0, 10);
@@ -639,7 +647,7 @@ export class DepartmentsService {
       const { intervals } = this.effectiveIntervals(department, date, dayOfWeek);
       for (const interval of intervals) {
         if (offset > 0 || timeToMinutes(interval.startTime) > minute)
-          return zonedDateTimeIso(date, interval.startTime, DEFAULT_DEPARTMENT_TIMEZONE);
+          return zonedDateTimeIso(date, interval.startTime, timezone);
       }
       minute = -1;
     }

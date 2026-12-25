@@ -76,6 +76,13 @@ export class DepartmentRepository {
     });
   }
 
+  async findActiveBySlug(slug: string): Promise<{ id: string; slug: string } | null> {
+    return this.prisma.department.findFirst({
+      where: { tenantId: requireTenantId(), slug, isActive: true },
+      select: { id: true, slug: true },
+    });
+  }
+
   async findForAvailabilityBySlug(slug: string, localDate: Date): Promise<DepartmentRecord | null> {
     return this.prisma.department.findUnique({
       where: { tenantId_slug: { tenantId: requireTenantId(), slug } },
@@ -114,6 +121,15 @@ export class DepartmentRepository {
       where: { tenantId_slug: { tenantId: requireTenantId(), slug } },
       select: { slug: true, name: true, isActive: true, serviceHours: true, serviceSchedule: true },
     });
+  }
+
+  /** Zona horaria IANA del tenant activo (Tenant es modelo global: pasa sin aislamiento). */
+  async findTenantTimezone(): Promise<string | null> {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: requireTenantId() },
+      select: { timezone: true },
+    });
+    return tenant?.timezone ?? null;
   }
 
   async findById(id: string): Promise<DepartmentRecord | null> {

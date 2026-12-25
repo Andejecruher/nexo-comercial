@@ -17,6 +17,10 @@ import { type MessageWithSender, MessageRepository } from '../repositories/messa
 import { ConversationFlowState } from '../types/whatsapp.types';
 import { AppError } from '../utils/app-error';
 import { isOpenAt, parseServiceSchedule } from '../utils/department-hours';
+import {
+  FALLBACK_TIMEZONE,
+  resolveTenantTimeZone,
+} from '../utils/timezone';
 import { eventBus } from './events/event-bus.service';
 import { ConversationStateMachine } from './orchestrator/conversation-state-machine';
 import { PrismaService } from './prisma.service';
@@ -139,7 +143,7 @@ export class ConversationsService {
     private readonly messageRepo?: MessageRepository,
     private readonly departmentHoursSource?: DepartmentHoursSource,
     private readonly now: () => Date = () => new Date(),
-    private readonly fallbackTz: string = 'America/Mexico_City',
+    private readonly fallbackTz: string = FALLBACK_TIMEZONE,
   ) {}
 
   async list(params: ConversationListParams = { limit: 20 }): Promise<ConversationListResult> {
@@ -619,7 +623,13 @@ export class ConversationsService {
     }
 
     const schedule = parseServiceSchedule(department.serviceSchedule);
-    if (!isOpenAt(schedule, this.now(), this.fallbackTz)) {
+    // Zona del tenant activo por encima de la embebida en el schedule histórico.
+    const tenantTz = this.departmentHoursSource.findTenantTimezone
+      ? await resolveTenantTimeZone(this.departmentHoursSource, this.fallbackTz)
+      : undefined;
+    const effectiveSchedule =
+      schedule && tenantTz ? { ...schedule, timezone: tenantTz } : schedule;
+    if (!isOpenAt(effectiveSchedule, this.now(), this.fallbackTz)) {
       throw AppError.conflict(
         `El departamento "${department.name}" está fuera de horario de atención`,
       );

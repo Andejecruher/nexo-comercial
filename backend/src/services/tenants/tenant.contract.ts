@@ -1,5 +1,6 @@
 import { TenantStatus } from '@prisma/client';
 import { z } from 'zod';
+import { FALLBACK_TIMEZONE, isIanaTimeZone } from '../../utils/timezone';
 
 /**
  * Input contracts for the tenant module (Phase 1).
@@ -8,7 +9,7 @@ import { z } from 'zod';
  * assign `status`, `id`, storage keys or any other server-owned field.
  */
 
-export const TENANT_DEFAULT_TIMEZONE = 'America/Mexico_City';
+export const TENANT_DEFAULT_TIMEZONE = FALLBACK_TIMEZONE;
 export const TENANT_DEFAULT_CURRENCY = 'MXN';
 export const TENANT_DEFAULT_PRIMARY_COLOR = '#2563EB';
 export const TENANT_DEFAULT_SECONDARY_COLOR = '#0F172A';
@@ -32,16 +33,6 @@ export const TENANT_RESERVED_SLUGS: ReadonlySet<string> = new Set([
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 const PHONE_PATTERN = /^\+?[0-9][0-9 ()-]{5,28}$/;
-
-function isIanaTimeZone(value: string): boolean {
-  if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(value)) return false;
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: value });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const supportedCurrencies = new Set(
   (Intl as typeof Intl & { supportedValuesOf(key: 'currency'): string[] }).supportedValuesOf(

@@ -20,6 +20,11 @@ import {
   DepartmentSlugCandidate,
   resolveCanonicalDepartmentSlug,
 } from '../../utils/department-slug';
+import {
+  FALLBACK_TIMEZONE,
+  resolveTenantTimeZone,
+  type TenantTimezoneSource,
+} from '../../utils/timezone';
 
 export const assignDepartmentV2Schema = z.object({
   departmentSlug: z.string().min(1, 'departmentSlug is required'),
@@ -48,6 +53,8 @@ type DepartmentHoursRow = {
 export interface DepartmentHoursSource {
   findHoursBySlug(slug: string): Promise<DepartmentHoursRow | null>;
   listActiveForResolution(): Promise<DepartmentSlugCandidate[]>;
+  /** Opcional en implementaciones legacy/tests: zona IANA del tenant activo. */
+  findTenantTimezone?: TenantTimezoneSource['findTenantTimezone'];
 }
 
 /** Resultado cuando el departamento está fuera de horario (no se transfiere). */
@@ -101,13 +108,13 @@ export class AssignDepartmentV2Tool {
    * @param hoursSource   Fuente de horario del departamento. Si se provee, se
    *                      valida la disponibilidad antes de transferir.
    * @param now           Proveedor de "ahora" (inyectable para tests).
-   * @param fallbackTz    Zona horaria por defecto para evaluar el horario.
+   * @param fallbackTz    Zona horaria por defecto si el tenant no define una válida.
    */
   constructor(
     private readonly ticketService?: TicketService,
     private readonly hoursSource?: DepartmentHoursSource,
     private readonly now: () => Date = () => new Date(),
-    private readonly fallbackTz: string = 'America/Mexico_City',
+    private readonly fallbackTz: string = FALLBACK_TIMEZONE,
   ) {}
 
   async execute(input: unknown, context?: ToolExecutionContext): Promise<unknown> {
@@ -134,7 +141,7 @@ export class AssignDepartmentV2Tool {
     const { departmentSlug, department } = resolution;
 
     // Validación de horario laboral antes de transferir (best-effort).
-    const availability = this.checkAvailability(conversationId, departmentSlug, department);
+    const availability = await this.checkAvailability(conversationId, departmentSlug, department);
     if (availability) {
       log('info', 'fsm_v2.assign_department.blocked', {
         conversationId,
@@ -246,11 +253,11 @@ export class AssignDepartmentV2Tool {
   /**
    * Verifica la disponibilidad del departamento canónico ya resuelto.
    */
-  private checkAvailability(
+  private async checkAvailability(
     conversationId: string,
     departmentSlug: string,
     department: DepartmentHoursRow | null,
-  ): AssignDepartmentClosedOutput | undefined {
+  ): Promise<AssignDepartmentClosedOutput | undefined> {
     if (!department) return undefined;
 
     if (!department.isActive) {
@@ -266,7 +273,14 @@ export class AssignDepartmentV2Tool {
     }
 
     const schedule = parseServiceSchedule(department.serviceSchedule);
-    if (isOpenAt(schedule, this.now(), this.fallbackTz)) {
+    // La zona del tenant activo manda sobre la embebida en el JSON histórico
+    // del horario; sin tenant válido se conserva la del schedule/fallback.
+    const tenantTz = this.hoursSource?.findTenantTimezone
+      ? await resolveTenantTimeZone(this.hoursSource, this.fallbackTz)
+      : undefined;
+    const effectiveSchedule =
+      schedule && tenantTz ? { ...schedule, timezone: tenantTz } : schedule;
+    if (isOpenAt(effectiveSchedule, this.now(), this.fallbackTz)) {
       return undefined;
     }
 

@@ -15,6 +15,8 @@
  * }
  */
 
+import { isIanaTimeZone, resolveTimeZone } from './timezone';
+
 export interface ServiceTimeRange {
   /** Hora de apertura "HH:MM" (24h). */
   open: string;
@@ -69,7 +71,8 @@ export function parseServiceSchedule(value: unknown): WeeklyServiceSchedule | nu
     schedule.alwaysOpen = true;
   }
 
-  if (typeof raw.timezone === 'string' && raw.timezone.trim().length > 0) {
+  // Una zona inválida se descarta: isOpenAt caerá a la zona del tenant/fallback.
+  if (isIanaTimeZone(raw.timezone)) {
     schedule.timezone = raw.timezone.trim();
   }
 
@@ -179,7 +182,7 @@ export function isOpenAt(
     return true;
   }
 
-  const tz = schedule.timezone ?? fallbackTz;
+  const tz = resolveTimeZone(schedule.timezone, fallbackTz);
   const zoned = getZonedWeekdayAndMinutes(date, tz);
   if (!zoned) {
     // Si no se puede determinar la hora, no bloquear (fail-open).

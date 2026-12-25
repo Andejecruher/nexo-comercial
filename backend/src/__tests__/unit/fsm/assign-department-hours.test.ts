@@ -357,6 +357,80 @@ describe('AssignDepartmentV2Tool — validación de horario laboral', () => {
     });
   });
 
+  describe('zona horaria por tenant (Fase 4)', () => {
+    // Lunes 2026-06-29 14:00 UTC = 08:00 en America/Mexico_City (UTC-6, cerrado)
+    // y 16:00 en Europe/Madrid (CEST UTC+2, abierto) para un horario 09:00–18:00.
+    const SAME_INSTANT_UTC = new Date('2026-06-29T14:00:00Z');
+    const SCHEDULE_WITHOUT_TZ: NonNullable<DeptHoursRow> = {
+      slug: 'ventas',
+      name: 'Ventas y Pedidos',
+      isActive: true,
+      serviceHours: 'Lunes a viernes de 9:00 a 18:00 hrs',
+      serviceSchedule: {
+        days: {
+          1: [{ open: '09:00', close: '18:00' }],
+          2: [{ open: '09:00', close: '18:00' }],
+          3: [{ open: '09:00', close: '18:00' }],
+          4: [{ open: '09:00', close: '18:00' }],
+          5: [{ open: '09:00', close: '18:00' }],
+        },
+      },
+    };
+
+    function sourceWithTenantTimezone(timezone: string): jest.Mocked<DepartmentHoursSource> {
+      return {
+        findHoursBySlug: jest
+          .fn<(slug: string) => Promise<DeptHoursRow | null>>()
+          .mockImplementation(async (slug) =>
+            slug === SCHEDULE_WITHOUT_TZ.slug ? SCHEDULE_WITHOUT_TZ : null,
+          ),
+        listActiveForResolution: jest
+          .fn<() => Promise<Array<{ slug: string; name: string }>>>()
+          .mockResolvedValue([{ slug: 'ventas', name: 'Ventas y Pedidos' }]),
+        findTenantTimezone: jest.fn<() => Promise<string>>().mockResolvedValue(timezone),
+      } as jest.Mocked<DepartmentHoursSource>;
+    }
+
+    it('a la misma hora UTC: tenant America/Mexico_City cerrado y Europe/Madrid abierto', async () => {
+      const mexicoTool = new AssignDepartmentV2Tool(
+        undefined,
+        sourceWithTenantTimezone('America/Mexico_City'),
+        () => SAME_INSTANT_UTC,
+      );
+      const madridTool = new AssignDepartmentV2Tool(
+        undefined,
+        sourceWithTenantTimezone('Europe/Madrid'),
+        () => SAME_INSTANT_UTC,
+      );
+
+      const mexico = (await mexicoTool.execute({
+        conversationId: 'conv-mx',
+        departmentSlug: 'ventas',
+      })) as Record<string, unknown>;
+      const madrid = (await madridTool.execute({
+        conversationId: 'conv-es',
+        departmentSlug: 'ventas',
+      })) as Record<string, unknown>;
+
+      expect(mexico).toMatchObject({ assigned: false, reason: 'OUTSIDE_SERVICE_HOURS' });
+      expect(madrid).toMatchObject({ assigned: true, departmentSlug: 'ventas' });
+    });
+
+    it('una zona inválida del tenant cae al fallback sin romper', async () => {
+      const tool = new AssignDepartmentV2Tool(
+        undefined,
+        sourceWithTenantTimezone('Zona/Inexistente'),
+        () => MONDAY_OPEN_UTC,
+      );
+      const result = (await tool.execute({
+        conversationId: 'conv-1',
+        departmentSlug: 'ventas',
+      })) as Record<string, unknown>;
+      // Fallback America/Mexico_City: lunes 11:00 local → abierto.
+      expect(result).toMatchObject({ assigned: true, departmentSlug: 'ventas' });
+    });
+  });
+
   describe('integración con TicketService', () => {
     it('asigna departmentSlug al ticket cuando está abierto y hay ticket activo', async () => {
       const ticketService = makeTicketServiceMock();

@@ -3657,7 +3657,7 @@ const paths: PathsObject = {
       tags: ['Admin'],
       summary: 'Consultar disponibilidad operativa de un departamento',
       description:
-        'Evalúa disponibilidad en America/Mexico_City. Precedencia: estado del departamento, excepción puntual, anual, semanal, días específicos y horario habitual. El inicio del intervalo es inclusivo, el fin exclusivo; la próxima disponibilidad busca hasta 365 días.',
+        'Evalúa disponibilidad en la zona horaria del tenant. Precedencia: estado del departamento, excepción puntual, anual, semanal, días específicos y horario habitual. El inicio del intervalo es inclusivo, el fin exclusivo; la próxima disponibilidad busca hasta 365 días.',
       security: [{ bearerAuth: [] }],
       parameters: [
         { in: 'path', name: 'slug', required: true, schema: { type: 'string' } },

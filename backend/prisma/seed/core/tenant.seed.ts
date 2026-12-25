@@ -1,11 +1,13 @@
 import { TenantStatus } from '@prisma/client';
 import { runAsSystem } from '../../../src/database/tenant-context';
+import { resolveTimeZone } from '../../../src/utils/timezone';
 import { seedTenantSlug, type SeedPrisma } from '../shared/utils';
 
 export interface SeedTenant {
   id: string;
   slug: string;
   name: string;
+  timezone?: string;
 }
 
 const DEFAULT_PRIMARY_COLOR = '#2563EB';
@@ -24,7 +26,7 @@ export async function seedTenant(prisma: SeedPrisma): Promise<SeedTenant> {
   const name = process.env.SEED_TENANT_NAME?.trim() || 'Nexo Demo';
   const contactEmail = process.env.SEED_TENANT_CONTACT_EMAIL?.trim() || 'demo@nexocomercial.mx';
   const contactPhone = process.env.SEED_TENANT_CONTACT_PHONE?.trim();
-  const timezone = process.env.SEED_TENANT_TIMEZONE?.trim() || 'America/Mexico_City';
+  const timezone = resolveTimeZone(process.env.SEED_TENANT_TIMEZONE);
   const currency = process.env.SEED_TENANT_CURRENCY?.trim() || 'MXN';
 
   const tenant = await runAsSystem(async () => {
@@ -47,7 +49,7 @@ export async function seedTenant(prisma: SeedPrisma): Promise<SeedTenant> {
         currency,
         status: TenantStatus.active,
       },
-      select: { id: true, slug: true, name: true },
+      select: { id: true, slug: true, name: true, timezone: true },
     });
 
     await prisma.tenantBranding.upsert({
