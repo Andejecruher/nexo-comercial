@@ -5,10 +5,9 @@ import {
 } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
 import { runWithTenant } from '../../../src/database/tenant-context';
+import { resolveTimeZone } from '../../../src/utils/timezone';
 import type { SeedTenant } from './tenant.seed';
 import type { SeedPrisma } from '../shared/utils';
-
-const DEFAULT_DEPARTMENT_TIMEZONE = 'America/Mexico_City';
 const ALL_DAYS = [
   DepartmentDayOfWeek.MONDAY,
   DepartmentDayOfWeek.TUESDAY,
@@ -124,46 +123,52 @@ function createUtcDate(date: string): Date {
 const shouldSeedDemoExceptions =
   process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
 
+/**
+ * Departamentos comerciales genéricos por defecto (sin rubro):
+ * ventas, atención a clientes y alianzas. La plantilla de IA genérica
+ * (`default-commercial-ai.template`) usa estos mismos slugs.
+ */
 const DEPARTMENTS: DepartmentSeed[] = [
   {
     slug: 'ventas',
     name: 'Ventas y Pedidos',
-    description: 'Atención comercial: productos, promociones, carrito, pedidos y seguimiento de envíos.',
+    description: 'Atención comercial: productos, precios, promociones, pedidos y seguimiento de envíos.',
     serviceHours: 'Lunes a viernes de 9:00 a 18:00 hrs',
     isActive: true,
     schedule: createWeekdaySchedule('09:00', '18:00'),
     keywords: [
-      'precio', 'catalogo', 'catálogo', 'perfume', 'fragancia', 'crema', 'royal jelly',
-      'jalea real', 'labial', 'maquillaje', 'aceite de almendras', 'protector solar',
-      'promo', 'descuento', 'carrito', 'agregar', 'quitar', 'comprar', 'pedido', 'ordenar',
-      'total', 'pagar', 'transferencia', 'spei', 'efectivo', 'folio', 'JAF-', 'estatus',
-      'rastreo', 'envio', 'envío', 'cuando llega', 'donde viene',
+      'precio', 'precios', 'catalogo', 'catálogo', 'productos', 'servicios', 'disponibilidad',
+      'stock', 'promo', 'promocion', 'promoción', 'descuento', 'carrito', 'agregar', 'quitar',
+      'comprar', 'pedido', 'ordenar', 'cotizar', 'cotizacion', 'cotización', 'total', 'pagar',
+      'pago', 'transferencia', 'efectivo', 'folio', 'estatus', 'rastreo', 'envio', 'envío',
+      'cuando llega', 'donde viene',
     ],
   },
   {
-    slug: 'red-liderazgo',
-    name: 'Red y Liderazgo',
-    description: 'Reclutamiento, inscripción y desarrollo de la red de consultoras/líderes.',
+    slug: 'atencion-clientes',
+    name: 'Atención a Clientes',
+    description: 'Consultas generales, registro de datos de contacto, garantías y reportes de incidencias.',
     serviceHours: 'Lunes a viernes de 9:00 a 18:00 hrs',
     isActive: true,
     schedule: createWeekdaySchedule('09:00', '18:00'),
     keywords: [
-      'vender', 'ingresar', 'inscribirme', 'inscripcion', 'inscripción', 'registrarme',
-      'registro', 'consultora', 'consultor', 'lider', 'líder', 'animadora', 'directora',
-      'linaje', 'red', 'equipo', 'oportunidad', 'negocio', 'ganar dinero', 'comisiones',
-      'ingresos extra', 'kit de inicio', 'catalogo para vender', 'unirme', 'reclutar',
+      'consulta', 'duda', 'asesor', 'humano', 'persona', 'agente', 'registro', 'registrarme',
+      'ingresar', 'inscribirme', 'direccion', 'dirección', 'colonia', 'codigo postal',
+      'garantia', 'garantía', 'devolucion', 'devolución', 'dañado', 'roto', 'incompleto',
+      'queja', 'reclamo', 'problema', 'incidencia',
     ],
   },
   {
-    slug: 'soporte',
-    name: 'Soporte / Líder',
-    description: 'Atención humana, garantías y reportes de incidencias.',
+    slug: 'alianzas',
+    name: 'Alianzas Comerciales',
+    description: 'Alianzas, convenios, distribución, mayoreo y oportunidades de colaboración comercial.',
     serviceHours: 'Lunes a viernes de 9:00 a 18:00 hrs',
     isActive: true,
     schedule: createWeekdaySchedule('09:00', '18:00'),
     keywords: [
-      'asesor', 'humano', 'persona', 'agente', 'lider en persona', 'garantia', 'garantía',
-      'devolucion', 'devolución', 'dañado', 'roto', 'incompleto', 'queja', 'reclamo',
+      'alianza', 'alianzas', 'convenio', 'colaboracion', 'colaboración', 'distribuidor',
+      'distribucion', 'distribución', 'mayoreo', 'mayorista', 'socio', 'negocio entre empresas',
+      'representante', 'revender', 'oportunidad comercial',
     ],
   },
 ];
@@ -277,7 +282,10 @@ function validateDepartmentsSeed(departments: DepartmentSeed[]): void {
     throw new Error(`Seed configuration error:\n${errors.map((error) => `- ${error}`).join('\n')}`);
 }
 
-function scheduleToLegacyJson(schedule: WeeklyScheduleSeed[]): Prisma.InputJsonValue {
+function scheduleToLegacyJson(
+  schedule: WeeklyScheduleSeed[],
+  timezone: string,
+): Prisma.InputJsonValue {
   const days: Record<string, Array<{ open: string; close: string }>> = {};
   for (const day of schedule) {
     if (day.isOpen) {
@@ -287,7 +295,7 @@ function scheduleToLegacyJson(schedule: WeeklyScheduleSeed[]): Prisma.InputJsonV
       }));
     }
   }
-  return { timezone: DEFAULT_DEPARTMENT_TIMEZONE, days };
+  return { timezone, days };
 }
 
 async function synchronizeDepartmentSchedule(
@@ -432,6 +440,7 @@ async function seedDepartment(
   prisma: SeedPrisma,
   tenantId: string,
   data: DepartmentSeed,
+  timezone: string,
 ): Promise<SeedDepartmentResult> {
   const existing = await prisma.department.findUnique({
     where: { tenantId_slug: { tenantId, slug: data.slug } },
@@ -445,7 +454,7 @@ async function seedDepartment(
       isActive: true,
     },
   });
-  const desiredSchedule = scheduleToLegacyJson(data.schedule);
+  const desiredSchedule = scheduleToLegacyJson(data.schedule, timezone);
   const isCurrent =
     existing?.name === data.name &&
     existing.description === data.description &&
@@ -502,8 +511,9 @@ export async function seedDepartments(prisma: SeedPrisma, tenant: SeedTenant): P
     let scheduleIntervals = 0;
     let exceptionsCreated = 0;
     let exceptionsUpdated = 0;
+    const timezone = resolveTimeZone(tenant.timezone);
     for (const department of DEPARTMENTS) {
-      const result = await seedDepartment(prisma, tenant.id, department);
+      const result = await seedDepartment(prisma, tenant.id, department, timezone);
       if (result.created) created += 1;
       else updated += 1;
       scheduleDays += result.scheduleDays;
