@@ -21,7 +21,7 @@ ProtectedRoute → RealtimeProvider → AdminLayout
 | `/admin/eventos`             | `view:events`         | SUPERADMIN, COORDINADOR, ANALISTA      | Backend excluye ANALISTA                | ⚠️     |
 | `/admin/eventos/new`         | `view:events`         | SUPERADMIN, COORDINADOR, ANALISTA      | Backend excluye ANALISTA                | ⚠️     |
 | `/admin/settings`            | `manage:settings`     | SUPERADMIN, COORDINADOR                | Backend autoriza cada endpoint por rol  | ⚠️     |
-| `/admin/ciudadanos*`         | Solo `ProtectedRoute` | Cualquier autenticado                  | Backend solo SUPERADMIN, COORDINADOR    | ⚠️     |
+| `/admin/contactos*`         | Solo `ProtectedRoute` | Cualquier autenticado                  | Backend solo SUPERADMIN, COORDINADOR    | ⚠️     |
 | `/admin/etiquetas`           | Solo `ProtectedRoute` | Cualquier autenticado                  | Backend lectura SUPERADMIN, COORDINADOR | ⚠️     |
 | `/admin/departamentos`       | Solo `ProtectedRoute` | Cualquier autenticado                  | Backend lectura SUPERADMIN, COORDINADOR | ⚠️     |
 | `/admin/ai*`                 | Solo `ProtectedRoute` | Cualquier autenticado                  | Backend SUPERADMIN                      | ⚠️     |

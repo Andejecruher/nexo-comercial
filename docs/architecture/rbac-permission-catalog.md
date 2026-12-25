@@ -374,7 +374,7 @@ Each sidebar item gates visibility via `requiredPermissions`. The
 | Indicadores de Atencion | `/admin/indicadores/atencion` | `indicadores_atencion.view` |
 | Bandeja de entrada | `/admin/conversaciones` | `conversaciones.view` |
 | Tickets | `/admin/tickets` | `tickets.view` |
-| Ciudadanos | `/admin/ciudadanos` | `ciudadanos.view` |
+| Ciudadanos | `/admin/contactos` | `ciudadanos.view` |
 | Crear Campana | `/admin/campanas` | `campanas_whatsapp.view` |
 | Mensajes Masivos | `/admin/mensajes-masivos` | `mensajes_masivos.view` |
 | Plantillas | `/admin/plantillas` | `plantillas.view` |
