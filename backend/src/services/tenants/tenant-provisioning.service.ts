@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import { applyDefaultCommercialAiTemplate } from '../../ai/templates/default-commercial-ai.template';
+import { ensureGlobalInternalTools } from '../../ai/templates/global-internal-tools';
 import { env } from '../../config/env.config';
 import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 import type {
@@ -123,10 +125,24 @@ export class TenantProvisioningService {
 
     let created: ProvisionedTenant;
     try {
+      await runAsSystem(
+        () => this.tenants.transaction(ensureGlobalInternalTools, { isolationLevel: 'ReadCommitted' }),
+        'tenant-provisioning:global-ai-tools',
+      );
+
       // Todavía no existe contexto de tenant: el tenant se está creando junto
       // con su branding y membresía inicial. Es una tarea de plataforma.
       created = await runAsSystem(
-        () => this.tenants.createProvisionedTenant(provisionData),
+        () =>
+          this.tenants.createProvisionedTenant(provisionData, (tx, tenant) =>
+            runWithTenant(tenant.id, async () => {
+              await applyDefaultCommercialAiTemplate(tx, tenant.id, {
+                businessName: tenant.name,
+                timezone: tenant.timezone,
+                includeDemoContent: false,
+              });
+            }),
+          ),
         'tenant-provisioning:create-tenant',
       );
     } catch (error) {

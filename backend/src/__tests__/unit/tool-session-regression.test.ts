@@ -566,6 +566,7 @@ describe('Session isolation and rejected-operation state preservation', () => {
               name: 'closeTicket',
               internalKey: 'closeTicket',
               kind: 'internal',
+              tenantId: null,
               type: 'internal',
               config: {
                 inputSchema: { type: 'object', properties: { conversationId: { type: 'string' } } },
@@ -577,7 +578,7 @@ describe('Session isolation and rejected-operation state preservation', () => {
         ],
       },
     } as never);
-    const [tool] = await registry.getToolsForTopic('topic');
+    const [tool] = await inTenant(() => registry.getToolsForTopic('topic'));
     expect(tool.name).toBe('closeTicket');
     expect(Object.keys((tool.inputSchema as { properties: Row }).properties).sort()).toEqual([
       'reason',

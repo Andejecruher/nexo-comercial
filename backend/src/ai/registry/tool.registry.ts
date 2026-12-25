@@ -1,4 +1,6 @@
 import { PrismaService } from '../../services/prisma.service';
+import { visibleTopicTools } from '../../database/ai-tool-scope';
+import { requireTenantId } from '../../database/tenant-context';
 import { AIToolDefinition } from '../core/types';
 import { getInternalToolContract } from './internal-tool.catalog';
 
@@ -50,24 +52,24 @@ export class ToolRegistry {
   constructor(private readonly prisma: PrismaService) {}
 
   async getToolsForTopic(topicId: string): Promise<AIToolDefinition[]> {
+    const tenantId = requireTenantId();
     const links = await this.prisma.aiTopicTool.findMany({
       where: {
         topicId,
+        topic: { tenantId },
+        ...visibleTopicTools(tenantId),
         isActive: true,
-        tool: { isActive: true },
+        AND: [{ tool: { isActive: true } }],
       },
       include: { tool: true },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     });
 
-    const definitions: AIToolDefinition[] = links.map((link) => {
+    const visibleLinks = links.filter(({ tool }) =>
+      tool.kind === 'internal' ? tool.tenantId === null : tool.tenantId === tenantId,
+    );
+    const definitions: AIToolDefinition[] = visibleLinks.map((link) => {
       const config = asObject(link.tool.config) ?? {};
-
-      const resolvedKind =
-        (asString(config.type) ?? asString(config.kind) ?? link.tool.type ?? link.tool.kind) ===
-        'external'
-          ? 'external'
-          : 'internal';
 
       const externalMethod = toMethod(
         asString(config.externalMethod) ??
@@ -78,9 +80,10 @@ export class ToolRegistry {
 
       return {
         id: link.tool.id,
+        tenantId: link.tool.tenantId,
         name: link.tool.name,
         description: link.tool.description,
-        kind: resolvedKind,
+        kind: link.tool.kind,
         internalKey: asString(config.internalKey) ?? link.tool.internalKey ?? undefined,
         externalUrl:
           asString(config.externalUrl) ??

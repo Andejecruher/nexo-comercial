@@ -28,6 +28,8 @@ export interface AIMessage {
 
 export interface AIToolDefinition {
   id: string;
+  /** Persisted owner; only built-in in-process definitions may omit it. */
+  tenantId?: string | null;
   name: string;
   description: string;
   kind: 'internal' | 'external';

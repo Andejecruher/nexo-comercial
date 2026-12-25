@@ -4,6 +4,18 @@ import { PrismaService } from '../services/prisma.service';
 import type { Prisma } from '@prisma/client';
 import { AppError } from '../utils/app-error';
 import { requireTenantId } from '../database/tenant-context';
+import { visibleAiTools, visibleTopicTools } from '../database/ai-tool-scope';
+
+function topicIncludes(tenantId: string) {
+  return {
+    tools: {
+      include: { tool: true },
+      where: { isActive: true, ...visibleTopicTools(tenantId) },
+      orderBy: { sortOrder: 'asc' },
+    },
+    systemPrompt: true,
+  } satisfies Prisma.AiTopicInclude;
+}
 
 export interface AgentTopicAssignment {
   topicId: string;
@@ -100,14 +112,7 @@ export class AdminAiRepository {
   findActiveTopicsWithToolsAndPrompt() {
     return this.prisma.aiTopic.findMany({
       where: { isActive: true },
-      include: {
-        tools: {
-          include: { tool: true },
-          where: { isActive: true },
-          orderBy: { sortOrder: 'asc' },
-        },
-        systemPrompt: true,
-      },
+      include: topicIncludes(requireTenantId()),
       orderBy: { name: 'asc' },
     });
   }
@@ -137,33 +142,30 @@ export class AdminAiRepository {
     return this.prisma.aiTool.findFirst({ where: { name } });
   }
 
-  createTool(data: Record<string, unknown>) {
-    return (this.prisma.aiTool as any).create({ data });
+  findOwnedToolById(id: string) {
+    return this.prisma.aiTool.findUnique({ where: { id, tenantId: requireTenantId() } });
   }
 
-  updateToolById(id: string, data: Record<string, unknown>) {
-    return (this.prisma.aiTool as any).update({ where: { id }, data });
+  createTool(data: Omit<Prisma.AiToolUncheckedCreateInput, 'tenantId'>) {
+    return this.prisma.aiTool.create({ data: { ...data, tenantId: requireTenantId() } });
+  }
+
+  updateToolById(id: string, data: Omit<Prisma.AiToolUncheckedUpdateInput, 'tenantId'>) {
+    return this.prisma.aiTool.update({ where: { id, tenantId: requireTenantId() }, data });
   }
 
   deactivateTool(id: string) {
-    return this.prisma.aiTool.update({ where: { id }, data: { isActive: false } });
+    return this.updateToolById(id, { isActive: false });
   }
 
-  findTopics(args: unknown) {
-    return (this.prisma.aiTopic as any).findMany(args) as Promise<any[]>;
+  findTopics(args: Omit<Prisma.AiTopicFindManyArgs, 'include' | 'select'>) {
+    return this.prisma.aiTopic.findMany({ ...args, include: topicIncludes(requireTenantId()) });
   }
 
   findTopicByIdWithIncludes(id: string) {
     return this.prisma.aiTopic.findUnique({
       where: { id },
-      include: {
-        tools: {
-          include: { tool: true },
-          where: { isActive: true },
-          orderBy: { sortOrder: 'asc' },
-        },
-        systemPrompt: true,
-      },
+      include: topicIncludes(requireTenantId()),
     });
   }
 
@@ -177,32 +179,29 @@ export class AdminAiRepository {
     });
   }
 
-  createTopic(data: Prisma.AiTopicUncheckedCreateInput) {
+  async createTopic(
+    data: Omit<Prisma.AiTopicUncheckedCreateInput, 'tenantId' | 'tools'>,
+    toolIds: string[] = [],
+  ) {
+    const tenantId = requireTenantId();
+    const links = await this.topicToolLinks(tenantId, toolIds);
     return this.prisma.aiTopic.create({
-      data,
-      include: {
-        tools: {
-          include: { tool: true },
-          where: { isActive: true },
-          orderBy: { sortOrder: 'asc' },
-        },
-        systemPrompt: true,
-      },
+      data: { ...data, tenantId, ...(links.length > 0 && { tools: { create: links } }) },
+      include: topicIncludes(tenantId),
     });
   }
 
-  updateTopicById(id: string, data: Record<string, unknown>) {
-    return (this.prisma.aiTopic as any).update({
-      where: { id },
-      data,
-      include: {
-        tools: {
-          include: { tool: true },
-          where: { isActive: true },
-          orderBy: { sortOrder: 'asc' },
-        },
-        systemPrompt: true,
-      },
+  async updateTopicById(
+    id: string,
+    data: Omit<Prisma.AiTopicUncheckedUpdateInput, 'tenantId' | 'tools'>,
+    toolIds?: string[],
+  ) {
+    const tenantId = requireTenantId();
+    const links = toolIds === undefined ? undefined : await this.topicToolLinks(tenantId, toolIds);
+    return this.prisma.aiTopic.update({
+      where: { id, tenantId },
+      data: { ...data, ...(links && { tools: { deleteMany: { tenantId }, create: links } }) },
+      include: topicIncludes(tenantId),
     });
   }
 
@@ -210,23 +209,15 @@ export class AdminAiRepository {
     return this.prisma.aiTopic.update({ where: { id }, data: { isActive: false } });
   }
 
-  clearTopicTools(topicId: string) {
-    return this.prisma.aiTopicTool.deleteMany({ where: { topicId } });
-  }
-
-  addTopicTools(topicId: string, toolIds: string[]) {
-    if (toolIds.length === 0) {
-      return Promise.resolve({ count: 0 });
+  private async topicToolLinks(tenantId: string, toolIds: string[]) {
+    const ids = [...new Set(toolIds)];
+    if (ids.length > 0) {
+      const count = await this.prisma.aiTool.count({
+        where: { id: { in: ids }, ...visibleAiTools(tenantId) },
+      });
+      if (count !== ids.length) throw AppError.badRequest('Una o más tools no están disponibles');
     }
-    const tenantId = requireTenantId();
-    return this.prisma.aiTopicTool.createMany({
-      data: toolIds.map((toolId, idx) => ({
-        tenantId,
-        topicId,
-        toolId,
-        sortOrder: (idx + 1) * 10,
-      })),
-    });
+    return ids.map((toolId, idx) => ({ toolId, sortOrder: (idx + 1) * 10 }));
   }
 
   findPrompts(args: unknown) {

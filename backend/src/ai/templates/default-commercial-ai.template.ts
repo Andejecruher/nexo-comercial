@@ -11,12 +11,25 @@
  * tenant (`(tenantId, slug)`, `(tenantId, key)`, `(tenantId, sku)`), nunca
  * por UUIDs fijos, para que dos tenants no colisionen jamás.
  */
-import type { AIProvider, PrismaClient } from '@prisma/client';
+import type { AIProvider, Prisma } from '@prisma/client';
+import { resolveTimeZone } from '../../utils/timezone';
 import type { InternalToolKey } from '../registry/internal-tool.catalog';
+import {
+  COMMERCIAL_DEPARTMENTS,
+  commercialScheduleToLegacyJson,
+} from './commercial-departments.template';
 
 export type CommercialTemplatePrisma = Pick<
-  PrismaClient,
-  'aiAgent' | 'aiTopic' | 'aiPrompt' | 'aiAgentTopic' | 'aiTopicTool' | 'aiTool' | 'knowledgeArticle' | 'catalogItem'
+  Prisma.TransactionClient,
+  | 'department'
+  | 'aiAgent'
+  | 'aiTopic'
+  | 'aiPrompt'
+  | 'aiAgentTopic'
+  | 'aiTopicTool'
+  | 'aiTool'
+  | 'knowledgeArticle'
+  | 'catalogItem'
 >;
 
 export interface DefaultCommercialAiTemplateOptions {
@@ -26,6 +39,7 @@ export interface DefaultCommercialAiTemplateOptions {
   agentName?: string;
   provider?: string;
   model?: string;
+  timezone?: string;
   /** Incluir artículos de conocimiento y catálogo de ejemplo (solo seed/demo). */
   includeDemoContent?: boolean;
 }
@@ -302,6 +316,41 @@ export async function applyDefaultCommercialAiTemplate(
   options: DefaultCommercialAiTemplateOptions = {},
 ): Promise<AppliedCommercialAiTemplate> {
   const template = buildDefaultCommercialAiTemplate(options);
+  const timezone = resolveTimeZone(options.timezone);
+  const neededToolKeys = [...new Set(template.topics.flatMap((topic) => topic.tools))];
+  const toolRows = await prisma.aiTool.findMany({
+    where: { tenantId: null, kind: 'internal', isActive: true, internalKey: { in: neededToolKeys } },
+    select: { id: true, internalKey: true },
+  });
+  const toolIdByKey = new Map(
+    toolRows
+      .filter((tool) => tool.internalKey)
+      .map((tool) => [tool.internalKey as InternalToolKey, tool.id]),
+  );
+  const missingTools = neededToolKeys.filter((key) => !toolIdByKey.has(key));
+  if (missingTools.length > 0) {
+    throw new Error(
+      `Plantilla comercial: faltan tools internas globales en el catálogo: ${missingTools.join(', ')}`,
+    );
+  }
+
+  for (const { schedule, ...department } of COMMERCIAL_DEPARTMENTS) {
+    await prisma.department.upsert({
+      where: { tenantId_slug: { tenantId, slug: department.slug } },
+      update: {},
+      create: {
+        ...department,
+        tenantId,
+        serviceSchedule: commercialScheduleToLegacyJson(schedule, timezone),
+        schedules: {
+          create: schedule.map(({ intervals, ...day }) => ({
+            ...day,
+            intervals: { create: intervals },
+          })),
+        },
+      },
+    });
+  }
 
   const agent = await prisma.aiAgent.upsert({
     where: { tenantId_slug: { tenantId, slug: template.agent.slug } },
@@ -337,23 +386,6 @@ export async function applyDefaultCommercialAiTemplate(
     },
     select: { id: true },
   });
-
-  const neededToolKeys = [...new Set(template.topics.flatMap((topic) => topic.tools))];
-  const toolRows = await prisma.aiTool.findMany({
-    where: { tenantId: null, internalKey: { in: neededToolKeys } },
-    select: { id: true, internalKey: true },
-  });
-  const toolIdByKey = new Map(
-    toolRows
-      .filter((tool) => tool.internalKey)
-      .map((tool) => [tool.internalKey as InternalToolKey, tool.id]),
-  );
-  const missingTools = neededToolKeys.filter((key) => !toolIdByKey.has(key));
-  if (missingTools.length > 0) {
-    throw new Error(
-      `Plantilla comercial: faltan tools internas globales en el catálogo: ${missingTools.join(', ')}`,
-    );
-  }
 
   const appliedTopics: AppliedCommercialAiTemplate['topics'] = [];
   for (const [index, topic] of template.topics.entries()) {
@@ -446,7 +478,7 @@ export async function applyDefaultCommercialAiTemplate(
     appliedTopics.push({ slug: topic.slug, topicId: topicRow.id, promptId: prompt.id });
   }
 
-  if (options.includeDemoContent) {
+  if (options.includeDemoContent === true) {
     for (const article of template.demoKnowledgeArticles) {
       const existing = await prisma.knowledgeArticle.findFirst({
         where: { tenantId, title: article.title },

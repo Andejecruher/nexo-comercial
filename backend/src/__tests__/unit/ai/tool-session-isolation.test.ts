@@ -43,6 +43,7 @@ describe('server-owned tool identity', () => {
       kind: 'internal',
       type: 'internal',
       internalKey: 'assignDepartment',
+      tenantId: null,
       config: {},
       timeoutMs: 1000,
       allowlistDomains: [],
@@ -58,7 +59,7 @@ describe('server-owned tool identity', () => {
           ]),
       },
     } as unknown as PrismaService);
-    const tools = await registry.getToolsForTopic('topic-1');
+    const tools = await runWithTenant(session.tenantId, () => registry.getToolsForTopic('topic-1'));
     expect(tools).toHaveLength(1);
     expect(tools[0].inputSchema?.properties).toEqual({
       departmentSlug: expect.objectContaining({ type: 'string' }),

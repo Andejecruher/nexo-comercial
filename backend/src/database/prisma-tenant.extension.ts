@@ -25,6 +25,7 @@
  * middleware de resolución de tenant en las rutas protegidas.
  */
 import { Prisma } from '@prisma/client';
+import { visibleAiTools } from './ai-tool-scope';
 import { getTenantContext, TenantSecurityError, type TenantContext } from './tenant-context';
 
 /**
@@ -273,9 +274,10 @@ function mergeTenantWhere(where: unknown, tenantId: string): ArgsRecord {
   return { ...base, tenantId };
 }
 
-function mergeHybridReadWhere(where: unknown, tenantId: string): ArgsRecord {
+function mergeHybridReadWhere(model: string, where: unknown, tenantId: string): ArgsRecord {
   const base = isRecord(where) ? where : {};
-  const scope = { OR: [{ tenantId }, { tenantId: null }] };
+  const scope =
+    model === 'AiTool' ? visibleAiTools(tenantId) : { OR: [{ tenantId }, { tenantId: null }] };
   const existingAnd = base['AND'];
   const and = Array.isArray(existingAnd)
     ? [...existingAnd, scope]
@@ -283,6 +285,27 @@ function mergeHybridReadWhere(where: unknown, tenantId: string): ArgsRecord {
       ? [existingAnd, scope]
       : [scope];
   return { ...base, AND: and };
+}
+
+function assertNoInternalToolWrite(
+  data: unknown,
+  operation: string,
+  tenantId: string,
+): void {
+  if (Array.isArray(data)) {
+    for (const row of data) assertNoInternalToolWrite(row, operation, tenantId);
+    return;
+  }
+  if (!isRecord(data)) return;
+  const kind = data['kind'];
+  if (kind === 'internal' || (isRecord(kind) && kind['set'] === 'internal')) {
+    throw new TenantSecurityError(
+      'Only the system catalog can write internal AI tools',
+      'TENANT_ISOLATION_VIOLATION',
+      403,
+      { model: 'AiTool', operation, tenantId },
+    );
+  }
 }
 
 /**
@@ -367,13 +390,18 @@ function scopeArgsForModel(
       operation,
       tenantId,
     );
-    args['where'] = mergeHybridReadWhere(args['where'], tenantId);
+    args['where'] = mergeHybridReadWhere(model, args['where'], tenantId);
     return args;
   }
 
   // Tenant-scoped (lecturas y escrituras) e híbridos en escritura: solo el
   // tenant activo. Cualquier valor distinto (incluido null en híbridos) falla.
   assertNoForeignTenantValues(args, (value) => value === tenantId, model, operation, tenantId);
+  if (model === 'AiTool') {
+    for (const field of ['data', 'create', 'update'] as const) {
+      assertNoInternalToolWrite(args[field], operation, tenantId);
+    }
+  }
 
   if (operation === 'create' || operation === 'createMany' || operation === 'createManyAndReturn') {
     if ('data' in args) {

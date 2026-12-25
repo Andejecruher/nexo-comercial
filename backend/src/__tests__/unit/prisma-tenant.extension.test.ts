@@ -235,7 +235,7 @@ describe('prisma tenant isolation extension — argument scoping', () => {
       expect(result).toMatchObject({
         where: {
           name: 'tool',
-          AND: [{ OR: [{ tenantId: T1 }, { tenantId: null }] }],
+          AND: [{ OR: [{ tenantId: T1 }, { tenantId: null, kind: 'internal' }] }],
         },
       });
 
@@ -243,7 +243,7 @@ describe('prisma tenant isolation extension — argument scoping', () => {
       expect(byId).toMatchObject({
         where: {
           id: 'tool-1',
-          AND: [{ OR: [{ tenantId: T1 }, { tenantId: null }] }],
+          AND: [{ OR: [{ tenantId: T1 }, { tenantId: null, kind: 'internal' }] }],
         },
       });
 
@@ -251,7 +251,7 @@ describe('prisma tenant isolation extension — argument scoping', () => {
       expect(scope('AiTool', 'findMany', { where: { tenantId: null } })).toMatchObject({
         where: {
           tenantId: null,
-          AND: [{ OR: [{ tenantId: T1 }, { tenantId: null }] }],
+          AND: [{ OR: [{ tenantId: T1 }, { tenantId: null, kind: 'internal' }] }],
         },
       });
 
@@ -271,11 +271,20 @@ describe('prisma tenant isolation extension — argument scoping', () => {
     runWithTenant(T1, () => {
       expect(
         scope('AiTool', 'create', {
-          data: { name: 'tool', description: 'd', kind: 'internal' },
+          data: { name: 'tool', description: 'd', kind: 'external' },
         }),
       ).toEqual({
-        data: { name: 'tool', description: 'd', kind: 'internal', tenantId: T1 },
+        data: { name: 'tool', description: 'd', kind: 'external', tenantId: T1 },
       });
+
+      expectSecurityError(
+        () => scope('AiTool', 'create', { data: { kind: 'internal' } }),
+        'TENANT_ISOLATION_VIOLATION',
+      );
+      expectSecurityError(
+        () => scope('AiTool', 'updateMany', { data: { kind: { set: 'internal' } } }),
+        'TENANT_ISOLATION_VIOLATION',
+      );
 
       expectSecurityError(
         () => scope('AiTool', 'create', { data: { name: 'global', tenantId: null } }),

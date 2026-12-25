@@ -47,6 +47,7 @@ function tenantRecord(overrides: Partial<TenantWithBranding> = {}): TenantWithBr
 
 function build(options: { email?: EmailService | undefined } = {}) {
   const tenants = {
+    transaction: jest.fn().mockResolvedValue(undefined),
     createProvisionedTenant: jest.fn(async (data: ProvisionTenantData) => ({
       tenant: tenantRecord({ id: data.id, slug: data.slug, name: data.name }),
       owner: { id: OWNER_ID, email: data.owner.email, fullName: data.owner.fullName },
@@ -98,6 +99,7 @@ describe('TenantProvisioningService.provision', () => {
 
     const result = await service.provision(input);
 
+    expect(tenants.transaction).toHaveBeenCalledTimes(1);
     expect(tenants.createProvisionedTenant).toHaveBeenCalledTimes(1);
     const data = tenants.createProvisionedTenant.mock.calls[0][0];
     expect(data).toMatchObject({
@@ -135,6 +137,7 @@ describe('TenantProvisioningService.provision', () => {
       code: 'OWNER_EMAIL_IN_USE',
     });
     expect(tenants.createProvisionedTenant).not.toHaveBeenCalled();
+    expect(tenants.transaction).not.toHaveBeenCalled();
   });
 
   it('rejects unknown fields (mass assignment) before touching storage', async () => {
