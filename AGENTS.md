@@ -67,6 +67,7 @@ nexo-comercial/
 - **Cliente API**: `frontend/lib/shared/api-client.ts`. Realtime: `frontend/lib/shared/realtime/realtime-manager.ts`.
 - **TypeScript estricto**: sin `any` injustificado ni `@ts-ignore`; usar `undefined` para ausencia de valor en código nuevo.
 - **Documentación en español**: README, `docs/` y comentarios de dominio están en español; mantené ese idioma al documentar.
+- **Instrucciones existentes**: además de este archivo, respetá `.github/instructions/backend-typescript.instructions.md`, `.github/instructions/ai-orchestration-layer.md` y `.github/instructions/base-ui-agent-contract.md` cuando apliquen.
 
 Contexto ampliado: `docs/ARQUITECTURA.md`, `docs/technical-guide.md`, `docs/backend-modules-map.md`, `docs/frontend-section-structure.md`, `docs/design.md`, `docs/ux-writing-es-mx.md`.
 
@@ -78,6 +79,7 @@ Contexto ampliado: `docs/ARQUITECTURA.md`, `docs/technical-guide.md`, `docs/back
 - **Tests**: todo comportamiento nuevo o modificado debe tener test (Jest en backend, Vitest en frontend). No omitas tests por tiempo.
 - **Nunca edites `.agents/skills/*`** sin confirmación del usuario. Si detectás una `description` débil, reportala y proponé el texto.
 - **Commits**: conventional commits, sin atribución a IA ni `Co-Authored-By`.
+- **Migraciones Prisma (forward-only en QA/prod)**: nunca modifiques ni elimines un `backend/prisma/migrations/*/migration.sql` ya versionado; para corregir/revertir, creá una migración nueva. CI rechaza cambios a migraciones existentes (salvo la excepción documentada de baseline).
 - Antes de tocar infraestructura/CI, leé `docs/infrastructure-containers.md`, `docs/docker-runtime-vps.md` y los workflows en `.github/workflows/`.
 
 ## 3. Mapa obligatorio de skills (`.agents/skills`)
@@ -131,40 +133,44 @@ Cada vez que modifiques código cubierto por una skill, la respuesta final debe 
 
 ## 5. Comandos de verificación
 
-Scripts reales definidos en los `package.json`.
+Scripts reales en `package.json` / `Makefile`. `pnpm test` en raíz ejecuta **solo backend** (el frontend no corre en ese script).
 
-### Raíz (delega a ambos paquetes)
+### Raíz
 
 ```bash
 pnpm typecheck   # backend + frontend
 pnpm lint        # backend + frontend
 pnpm build       # backend + frontend
-pnpm test        # tests backend
+pnpm test        # backend (Jest) únicamente
 ```
 
 ### Frontend (`frontend/`)
 
 ```bash
-pnpm --dir frontend typecheck     # tsc --noEmit
-pnpm --dir frontend lint         # eslint .
-pnpm --dir frontend format:check # prettier --check
-pnpm --dir frontend build        # next build
-pnpm --dir frontend test         # structure test + vitest run
-pnpm --dir frontend check        # typecheck + lint + format:check
+pnpm --dir frontend typecheck          # tsc --noEmit
+pnpm --dir frontend lint               # eslint .
+pnpm --dir frontend format:check       # prettier --check
+pnpm --dir frontend build              # next build
+pnpm --dir frontend test               # structure test + vitest run (todo)
+pnpm --dir frontend check              # typecheck + lint + format:check
+# test puntual (omite el structure test): 
+pnpm --dir frontend exec vitest run tests/shared/some.test.ts
 ```
 
 ### Backend (`backend/`)
 
 ```bash
-pnpm --dir backend typecheck     # tsc --noEmit
-pnpm --dir backend typecheck:test
+pnpm --dir backend typecheck           # tsc --noEmit
+pnpm --dir backend typecheck:test      # tsc de tests
 pnpm --dir backend lint
-pnpm --dir backend build         # tsc + assets
-pnpm --dir backend test          # jest --runInBand
-pnpm --dir backend test:postgres # integración con PostgreSQL
+pnpm --dir backend build               # tsc + assets
+pnpm --dir backend test                # jest --runInBand (excluye src/__tests__/postgres/)
+pnpm --dir backend test:postgres       # integración real contra PostgreSQL (jest.postgres.config.js)
 pnpm --dir backend prisma:generate
-pnpm --dir backend prisma:migrate
-pnpm --dir backend prisma:seed
+pnpm --dir backend prisma:migrate      # migrate dev (schema local)
+pnpm --dir backend migrate:deploy      # migrate deploy (forward-only, igual que prod)
+# test puntual:
+pnpm --dir backend test -- --runTestsByPath src/__tests__/unit/foo.test.ts
 ```
 
 ### Makefile (Docker / operación)
@@ -172,9 +178,10 @@ pnpm --dir backend prisma:seed
 ```bash
 make lint
 make typecheck
-make test
-make validate      # lint + typecheck + test + smoke
-make test-docker
+make test          # pnpm test (backend)
+make validate      # lint + typecheck + test + smoke (config checks, sin build)
+make smoke-docker  # levanta servicios y verifica /ready + /healthz + frontend
+make test-docker   # Jest del backend dentro de Docker
 ```
 
 Antes de cerrar una tarea: corré los comandos del área tocada (typecheck + lint + tests relevantes) y reportá el resultado real.
