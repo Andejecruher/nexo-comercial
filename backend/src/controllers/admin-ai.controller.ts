@@ -9,7 +9,6 @@ import { Prisma } from '@prisma/client';
 import { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { AI_AGENT_METADATA_GUIDE, validateAiAgentMetadata } from '../ai/config/agent-metadata';
-import { requireTenantId } from '../database/tenant-context';
 import { AdminAiRepository } from '../repositories/admin-ai.repository';
 import type { PrismaService } from '../services/prisma.service';
 import { AppError } from '../utils/app-error';
@@ -73,11 +72,12 @@ const CreateToolSchema = z
     name: z.string().min(1).max(120),
     description: z.string().min(1),
     kind: z.enum(['internal', 'external']),
+    tenantId: z.never().optional(),
     internalKey: z.string().max(120).optional(),
     externalUrl: z.string().url().optional(),
     externalMethod: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(),
     externalHeaders: z.record(z.string(), z.string()).optional(),
-    externalAuthEnvKey: z.string().max(120).optional(),
+    externalAuthEnvKey: z.never().optional(),
     timeoutMs: z.number().int().min(100).default(8000),
     allowlistDomains: z.array(z.string()).default([]),
     inputSchema: z.record(z.string(), z.unknown()).optional(),
@@ -98,11 +98,12 @@ const UpdateToolSchema = z.object({
   name: z.string().min(1).max(120).optional(),
   description: z.string().min(1).optional(),
   kind: z.enum(['internal', 'external']).optional(),
+  tenantId: z.never().optional(),
   internalKey: z.string().max(120).optional(),
   externalUrl: z.string().url().optional(),
   externalMethod: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional(),
   externalHeaders: z.record(z.string(), z.string()).optional(),
-  externalAuthEnvKey: z.string().max(120).optional(),
+  externalAuthEnvKey: z.never().optional(),
   timeoutMs: z.number().int().min(100).optional(),
   allowlistDomains: z.array(z.string()).optional(),
   inputSchema: z.record(z.string(), z.unknown()).optional(),
@@ -466,7 +467,9 @@ export class AdminAiController {
 
   createTool = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const data = CreateToolSchema.parse(req.body);
+      const parsed = CreateToolSchema.safeParse(req.body);
+      if (!parsed.success) throw AppError.badRequest(parsed.error.issues[0].message);
+      const data = parsed.data;
 
       const existing = await this.repository.findToolByName(data.name);
       if (existing) throw AppError.conflict(`Una tool con nombre '${data.name}' ya existe`);
@@ -482,7 +485,6 @@ export class AdminAiController {
         externalHeaders: data.externalHeaders
           ? (data.externalHeaders as Prisma.InputJsonValue)
           : Prisma.DbNull,
-        externalAuthEnvKey: data.externalAuthEnvKey,
         timeoutMs: data.timeoutMs,
         allowlistDomains: data.allowlistDomains,
         inputSchema: data.inputSchema ? (data.inputSchema as Prisma.InputJsonValue) : Prisma.DbNull,
@@ -501,9 +503,11 @@ export class AdminAiController {
   updateTool = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = req.params;
-      const data = UpdateToolSchema.parse(req.body);
+      const parsed = UpdateToolSchema.safeParse(req.body);
+      if (!parsed.success) throw AppError.badRequest(parsed.error.issues[0].message);
+      const data = parsed.data;
 
-      const existing = await this.repository.findToolById(id);
+      const existing = await this.repository.findOwnedToolById(id);
       if (!existing) throw AppError.notFound('Tool no encontrada');
 
       if (data.name && data.name !== existing.name) {
@@ -520,9 +524,6 @@ export class AdminAiController {
         ...(data.externalMethod !== undefined && { externalMethod: data.externalMethod }),
         ...(data.externalHeaders !== undefined && {
           externalHeaders: data.externalHeaders as Prisma.InputJsonValue,
-        }),
-        ...(data.externalAuthEnvKey !== undefined && {
-          externalAuthEnvKey: data.externalAuthEnvKey,
         }),
         ...(data.timeoutMs !== undefined && { timeoutMs: data.timeoutMs }),
         ...(data.allowlistDomains !== undefined && { allowlistDomains: data.allowlistDomains }),
@@ -544,7 +545,7 @@ export class AdminAiController {
   deleteTool = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = req.params;
-      const existing = await this.repository.findToolById(id);
+      const existing = await this.repository.findOwnedToolById(id);
       if (!existing) throw AppError.notFound('Tool no encontrada');
 
       await this.repository.deactivateTool(id);
@@ -571,14 +572,6 @@ export class AdminAiController {
             ],
           }),
           ...(isActive !== undefined && { isActive }),
-        },
-        include: {
-          tools: {
-            include: { tool: true },
-            where: { isActive: true },
-            orderBy: { sortOrder: 'asc' },
-          },
-          systemPrompt: true,
         },
         orderBy: { createdAt: 'desc' },
         take: limit + 1,
@@ -617,29 +610,14 @@ export class AdminAiController {
         if (!prompt) throw AppError.badRequest('systemPromptId no existe');
       }
 
-      const tenantId = requireTenantId();
-      const topicData: Prisma.AiTopicUncheckedCreateInput = {
-        tenantId,
+      const topic = await this.repository.createTopic({
         slug: data.slug,
         name: data.name,
         description: data.description,
         systemPromptId: data.systemPromptId,
         matcherKeywords: data.matcherKeywords,
         isActive: data.isActive,
-        ...(data.toolIds &&
-          data.toolIds.length > 0 && {
-            tools: {
-              // AiTopicTool exige tenantId y la relación tool: se conectan ambas.
-              create: data.toolIds.map((toolId, idx) => ({
-                tool: { connect: { id: toolId } },
-                tenant: { connect: { id: tenantId } },
-                sortOrder: (idx + 1) * 10,
-              })),
-            },
-          }),
-      };
-
-      const topic = await this.repository.createTopic(topicData);
+      }, data.toolIds);
 
       res.status(201).json({ topic: mapTopic(topic) });
     } catch (err) {
@@ -665,12 +643,6 @@ export class AdminAiController {
         if (!prompt) throw AppError.badRequest('systemPromptId no existe');
       }
 
-      // Si se proveen toolIds, reemplazar las asociaciones
-      if (data.toolIds !== undefined) {
-        await this.repository.clearTopicTools(id);
-        await this.repository.addTopicTools(id, data.toolIds);
-      }
-
       const topic = await this.repository.updateTopicById(id, {
         ...(data.slug !== undefined && { slug: data.slug }),
         ...(data.name !== undefined && { name: data.name }),
@@ -678,7 +650,7 @@ export class AdminAiController {
         ...(data.systemPromptId !== undefined && { systemPromptId: data.systemPromptId }),
         ...(data.matcherKeywords !== undefined && { matcherKeywords: data.matcherKeywords }),
         ...(data.isActive !== undefined && { isActive: data.isActive }),
-      });
+      }, data.toolIds);
 
       res.json({ topic: mapTopic(topic) });
     } catch (err) {
@@ -708,13 +680,8 @@ export class AdminAiController {
       const existing = await this.repository.findTopicById(id);
       if (!existing) throw AppError.notFound('Topic no encontrado');
 
-      // Reemplazar todas las tools del topic
-      await this.repository.clearTopicTools(id);
-      await this.repository.addTopicTools(id, toolIds);
-
-      const topic = await this.repository.findTopicByIdWithIncludes(id);
-
-      res.json({ topic: mapTopic(topic!) });
+      const topic = await this.repository.updateTopicById(id, {}, toolIds);
+      res.json({ topic: mapTopic(topic) });
     } catch (err) {
       next(err);
     }

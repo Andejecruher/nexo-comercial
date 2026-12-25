@@ -1506,6 +1506,7 @@ model AiTopic {
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, slug], map: "uq_ai_topics_tenant_slug")
+  @@unique([id, tenantId], map: "uq_ai_topics_id_tenant")
   @@index([isActive])
   @@index([systemPromptId])
   @@index([tenantId])
@@ -1540,7 +1541,8 @@ model AiPrompt {
 
 model AiTool {
   id                 String              @id @default(uuid()) @db.Uuid
-  /// Global system tools keep tenant_id NULL. Uniqueness is enforced by the
+  /// Only internal system tools keep tenant_id NULL; external tools have an owner.
+  /// Uniqueness is enforced by the
   /// partial indexes uq_ai_tools_global_name (tenant_id IS NULL) and
   /// uq_ai_tools_tenant_name (tenant_id IS NOT NULL), which Prisma cannot model.
   name               String              @db.VarChar(120)
@@ -1582,7 +1584,7 @@ model AiTopicTool {
   isActive   Boolean  @default(true) @map("is_active")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  topic AiTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  topic AiTopic @relation(fields: [topicId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: Restrict, map: "ai_topic_tools_topic_owner_fkey")
   tool  AiTool  @relation(fields: [toolId], references: [id], onDelete: Cascade)
 
   tenantId String @map("tenant_id") @db.Uuid

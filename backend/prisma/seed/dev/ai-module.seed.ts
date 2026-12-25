@@ -5,10 +5,12 @@ import {
   applyDefaultCommercialAiTemplate,
   type CommercialTemplatePrisma,
 } from '../../../src/ai/templates/default-commercial-ai.template';
+import { ensureGlobalInternalTools } from '../../../src/ai/templates/global-internal-tools';
 import { runAsSystem, runWithTenant } from '../../../src/database/tenant-context';
 import { encrypt } from '../../../src/utils/crypto';
 import type { SeedTenant } from '../core/tenant.seed';
-import type { SeedPrisma } from '../shared/utils';
+import { seedTenantSlug, type SeedPrisma } from '../shared/utils';
+import { seedExchangeRate } from './exchange-rate.seed';
 
 // Retirar únicamente registros históricos de seeds previos, conservando
 // historial y FKs. No es identidad de aprovisionamiento: solo limpieza.
@@ -49,53 +51,30 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenant: SeedTenant): Pro
   // Auto-limpieza: toda tool interna fuera del catálogo vigente se desactiva
   // (sin borrar historial) y sus vínculos de tópico se desactivan abajo.
   // Identidad por (tenantId=null, internalKey): ningún UUID fijo global.
-  let obsoleteToolIds: string[] = [...RETIRED_TOOL_IDS];
+  let obsoleteToolIds: string[] = [];
   await runAsSystem(async () => {
     const obsoleteTools = await prisma.aiTool.findMany({
       where: {
         kind: 'internal',
-        internalKey: { notIn: Object.keys(INTERNAL_TOOL_CATALOG) },
+        OR: [
+          { id: { in: [...RETIRED_TOOL_IDS] } },
+          { internalKey: null },
+          { internalKey: { notIn: Object.keys(INTERNAL_TOOL_CATALOG) } },
+        ],
       },
       select: { id: true },
     });
-    obsoleteToolIds = [
-      ...new Set([...RETIRED_TOOL_IDS, ...obsoleteTools.map((tool) => tool.id)]),
-    ];
+    obsoleteToolIds = obsoleteTools.map((tool) => tool.id);
     await prisma.aiTool.updateMany({
-      where: { id: { in: obsoleteToolIds } },
+      where: { kind: 'internal', id: { in: obsoleteToolIds } },
       data: { isActive: false },
     });
-    for (const [key, contract] of Object.entries(INTERNAL_TOOL_CATALOG)) {
-      const body = {
-        name: key,
-        description: contract.description,
-        type: 'internal' as const,
-        kind: 'internal' as const,
-        executionType: 'function' as const,
-        internalKey: key,
-        timeoutMs: 8000,
-        allowlistDomains: [],
-        inputSchema: contract.inputSchema as Prisma.InputJsonValue,
-        outputSchema: { type: 'object' },
-        config: { type: 'internal', internalKey: key },
-        isActive: true,
-        tenantId: null,
-      };
-      const existing = await prisma.aiTool.findFirst({
-        where: { tenantId: null, internalKey: key },
-        select: { id: true },
-      });
-      if (existing) {
-        await prisma.aiTool.update({ where: { id: existing.id }, data: body });
-      } else {
-        await prisma.aiTool.create({ data: body });
-      }
-    }
+    await prisma.$transaction(ensureGlobalInternalTools, { isolationLevel: 'ReadCommitted' });
   }, 'seed:ai-tools-global');
 
   // Desactivar vínculos a tools obsoletas en todos los tópicos del tenant.
   await prisma.aiTopicTool.updateMany({
-    where: { tenantId, toolId: { in: obsoleteToolIds } },
+    where: { tenantId, toolId: { in: obsoleteToolIds }, tool: { kind: 'internal' } },
     data: { isActive: false },
   });
 
@@ -104,9 +83,18 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenant: SeedTenant): Pro
   const applied = await runSeedStep('AI agent & topics (commercial template): synchronized', async () =>
     applyDefaultCommercialAiTemplate(prisma as unknown as CommercialTemplatePrisma, tenantId, {
       businessName: process.env.SEED_BUSINESS_NAME?.trim() || undefined,
+      timezone: tenant.timezone,
       includeDemoContent: true,
     }),
   );
+
+  if (tenant.slug === seedTenantSlug()) {
+    const salesTopic = applied.topics.find(({ slug }) => slug === 'ventas_y_pedidos');
+    if (!salesTopic) throw new Error('Sales topic missing from the development AI template');
+    await runSeedStep('AI exchange rate tool: synchronized', () =>
+      seedExchangeRate(prisma, salesTopic.topicId),
+    );
+  }
 
   await runSeedStep('AI communication line: 1 synchronized', async () => {
     if (process.env.NODE_ENV === 'production') {

@@ -113,11 +113,11 @@ describe('tenant isolation — real PostgreSQL', () => {
       select: { id: true },
     });
     toolT1 = await raw.aiTool.create({
-      data: { name: 't1-tool', description: 't1', kind: 'internal', tenantId: t1.id },
+      data: { name: 't1-tool', description: 't1', kind: 'external', tenantId: t1.id },
       select: { id: true },
     });
     toolT2 = await raw.aiTool.create({
-      data: { name: 't2-tool', description: 't2', kind: 'internal', tenantId: t2.id },
+      data: { name: 't2-tool', description: 't2', kind: 'external', tenantId: t2.id },
       select: { id: true },
     });
 
@@ -333,7 +333,7 @@ describe('tenant isolation — real PostgreSQL', () => {
 
     const createdTool = await runWithTenant(t1.id, () =>
       isolated.aiTool.create({
-        data: { name: 't1-created', description: 'x', kind: 'internal' },
+        data: { name: 't1-created', description: 'x', kind: 'external' },
       }),
     );
     expect(createdTool.tenantId).toBe(t1.id);

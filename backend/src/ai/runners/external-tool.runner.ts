@@ -1,42 +1,85 @@
 import { ToolPolicy } from '../security/tool-policy';
+import { assertToolOwnership } from '../security/tool-ownership';
 import { externalToolInputSchema } from '../validators/tool.schemas';
 import { AIToolDefinition } from '../core/types';
+import { requestPublicHttp } from './public-http';
+
+function addGetQuery(url: URL, input: Record<string, unknown>, schema?: Record<string, unknown>) {
+  const configured = schema?.properties;
+  const properties =
+    configured && typeof configured === 'object' && !Array.isArray(configured)
+      ? (configured as Record<string, { type?: string; default?: unknown }>)
+      : undefined;
+  const required = Array.isArray(schema?.required) ? schema.required : [];
+  const inputKeys = Object.keys(input);
+  const declared = new Set(Object.keys(properties ?? {}));
+  if (schema?.additionalProperties === false) {
+    const unknown = inputKeys.find((key) => !declared.has(key));
+    if (unknown !== undefined) throw new Error(`Invalid external GET parameter: ${unknown}`);
+  }
+  for (const key of new Set([...declared, ...inputKeys])) {
+    const property = declared.has(key) ? properties?.[key] : undefined;
+    const value = Object.prototype.hasOwnProperty.call(input, key) ? input[key] : property?.default;
+    if (value === undefined && !required.includes(key)) continue;
+    const scalar =
+      typeof value === 'string' ||
+      typeof value === 'boolean' ||
+      (typeof value === 'number' && Number.isFinite(value));
+    if (
+      !scalar ||
+      (property?.type === 'integer' && !Number.isInteger(value)) ||
+      (property?.type && property.type !== 'integer' && typeof value !== property.type)
+    ) {
+      throw new Error(`Invalid external GET parameter: ${key}`);
+    }
+    url.searchParams.set(key, String(value));
+  }
+}
 
 export class ExternalToolRunner {
-  constructor(private readonly policy: ToolPolicy) {}
+  constructor(
+    private readonly policy: ToolPolicy,
+    private readonly request: typeof requestPublicHttp = requestPublicHttp,
+  ) {}
 
   async execute(
     tool: AIToolDefinition,
     input: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
+    if (tool.kind !== 'external') throw new Error('Expected an external tool');
+    assertToolOwnership(tool);
     const safeInput = externalToolInputSchema.parse(input);
     const { url, timeoutMs } = this.policy.validateExternalTool(tool);
+    const method = tool.externalMethod ?? 'POST';
+    if (method === 'GET') addGetQuery(url, safeInput, tool.inputSchema);
+    const body = method === 'GET' ? undefined : JSON.stringify(safeInput);
 
     const headers: Record<string, string> = {
+      accept: 'application/json',
       'content-type': 'application/json',
-      ...(tool.externalHeaders ?? {}),
     };
+    for (const [name, value] of Object.entries(tool.externalHeaders ?? {})) {
+      if (['host', 'content-length', 'transfer-encoding'].includes(name.toLowerCase())) {
+        throw new Error('External tool cannot set routing or framing headers');
+      }
+      headers[name] = value;
+    }
 
     if (tool.externalAuthEnvKey) {
-      const token = process.env[tool.externalAuthEnvKey];
-      if (!token) {
-        throw new Error(`Missing env for external tool auth: ${tool.externalAuthEnvKey}`);
-      }
-      headers.authorization = `Bearer ${token}`;
+      throw new Error('Tenant tools cannot read server environment credentials');
     }
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const response = await fetch(url, {
-        method: tool.externalMethod ?? 'POST',
+      const { status, text } = await this.request(url, {
+        method,
         headers,
-        body: tool.externalMethod === 'GET' ? undefined : JSON.stringify(safeInput),
+        body,
         signal: controller.signal,
       });
-
-      const text = await response.text();
+      if (status < 200 || status >= 300) throw new Error(`External tool HTTP ${status}`);
       let payload: unknown = text;
       try {
         payload = JSON.parse(text);
@@ -44,15 +87,15 @@ export class ExternalToolRunner {
         payload = { raw: text };
       }
 
-      if (!response.ok) {
-        throw new Error(`External tool HTTP ${response.status}: ${text.slice(0, 280)}`);
-      }
-
       if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
         return payload as Record<string, unknown>;
       }
 
       return { result: payload };
+    } catch (error) {
+      if (controller.signal.aborted)
+        throw new Error(`External tool timed out after ${timeoutMs}ms`);
+      throw error;
     } finally {
       clearTimeout(timeout);
     }

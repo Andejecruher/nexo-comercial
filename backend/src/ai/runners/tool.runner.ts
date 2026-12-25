@@ -12,6 +12,7 @@ import {
   UNCERTAIN_EXTERNAL_EFFECT_CODE,
 } from '../security/tool-effect-classification';
 import { AppError } from '../../utils/app-error';
+import { assertToolOwnership } from '../security/tool-ownership';
 import { ExternalToolRunner } from './external-tool.runner';
 import { InternalToolRunner } from './internal-tool.runner';
 import type { ToolExecutionContext } from '../core/tool-execution-context';
@@ -52,6 +53,7 @@ export class ToolRunner {
     if (!tool) {
       throw new Error(`Tool ${call.name} is not allowed for current topic`);
     }
+    assertToolOwnership(tool);
 
     const effectClass = classifyToolEffect(tool);
 

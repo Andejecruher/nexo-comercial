@@ -106,6 +106,7 @@ function row(overrides: Record<string, unknown> = {}) {
     name: 'providerName',
     description: 'Trusted description',
     kind: 'external',
+    tenantId: 'tenant-1',
     type: 'external',
     config: {
       url: 'https://example.invalid/tool',
@@ -125,12 +126,13 @@ test('S1 external registry contracts remain untouched', async () => {
   const registry = new ToolRegistry({
     aiTopicTool: { findMany: async () => [{ tool: row() }] },
   } as never);
-  expect(await registry.getToolsForTopic('topic')).toEqual([
+  expect(await runWithTenant('tenant-1', () => registry.getToolsForTopic('topic'))).toEqual([
     {
       id: 'tool',
       name: 'providerName',
       description: 'Trusted description',
       kind: 'external',
+      tenantId: 'tenant-1',
       internalKey: undefined,
       externalUrl: 'https://example.invalid/tool',
       externalMethod: 'PATCH',
@@ -153,6 +155,7 @@ test('S1 unchanged internal tool retains its trusted persisted public name', asy
           tool: row({
             name: 'lookupPostalArea',
             kind: 'internal',
+            tenantId: null,
             type: 'internal',
             internalKey: 'validateNeighborhood',
             config: {},
@@ -162,7 +165,7 @@ test('S1 unchanged internal tool retains its trusted persisted public name', asy
       ],
     },
   } as never);
-  const [tool] = await registry.getToolsForTopic('topic');
+  const [tool] = await runWithTenant('tenant-1', () => registry.getToolsForTopic('topic'));
   expect(tool.name).toBe('lookupPostalArea');
   expect(tool.internalKey).toBe('validateNeighborhood');
 });

@@ -60,8 +60,11 @@ export interface ListTenantsParams {
 export class TenantRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  transaction<T>(fn: (tx: TenantTx) => Promise<T>): Promise<T> {
-    return this.prisma.$transaction(fn);
+  transaction<T>(
+    fn: (tx: TenantTx) => Promise<T>,
+    ...options: [options?: { isolationLevel: Prisma.TransactionIsolationLevel }]
+  ): Promise<T> {
+    return this.prisma.$transaction(fn, ...options);
   }
 
   /** Creates the tenant (always `pending`) and its branding on the same client/transaction. */
@@ -87,10 +90,14 @@ export class TenantRepository {
   }
 
   /**
-   * Atomically creates the owner user, the tenant and its branding.
+   * Atomically creates the owner user, tenant, branding and initial membership.
+   * An optional initializer runs before commit on the same client.
    * The owner account is created active (password provided at registration).
    */
-  async createProvisionedTenant(data: ProvisionTenantData): Promise<ProvisionedTenant> {
+  async createProvisionedTenant(
+    data: ProvisionTenantData,
+    initialize?: (tx: TenantTx, tenant: TenantWithBranding) => Promise<void>,
+  ): Promise<ProvisionedTenant> {
     return this.prisma.$transaction(async (tx) => {
       const { branding, owner: ownerData, ...tenant } = data;
       const owner = await tx.user.create({
@@ -128,6 +135,7 @@ export class TenantRepository {
         include: tenantInclude,
       });
       if (created === null) throw new Error('TENANT_CREATE_INCOMPLETE');
+      await initialize?.(tx, created);
 
       return { tenant: created, owner };
     });
