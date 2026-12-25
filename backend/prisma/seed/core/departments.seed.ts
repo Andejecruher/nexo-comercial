@@ -4,28 +4,17 @@ import {
   Prisma,
 } from '@prisma/client';
 import { isDeepStrictEqual } from 'node:util';
+import {
+  COMMERCIAL_DEPARTMENTS,
+  COMMERCIAL_WEEK_DAYS as ALL_DAYS,
+  commercialScheduleToLegacyJson,
+  type CommercialDepartment,
+  type CommercialScheduleDay,
+} from '../../../src/ai/templates/commercial-departments.template';
 import { runWithTenant } from '../../../src/database/tenant-context';
 import { resolveTimeZone } from '../../../src/utils/timezone';
 import type { SeedTenant } from './tenant.seed';
 import type { SeedPrisma } from '../shared/utils';
-const ALL_DAYS = [
-  DepartmentDayOfWeek.MONDAY,
-  DepartmentDayOfWeek.TUESDAY,
-  DepartmentDayOfWeek.WEDNESDAY,
-  DepartmentDayOfWeek.THURSDAY,
-  DepartmentDayOfWeek.FRIDAY,
-  DepartmentDayOfWeek.SATURDAY,
-  DepartmentDayOfWeek.SUNDAY,
-] as const;
-const DAY_TO_LEGACY_INDEX: Record<DepartmentDayOfWeek, number> = {
-  [DepartmentDayOfWeek.SUNDAY]: 0,
-  [DepartmentDayOfWeek.MONDAY]: 1,
-  [DepartmentDayOfWeek.TUESDAY]: 2,
-  [DepartmentDayOfWeek.WEDNESDAY]: 3,
-  [DepartmentDayOfWeek.THURSDAY]: 4,
-  [DepartmentDayOfWeek.FRIDAY]: 5,
-  [DepartmentDayOfWeek.SATURDAY]: 6,
-};
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -34,11 +23,7 @@ export type TimeIntervalSeed = {
   endTime: string;
 };
 
-type WeeklyScheduleSeed = {
-  dayOfWeek: DepartmentDayOfWeek;
-  isOpen: boolean;
-  intervals: TimeIntervalSeed[];
-};
+type WeeklyScheduleSeed = CommercialScheduleDay;
 
 type ScheduleExceptionSeed = {
   type: DepartmentScheduleExceptionType;
@@ -48,14 +33,7 @@ type ScheduleExceptionSeed = {
   intervals: TimeIntervalSeed[];
 };
 
-type DepartmentSeed = {
-  slug: string;
-  name: string;
-  description: string;
-  serviceHours: string;
-  isActive: boolean;
-  keywords: string[];
-  schedule: WeeklyScheduleSeed[];
+type DepartmentSeed = CommercialDepartment & {
   demoScheduleExceptions?: ScheduleExceptionSeed[];
 };
 
@@ -79,18 +57,6 @@ const SEED_TRANSACTION_OPTIONS = {
   maxWait: 10_000,
   timeout: 30_000,
 } as const;
-
-function createWeekdaySchedule(startTime = '08:00', endTime = '15:00'): WeeklyScheduleSeed[] {
-  return ALL_DAYS.map((dayOfWeek) => {
-    const isOpen =
-      dayOfWeek !== DepartmentDayOfWeek.SATURDAY && dayOfWeek !== DepartmentDayOfWeek.SUNDAY;
-    return {
-      dayOfWeek,
-      isOpen,
-      intervals: isOpen ? [{ startTime, endTime }] : [],
-    };
-  });
-}
 
 function withDaySchedule(
   schedule: WeeklyScheduleSeed[],
@@ -122,56 +88,6 @@ function createUtcDate(date: string): Date {
 
 const shouldSeedDemoExceptions =
   process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
-
-/**
- * Departamentos comerciales genéricos por defecto (sin rubro):
- * ventas, atención a clientes y alianzas. La plantilla de IA genérica
- * (`default-commercial-ai.template`) usa estos mismos slugs.
- */
-const DEPARTMENTS: DepartmentSeed[] = [
-  {
-    slug: 'ventas',
-    name: 'Ventas y Pedidos',
-    description: 'Atención comercial: productos, precios, promociones, pedidos y seguimiento de envíos.',
-    serviceHours: 'Lunes a viernes de 9:00 a 18:00 hrs',
-    isActive: true,
-    schedule: createWeekdaySchedule('09:00', '18:00'),
-    keywords: [
-      'precio', 'precios', 'catalogo', 'catálogo', 'productos', 'servicios', 'disponibilidad',
-      'stock', 'promo', 'promocion', 'promoción', 'descuento', 'carrito', 'agregar', 'quitar',
-      'comprar', 'pedido', 'ordenar', 'cotizar', 'cotizacion', 'cotización', 'total', 'pagar',
-      'pago', 'transferencia', 'efectivo', 'folio', 'estatus', 'rastreo', 'envio', 'envío',
-      'cuando llega', 'donde viene',
-    ],
-  },
-  {
-    slug: 'atencion-clientes',
-    name: 'Atención a Clientes',
-    description: 'Consultas generales, registro de datos de contacto, garantías y reportes de incidencias.',
-    serviceHours: 'Lunes a viernes de 9:00 a 18:00 hrs',
-    isActive: true,
-    schedule: createWeekdaySchedule('09:00', '18:00'),
-    keywords: [
-      'consulta', 'duda', 'asesor', 'humano', 'persona', 'agente', 'registro', 'registrarme',
-      'ingresar', 'inscribirme', 'direccion', 'dirección', 'colonia', 'codigo postal',
-      'garantia', 'garantía', 'devolucion', 'devolución', 'dañado', 'roto', 'incompleto',
-      'queja', 'reclamo', 'problema', 'incidencia',
-    ],
-  },
-  {
-    slug: 'alianzas',
-    name: 'Alianzas Comerciales',
-    description: 'Alianzas, convenios, distribución, mayoreo y oportunidades de colaboración comercial.',
-    serviceHours: 'Lunes a viernes de 9:00 a 18:00 hrs',
-    isActive: true,
-    schedule: createWeekdaySchedule('09:00', '18:00'),
-    keywords: [
-      'alianza', 'alianzas', 'convenio', 'colaboracion', 'colaboración', 'distribuidor',
-      'distribucion', 'distribución', 'mayoreo', 'mayorista', 'socio', 'negocio entre empresas',
-      'representante', 'revender', 'oportunidad comercial',
-    ],
-  },
-];
 
 function timeToMinutes(value: string): number {
   if (!HHMM.test(value)) throw new Error(`Hora inválida: ${value}`);
@@ -280,22 +196,6 @@ function validateDepartmentsSeed(departments: DepartmentSeed[]): void {
   }
   if (errors.length > 0)
     throw new Error(`Seed configuration error:\n${errors.map((error) => `- ${error}`).join('\n')}`);
-}
-
-function scheduleToLegacyJson(
-  schedule: WeeklyScheduleSeed[],
-  timezone: string,
-): Prisma.InputJsonValue {
-  const days: Record<string, Array<{ open: string; close: string }>> = {};
-  for (const day of schedule) {
-    if (day.isOpen) {
-      days[String(DAY_TO_LEGACY_INDEX[day.dayOfWeek])] = day.intervals.map((interval) => ({
-        open: interval.startTime,
-        close: interval.endTime,
-      }));
-    }
-  }
-  return { timezone, days };
 }
 
 async function synchronizeDepartmentSchedule(
@@ -454,7 +354,7 @@ async function seedDepartment(
       isActive: true,
     },
   });
-  const desiredSchedule = scheduleToLegacyJson(data.schedule, timezone);
+  const desiredSchedule = commercialScheduleToLegacyJson(data.schedule, timezone);
   const isCurrent =
     existing?.name === data.name &&
     existing.description === data.description &&
@@ -504,7 +404,7 @@ async function seedDepartment(
 export async function seedDepartments(prisma: SeedPrisma, tenant: SeedTenant): Promise<void> {
   await runWithTenant(tenant.id, async () => {
     console.log(`🌱 Seeding departments for tenant ${tenant.slug}...`);
-    validateDepartmentsSeed(DEPARTMENTS);
+    validateDepartmentsSeed(COMMERCIAL_DEPARTMENTS);
     let created = 0;
     let updated = 0;
     let scheduleDays = 0;
@@ -512,7 +412,7 @@ export async function seedDepartments(prisma: SeedPrisma, tenant: SeedTenant): P
     let exceptionsCreated = 0;
     let exceptionsUpdated = 0;
     const timezone = resolveTimeZone(tenant.timezone);
-    for (const department of DEPARTMENTS) {
+    for (const department of COMMERCIAL_DEPARTMENTS) {
       const result = await seedDepartment(prisma, tenant.id, department, timezone);
       if (result.created) created += 1;
       else updated += 1;
@@ -525,7 +425,7 @@ export async function seedDepartments(prisma: SeedPrisma, tenant: SeedTenant): P
       );
     }
     console.log(
-      `✅ Departments seed completed: ${DEPARTMENTS.length} processed (${created} created, ${updated} updated, ${scheduleDays} days, ${scheduleIntervals} intervals, ${exceptionsCreated} exceptions created, ${exceptionsUpdated} exceptions updated).`,
+      `✅ Departments seed completed: ${COMMERCIAL_DEPARTMENTS.length} processed (${created} created, ${updated} updated, ${scheduleDays} days, ${scheduleIntervals} intervals, ${exceptionsCreated} exceptions created, ${exceptionsUpdated} exceptions updated).`,
     );
   });
 }

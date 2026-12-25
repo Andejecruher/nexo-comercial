@@ -1,3 +1,4 @@
+import { ensureGlobalInternalTools } from '../../src/ai/templates/global-internal-tools';
 import { runAsSystem } from '../../src/database/tenant-context';
 import { seedDepartments } from './core/departments.seed';
 import { seedPermissions } from './core/permissions.seed';
@@ -16,13 +17,14 @@ function parseScope(): SeedScope {
 
 /**
  * Catálogos globales del sistema (no pertenecen a ningún tenant):
- * roles, permisos y matriz rol-permiso.
+ * roles, permisos, matriz rol-permiso y herramientas internas de IA.
  */
 async function seedGlobalCatalogs(prisma: SeedPrisma): Promise<void> {
   await runAsSystem(async () => {
     await seedRoles(prisma);
     await seedPermissions(prisma);
     await seedRolePermissions(prisma);
+    await prisma.$transaction(ensureGlobalInternalTools, { isolationLevel: 'ReadCommitted' });
   }, 'seed:global-catalogs');
 }
 

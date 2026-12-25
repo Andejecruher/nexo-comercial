@@ -29,6 +29,8 @@ function makeFakePrisma() {
   });
 
   const prisma = {
+    $executeRaw: jest.fn().mockResolvedValue(0),
+    $transaction: jest.fn(),
     aiAgent: generic(),
     aiTopic: generic(),
     aiPrompt: generic(),
@@ -40,6 +42,9 @@ function makeFakePrisma() {
     catalogItem: generic(),
     aiTool: generic(),
   };
+  prisma.$transaction.mockImplementation(async (run: (tx: typeof prisma) => Promise<void>) =>
+    run(prisma),
+  );
 
   prisma.aiAgent.upsert.mockImplementation(async ({ create }: any) => ({
     id: `agent:${create.tenantId}`,
@@ -72,6 +77,39 @@ function makeFakePrisma() {
 }
 
 describe('AI tool seed and runtime contracts', () => {
+  it('links the external example only to the configured demo tenant sales topic', async () => {
+    const { prisma } = makeFakePrisma();
+    await seedAiModule(prisma as unknown as SeedPrisma, { id: tenantId, slug: 'demo' } as SeedTenant);
+    await seedAiModule(prisma as unknown as SeedPrisma, { id: otherTenantId, slug: 'other' } as SeedTenant);
+
+    const external = prisma.aiTool.create.mock.calls.filter(([args]) => args.data.kind === 'external');
+    expect(external).toHaveLength(1);
+    expect(external[0][0].data).toMatchObject({
+      tenantId, name: 'getExchangeRate', externalUrl: 'https://api.frankfurter.dev/v1/latest',
+      externalMethod: 'GET', timeoutMs: 5000,
+      inputSchema: { properties: { amount: { default: 1 } } },
+    });
+    const tool = await prisma.aiTool.create.mock.results[10].value;
+    expect(prisma.aiTopicTool.upsert.mock.calls.map(([args]) => args.create)
+      .filter((link) => link.toolId === tool.id)).toEqual([
+        expect.objectContaining({ tenantId, topicId: `topic:${tenantId}:ventas_y_pedidos` }),
+      ]);
+  });
+
+  it('does not retire external tools or their links based on historical IDs', async () => {
+    const { prisma } = makeFakePrisma();
+    await seedAiModule(prisma as unknown as SeedPrisma, { id: tenantId } as SeedTenant);
+
+    expect(prisma.aiTool.updateMany).toHaveBeenCalledWith({
+      where: { kind: 'internal', id: { in: [] } },
+      data: { isActive: false },
+    });
+    expect(prisma.aiTopicTool.updateMany).toHaveBeenCalledWith({
+      where: { tenantId, toolId: { in: [] }, tool: { kind: 'internal' } },
+      data: { isActive: false },
+    });
+  });
+
   it('seeds only implemented tools with no model-owned identity and correct topic links', async () => {
     const { prisma, createdTools } = makeFakePrisma();
     await seedAiModule(prisma as unknown as SeedPrisma, { id: tenantId } as SeedTenant);
