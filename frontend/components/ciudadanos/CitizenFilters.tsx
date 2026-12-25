@@ -245,6 +245,18 @@ export function CitizenFilters({
       <div id={locationId} hidden={!locationOpen} className="rounded-md border p-3">
         <PostalAreaPicker
           layout="filter"
+          activeArea={
+            asentamientoId
+              ? {
+                  kind: 'asentamientoId',
+                  id: asentamientoId,
+                  label:
+                    postalLabel?.id === asentamientoId ? postalLabel.label : 'Colonia seleccionada',
+                }
+              : codigoPostal
+                ? { kind: 'codigoPostal', id: codigoPostal, label: codigoPostal }
+                : undefined
+          }
           onSelect={(area) => {
             setPostalLabel(area);
             onPostalAreaChange(area);
@@ -277,7 +289,8 @@ export function CitizenFilters({
           {codigoPostal && <Badge variant="secondary">CP: {codigoPostal}</Badge>}
           {asentamientoId && (
             <Badge variant="secondary">
-              Colonia: {postalLabel?.id === asentamientoId ? postalLabel.label : 'Seleccionada'}
+              Colonia:{' '}
+              {postalLabel?.id === asentamientoId ? postalLabel.label : 'Colonia seleccionada'}
             </Badge>
           )}
           {(codigoPostal || asentamientoId) && (

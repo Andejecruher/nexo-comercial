@@ -40,6 +40,22 @@ interface GeoAsentamientoSearchResult extends GeoAsentamiento {
   municipioId: string;
 }
 
+export interface GeoAddressSuggestion extends GeoAsentamientoSearchResult {
+  estado: GeoEstado;
+  municipio: GeoMunicipio;
+}
+
+export interface GeoBarrioPostalCode {
+  codigoPostal: string;
+  asentamientoId: string;
+}
+
+export interface GeoBarrioOption {
+  nombre: string;
+  matchKey: string;
+  codigosPostales: GeoBarrioPostalCode[];
+}
+
 export interface GeoAsentamientoSearchParams {
   search?: string;
   cp?: string;
@@ -62,6 +78,12 @@ export const geoApi = {
   getByPostalCode: (cp: string) =>
     apiClient.get<GeoPostalCode>(`/geo/cp/${encodeURIComponent(cp)}`, publicRequest),
 
+  getMunicipioBarrios: (cEstado: string, municipioId: string) =>
+    apiClient.get<GeoBarrioOption[]>(
+      `/geo/estados/${encodeURIComponent(cEstado)}/municipios/${encodeURIComponent(municipioId)}/asentamientos`,
+      publicRequest,
+    ),
+
   searchAsentamientos: (params: GeoAsentamientoSearchParams) => {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
@@ -73,4 +95,10 @@ export const geoApi = {
       publicRequest,
     );
   },
+
+  getSuggestions: (q: string, limit = 20, offset = 0) =>
+    apiClient.get<GeoAddressSuggestion[]>(
+      `/geo/suggestions?q=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`,
+      publicRequest,
+    ),
 };
