@@ -1,11 +1,8 @@
 'use client';
 
 import { Badge } from '@/components/ui/badge';
-import { TableAction } from '@/components/ui/table-action';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Eye, Pencil, Trash2, Users } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { TableEmptyState } from '@/components/ui/table-states';
 import {
   Table,
   TableBody,
@@ -14,19 +11,25 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import type { Citizen } from '@/lib/shared/citizens-api';
+import { TableAction } from '@/components/ui/table-action';
+import { TableEmptyState } from '@/components/ui/table-states';
 import type { PanelUserDto } from '@/lib/shared/admin-users-api';
 import {
   getCrmStageLabel,
   getLeadStatusLabel,
   getSourceChannelLabel,
 } from '@/lib/shared/citizen-labels';
+import type { Citizen } from '@/lib/shared/citizens-api';
+import { buildConversationsHref } from '@/lib/shared/conversations-navigation';
 import { formatDateTime, formatRelativeTime } from '@/lib/shared/date-utils';
-import { whatsappHref } from '@/lib/shared/phone-utils';
+import { messagingApi } from '@/lib/shared/messaging-api';
 import { cn } from '@/lib/shared/utils';
-import { MessageSquare } from 'lucide-react';
-export type CitizenTableRow = Citizen;
+import { Eye, Loader2, MessageSquare, Pencil, Trash2, Users } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { toast } from 'sonner';
+export type CitizenTableRow = Citizen;
 
 interface CitizenTableProps {
   citizens: CitizenTableRow[];
@@ -53,9 +56,42 @@ export function CitizenTable({
   emptyMessage = 'No hay ciudadanos para los filtros seleccionados',
   agentsMap,
 }: CitizenTableProps) {
+  const router = useRouter();
+  const [openingConversationId, setOpeningConversationId] = useState<string | undefined>(undefined);
   const compact = agentsMap !== undefined;
   const allSelected =
     citizens.length > 0 && citizens.every((citizen) => selectedCitizenIds.includes(citizen.id));
+
+  const openConversation = async (citizen: CitizenTableRow) => {
+    if (openingConversationId) return;
+    setOpeningConversationId(citizen.id);
+    try {
+      const listed = await messagingApi.listConversations({ citizenId: citizen.id, limit: 20 });
+      if (!listed.ok) {
+        toast.error('No se pudo abrir la conversación', { description: listed.message });
+        return;
+      }
+
+      let conversationId = [...listed.data.items].sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      )[0]?.id;
+
+      if (!conversationId) {
+        const ensured = await messagingApi.ensureOpen(citizen.id);
+        if (!ensured.ok) {
+          toast.error('No se pudo abrir la conversación', { description: ensured.message });
+          return;
+        }
+        conversationId = ensured.data.conversation.id;
+      }
+
+      router.push(buildConversationsHref({ conversationId }));
+    } catch {
+      toast.error('No se pudo abrir la conversación');
+    } finally {
+      setOpeningConversationId(undefined);
+    }
+  };
 
   if (!loading && citizens.length === 0) {
     return <TableEmptyState icon={Users} title={emptyMessage} />;
@@ -68,7 +104,7 @@ export function CitizenTable({
       </p>
       <div className="max-w-full">
         <Table
-          className={compact ? 'min-w-[46rem]' : 'min-w-[1080px]'}
+          className={compact ? 'min-w-4xl' : 'min-w-270'}
           containerProps={{
             className: 'overscroll-x-contain',
             ...(compact && { role: 'region', 'aria-label': 'Tabla de contactos', tabIndex: 0 }),
@@ -86,7 +122,7 @@ export function CitizenTable({
               </TableHead>
               <TableHead>Contacto</TableHead>
               <TableHead>Teléfono</TableHead>
-              {!compact && <TableHead>Colonia</TableHead>}
+              <TableHead>Ubicación</TableHead>
               {!compact && <TableHead>Estado de seguimiento</TableHead>}
               <TableHead>Etapa</TableHead>
               {compact && <TableHead>Dueño</TableHead>}
@@ -100,7 +136,7 @@ export function CitizenTable({
             {loading &&
               Array.from({ length: 5 }, (_, index) => (
                 <TableRow key={index}>
-                  {Array.from({ length: compact ? 8 : 10 }, (_, cell) => (
+                  {Array.from({ length: compact ? 9 : 10 }, (_, cell) => (
                     <TableCell key={cell}>
                       <Skeleton className="h-4 w-full max-w-32 bg-muted" />
                     </TableCell>
@@ -114,6 +150,12 @@ export function CitizenTable({
                 const tags = citizen.tags ?? [];
                 const visibleTags = tags.slice(0, MAX_VISIBLE_TAGS);
                 const extraTags = tags.length - visibleTags.length;
+                const [locationMain, ...locationDetail] = [
+                  citizen.colonia ?? citizen.neighborhood,
+                  citizen.municipio,
+                  citizen.estado,
+                  citizen.codigoPostal,
+                ].filter(Boolean);
                 const owner = citizen.assignedUserId
                   ? agentsMap?.get(citizen.assignedUserId)
                   : undefined;
@@ -139,37 +181,25 @@ export function CitizenTable({
                       )}
                       {compact && (
                         <p className="text-xs text-muted-foreground">
-                          {[
-                            citizen.colonia ??
-                              citizen.neighborhood ??
-                              citizen.municipio ??
-                              citizen.codigoPostal,
-                            getSourceChannelLabel(citizen.sourceChannel),
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
+                          {getSourceChannelLabel(citizen.sourceChannel)}
                         </p>
                       )}
                     </TableCell>
                     <TableCell className="text-muted-foreground">{citizen.phone}</TableCell>
+                    <TableCell
+                      className={cn(compact && 'max-w-44 whitespace-normal wrap-anywhere')}
+                    >
+                      <div>{locationMain ?? '—'}</div>
+                      {locationDetail.length > 0 && (
+                        <div className="text-xs text-muted-foreground">
+                          {locationDetail.join(' · ')}
+                        </div>
+                      )}
+                    </TableCell>
                     {!compact && (
-                      <>
-                        <TableCell>
-                          {citizen.colonia ?? citizen.neighborhood ?? '—'}
-                          {(citizen.municipio || citizen.codigoPostal) && (
-                            <div className="text-xs text-muted-foreground">
-                              {[citizen.municipio, citizen.codigoPostal]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </div>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="secondary">
-                            {getLeadStatusLabel(citizen.leadStatus)}
-                          </Badge>
-                        </TableCell>
-                      </>
+                      <TableCell>
+                        <Badge variant="secondary">{getLeadStatusLabel(citizen.leadStatus)}</Badge>
+                      </TableCell>
                     )}
                     <TableCell>
                       <Badge variant="outline">{getCrmStageLabel(citizen.crmStage)}</Badge>
@@ -219,7 +249,9 @@ export function CitizenTable({
                         {formatRelativeTime(citizen.lastInteractionAt)}
                       </time>
                     </TableCell>
-                    {!compact && <TableCell>{citizen.sourceChannel}</TableCell>}
+                    {!compact && (
+                      <TableCell>{getSourceChannelLabel(citizen.sourceChannel)}</TableCell>
+                    )}
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
                         <TableAction
@@ -227,23 +259,23 @@ export function CitizenTable({
                           label={`Ver perfil de ${fullName || citizen.phone}`}
                           touch
                         >
-                          <Link href={`/admin/ciudadanos/${citizen.id}`}>
+                          <Link href={`/admin/contactos/${citizen.id}`}>
                             <Eye className="size-4" />
                           </Link>
                         </TableAction>
                         {citizen.phone && (
                           <TableAction
-                            asChild
+                            label={`Abrir conversación de ${fullName || citizen.phone}`}
                             touch
-                            label={`Enviar WhatsApp a ${fullName || citizen.phone}`}
+                            disabled={openingConversationId === citizen.id}
+                            aria-busy={openingConversationId === citizen.id}
+                            onClick={() => void openConversation(citizen)}
                           >
-                            <a
-                              href={whatsappHref(citizen.phone)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              <MessageSquare className="size-4" />
-                            </a>
+                            {openingConversationId === citizen.id ? (
+                              <Loader2 className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <MessageSquare className="size-4" aria-hidden="true" />
+                            )}
                           </TableAction>
                         )}
                         {onEdit && (

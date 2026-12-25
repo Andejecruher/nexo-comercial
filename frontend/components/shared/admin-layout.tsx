@@ -81,7 +81,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
       title: 'Casos — Nexo Comercial',
       subtitle: 'Gestión de whatsapp · Reportes ciudadanos y seguimiento operativo',
     },
-    '/admin/ciudadanos': CONTACTS_PAGE_COPY,
+    '/admin/contactos': CONTACTS_PAGE_COPY,
     '/admin/campanas': {
       title: 'Campañas — Nexo Comercial',
       subtitle: 'Gestión de whatsapp · Campañas y seguimiento operativo',
@@ -157,7 +157,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
         }
       : pathname.startsWith('/admin/ai/')
         ? PAGE_TITLES['/admin/ai']
-        : pathname.startsWith('/admin/ciudadanos/')
+        : pathname.startsWith('/admin/contactos/')
           ? CONTACT_PROFILE_PAGE_COPY
           : pathname.startsWith('/admin/tickets/')
             ? {

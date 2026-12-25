@@ -1,7 +1,15 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CitizenTable } from '@/components/shared/citizens/CitizenTable';
 import type { Citizen } from '@/lib/shared/citizens-api';
+import type * as MessagingApiModule from '@/lib/shared/messaging-api';
+import { getMockRouter } from '@/tests/shared/utils/next-navigation';
+import { toast } from 'sonner';
+
+const apiMocks = vi.hoisted(() => ({
+  listConversations: vi.fn(),
+  ensureOpen: vi.fn(),
+}));
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) => (
@@ -10,6 +18,18 @@ vi.mock('next/link', () => ({
     </a>
   ),
 }));
+
+vi.mock('@/lib/shared/messaging-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof MessagingApiModule>();
+  return {
+    ...actual,
+    messagingApi: {
+      ...actual.messagingApi,
+      listConversations: apiMocks.listConversations,
+      ensureOpen: apiMocks.ensureOpen,
+    },
+  };
+});
 
 function makeCitizen(overrides: Partial<Citizen> = {}): Citizen {
   return {
@@ -30,6 +50,14 @@ function makeCitizen(overrides: Partial<Citizen> = {}): Citizen {
 }
 
 describe('CitizenTable', () => {
+  beforeEach(() => {
+    apiMocks.listConversations.mockResolvedValue({ ok: true, data: { items: [] } });
+    apiMocks.ensureOpen.mockResolvedValue({
+      ok: true,
+      data: { conversation: { id: 'created-conv' } },
+    });
+  });
+
   it('muestra el badge de etapa (crmStage) junto al de seguimiento (leadStatus)', () => {
     render(
       <CitizenTable
@@ -45,7 +73,7 @@ describe('CitizenTable', () => {
     expect(screen.getByText('Nuevo')).toBeInTheDocument();
   });
 
-  it('muestra los dueños en el listado CRM y conserva un resumen de ubicación y origen', () => {
+  it('muestra los dueños en el listado CRM y conserva el origen del contacto', () => {
     render(
       <CitizenTable
         citizens={[
@@ -62,13 +90,38 @@ describe('CitizenTable', () => {
     );
 
     expect(screen.getByRole('columnheader', { name: 'Dueño' })).toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', { name: 'Colonia' })).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Ubicación' })).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Canal' })).toBeNull();
     const [ana, sol, luz] = screen.getAllByRole('row').slice(1);
     expect(within(ana).getByText('María Ruiz')).toBeInTheDocument();
-    expect(within(ana).getByText('Centro · Manual')).toBeInTheDocument();
+    expect(within(ana).getByText('Centro')).toBeInTheDocument();
+    expect(within(ana).getByText('Manual')).toBeInTheDocument();
     expect(within(sol).getByText('Sin asignar')).toBeInTheDocument();
     expect(within(luz).getByText('Agente asignado')).toBeInTheDocument();
+  });
+
+  it('muestra colonia, municipio, estado y código postal en la columna Ubicación', () => {
+    render(
+      <CitizenTable
+        citizens={[
+          makeCitizen({
+            colonia: 'Centro',
+            municipio: 'Cuauhtémoc',
+            estado: 'Ciudad de México',
+            codigoPostal: '06000',
+          }),
+        ]}
+        agentsMap={new Map()}
+        loading={false}
+        selectedCitizenIds={[]}
+        onToggleCitizen={vi.fn()}
+        onToggleSelectAll={vi.fn()}
+      />,
+    );
+
+    const row = screen.getAllByRole('row')[1];
+    expect(within(row).getByText('Centro')).toBeInTheDocument();
+    expect(within(row).getByText('Cuauhtémoc · Ciudad de México · 06000')).toBeInTheDocument();
   });
 
   it('muestra máximo 2 chips de tags y el sobrante como +N', () => {
@@ -94,14 +147,24 @@ describe('CitizenTable', () => {
     expect(screen.getByText('Prospecto')).toBeInTheDocument();
     expect(screen.getByText('+1')).toBeInTheDocument();
     expect(screen.queryByText('Frecuente')).not.toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Colonia' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Ubicación' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Canal' })).toBeInTheDocument();
   });
 
-  it('renderiza la acción rápida de WhatsApp cuando hay teléfono', () => {
+  it('abre la conversación más reciente del contacto en la bandeja', async () => {
+    apiMocks.listConversations.mockResolvedValue({
+      ok: true,
+      data: {
+        items: [
+          { id: 'conv-old', updatedAt: '2026-01-01T00:00:00.000Z' },
+          { id: 'conv-new', updatedAt: '2026-01-03T00:00:00.000Z' },
+        ],
+      },
+    });
+
     render(
       <CitizenTable
-        citizens={[makeCitizen({ phone: '525512345678' })]}
+        citizens={[makeCitizen()]}
         loading={false}
         selectedCitizenIds={[]}
         onToggleCitizen={vi.fn()}
@@ -109,11 +172,68 @@ describe('CitizenTable', () => {
       />,
     );
 
-    const link = screen.getByRole('link', { name: 'Enviar WhatsApp a Ana López' });
-    expect(link).toHaveAttribute('href', 'https://wa.me/525512345678');
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir conversación de Ana López' }));
+
+    await waitFor(() =>
+      expect(getMockRouter().push).toHaveBeenCalledWith(
+        '/admin/conversaciones?status=active&conversation=conv-new',
+      ),
+    );
+    expect(apiMocks.listConversations).toHaveBeenCalledWith({
+      citizenId: 'citizen-1',
+      limit: 20,
+    });
+    expect(apiMocks.ensureOpen).not.toHaveBeenCalled();
   });
 
-  it('no muestra la acción de WhatsApp cuando no hay teléfono', () => {
+  it('crea o reabre la conversación canónica cuando el contacto aún no tiene una', async () => {
+    render(
+      <CitizenTable
+        citizens={[makeCitizen()]}
+        loading={false}
+        selectedCitizenIds={[]}
+        onToggleCitizen={vi.fn()}
+        onToggleSelectAll={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir conversación de Ana López' }));
+
+    await waitFor(() =>
+      expect(getMockRouter().push).toHaveBeenCalledWith(
+        '/admin/conversaciones?status=active&conversation=created-conv',
+      ),
+    );
+    expect(apiMocks.ensureOpen).toHaveBeenCalledWith('citizen-1');
+  });
+
+  it('informa el error cuando no se puede resolver la conversación', async () => {
+    apiMocks.listConversations.mockResolvedValue({
+      ok: false,
+      message: 'Sin permisos para leer conversaciones',
+    });
+
+    render(
+      <CitizenTable
+        citizens={[makeCitizen()]}
+        loading={false}
+        selectedCitizenIds={[]}
+        onToggleCitizen={vi.fn()}
+        onToggleSelectAll={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir conversación de Ana López' }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('No se pudo abrir la conversación', {
+        description: 'Sin permisos para leer conversaciones',
+      }),
+    );
+    expect(getMockRouter().push).not.toHaveBeenCalled();
+  });
+
+  it('no muestra la acción de abrir conversación cuando no hay teléfono', () => {
     render(
       <CitizenTable
         citizens={[makeCitizen({ phone: undefined })]}
@@ -124,7 +244,7 @@ describe('CitizenTable', () => {
       />,
     );
 
-    expect(screen.queryByRole('link', { name: /Enviar WhatsApp/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Abrir conversación/ })).not.toBeInTheDocument();
   });
 
   it('muestra la última interacción relativa con tooltip del timestamp', () => {

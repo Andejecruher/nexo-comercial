@@ -136,7 +136,7 @@ export const MOCK_NOTIFICATIONS: Notification[] = [
     description: 'Lupita Flores Mendoza se registró desde La Joya, Cintalapa.',
     timestamp: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(),
     read: true,
-    href: '/admin/ciudadanos',
+    href: '/admin/contactos',
     actor: 'Sistema',
     meta: 'La Joya',
   },

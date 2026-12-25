@@ -12,9 +12,13 @@ import {
 } from '@/lib/shared/citizen-labels';
 import { formatDateTime, formatRelativeTime } from '@/lib/ciudadanos/date-utils';
 import type { PanelUserDto } from '@/lib/shared/admin-users-api';
-import { whatsappHref } from '@/lib/shared/phone-utils';
+import { buildConversationsHref } from '@/lib/shared/conversations-navigation';
+import { messagingApi } from '@/lib/shared/messaging-api';
 import { Mail, MapPin, Phone } from 'lucide-react';
 import { WhatsAppIcon } from '@/components/ciudadanos/citizen-whatsapp-actions';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { toast } from 'sonner';
 
 function initials(name?: string, lastName?: string) {
   const letters = [name, lastName]
@@ -30,9 +34,39 @@ interface CitizenProfileProps {
 }
 
 export function CitizenProfile({ citizen, agentsMap }: CitizenProfileProps) {
+  const router = useRouter();
+  const [opening, setOpening] = useState(false);
   const fullName = [citizen.name, citizen.lastName].filter(Boolean).join(' ').trim();
   const owner = citizen.assignedUserId ? agentsMap?.get(citizen.assignedUserId) : undefined;
   const ownerLabel = owner ? (owner.fullName ?? owner.email) : undefined;
+
+  const openConversation = async () => {
+    if (opening || !citizen.phone) return;
+    setOpening(true);
+    try {
+      const listed = await messagingApi.listConversations({ citizenId: citizen.id, limit: 20 });
+      if (!listed.ok) {
+        toast.error('No se pudo abrir la conversación', { description: listed.message });
+        return;
+      }
+      let conversationId = [...listed.data.items].sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      )[0]?.id;
+      if (!conversationId) {
+        const ensured = await messagingApi.ensureOpen(citizen.id);
+        if (!ensured.ok) {
+          toast.error('No se pudo abrir la conversación', { description: ensured.message });
+          return;
+        }
+        conversationId = ensured.data.conversation.id;
+      }
+      router.push(buildConversationsHref({ conversationId }));
+    } catch {
+      toast.error('No se pudo abrir la conversación');
+    } finally {
+      setOpening(false);
+    }
+  };
 
   return (
     <Card>
@@ -103,11 +137,13 @@ export function CitizenProfile({ citizen, agentsMap }: CitizenProfileProps) {
           </div>
 
           {citizen.phone ? (
-            <Button asChild className="w-full gap-2 md:w-auto">
-              <a href={whatsappHref(citizen.phone)} target="_blank" rel="noopener noreferrer">
-                <WhatsAppIcon className="size-4" />
-                Enviar WhatsApp Directo
-              </a>
+            <Button
+              className="w-full gap-2 md:w-auto"
+              disabled={opening}
+              onClick={() => void openConversation()}
+            >
+              <WhatsAppIcon className="size-4" />
+              {opening ? 'Abriendo…' : 'Enviar WhatsApp Directo'}
             </Button>
           ) : (
             <></>

@@ -133,7 +133,7 @@ export function EventRegistrationsTable({
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <Button asChild variant="ghost" size="sm" className="w-full sm:w-auto">
-                    <Link href={`/admin/ciudadanos/${r.citizenId}`}>Perfil</Link>
+                    <Link href={`/admin/contactos/${r.citizenId}`}>Perfil</Link>
                   </Button>
                   {canConfirm(r) && onConfirm && (
                     <Button
@@ -227,7 +227,7 @@ export function EventRegistrationsTable({
                       <td className="whitespace-nowrap px-4 py-3 text-right">
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           <Button asChild variant="ghost" size="sm">
-                            <Link href={`/admin/ciudadanos/${r.citizenId}`}>Perfil</Link>
+                            <Link href={`/admin/contactos/${r.citizenId}`}>Perfil</Link>
                           </Button>
                           {canConfirm(r) && onConfirm && (
                             <Button
