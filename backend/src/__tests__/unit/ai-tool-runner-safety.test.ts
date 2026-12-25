@@ -1,6 +1,7 @@
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 import { ToolRunner, ToolRunnerContext } from '../../ai/runners/tool.runner';
 import { AIToolCall, AIToolDefinition } from '../../ai/core/types';
+import { runWithTenant } from '../../database/tenant-context';
 
 function makeTool(overrides?: Partial<AIToolDefinition>): AIToolDefinition {
   return {
@@ -44,6 +45,23 @@ function makeLoggerMock() {
 }
 
 describe('ToolRunner — seguridad de escritura (B4-R4)', () => {
+  it('executes a tenant tool only for the active owner, even after topic selection', async () => {
+    const external = { execute: jest.fn(async () => ({ rates: { MXN: 1900 } })) };
+    const logger = makeLoggerMock();
+    const runner = new ToolRunner({} as never, external as never, logger as never);
+    const tool = makeTool({
+      name: 'getExchangeRate', kind: 'external', tenantId: 'tenant-1', effectClass: 'verified_read',
+    });
+    const call = makeCall({ name: tool.name, input: { from: 'USD', to: 'MXN', amount: 100 } });
+    await expect(runWithTenant('tenant-1', () => runner.execute('run-1', call, [tool])))
+      .resolves.toEqual({ rates: { MXN: 1900 } });
+    await expect(runWithTenant('tenant-2', () => runner.execute('run-2', call, [tool])))
+      .rejects.toMatchObject({ code: 'TENANT_ACCESS_DENIED' });
+    await expect(runner.execute('run-3', call, [tool]))
+      .rejects.toMatchObject({ code: 'TENANT_ACCESS_DENIED' });
+    expect(external.execute).toHaveBeenCalledTimes(1);
+  });
+
   it('marca incierto (UNCERTAIN_EXTERNAL_EFFECT) cuando una escritura falla por timeout/red', async () => {
     const internal = {
       execute: jest.fn(async () => {
