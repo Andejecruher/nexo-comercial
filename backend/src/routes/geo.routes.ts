@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import {
   GeoController,
+  geoMunicipalityBarriosParams,
   geoPostalCodeParams,
   geoSettlementQuery,
   geoStateParams,
+  geoSuggestionQuery,
 } from '../controllers/geo.controller';
 import { createIpWindowRateLimitMiddleware } from '../middlewares/public-ip-rate-limit.middleware';
 import { validate } from '../middlewares/validation';
@@ -31,6 +33,12 @@ export function createGeoRouter(geoService: GeoService, rateLimiter: PostgresRat
     controller.listMunicipalities,
   );
   router.get(
+    '/estados/:cEstado/municipios/:municipioId/asentamientos',
+    rateLimit,
+    validate({ params: geoMunicipalityBarriosParams }),
+    controller.listMunicipalityBarrios,
+  );
+  router.get(
     '/cp/:cp',
     rateLimit,
     validate({ params: geoPostalCodeParams }),
@@ -41,6 +49,12 @@ export function createGeoRouter(geoService: GeoService, rateLimiter: PostgresRat
     rateLimit,
     validate({ query: geoSettlementQuery }),
     controller.searchSettlements,
+  );
+  router.get(
+    '/suggestions',
+    rateLimit,
+    validate({ query: geoSuggestionQuery }),
+    controller.suggest,
   );
 
   return router;

@@ -25,6 +25,11 @@ const settlement = {
   codigoPostal: '30400',
 };
 const searchResult = { ...settlement, cEstado: '07', municipioId: cintalapa.id };
+const suggestion = {
+  ...searchResult,
+  estado: chiapas,
+  municipio: cintalapa,
+};
 
 type Query = (args: unknown) => Promise<unknown>;
 const prisma = {
@@ -94,6 +99,40 @@ describe('Public SEPOMEX Geo API', () => {
     });
   });
 
+  it('lists every barrio of a municipality with all its postal codes and no result cap', async () => {
+    const rows = [
+      { id: 'barrio-1', nombre: 'Centro', matchKey: 'centro', codigoPostal: '30400' },
+      { id: 'barrio-2', nombre: 'Colonia Centro', matchKey: 'centro', codigoPostal: '30401' },
+      { id: 'barrio-3', nombre: 'Las Flores', matchKey: 'las flores', codigoPostal: '30400' },
+    ];
+    prisma.geoAsentamiento.findMany.mockResolvedValue(rows);
+
+    await request(app)
+      .get(`${path}/estados/07/municipios/${cintalapa.id}/asentamientos`)
+      .expect(200)
+      .expect('Cache-Control', cache)
+      .expect([
+        {
+          nombre: 'Centro',
+          matchKey: 'centro',
+          codigosPostales: [
+            { codigoPostal: '30400', asentamientoId: 'barrio-1' },
+            { codigoPostal: '30401', asentamientoId: 'barrio-2' },
+          ],
+        },
+        {
+          nombre: 'Las Flores',
+          matchKey: 'las flores',
+          codigosPostales: [{ codigoPostal: '30400', asentamientoId: 'barrio-3' }],
+        },
+      ]);
+    expect(prisma.geoAsentamiento.findMany).toHaveBeenCalledWith({
+      where: { cEstado: '07', municipioId: cintalapa.id },
+      orderBy: [{ nombre: 'asc' }, { codigoPostal: 'asc' }, { id: 'asc' }],
+      select: { id: true, nombre: true, matchKey: true, codigoPostal: true },
+    });
+  });
+
   it('returns Chiapas, Cintalapa and all results for postal code 30400', async () => {
     const other = {
       ...settlement,
@@ -160,8 +199,70 @@ describe('Public SEPOMEX Geo API', () => {
     );
   });
 
+  it('suggests addresses from a partial postal code with state and municipality names', async () => {
+    prisma.geoAsentamiento.findMany.mockResolvedValue([suggestion]);
+
+    await request(app)
+      .get(`${path}/suggestions`)
+      .query({ q: '304' })
+      .expect(200)
+      .expect('Cache-Control', cache)
+      .expect([suggestion]);
+    expect(prisma.geoAsentamiento.findMany).toHaveBeenCalledWith({
+      where: { codigoPostal: { startsWith: '304' } },
+      orderBy: [{ codigoPostal: 'asc' }, { nombre: 'asc' }, { id: 'asc' }],
+      skip: 0,
+      take: 20,
+      select: expect.objectContaining({ estado: expect.any(Object), municipio: expect.any(Object) }),
+    });
+  });
+
+  it('suggests addresses from colony, municipality or state text using normalized matchKey', async () => {
+    prisma.geoAsentamiento.findMany.mockResolvedValue([suggestion]);
+
+    await request(app)
+      .get(`${path}/suggestions`)
+      .query({ q: '  Colonia CINTALÁPA de Figuéroa  ', limit: 50 })
+      .expect(200)
+      .expect('Cache-Control', cache)
+      .expect([suggestion]);
+    expect(prisma.geoAsentamiento.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { matchKey: { contains: 'cintalapa de figueroa' } },
+          {
+            municipio: {
+              nombre: { contains: 'Colonia CINTALÁPA de Figuéroa', mode: 'insensitive' },
+            },
+          },
+          {
+            estado: {
+              nombre: { contains: 'Colonia CINTALÁPA de Figuéroa', mode: 'insensitive' },
+            },
+          },
+        ],
+      },
+      orderBy: [{ nombre: 'asc' }, { id: 'asc' }],
+      skip: 0,
+      take: 50,
+      select: expect.objectContaining({ estado: expect.any(Object), municipio: expect.any(Object) }),
+    });
+  });
+
+  it('returns no suggestions for punctuation-only queries without querying the catalog', async () => {
+    await request(app)
+      .get(`${path}/suggestions`)
+      .query({ q: '!!!' })
+      .expect(200)
+      .expect('Cache-Control', cache)
+      .expect([]);
+    expect(prisma.geoAsentamiento.findMany).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['/estados/7/municipios', 'cEstado'],
+    [`/estados/7/municipios/${cintalapa.id}/asentamientos`, 'cEstado'],
+    ['/estados/07/municipios/no-uuid/asentamientos', 'municipioId'],
     ['/cp/3040x', 'cp'],
     ['/asentamientos?search[]=Centro', 'search'],
     ['/asentamientos?cp=3040', 'cp'],
@@ -171,6 +272,9 @@ describe('Public SEPOMEX Geo API', () => {
     ['/asentamientos?limit=0', 'limit'],
     ['/asentamientos?limit=1.5', 'limit'],
     ['/asentamientos?limit=1&limit=2', 'limit'],
+    ['/suggestions?q=a', 'q'],
+    ['/suggestions?q=123456', 'q'],
+    ['/suggestions?q=Centro&limit=51', 'limit'],
   ])('rejects invalid input at %s before querying the catalog', async (suffix, field) => {
     const res = await request(app).get(`${path}${suffix}`).expect(400);
     expect(res.body).toEqual({
