@@ -28,8 +28,8 @@ import { Prisma } from '@prisma/client';
 import { getTenantContext, TenantSecurityError, type TenantContext } from './tenant-context';
 
 /**
- * 42 tablas operativas con `tenant_id NOT NULL` (migración
- * `00000000000063_harden_tenant_isolation`).
+ * 46 tablas operativas con `tenant_id NOT NULL` (migración
+ * `00000000000063_harden_tenant_isolation` + Fase 3).
  */
 export const TENANT_OPERATIONAL_MODELS = [
   'ExportJob',
@@ -74,6 +74,10 @@ export const TENANT_OPERATIONAL_MODELS = [
   'CampaignAttachment',
   'ConversationBulkJob',
   'ConversationBulkItem',
+  'KnowledgeArticle',
+  'CatalogItem',
+  'CommercialLead',
+  'WhatsAppSendReservation',
 ] as const;
 
 /**
@@ -83,7 +87,7 @@ export const TENANT_OPERATIONAL_MODELS = [
  */
 export const TENANT_MANAGEMENT_MODELS = ['TenantMembership', 'TenantBranding'] as const;
 
-/** Todos los modelos con `tenantId` obligatorio (42 operativos + 2 de gestión). */
+/** Todos los modelos con `tenantId` obligatorio (46 operativos + 2 de gestión). */
 export const TENANT_SCOPED_MODELS = [
   ...TENANT_OPERATIONAL_MODELS,
   ...TENANT_MANAGEMENT_MODELS,

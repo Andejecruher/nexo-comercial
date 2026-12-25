@@ -32,14 +32,26 @@ describe('prisma tenant isolation extension — argument scoping', () => {
     jest.restoreAllMocks();
   });
 
-  it('documents 42 operational tenant-scoped models and 2 hybrid models', () => {
-    expect(TENANT_OPERATIONAL_MODELS).toHaveLength(42);
-    expect(TENANT_SCOPED_MODELS).toHaveLength(44);
+  it('documents 46 operational tenant-scoped models and 2 hybrid models', () => {
+    expect(TENANT_OPERATIONAL_MODELS).toHaveLength(46);
+    expect(TENANT_SCOPED_MODELS).toHaveLength(48);
     expect(HYBRID_TENANT_MODELS).toEqual(['AiTool', 'AuditLog']);
   });
 
   it('fails closed without context for tenant-scoped and hybrid models', () => {
     expectSecurityError(() => scope('Citizen', 'findMany', {}), 'TENANT_CONTEXT_MISSING');
+    expectSecurityError(
+      () => scope('WhatsAppSendReservation', 'updateMany', { where: { id: 'r1' } }),
+      'TENANT_CONTEXT_MISSING',
+    );
+    runWithTenant(T1, () => {
+      expect(scope('WhatsAppSendReservation', 'findUnique', { where: { id: 'r1' } })).toEqual({
+        where: { id: 'r1', tenantId: T1 },
+      });
+      expect(
+        scope('WhatsAppSendReservation', 'updateMany', { where: { id: 'r1', status: 'reserved' } }),
+      ).toEqual({ where: { id: 'r1', status: 'reserved', tenantId: T1 } });
+    });
     expectSecurityError(() => scope('AiTool', 'findMany', {}), 'TENANT_CONTEXT_MISSING');
     expectSecurityError(
       () => scope('Citizen', 'create', { data: { phone: 'x' } }),

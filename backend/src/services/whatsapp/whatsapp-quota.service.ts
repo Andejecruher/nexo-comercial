@@ -1,4 +1,9 @@
 import { PrismaClient } from '@prisma/client';
+import {
+  getCurrentTenantId,
+  runAsSystem,
+  runWithTenant,
+} from '../../database/tenant-context';
 
 
 export class WhatsAppQuotaExhaustedError extends Error {
@@ -169,32 +174,74 @@ export class WhatsAppQuotaService {
     }, { timeout: 10000 });
   }
 
+  /**
+   * Transiciona una reserva acotada al tenant: el tenant activo (o el explícito)
+   * manda; solo en workers sin contexto se resuelve desde la fila bajo un
+   * `runAsSystem` acotado de solo lectura y la mutación corre con ese tenant.
+   * Nunca muta por `id` pelado: un id ajeno no coincide bajo otro tenant.
+   */
+  private async transitionReservation(
+    reservationId: string,
+    status: 'consumed' | 'uncertain' | 'released_pre_effect',
+    explicitTenantId?: string,
+  ): Promise<number> {
+    const tenantId = explicitTenantId ?? getCurrentTenantId();
+    if (tenantId) {
+      const updated = await runWithTenant(tenantId, () =>
+        this.prisma.whatsAppSendReservation.updateMany({
+          where: { id: reservationId, tenantId, status: 'reserved' },
+          data: { status },
+        }),
+      );
+      return updated.count;
+    }
+    const row = await runAsSystem(
+      () =>
+        this.prisma.whatsAppSendReservation.findUnique({
+          where: { id: reservationId },
+          select: { tenantId: true },
+        }),
+      'whatsapp-quota:resolve-reservation-tenant',
+    );
+    if (!row) return 0;
+    const updated = await runWithTenant(row.tenantId, () =>
+      this.prisma.whatsAppSendReservation.updateMany({
+        where: { id: reservationId, tenantId: row.tenantId, status: 'reserved' },
+        data: { status },
+      }),
+    );
+    return updated.count;
+  }
+
   async consume(reservationId: string): Promise<void> {
-    await this.prisma.whatsAppSendReservation.updateMany({
-      where: { id: reservationId, status: 'reserved' },
-      data: { status: 'consumed' },
-    });
+    await this.transitionReservation(reservationId, 'consumed');
   }
 
   async markUncertain(reservationId: string): Promise<void> {
-    await this.prisma.whatsAppSendReservation.updateMany({
-      where: { id: reservationId, status: 'reserved' },
-      data: { status: 'uncertain' },
-    });
+    await this.transitionReservation(reservationId, 'uncertain');
   }
 
   async releasePreEffect(reservationId: string, params?: ReserveParams): Promise<void> {
     // Conditional status flip to avoid double release.
-    const updated = await this.prisma.whatsAppSendReservation.updateMany({
-      where: { id: reservationId, status: 'reserved' },
-      data: { status: 'released_pre_effect' },
-    });
-    if (updated.count !== 1) return; // already consumed/released/uncertain
+    const count = await this.transitionReservation(
+      reservationId,
+      'released_pre_effect',
+      params?.tenantId,
+    );
+    if (count !== 1) return; // already consumed/released/uncertain
 
     // Return tokens to buckets. Recompute dimensions from provided params or load reservation.
     let p = params;
     if (!p) {
-      const row = await this.prisma.whatsAppSendReservation.findUnique({ where: { id: reservationId } });
+      const tenantId = getCurrentTenantId();
+      const row = tenantId
+        ? await runWithTenant(tenantId, () =>
+            this.prisma.whatsAppSendReservation.findUnique({ where: { id: reservationId } }),
+          )
+        : await runAsSystem(
+            () => this.prisma.whatsAppSendReservation.findUnique({ where: { id: reservationId } }),
+            'whatsapp-quota:load-reservation-for-release',
+          );
       if (!row) return;
       p = {
         tenantId: row.tenantId,

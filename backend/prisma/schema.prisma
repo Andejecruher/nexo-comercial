@@ -402,9 +402,9 @@ model Citizen {
   createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  asentamiento    GeoAsentamiento? @relation(fields: [asentamientoId], references: [id], onDelete: SetNull)
+  asentamiento GeoAsentamiento? @relation(fields: [asentamientoId], references: [id], onDelete: SetNull)
 
-  assignedUser    User?             @relation("CitizenAssignedUser", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  assignedUser User? @relation("CitizenAssignedUser", fields: [assignedUserId], references: [id], onDelete: SetNull)
 
   conversations      Conversation[]
   citizenTags        CitizenTag[]
@@ -412,6 +412,7 @@ model Citizen {
   eventRegistrations EventRegistration[]
   aiRuns             AiRun[]
   tickets            Ticket[]
+  commercialLeads    CommercialLead[]
 
   tenantId String @map("tenant_id") @db.Uuid
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -472,12 +473,13 @@ model Conversation {
 
   activeTicket Ticket? @relation("ConversationActiveTicket", fields: [activeTicketId], references: [id], onDelete: SetNull)
 
-  messages    Message[]
-  assignments Assignment[]
-  meta        ConversationMeta?
-  aiRuns      AiRun[]
-  tickets     Ticket[]
-  reads       ConversationRead[] @relation("ConversationReadConversation")
+  messages        Message[]
+  assignments     Assignment[]
+  meta            ConversationMeta?
+  aiRuns          AiRun[]
+  tickets         Ticket[]
+  reads           ConversationRead[] @relation("ConversationReadConversation")
+  commercialLeads CommercialLead[]
 
   tenantId String @map("tenant_id") @db.Uuid
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1028,6 +1030,7 @@ model Department {
 
   schedules          DepartmentSchedule[]
   scheduleExceptions DepartmentScheduleException[]
+  commercialLeads    CommercialLead[]
 
   tenantId String @map("tenant_id") @db.Uuid
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1143,6 +1146,112 @@ model DepartmentExceptionInterval {
   @@unique([exceptionId, startTime, endTime], map: "uq_department_exception_intervals_range")
   @@index([exceptionId, sortOrder])
   @@map("department_exception_intervals")
+}
+
+// ── Módulo comercial IA (Fase 3): base de conocimiento, catálogo y leads ─────
+
+enum KnowledgeArticleCategory {
+  faq
+  policies
+  shipping
+  payments
+  locations
+  hours
+  general
+
+  @@map("knowledge_article_category")
+}
+
+/// Artículo de la base de conocimiento oficial del negocio. Se consulta con
+/// `searchKnowledgeBase` antes de responder políticas o datos operativos.
+/// Un artículo puede ser general (topicId null) o estar acotado a un tópico de IA.
+model KnowledgeArticle {
+  id          String                   @id @default(uuid()) @db.Uuid
+  topicId     String?                  @map("topic_id") @db.Uuid
+  category    KnowledgeArticleCategory
+  title       String                   @db.VarChar(255)
+  content     String                   @db.Text
+  keywords    String[]                 @default([]) @db.Text
+  isPublished Boolean                  @default(true) @map("is_published")
+  createdAt   DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  topic AiTopic? @relation(fields: [topicId], references: [id], onDelete: SetNull)
+
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, isPublished, category])
+  @@index([tenantId, topicId])
+  @@map("knowledge_articles")
+}
+
+/// Producto o servicio activo del catálogo comercial. Se consulta con
+/// `searchCatalog` para precios, descripciones, promociones y disponibilidad.
+model CatalogItem {
+  id               String   @id @default(uuid()) @db.Uuid
+  sku              String   @db.VarChar(100)
+  name             String   @db.VarChar(255)
+  category         String   @db.VarChar(100)
+  shortDescription String   @map("short_description") @db.VarChar(500)
+  price            Decimal  @db.Decimal(12, 2)
+  promoPrice       Decimal? @map("promo_price") @db.Decimal(12, 2)
+  currency         String   @default("MXN") @db.VarChar(3)
+  inStock          Boolean  @default(true) @map("in_stock")
+  isActive         Boolean  @default(true) @map("is_active")
+  metadata         Json?
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, sku])
+  @@index([tenantId, isActive, inStock, category])
+  @@map("catalog_items")
+}
+
+enum CommercialLeadIntentType {
+  quote
+  order_intent
+  callback
+  partnership
+
+  @@map("commercial_lead_intent_type")
+}
+
+/// Oportunidad comercial / intención de compra capturada por `createLead`.
+/// Un lead queda "open" hasta que un agente lo trabaje; la idempotencia de la
+/// tool se resuelve por (conversationId, intentType) dentro del tenant y la
+/// garantiza el índice único parcial de la migración 71 (no modelable en Prisma).
+model CommercialLead {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  folio                String                   @db.VarChar(60)
+  citizenId            String                   @map("citizen_id") @db.Uuid
+  conversationId       String                   @map("conversation_id") @db.Uuid
+  topicId              String?                  @map("topic_id") @db.Uuid
+  intentType           CommercialLeadIntentType  @map("intent_type")
+  status               String                   @default("open") @db.VarChar(30)
+  summary              String                   @db.Text
+  items                Json?
+  estimatedBudget      Decimal?                 @map("estimated_budget") @db.Decimal(12, 2)
+  preferredContactTime String?                  @map("preferred_contact_time") @db.VarChar(100)
+  assignedDepartmentId String?                  @map("assigned_department_id") @db.Uuid
+  createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  citizen            Citizen      @relation(fields: [citizenId], references: [id], onDelete: Cascade)
+  conversation       Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  topic              AiTopic?     @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  assignedDepartment Department?  @relation(fields: [assignedDepartmentId], references: [id], onDelete: SetNull)
+
+  tenantId String @map("tenant_id") @db.Uuid
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, folio])
+  @@index([tenantId, conversationId, status])
+  @@index([tenantId, citizenId, createdAt])
+  @@map("commercial_leads")
 }
 
 // ── Eventos ciudadanos ────────────────────────────────────────────────────────
@@ -1385,11 +1494,13 @@ model AiTopic {
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  systemPrompt AiPrompt?      @relation("TopicSystemPrompt", fields: [systemPromptId], references: [id], onDelete: SetNull)
-  prompts      AiPrompt[]
-  tools        AiTopicTool[]
-  agentLinks   AiAgentTopic[]
-  aiRuns       AiRun[]
+  systemPrompt      AiPrompt?          @relation("TopicSystemPrompt", fields: [systemPromptId], references: [id], onDelete: SetNull)
+  prompts           AiPrompt[]
+  tools             AiTopicTool[]
+  agentLinks        AiAgentTopic[]
+  aiRuns            AiRun[]
+  knowledgeArticles KnowledgeArticle[]
+  commercialLeads   CommercialLead[]
 
   tenantId String @map("tenant_id") @db.Uuid
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1765,12 +1876,12 @@ model RateLimitCounter {
 /// Bucket durable de capacidad WhatsApp (GCRA/token bucket) sobre PostgreSQL.
 /// Una fila por (scope, bucketKey); sobrevive reinicios y coordina procesos.
 model WhatsAppRateBucket {
-  scope               String   @db.VarChar(50)
-  bucketKey           String   @map("bucket_key") @db.VarChar(255)
+  scope               String    @db.VarChar(50)
+  bucketKey           String    @map("bucket_key") @db.VarChar(255)
   capacity            Int
-  refillRatePerSecond Decimal  @map("refill_rate_per_second") @db.Decimal(18, 6)
-  tokens              Decimal  @db.Decimal(18, 6)
-  lastUpdated         DateTime @map("last_updated") @db.Timestamptz(6)
+  refillRatePerSecond Decimal   @map("refill_rate_per_second") @db.Decimal(18, 6)
+  tokens              Decimal   @db.Decimal(18, 6)
+  lastUpdated         DateTime  @map("last_updated") @db.Timestamptz(6)
   nextEligibleAt      DateTime? @map("next_eligible_at") @db.Timestamptz(6)
 
   @@id([scope, bucketKey])
@@ -2073,6 +2184,9 @@ model Tenant {
   managedTemplates      ManagedTemplate[]
   campaignRecipients    CampaignRecipient[]
   conversationBulkItems ConversationBulkItem[]
+  knowledgeArticles     KnowledgeArticle[]
+  catalogItems          CatalogItem[]
+  commercialLeads       CommercialLead[]
 
   @@index([status])
   @@index([createdAt])
