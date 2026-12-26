@@ -2,13 +2,9 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 
-import type * as ExportsApi from '@/lib/ciudadanos/exports-api';
-import {
-  getExportDownloadToken,
-  getExportJob,
-  triggerDownload,
-} from '@/lib/ciudadanos/exports-api';
-import { useExportJob } from '@/hooks/ciudadanos/useExportJob';
+import type * as ExportsApi from '@/lib/contactos/exports-api';
+import { getExportDownloadToken, getExportJob, triggerDownload } from '@/lib/contactos/exports-api';
+import { useExportJob } from '@/hooks/contactos/useExportJob';
 
 vi.mock('sonner', () => ({
   toast: {
@@ -17,7 +13,7 @@ vi.mock('sonner', () => ({
   },
 }));
 
-vi.mock('@/lib/ciudadanos/exports-api', async (importOriginal) => {
+vi.mock('@/lib/contactos/exports-api', async (importOriginal) => {
   const actual = await importOriginal<typeof ExportsApi>();
   return {
     ...actual,

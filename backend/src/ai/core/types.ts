@@ -24,6 +24,7 @@ export interface AIMessage {
   content: string;
   name?: string;
   toolCallId?: string;
+  toolCalls?: AIToolCall[];
 }
 
 export interface AIToolDefinition {
@@ -48,6 +49,8 @@ export interface AIToolDefinition {
 
 export interface AIToolCall {
   id: string;
+  /** Omitted when the adapter assigned a fallback ID. */
+  providerToolCallId?: string;
   name: string;
   input: Record<string, unknown>;
 }
@@ -66,9 +69,14 @@ export interface AIStreamChunk {
 
 export interface AIResponse {
   text: string;
+  /** Razonamiento explícito del proveedor, reservado para la traza interna. */
+  reasoning?: string;
   toolCalls: AIToolCall[];
   raw: Record<string, unknown>;
   usage?: AIUsage;
+  finishReason?: string;
+  reportedModel?: string;
+  requestId?: string;
   providerUnavailable?: boolean;
 }
 

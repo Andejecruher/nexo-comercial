@@ -1,5 +1,12 @@
 import { requireTenantId } from '../../database/tenant-context';
 import { PrismaService } from '../../services/prisma.service';
+import type { ResolvedTopicPrompt } from '../registry/topic.registry';
+
+export interface ToolCallTracePosition {
+  providerToolCallId?: string;
+  iteration: number;
+  position: number;
+}
 
 export interface CreateRunInput {
   conversationId: string;
@@ -14,6 +21,11 @@ export interface CreateRunInput {
   promptSnapshot: string;
   maxSteps: number;
   correlationId: string;
+  turnId?: string;
+  ticketId?: string;
+  inboundMessageIds?: string[];
+  routingReason?: ResolvedTopicPrompt['routingReason'];
+  promptVersion?: number;
 }
 
 export class AILogger {
@@ -36,6 +48,11 @@ export class AILogger {
         promptSnapshot: input.promptSnapshot,
         maxSteps: input.maxSteps,
         correlationId: input.correlationId,
+        turnId: input.turnId,
+        ticketId: input.ticketId,
+        inboundMessageIds: input.inboundMessageIds,
+        routingReason: input.routingReason,
+        promptVersion: input.promptVersion,
       },
     });
 
@@ -103,6 +120,7 @@ export class AILogger {
     toolId: string,
     toolName: string,
     inputPayload: Record<string, unknown>,
+    tracePosition?: ToolCallTracePosition,
   ): Promise<string> {
     const call = await this.prisma.aiToolCall.create({
       data: {
@@ -112,6 +130,7 @@ export class AILogger {
         toolName,
         status: 'running',
         inputPayload: inputPayload as object,
+        ...tracePosition,
       },
     });
 
@@ -122,6 +141,7 @@ export class AILogger {
     toolCallId: string,
     outputPayload: Record<string, unknown>,
     durationMs: number,
+    httpStatus?: number,
   ): Promise<void> {
     await this.prisma.aiToolCall.update({
       where: { id: toolCallId },
@@ -129,18 +149,25 @@ export class AILogger {
         status: 'completed',
         outputPayload: outputPayload as object,
         durationMs,
+        httpStatus,
         finishedAt: new Date(),
       },
     });
   }
 
-  async failToolCall(toolCallId: string, errorMessage: string, durationMs: number): Promise<void> {
+  async failToolCall(
+    toolCallId: string,
+    errorMessage: string,
+    durationMs: number,
+    httpStatus?: number,
+  ): Promise<void> {
     await this.prisma.aiToolCall.update({
       where: { id: toolCallId },
       data: {
         status: 'failed',
         errorMessage,
         durationMs,
+        httpStatus,
         finishedAt: new Date(),
       },
     });

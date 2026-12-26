@@ -1,8 +1,8 @@
 'use client';
 
 import { Button } from '@/components/ui/button';
-import { useExportJob } from '@/hooks/ciudadanos/useExportJob';
-import type { ExportModule } from '@/lib/ciudadanos/exports-api';
+import { useExportJob } from '@/hooks/contactos/useExportJob';
+import type { ExportModule } from '@/lib/contactos/exports-api';
 import { FileSpreadsheet, Loader2 } from 'lucide-react';
 
 const MODULE_LABELS: Record<ExportModule, string> = {

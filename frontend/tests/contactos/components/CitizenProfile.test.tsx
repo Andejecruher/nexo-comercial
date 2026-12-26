@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { CitizenProfile } from '@/components/ciudadanos/CitizenProfile';
+import { CitizenProfile } from '@/components/contactos/CitizenProfile';
 import type { PanelUserDto } from '@/lib/shared/admin-users-api';
 import type { Citizen } from '@/lib/shared/citizens-api';
 

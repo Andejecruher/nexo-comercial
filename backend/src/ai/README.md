@@ -424,7 +424,22 @@ LIMIT 100;
 - **Modelo soportado (preferido)**: `openai/gpt-oss-120b`
 - **Modelo fallback público**: `meta/llama-3-70b-instruct`
 - **Stream**: respeta `input.stream`; no fuerza `true`
-- **reasoning_content**: emitido antes que `content` en streaming
+- **Nemotron 3.5 Lightning**: `max_tokens` no supera 4096. Con herramientas, se reserva un
+  presupuesto de razonamiento de 512 tokens si el límite total lo permite y el agente no lo
+  desactivó. Sin herramientas, se desactiva el razonamiento. En streaming, solo `content`
+  se entrega como texto de Nemotron.
+
+### Diagnóstico temporal de Nemotron
+
+Activa `AI_NVIDIA_DIAGNOSTICS=true` en el proceso que ejecuta la IA y reproduce el turno.
+Busca `nvidia.chat.attempt` (latencia, estado HTTP y estructura de `messages`) y
+`nvidia.chat.completion` (motivo de fin, tamaño del contenido y del razonamiento, herramientas
+y uso de tokens). Los eventos se vinculan por `diagnosticsId` y no contienen texto de la
+conversación, argumentos ni credenciales. Para inspeccionar los campos originales, usa un
+fixture sintético en las pruebas del adaptador. Quita la variable al terminar.
+
+Los fallbacks entregados se conservan en el historial visible y en el outbox, pero no se
+reenvían al modelo como respuestas anteriores.
 
 ### Checklist pre-CI (5 puntos)
 

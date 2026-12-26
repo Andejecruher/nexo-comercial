@@ -12,15 +12,6 @@ import type { SeedTenant } from '../core/tenant.seed';
 import { seedTenantSlug, type SeedPrisma } from '../shared/utils';
 import { seedExchangeRate } from './exchange-rate.seed';
 
-// Retirar únicamente registros históricos de seeds previos, conservando
-// historial y FKs. No es identidad de aprovisionamiento: solo limpieza.
-const RETIRED_TOOL_IDS = [
-  '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f11',
-  '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f18',
-  '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f1c',
-  '9d1f7d90-0b68-434b-8ca2-2f79fa9a2f27',
-] as const;
-
 // Defaults de desarrollo local únicamente; el seed jamás corre en producción.
 const DEV_WHATSAPP_PHONE = '+1 555-193-9427';
 const DEV_WHATSAPP_DISPLAY_NAME = 'Linea AI Smoke (dev)';
@@ -57,7 +48,6 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenant: SeedTenant): Pro
       where: {
         kind: 'internal',
         OR: [
-          { id: { in: [...RETIRED_TOOL_IDS] } },
           { internalKey: null },
           { internalKey: { notIn: Object.keys(INTERNAL_TOOL_CATALOG) } },
         ],

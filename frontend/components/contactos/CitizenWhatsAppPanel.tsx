@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import Link from 'next/link';
 import { usePermissions } from '@/hooks/shared/usePermissions';
-import { campaignUrl, WhatsAppIcon } from '@/components/ciudadanos/citizen-whatsapp-actions';
+import { campaignUrl, WhatsAppIcon } from '@/components/contactos/citizen-whatsapp-actions';
 
 interface CitizenWhatsAppPanelProps {
   selectedCitizenIds: string[];

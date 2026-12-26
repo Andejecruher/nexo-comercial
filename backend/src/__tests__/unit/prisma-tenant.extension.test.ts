@@ -32,10 +32,30 @@ describe('prisma tenant isolation extension — argument scoping', () => {
     jest.restoreAllMocks();
   });
 
-  it('documents 46 operational tenant-scoped models and 2 hybrid models', () => {
-    expect(TENANT_OPERATIONAL_MODELS).toHaveLength(46);
-    expect(TENANT_SCOPED_MODELS).toHaveLength(48);
+  it('documents 47 operational tenant-scoped models and 2 hybrid models', () => {
+    expect(TENANT_OPERATIONAL_MODELS).toHaveLength(47);
+    expect(TENANT_SCOPED_MODELS).toHaveLength(49);
     expect(HYBRID_TENANT_MODELS).toEqual(['AiTool', 'AuditLog']);
+  });
+
+  it('fails closed and scopes reads and writes for AiTraceStep', () => {
+    expectSecurityError(() => scope('AiTraceStep', 'findMany', {}), 'TENANT_CONTEXT_MISSING');
+    expectSecurityError(
+      () => scope('AiTraceStep', 'create', { data: {} }),
+      'TENANT_CONTEXT_MISSING',
+    );
+    runWithTenant(T1, () => {
+      expect(scope('AiTraceStep', 'findMany', { where: { runId: 'run' } })).toEqual({
+        where: { runId: 'run', tenantId: T1 },
+      });
+      expect(scope('AiTraceStep', 'create', { data: { runId: 'run' } })).toEqual({
+        data: { runId: 'run', tenantId: T1 },
+      });
+      expectSecurityError(
+        () => scope('AiTraceStep', 'create', { data: { tenantId: T2 } }),
+        'TENANT_ISOLATION_VIOLATION',
+      );
+    });
   });
 
   it('fails closed without context for tenant-scoped and hybrid models', () => {

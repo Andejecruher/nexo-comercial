@@ -10,12 +10,12 @@ import {
   getLeadStatusLabel,
   getSourceChannelLabel,
 } from '@/lib/shared/citizen-labels';
-import { formatDateTime, formatRelativeTime } from '@/lib/ciudadanos/date-utils';
+import { formatDateTime, formatRelativeTime } from '@/lib/contactos/date-utils';
 import type { PanelUserDto } from '@/lib/shared/admin-users-api';
 import { buildConversationsHref } from '@/lib/shared/conversations-navigation';
 import { messagingApi } from '@/lib/shared/messaging-api';
 import { Mail, MapPin, Phone } from 'lucide-react';
-import { WhatsAppIcon } from '@/components/ciudadanos/citizen-whatsapp-actions';
+import { WhatsAppIcon } from '@/components/contactos/citizen-whatsapp-actions';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';

@@ -6,6 +6,7 @@
  * Orquesta los hooks y pasa los datos procesados a los componentes presentacionales.
  */
 
+import { TicketActivityTabs } from '@/components/tickets/TicketActivityTabs';
 import { TicketChat } from '@/components/tickets/TicketChat';
 import { TicketSidebar } from '@/components/tickets/TicketSidebar';
 import { Button } from '@/components/ui/button';
@@ -185,18 +186,20 @@ export function TicketDetailLayout({ ticketId }: TicketDetailLayoutProps) {
         <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]">
           {/* Chat — 2/3 */}
           <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-            <TicketChat
-              identity={ticketId}
-              hasOlder={hasOlder}
-              loadingOlder={loadingOlder}
-              loadOlder={loadOlder}
-              historyError={historyError}
-              messages={messages}
-              loading={loading}
-              messagesLoading={messagesLoading}
-              botTyping={botTyping}
-              aiDraftText={aiDraftText}
-            />
+            <TicketActivityTabs ticketId={ticket.id} aiTraceTenantId={ticket.aiTraceTenantId}>
+              <TicketChat
+                identity={ticketId}
+                hasOlder={hasOlder}
+                loadingOlder={loadingOlder}
+                loadOlder={loadOlder}
+                historyError={historyError}
+                messages={messages}
+                loading={loading}
+                messagesLoading={messagesLoading}
+                botTyping={botTyping}
+                aiDraftText={aiDraftText}
+              />
+            </TicketActivityTabs>
           </div>
 
           {/* Sidebar — 1/3 */}

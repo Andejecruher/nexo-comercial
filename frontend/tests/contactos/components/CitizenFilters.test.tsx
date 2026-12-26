@@ -1,4 +1,4 @@
-import { CitizenFilters } from '@/components/ciudadanos/CitizenFilters';
+import { CitizenFilters } from '@/components/contactos/CitizenFilters';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 

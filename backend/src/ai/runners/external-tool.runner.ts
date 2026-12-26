@@ -42,9 +42,18 @@ export class ExternalToolRunner {
     private readonly request: typeof requestPublicHttp = requestPublicHttp,
   ) {}
 
+  executeWithHttpStatus(
+    tool: AIToolDefinition,
+    input: Record<string, unknown>,
+    onHttpStatus: (status: number) => void,
+  ): Promise<Record<string, unknown>> {
+    return this.execute(tool, input, onHttpStatus);
+  }
+
   async execute(
     tool: AIToolDefinition,
     input: Record<string, unknown>,
+    onHttpStatus?: (status: number) => void,
   ): Promise<Record<string, unknown>> {
     if (tool.kind !== 'external') throw new Error('Expected an external tool');
     assertToolOwnership(tool);
@@ -72,13 +81,26 @@ export class ExternalToolRunner {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
+    let statusObserved = false;
+    const reportStatus = (status: number) => {
+      if (statusObserved || !Number.isInteger(status) || status < 100 || status > 599) return;
+      statusObserved = true;
+      try {
+        onHttpStatus?.(status);
+      } catch {
+        // La observación no debe interferir con el resultado HTTP.
+      }
+    };
+
     try {
       const { status, text } = await this.request(url, {
         method,
         headers,
         body,
         signal: controller.signal,
+        ...(onHttpStatus ? { onStatus: reportStatus } : {}),
       });
+      reportStatus(status);
       if (status < 200 || status >= 300) throw new Error(`External tool HTTP ${status}`);
       let payload: unknown = text;
       try {

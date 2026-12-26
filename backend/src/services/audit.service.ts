@@ -56,6 +56,7 @@ export type AuditAction =
   | 'conversation.reopen'
   | 'conversation.ensure_open'
   | 'conversation.read'
+  | 'ticket.ai_traces.view'
   | 'event.create'
   | 'event.update'
   | 'citizen.register_event'

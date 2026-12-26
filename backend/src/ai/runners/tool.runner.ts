@@ -1,8 +1,9 @@
 import { ConversationFlowState } from '../../types/whatsapp.types';
-import { AIToolCall, AIToolDefinition } from '../core/types';
-import type { FsmRouterV2 } from '../fsm/fsm-router-v2';
+import { AIToolCall, AIToolDefinition, ToolEffectClass } from '../core/types';
+import type { FsmRouterV2, ToolTransitionObservation } from '../fsm/fsm-router-v2';
 import { TRANSITION_TOOL_KEYS } from '../fsm/fsm-transitions';
-import { AILogger } from '../logging/ai.logger';
+import type { AILogger, ToolCallTracePosition } from '../logging/ai.logger';
+import type { AiTraceRecorder } from '../tracing/ai-trace.recorder';
 import { PrismaService } from '../../services/prisma.service';
 import { getCurrentTenantId, requireTenantId } from '../../database/tenant-context';
 import {
@@ -21,6 +22,18 @@ export interface ToolRunnerContext extends ToolExecutionContext {
   correlationId: string;
   fsmLockToken?: string;
 }
+
+interface ToolCallObservation {
+  recorder: AiTraceRecorder;
+  iteration: number;
+  position: number;
+}
+
+type ToolRejectionReason =
+  | 'not_allowed'
+  | 'tool_ownership_denied'
+  | 'tenant_suspended'
+  | 'reexecution_blocked';
 
 export class ToolRunner {
   private fsmRouter?: FsmRouterV2;
@@ -48,14 +61,27 @@ export class ToolRunner {
     call: AIToolCall,
     allowedTools: AIToolDefinition[],
     context?: ToolRunnerContext,
+    observation?: ToolCallObservation,
   ): Promise<Record<string, unknown>> {
     const tool = allowedTools.find((candidate) => candidate.name === call.name);
     if (!tool) {
+      if (observation) await this.recordToolRejection(observation, call.name, 'not_allowed');
       throw new Error(`Tool ${call.name} is not allowed for current topic`);
     }
-    assertToolOwnership(tool);
+    try {
+      assertToolOwnership(tool);
+    } catch (error) {
+      if (observation)
+        await this.recordToolRejection(observation, call.name, 'tool_ownership_denied');
+      throw error;
+    }
 
     const effectClass = classifyToolEffect(tool);
+    const tracePosition = observation && {
+      providerToolCallId: call.providerToolCallId,
+      iteration: observation.iteration,
+      position: observation.position,
+    };
 
     const currentTenantId = getCurrentTenantId();
     if (currentTenantId && isWriteEffect(effectClass) && this.prisma) {
@@ -67,6 +93,7 @@ export class ToolRunner {
             })
           : null;
       if (tenant?.status === 'suspended') {
+        if (observation) await this.recordToolRejection(observation, call.name, 'tenant_suspended');
         throw new AppError('Tenant is suspended', 403, 'TENANT_ACCESS_DENIED');
       }
     }
@@ -88,74 +115,78 @@ export class ToolRunner {
       }
 
       if (tenantId) {
-        const slot = await this.reserveToolCallSlot(runId, call, tool, context, tenantId);
+        const slot = await this.reserveToolCallSlot(
+          runId,
+          call,
+          tool,
+          context,
+          tenantId,
+          tracePosition,
+        );
+        const startedAt = Date.now();
         if ('priorId' in slot) {
-          const startedAt = Date.now();
-          const callId = await this.logger.startToolCall(runId, tool.id, tool.name, call.input);
+          const callId = await this.startToolCall(runId, tool, call, tracePosition);
           const recordedMessage = `${UNCERTAIN_EXTERNAL_EFFECT_CODE}: prior uncertain/running tool call ${slot.priorId} - reexecution blocked`;
           await this.logger.failToolCall(callId, recordedMessage, Date.now() - startedAt);
+          if (observation)
+            await this.recordToolRejection(observation, call.name, 'reexecution_blocked');
           const thrown = new Error(recordedMessage);
           throw thrown;
         }
         // slot.callId already created as running
-        const callId = slot.callId;
-        const startedAt = Date.now();
-        const timeoutMs = tool.timeoutMs > 0 ? tool.timeoutMs : 30_000;
-        try {
-          const result = await this.executeWithTimeout(tool, call, timeoutMs, context);
-
-          await this.logger.completeToolCall(callId, result, Date.now() - startedAt);
-
-          if (
-            this.fsmRouter &&
-            context &&
-            TRANSITION_TOOL_KEYS.has(call.name) &&
-            this.shouldTriggerTransition(call.name, result)
-          ) {
-            const flowState = await this.triggerFsmTransition(
-              call.name,
-              context,
-              result,
-              Date.now() - startedAt,
-            );
-            if (flowState !== undefined) {
-              return { ...result, flowState };
-            }
-          }
-
-          return result;
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          const isNetworkOrTimeout =
-            error instanceof Error &&
-            (error.name === 'AbortError' ||
-              error.name === 'TypeError' ||
-              /timed out/i.test(message) ||
-              /fetch failed/i.test(message) ||
-              /network/i.test(message));
-          const uncertain =
-            (tool.kind === 'external' && isNetworkOrTimeout) ||
-            (isUncertaintySensitive(effectClass) && isNetworkOrTimeout);
-          const recordedMessage = uncertain
-            ? `${UNCERTAIN_EXTERNAL_EFFECT_CODE}: ${message}`
-            : message;
-          await this.logger.failToolCall(callId, recordedMessage, Date.now() - startedAt);
-          const thrown = new Error(recordedMessage);
-          if (error instanceof Error) thrown.stack = error.stack;
-          throw thrown;
-        }
+        return this.executeRecordedTool(
+          slot.callId,
+          tool,
+          call,
+          effectClass,
+          startedAt,
+          context,
+          observation,
+        );
       }
     }
 
     // Camino estándar (no uncertainty-sensitive o sin tenant/conversación)
     const startedAt = Date.now();
-    const callId = await this.logger.startToolCall(runId, tool.id, tool.name, call.input);
+    const callId = await this.startToolCall(runId, tool, call, tracePosition);
+    return this.executeRecordedTool(
+      callId,
+      tool,
+      call,
+      effectClass,
+      startedAt,
+      context,
+      observation,
+    );
+  }
+
+  private async executeRecordedTool(
+    callId: string,
+    tool: AIToolDefinition,
+    call: AIToolCall,
+    effectClass: ToolEffectClass,
+    startedAt: number,
+    context: ToolRunnerContext | undefined,
+    observation: ToolCallObservation | undefined,
+  ): Promise<Record<string, unknown>> {
     const timeoutMs = tool.timeoutMs > 0 ? tool.timeoutMs : 30_000;
+    let httpStatus: number | undefined;
 
     try {
-      const result = await this.executeWithTimeout(tool, call, timeoutMs, context);
+      const result = await this.executeWithTimeout(tool, call, timeoutMs, context, (status) => {
+        httpStatus = status;
+      });
+      const finishedAt = Date.now();
+      const durationMs = finishedAt - startedAt;
+      if (httpStatus === undefined) {
+        await this.logger.completeToolCall(callId, result, durationMs);
+      } else {
+        await this.logger.completeToolCall(callId, result, durationMs, httpStatus);
+      }
 
-      await this.logger.completeToolCall(callId, result, Date.now() - startedAt);
+      if (observation) {
+        await this.recordToolCall(observation, callId, tool, startedAt, finishedAt, httpStatus);
+      }
 
       if (
         this.fsmRouter &&
@@ -168,6 +199,11 @@ export class ToolRunner {
           context,
           result,
           Date.now() - startedAt,
+          observation && {
+            recorder: observation.recorder,
+            iteration: observation.iteration,
+            toolCallId: callId,
+          },
         );
         if (flowState !== undefined) {
           return { ...result, flowState };
@@ -188,11 +224,87 @@ export class ToolRunner {
         (tool.kind === 'external' && isNetworkOrTimeout) ||
         (isUncertaintySensitive(effectClass) && isNetworkOrTimeout);
       const recordedMessage = uncertain ? `${UNCERTAIN_EXTERNAL_EFFECT_CODE}: ${message}` : message;
-      await this.logger.failToolCall(callId, recordedMessage, Date.now() - startedAt);
+      const rejectedHttpStatus =
+        httpStatus !== undefined && (httpStatus < 200 || httpStatus >= 300);
+      const finishedAt = Date.now();
+      const durationMs = finishedAt - startedAt;
+      if (httpStatus === undefined) {
+        await this.logger.failToolCall(callId, recordedMessage, durationMs);
+      } else {
+        await this.logger.failToolCall(callId, recordedMessage, durationMs, httpStatus);
+      }
+      if (observation) {
+        const errorCategory = rejectedHttpStatus
+          ? 'http_error'
+          : uncertain
+            ? 'uncertain_external_effect'
+            : isNetworkOrTimeout
+              ? 'network_or_timeout'
+              : 'execution_error';
+        await this.recordToolCall(
+          observation,
+          callId,
+          tool,
+          startedAt,
+          finishedAt,
+          httpStatus,
+          errorCategory,
+        );
+      }
       const thrown = new Error(recordedMessage);
       if (error instanceof Error) thrown.stack = error.stack;
       throw thrown;
     }
+  }
+
+  private recordToolCall(
+    observation: ToolCallObservation,
+    toolCallId: string,
+    tool: AIToolDefinition,
+    startedAt: number,
+    finishedAt: number,
+    httpStatus?: number,
+    errorCategory?: string,
+  ): Promise<void> {
+    return observation.recorder.recordToolCall({
+      name: tool.name,
+      status: errorCategory ? 'error' : 'ok',
+      iteration: observation.iteration,
+      toolCallId,
+      startedAt: new Date(startedAt),
+      finishedAt: new Date(finishedAt),
+      durationMs: finishedAt - startedAt,
+      metadata: {
+        toolKind: tool.kind,
+        internalKey: tool.internalKey,
+        httpMethod: tool.kind === 'external' ? (tool.externalMethod ?? 'POST') : undefined,
+        httpStatus,
+        errorCategory,
+      },
+    });
+  }
+
+  private recordToolRejection(
+    observation: ToolCallObservation,
+    name: string,
+    reason: ToolRejectionReason,
+  ): Promise<void> {
+    return observation.recorder.recordToolRejected({
+      name,
+      iteration: observation.iteration,
+      metadata: { rejectionReason: reason, toolName: name },
+    });
+  }
+
+  private startToolCall(
+    runId: string,
+    tool: AIToolDefinition,
+    call: AIToolCall,
+    tracePosition?: ToolCallTracePosition,
+  ): Promise<string> {
+    return tracePosition
+      ? this.logger.startToolCall(runId, tool.id, tool.name, call.input, tracePosition)
+      : this.logger.startToolCall(runId, tool.id, tool.name, call.input);
   }
 
   private async reserveToolCallSlot(
@@ -201,6 +313,7 @@ export class ToolRunner {
     tool: AIToolDefinition,
     context: ToolRunnerContext,
     tenantId: string,
+    tracePosition?: ToolCallTracePosition,
   ): Promise<{ priorId: string } | { callId: string }> {
     const lockString = `${tenantId}:${context.conversationId}:${tool.name}:${JSON.stringify(call.input)}`;
 
@@ -215,7 +328,7 @@ export class ToolRunner {
         tenantId,
       );
       if (prior) return { priorId: prior.id };
-      const callId = await this.logger.startToolCall(runId, tool.id, tool.name, call.input);
+      const callId = await this.startToolCall(runId, tool, call, tracePosition);
       return { callId };
     }
 
@@ -247,6 +360,7 @@ export class ToolRunner {
             toolName: tool.name,
             status: 'running',
             inputPayload: call.input as object,
+            ...tracePosition,
           },
         });
         return { callId: created.id };
@@ -260,7 +374,7 @@ export class ToolRunner {
         tenantId,
       );
       if (prior) return { priorId: prior.id };
-      const callId = await this.logger.startToolCall(runId, tool.id, tool.name, call.input);
+      const callId = await this.startToolCall(runId, tool, call, tracePosition);
       return { callId };
     }
   }
@@ -305,12 +419,15 @@ export class ToolRunner {
     tool: AIToolDefinition,
     call: AIToolCall,
     timeoutMs: number,
-    context?: ToolRunnerContext,
+    context: ToolRunnerContext | undefined,
+    onHttpStatus: (status: number) => void,
   ): Promise<Record<string, unknown>> {
     const executionPromise =
       tool.kind === 'internal'
         ? this.internalRunner.execute(tool.internalKey ?? '', call.input, context)
-        : this.externalRunner.execute(tool, call.input);
+        : typeof this.externalRunner.executeWithHttpStatus === 'function'
+          ? this.externalRunner.executeWithHttpStatus(tool, call.input, onHttpStatus)
+          : this.externalRunner.execute(tool, call.input);
 
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
@@ -348,6 +465,7 @@ export class ToolRunner {
     context: ToolRunnerContext,
     result: Record<string, unknown>,
     elapsedMs: number,
+    observation?: ToolTransitionObservation,
   ): Promise<ConversationFlowState | undefined> {
     try {
       const departmentSlug =
@@ -357,6 +475,7 @@ export class ToolRunner {
       const transitionOpts = {
         ...(departmentSlug !== undefined ? { departmentSlug } : {}),
         ...(context.fsmLockToken ? { lockToken: context.fsmLockToken } : {}),
+        ...(observation ? { observation } : {}),
       };
       if (Object.keys(transitionOpts).length > 0) {
         return await this.fsmRouter!.executeToolTransition(

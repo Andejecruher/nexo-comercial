@@ -194,12 +194,18 @@ describe('Pipeline multimedia → Nemotron → outbox', () => {
   });
 
   it('entrega fallback durable sin llamar Nemotron si falla Vision', async () => {
-    const { service, context, enqueue, logger } = setup();
+    const { service, context, enqueue, logger, persist } = setup();
     createMock.mockRejectedValueOnce(new Error('Vision unavailable'));
     expect(await service.handleMessage(context)).toEqual({ handled: true, runId: undefined });
     expect(enqueue.mock.calls[0]?.[1]).toMatchObject({
       text: { body: MULTIMODAL_FALLBACK_RESPONSE },
     });
+    expect(persist).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: MULTIMODAL_FALLBACK_RESPONSE,
+        meta: expect.objectContaining({ source: 'ai', excludeFromAiContext: true }),
+      }),
+    );
     expect(createMock).toHaveBeenCalledTimes(1);
     expect(logger.startRun).not.toHaveBeenCalled();
   });

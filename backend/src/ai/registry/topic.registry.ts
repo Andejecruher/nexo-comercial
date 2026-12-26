@@ -5,7 +5,22 @@ export interface ResolvedTopicPrompt {
   topicSlug: string;
   promptId: string;
   promptContent: string;
+  promptVersion: number;
+  promptSource: 'agent_topic' | 'topic_system';
+  routingReason:
+    | 'fsm_registering'
+    | 'keyword_match'
+    | 'explicit_preference'
+    | 'default_topic'
+    | 'first_active';
+  matchedKeyword?: string;
 }
+
+type ActivePrompt = Pick<
+  ResolvedTopicPrompt,
+  'promptId' | 'promptContent' | 'promptVersion' | 'promptSource'
+>;
+type PromptCandidate = { id: string; content: string; version: number; isActive: boolean };
 
 export class TopicRegistry {
   constructor(private readonly prisma: PrismaService) {}
@@ -21,24 +36,31 @@ export class TopicRegistry {
     flowState?: string;
   }): Promise<ResolvedTopicPrompt | undefined> {
     const getActivePrompt = (link: {
-      prompt: { id: string; content: string; isActive: boolean } | null;
+      prompt: PromptCandidate | null;
       topic: {
         isActive: boolean;
-        systemPrompt: { id: string; content: string; isActive: boolean } | null;
+        systemPrompt: PromptCandidate | null;
       };
-    }): { id: string; content: string } | undefined => {
+    }): ActivePrompt | undefined => {
       if (!link.topic.isActive) {
         return undefined;
       }
 
       if (link.prompt?.isActive) {
-        return { id: link.prompt.id, content: link.prompt.content };
+        return {
+          promptId: link.prompt.id,
+          promptContent: link.prompt.content,
+          promptVersion: link.prompt.version,
+          promptSource: 'agent_topic',
+        };
       }
 
       if (link.topic.systemPrompt?.isActive) {
         return {
-          id: link.topic.systemPrompt.id,
-          content: link.topic.systemPrompt.content,
+          promptId: link.topic.systemPrompt.id,
+          promptContent: link.topic.systemPrompt.content,
+          promptVersion: link.topic.systemPrompt.version,
+          promptSource: 'topic_system',
         };
       }
 
@@ -75,8 +97,8 @@ export class TopicRegistry {
         return {
           topicId: registrationLink.topic.id,
           topicSlug: registrationLink.topic.slug,
-          promptId: registrationPrompt.id,
-          promptContent: registrationPrompt.content,
+          ...registrationPrompt,
+          routingReason: 'fsm_registering',
         };
       }
     }
@@ -91,28 +113,27 @@ export class TopicRegistry {
       return {
         topicId: byPreferred.topic.id,
         topicSlug: byPreferred.topic.slug,
-        promptId: preferredPrompt.id,
-        promptContent: preferredPrompt.content,
+        ...preferredPrompt,
+        routingReason: 'explicit_preference',
       };
     }
 
     const normalizedText = input.messageText.toLowerCase();
-    const byKeyword = links.find((link) => {
-      if (!getActivePrompt(link)) {
-        return false;
+    for (const link of links) {
+      const keywordPrompt = getActivePrompt(link);
+      if (!keywordPrompt) continue;
+      const matchedKeyword = link.topic.matcherKeywords.find((keyword) =>
+        normalizedText.includes(keyword.toLowerCase()),
+      );
+      if (matchedKeyword !== undefined) {
+        return {
+          topicId: link.topic.id,
+          topicSlug: link.topic.slug,
+          ...keywordPrompt,
+          routingReason: 'keyword_match',
+          matchedKeyword,
+        };
       }
-      return link.topic.matcherKeywords.some((k) => normalizedText.includes(k.toLowerCase()));
-    });
-
-    const keywordPrompt = byKeyword ? getActivePrompt(byKeyword) : undefined;
-
-    if (byKeyword && keywordPrompt) {
-      return {
-        topicId: byKeyword.topic.id,
-        topicSlug: byKeyword.topic.slug,
-        promptId: keywordPrompt.id,
-        promptContent: keywordPrompt.content,
-      };
     }
 
     const fallback =
@@ -131,8 +152,8 @@ export class TopicRegistry {
     return {
       topicId: fallback.topic.id,
       topicSlug: fallback.topic.slug,
-      promptId: fallbackPrompt.id,
-      promptContent: fallbackPrompt.content,
+      ...fallbackPrompt,
+      routingReason: fallback.isDefault ? 'default_topic' : 'first_active',
     };
   }
 }
