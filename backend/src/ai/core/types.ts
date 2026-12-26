@@ -48,6 +48,8 @@ export interface AIToolDefinition {
 
 export interface AIToolCall {
   id: string;
+  /** Omitted when the adapter assigned a fallback ID. */
+  providerToolCallId?: string;
   name: string;
   input: Record<string, unknown>;
 }
@@ -69,6 +71,9 @@ export interface AIResponse {
   toolCalls: AIToolCall[];
   raw: Record<string, unknown>;
   usage?: AIUsage;
+  finishReason?: string;
+  reportedModel?: string;
+  requestId?: string;
   providerUnavailable?: boolean;
 }
 

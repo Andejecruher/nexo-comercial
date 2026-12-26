@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { AIProviderInput } from '../../../ai/core/types';
 
-const openAiCreateMock = jest.fn(async () => ({}));
+const openAiCreateMock = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const sentinelApiKey = 'nvapi-test-key-00beef99';
 const OpenAiConstructorMock = jest.fn(() => ({
   chat: {
     completions: {
@@ -12,7 +13,7 @@ const OpenAiConstructorMock = jest.fn(() => ({
 
 jest.mock('../../../config/env.config', () => ({
   env: {
-    NVIDIA_API_KEY: 'nvapi-test-key',
+    NVIDIA_API_KEY: sentinelApiKey,
     OPENAI_API_KEY: undefined,
     OPENAI_BASE_URL: undefined,
   },
@@ -26,6 +27,7 @@ jest.mock('openai', () => ({
 import { OpenAIProvider } from '../../../ai/providers/openai.provider';
 
 const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1';
+const requestId = 'req_1234567890abcdef1234567890abcdef';
 
 function makeInput(overrides?: Partial<AIProviderInput>): AIProviderInput {
   return {
@@ -62,6 +64,8 @@ function makeInput(overrides?: Partial<AIProviderInput>): AIProviderInput {
 
 async function* makeOpenAiStream(): AsyncGenerator<unknown> {
   yield {
+    id: 'chatcmpl-stream',
+    model: 'deepseek-reported-stream',
     choices: [
       {
         delta: {
@@ -89,6 +93,7 @@ async function* makeOpenAiStream(): AsyncGenerator<unknown> {
         },
       },
     ],
+    usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
   };
 
   yield {
@@ -106,6 +111,10 @@ async function* makeOpenAiStream(): AsyncGenerator<unknown> {
         },
       },
     ],
+  };
+  yield { choices: [{ finish_reason: 'tool_calls' }] };
+  yield {
+    choices: [],
     usage: {
       prompt_tokens: 8,
       completion_tokens: 5,
@@ -142,6 +151,10 @@ describe('OpenAIProvider', () => {
     OpenAiConstructorMock.mockClear();
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('usa NVIDIA_API_KEY y la base URL de NVIDIA NIM', async () => {
     openAiCreateMock.mockResolvedValueOnce({
       choices: [{ message: { content: 'ok', tool_calls: [] } }],
@@ -152,8 +165,9 @@ describe('OpenAIProvider', () => {
     await provider.generate(makeInput({ stream: false, tools: [] }));
 
     expect(OpenAiConstructorMock).toHaveBeenCalledWith({
-      apiKey: 'nvapi-test-key',
+      apiKey: sentinelApiKey,
       baseURL: NVIDIA_BASE_URL,
+      logLevel: 'off',
     });
   });
 
@@ -163,9 +177,13 @@ describe('OpenAIProvider', () => {
   });
 
   it('mapea payload sync con parametros avanzados y normaliza usage/tool calls', async () => {
-    openAiCreateMock.mockResolvedValueOnce({
+    const raw = {
+      id: 'chatcmpl-blocking',
+      _request_id: requestId,
+      model: 'deepseek-reported-blocking',
       choices: [
         {
+          finish_reason: 'tool_calls',
           message: {
             content: 'Respuesta final',
             tool_calls: [
@@ -176,6 +194,7 @@ describe('OpenAIProvider', () => {
                   arguments: '{"citizenId":"citizen-1"}',
                 },
               },
+              { function: { name: 'noProviderId', arguments: '{}' } },
             ],
           },
         },
@@ -185,7 +204,8 @@ describe('OpenAIProvider', () => {
         completion_tokens: 7,
         total_tokens: 19,
       },
-    });
+    };
+    openAiCreateMock.mockResolvedValueOnce(raw);
 
     const provider = new OpenAIProvider();
     const response = await provider.generate(makeInput());
@@ -204,10 +224,19 @@ describe('OpenAIProvider', () => {
     expect(response.toolCalls).toEqual([
       {
         id: 'call_sync_1',
+        providerToolCallId: 'call_sync_1',
         name: 'assignDepartment',
         input: { citizenId: 'citizen-1' },
       },
+      { id: expect.any(String), name: 'noProviderId', input: {} },
     ]);
+    expect(response.toolCalls[1]).not.toHaveProperty('providerToolCallId');
+    expect(response).toMatchObject({
+      finishReason: 'tool_calls',
+      reportedModel: 'deepseek-reported-blocking',
+      requestId,
+    });
+    expect(response.raw).toBe(raw);
     expect(response.usage).toEqual({
       inputTokens: 12,
       outputTokens: 7,
@@ -228,7 +257,9 @@ describe('OpenAIProvider', () => {
   });
 
   it('consume stream incremental, emite chunks y reconstruye tool call parcial', async () => {
-    openAiCreateMock.mockResolvedValueOnce(makeOpenAiStream());
+    const stream = makeOpenAiStream();
+    const withResponse = jest.fn(async () => ({ data: stream, request_id: requestId }));
+    openAiCreateMock.mockReturnValueOnce(Object.assign(Promise.resolve(stream), { withResponse }));
 
     const streamedChunks: Array<{ textDelta: string; accumulatedText: string }> = [];
     const onChunk: NonNullable<AIProviderInput['onChunk']> = (chunk) => {
@@ -253,6 +284,7 @@ describe('OpenAIProvider', () => {
     expect(response.toolCalls).toEqual([
       {
         id: 'call_1',
+        providerToolCallId: 'call_1',
         name: 'assignDepartment',
         input: { citizenId: 'citizen-1' },
       },
@@ -262,6 +294,43 @@ describe('OpenAIProvider', () => {
       outputTokens: 5,
       totalTokens: 13,
     });
+    expect(withResponse).toHaveBeenCalledTimes(1);
+    expect(response).toMatchObject({
+      finishReason: 'tool_calls',
+      reportedModel: 'deepseek-reported-stream',
+      requestId,
+      raw: {
+        streamed: true,
+        chunkCount: 5,
+        lastChunk: {
+          choices: [],
+          usage: { prompt_tokens: 8, completion_tokens: 5, total_tokens: 13 },
+        },
+      },
+    });
+  });
+
+  it('retains stream usage across later chunks without usage and does not invent provider IDs', async () => {
+    const lastChunk = { id: 'chatcmpl-not-a-request-id', choices: [{ finish_reason: 'stop' }] };
+    async function* stream() {
+      yield {
+        usage: { prompt_tokens: 4, completion_tokens: 0 },
+        choices: [{ delta: { tool_calls: [{ function: { name: 'noProviderId' } }] } }],
+      };
+      yield lastChunk;
+    }
+    openAiCreateMock.mockResolvedValueOnce(stream());
+
+    const response = await new OpenAIProvider().generate(makeInput({ stream: true }));
+
+    expect(response).toMatchObject({
+      finishReason: 'stop',
+      usage: { inputTokens: 4, outputTokens: 0, totalTokens: 4 },
+    });
+    expect(response.requestId).toBeUndefined();
+    expect(response.raw.lastChunk).toBe(lastChunk);
+    expect(response.toolCalls).toEqual([{ id: 'stream-tool-0', name: 'noProviderId', input: {} }]);
+    expect(response.toolCalls[0]).not.toHaveProperty('providerToolCallId');
   });
 
   it('emite reasoning_content antes que content en el stream', async () => {
@@ -321,18 +390,75 @@ describe('OpenAIProvider', () => {
     });
   });
 
-  it('loguea debug info en errores 403 y re-lanza', async () => {
-    const error = Object.assign(new Error('Forbidden'), { status: 403, headers: { 'x-req': '1' } });
-    openAiCreateMock.mockRejectedValueOnce(error);
+  it.each([
+    {
+      metadata: { code: 'permission_denied', type: 'invalid_request_error', requestID: requestId },
+      expected: { code: 'permission_denied', type: 'invalid_request_error', requestId },
+    },
+    {
+      metadata: {
+        code: `permission_denied:${sentinelApiKey}`,
+        type: `invalid_request_error:${sentinelApiKey}`,
+        requestID: `req_${sentinelApiKey}`,
+      },
+      expected: {},
+    },
+    {
+      metadata: {
+        requestID: 'req_1234567890abcdef1234567800beef99',
+      },
+      expected: {},
+    },
+  ])(
+    'only logs allowlisted metadata for HTTP 403 and rethrows the same error',
+    async (testCase) => {
+      const secret = sentinelApiKey;
+      const error = Object.assign(new Error(`Forbidden: ${secret}`), {
+        status: 403,
+        headers: { authorization: `Bearer ${secret}`, 'x-request-id': secret },
+        error: { message: secret },
+        response: { data: { apiKey: secret } },
+        request: { url: `${NVIDIA_BASE_URL}?api_key=${secret}` },
+        ...testCase.metadata,
+      });
+      openAiCreateMock.mockRejectedValueOnce(error);
+      const loggers = (['error', 'debug', 'info', 'log', 'warn', 'trace'] as const).map((level) =>
+        jest.spyOn(console, level).mockImplementation(() => {}),
+      );
 
-    const debugSpy = jest.spyOn(console, 'debug').mockImplementation(() => {});
+      await expect(new OpenAIProvider().generate(makeInput())).rejects.toBe(error);
 
-    const provider = new OpenAIProvider();
-    await expect(provider.generate(makeInput({ stream: false, tools: [] }))).rejects.toThrow(
-      'Forbidden',
+      const calls = loggers.flatMap((logger) => logger.mock.calls);
+      expect(JSON.stringify(calls)).not.toContain(secret.slice(0, 8));
+      expect(JSON.stringify(calls)).not.toContain(secret.slice(-8));
+      expect(calls).toEqual([
+        ['[OpenAIProvider] Error during API call', { status: 403, ...testCase.expected }],
+      ]);
+    },
+  );
+
+  it('does not log the SDK import error detail and preserves the unavailable response', async () => {
+    const secret = 'sdk-import-sentinel-secret';
+    const loggers = (['error', 'debug', 'info', 'log', 'warn', 'trace'] as const).map((level) =>
+      jest.spyOn(console, level).mockImplementation(() => {}),
     );
 
-    expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining('403'));
-    debugSpy.mockRestore();
+    jest.resetModules();
+    try {
+      jest.doMock('openai', () => {
+        throw new Error(secret);
+      });
+
+      const response = await new OpenAIProvider().generate(makeInput());
+
+      expect(response.providerUnavailable).toBe(true);
+      expect(response.raw).toEqual({ reason: `openai SDK import failed: ${secret}` });
+    } finally {
+      jest.doMock('openai', () => ({ __esModule: true, default: OpenAiConstructorMock }));
+    }
+
+    expect(loggers.flatMap((logger) => logger.mock.calls)).toEqual([
+      ['[OpenAIProvider] Failed to import OpenAI SDK'],
+    ]);
   });
 });
