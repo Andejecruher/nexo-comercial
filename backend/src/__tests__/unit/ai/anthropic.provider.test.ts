@@ -254,5 +254,70 @@ describe('AnthropicProvider', () => {
 
     expect(response.requestId).toBeUndefined();
     expect(response.usage).toEqual({ inputTokens: 0 });
+    expect(response).not.toHaveProperty('reasoning');
+  });
+
+  it('only captures explicit text in non-stream thinking blocks', async () => {
+    anthropicCreateMock.mockResolvedValueOnce({
+      content: [
+        { type: 'thinking', thinking: 'First', signature: 'private-signature' },
+        { type: 'redacted_thinking', data: 'opaque-payload' },
+        { type: 'thinking', thinking: { text: 'not-a-string' } },
+        { type: 'text', text: 'answer' },
+        { type: 'thinking', thinking: 'Second' },
+      ],
+    });
+
+    await expect(new AnthropicProvider().generate(makeInput())).resolves.toMatchObject({
+      text: 'answer',
+      reasoning: 'First\nSecond',
+    });
+    expect(anthropicCreateMock.mock.calls[0]?.[0]).not.toHaveProperty('thinking');
+  });
+
+  it('reassembles thinking starts and deltas without emitting them or the signature', async () => {
+    async function* stream() {
+      yield {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'thinking', thinking: 'First' },
+      };
+      yield {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'thinking_delta', thinking: ' part' },
+      };
+      yield {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'signature_delta', signature: 'private-signature' },
+      };
+      yield {
+        type: 'content_block_start',
+        index: 1,
+        content_block: { type: 'redacted_thinking', data: 'opaque-payload' },
+      };
+      yield {
+        type: 'content_block_delta',
+        index: 2,
+        delta: { type: 'thinking_delta', thinking: 'Second' },
+      };
+      yield {
+        type: 'content_block_delta',
+        index: 3,
+        delta: { type: 'text_delta', text: 'answer' },
+      };
+    }
+
+    const onChunk = jest.fn<NonNullable<AIProviderInput['onChunk']>>();
+    anthropicCreateMock.mockResolvedValueOnce(stream());
+
+    await expect(
+      new AnthropicProvider().generate(makeInput({ stream: true, onChunk })),
+    ).resolves.toMatchObject({ text: 'answer', reasoning: 'First part\nSecond' });
+    expect(onChunk).toHaveBeenCalledTimes(1);
+    expect(onChunk).toHaveBeenCalledWith(
+      expect.objectContaining({ textDelta: 'answer', accumulatedText: 'answer' }),
+    );
   });
 });

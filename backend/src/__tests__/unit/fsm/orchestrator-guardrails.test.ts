@@ -8,7 +8,8 @@
  * 4. Los límites se configuran vía constructor (no hardcodeados)
  */
 import { describe, expect, it, jest } from '@jest/globals';
-import { AIExecutionContext } from '../../../ai/core/types';
+import { NVIDIA_MODELS } from '../../../ai/config/multimodal-prompts';
+import { AIExecutionContext, AIMessage, AIResponse } from '../../../ai/core/types';
 import { AIOrchestrator as BaseOrchestrator } from '../../../ai/orchestrator/orchestrator';
 import { runWithTenant } from '../../../database/tenant-context';
 import { TOOL_TEST_SESSION } from '../../helpers/tool-session';
@@ -109,24 +110,16 @@ function makeTransitionToolRegistryMock() {
  * Provider factory que captura tools y messages de cada llamada a generate,
  * para verificar el steering post-transición (tools=[] y nota [SISTEMA]).
  */
-function makeCapturingProviderFactoryMock(
-  responses: Array<{
-    text?: string;
-    toolCalls?: Array<{ id: string; name: string; input: Record<string, unknown> }>;
-  }>,
-) {
+function makeCapturingProviderFactoryMock(responses: Array<Partial<AIResponse>>) {
   let callIndex = 0;
   const calls: Array<{
     tools: Array<{ name: string }>;
-    messages: Array<{ role: string; content: string; name?: string; toolCallId?: string }>;
+    messages: AIMessage[];
   }> = [];
   const factory = {
     create: jest.fn(() => ({
       generate: jest.fn(
-        async (input: {
-          tools: Array<{ name: string }>;
-          messages: Array<{ role: string; content: string; name?: string; toolCallId?: string }>;
-        }) => {
+        async (input: { tools: Array<{ name: string }>; messages: AIMessage[] }) => {
           // Snapshot superficial: los mensajes no se mutan después del push
           calls.push({ tools: input.tools, messages: [...input.messages] });
           const response = responses[callIndex] ?? { text: 'respuesta final', toolCalls: [] };
@@ -136,6 +129,7 @@ function makeCapturingProviderFactoryMock(
             toolCalls: response.toolCalls ?? [],
             raw: {},
             providerUnavailable: false,
+            finishReason: response.finishReason,
           };
         },
       ),
@@ -179,6 +173,92 @@ const BASE_INPUT = {
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
+describe('AIOrchestrator — Nemotron turn completion', () => {
+  const input = {
+    ...BASE_INPUT,
+    context: makeContext({ messageText: 'departamentos disponibles' }),
+    agent: { ...BASE_INPUT.agent, model: NVIDIA_MODELS.chat },
+  };
+  const firstCall = { id: 'tc-1', name: 'confirmContactRegistration', input: {} };
+  const secondCall = { id: 'tc-2', name: 'assignDepartment', input: { slug: 'fixture' } };
+
+  it('replays a tool-only turn with matching results before the system notice and accepts a reply at the limit', async () => {
+    const { factory, calls } = makeCapturingProviderFactoryMock([
+      { toolCalls: [firstCall, secondCall], finishReason: 'tool_calls' },
+      { text: 'Registro completo', finishReason: 'stop' },
+    ]);
+    const execute = jest.fn(async () => ({ flowState: 'CLOSED' }));
+    const logger = makeLoggerMock();
+    const orchestrator = new AIOrchestrator(
+      factory as never,
+      makeTopicRegistryMock() as never,
+      makeTransitionToolRegistryMock() as never,
+      { execute } as never,
+      logger as never,
+      { maxIterations: 2 },
+    );
+    const result = await orchestrator.run(input);
+    expect(result).toMatchObject({ handled: true, responseText: 'Registro completo' });
+    expect(result.guardReason).toBeUndefined();
+    expect(result.excludeFromAiContext).toBeUndefined();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(calls[1].tools).toEqual([]);
+    expect(calls[1].messages.slice(2)).toEqual([
+      { role: 'assistant', content: '', toolCalls: [firstCall, secondCall] },
+      expect.objectContaining({ role: 'tool', toolCallId: firstCall.id }),
+      expect.objectContaining({ role: 'tool', toolCallId: secondCall.id }),
+      expect.objectContaining({ role: 'user', content: expect.stringContaining('[SISTEMA]') }),
+    ]);
+  });
+
+  it.each([
+    { text: '  ', finishReason: 'stop' },
+    { text: 'Incomplete output', finishReason: 'length', toolCalls: [secondCall] },
+    { text: 'Filtered output', finishReason: 'content_filter' },
+  ])(
+    'does not complete or execute tools for an unusable reply: $finishReason',
+    async (response) => {
+      const { factory } = makeCapturingProviderFactoryMock([
+        { text: 'Intermediate output', toolCalls: [firstCall], finishReason: 'tool_calls' },
+        response,
+      ]);
+      const logger = makeLoggerMock();
+      const runner = makeToolRunnerMock();
+      const orchestrator = new AIOrchestrator(
+        factory as never,
+        makeTopicRegistryMock() as never,
+        makeTransitionToolRegistryMock() as never,
+        runner as never,
+        logger as never,
+      );
+      expect(await orchestrator.run(input)).toMatchObject({ handled: false, runId: 'run-1' });
+      expect(runner.execute).toHaveBeenCalledTimes(1);
+      expect(logger.completeRun).not.toHaveBeenCalled();
+      expect(logger.failRun).toHaveBeenCalledWith('run-1', 'Unusable AI completion', 2, 1);
+    },
+  );
+});
+
+it('preserves the prior text for Anthropic when an empty completion follows a tool call', async () => {
+  const { factory } = makeCapturingProviderFactoryMock([
+    {
+      text: 'Previous Anthropic reply',
+      toolCalls: [{ id: 'tc-1', name: 'upsertContactProfile', input: {} }],
+    },
+    { text: '' },
+  ]);
+  const orchestrator = new AIOrchestrator(
+    factory as never,
+    makeTopicRegistryMock() as never,
+    makeToolRegistryMock() as never,
+    makeToolRunnerMock() as never,
+    makeLoggerMock() as never,
+  );
+  await expect(
+    orchestrator.run({ ...BASE_INPUT, agent: { ...BASE_INPUT.agent, provider: 'anthropic' } }),
+  ).resolves.toMatchObject({ handled: true, responseText: 'Previous Anthropic reply' });
+});
+
 describe('AIOrchestrator — maxIterations guardrail', () => {
   it('debe cortar el loop y retornar guardReason=max_iterations cuando se agotan las iteraciones', async () => {
     // Cada llamada al provider devuelve tool calls (nunca texto final)
@@ -209,6 +289,7 @@ describe('AIOrchestrator — maxIterations guardrail', () => {
     const result = await orchestrator.run(BASE_INPUT);
 
     expect(result.guardReason).toBe('max_iterations');
+    expect(result.excludeFromAiContext).toBe(true);
     // factory.create es llamado una vez por iteración
     expect(providerFactory.create).toHaveBeenCalledTimes(2);
   });

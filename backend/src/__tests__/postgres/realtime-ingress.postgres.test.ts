@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import type { AddressInfo } from 'net';
 import { io } from 'socket.io-client';
 import request from 'supertest';
+import type { AIMessage } from '../../ai/core/types';
 import { AIService } from '../../ai/services/ai.service';
 import { env } from '../../config/env.config';
 import { runWithTenant } from '../../database/tenant-context';
@@ -301,6 +302,109 @@ describe('realtime ingress, durable publish and AI batching — PostgreSQL', () 
           })
         ).map((row) => row.id),
       ).toContain(pending.messageId);
+    }));
+
+  it('keeps new and historical AI fallbacks out of the next prompt but not out of the transcript', () =>
+    runWithTenant(tenantId, async () => {
+      const legacy =
+        'Estoy procesando tu solicitud, pero me quedé sin contexto para completarla. ¿Podés repetir tu último dato en un solo mensaje para continuar?';
+      const inbound = await ingress.ingest(input('departamentos disponibles'), 'first-ai-turn');
+      const original = await prisma.message.findUniqueOrThrow({ where: { id: inbound.messageId! } });
+      await prisma.inboxEvent.update({ where: { id: inbound.id }, data: { status: 'processed' } });
+      const repository = new MessageRepository(prisma);
+      const historicalRows = [
+        { body: legacy, direction: 'outbound', meta: { source: 'ai' } },
+        { body: legacy, direction: 'outbound', meta: {} },
+        { body: legacy, direction: 'inbound', meta: {} },
+        { body: 'Valid assistant reply', direction: 'outbound', meta: { source: 'ai' } },
+      ] as const;
+      await prisma.message.createMany({
+        data: historicalRows.map((message) => ({
+          ...message,
+          tenantId,
+          conversationId: original.conversationId,
+        })),
+      });
+      const enqueue = jest.fn(async () => undefined);
+      const service = new AIService({
+        prisma,
+        realtimeNotifier: notifier,
+        ticketService: tickets,
+        outboxProcessor: { enqueue } as never,
+        messageRepo: repository,
+        citizenRepo: new CitizenRepository(prisma),
+        conversationRepo: new ConversationRepository(prisma),
+      });
+      const fallback = 'Fixture fallback with a context exclusion marker';
+      const run = jest
+        .fn(async (_input: { historyMessages: AIMessage[] }) => ({
+          handled: true,
+          responseText: 'Recovered',
+          excludeFromAiContext: false,
+        }))
+        .mockResolvedValueOnce({
+          handled: true,
+          responseText: fallback,
+          excludeFromAiContext: true,
+        });
+      Object.assign(service, {
+        agentRegistry: { resolveLineAgent: async () => ({ lineId, agent: { name: 'Fixture AI' } }) },
+        orchestrator: { run },
+      });
+      const conversation = await prisma.conversation.findUniqueOrThrow({
+        where: { id: original.conversationId },
+      });
+      const context = {
+        conversationId: conversation.id,
+        citizenId: conversation.citizenId,
+        phone,
+        messageId: original.id,
+        messageText: original.body,
+        flowState: 'BOT_FLOW',
+        correlationId: 'nvidia-recovery',
+      };
+      await expect(service.handleMessage(context)).resolves.toMatchObject({ handled: true });
+      const key = `ai:${conversation.id}:${original.id}`;
+      const where = { tenantId_idempotencyKey: { tenantId, idempotencyKey: key } };
+      expect(await prisma.message.findUniqueOrThrow({ where })).toMatchObject({
+        body: fallback,
+        meta: { source: 'ai', excludeFromAiContext: true },
+      });
+      expect(await prisma.outboxEvent.findUniqueOrThrow({ where })).toMatchObject({
+        payload: { waPayload: expect.objectContaining({ text: { body: fallback } }) },
+      });
+      const lastEligible = await repository.findRecentForAiContext({
+        conversationId: conversation.id,
+        limit: 1,
+        excludeLegacyAiReplyBodies: [legacy],
+      });
+      expect(lastEligible).toHaveLength(1);
+      expect(lastEligible[0].body).not.toBe(fallback);
+
+      const next = await ingress.ingest(input('¿y qué áreas atienden?'), 'next-ai-turn');
+      await expect(
+        service.handleMessage({
+          ...context,
+          messageId: next.messageId!,
+          messageText: '¿y qué áreas atienden?',
+        }),
+      ).resolves.toMatchObject({ handled: true });
+      const history = run.mock.calls[1][0].historyMessages;
+      expect(history).toHaveLength(4);
+      expect(history).toEqual(
+        expect.arrayContaining([
+          { role: 'user', content: original.body },
+          { role: 'user', content: legacy },
+          { role: 'assistant', content: legacy },
+          { role: 'assistant', content: 'Valid assistant reply' },
+        ]),
+      );
+      expect(enqueue).toHaveBeenCalledTimes(2);
+      await expect(
+        runWithTenant(randomUUID(), () =>
+          repository.findRecentForAiContext({ conversationId: conversation.id, limit: 20 }),
+        ),
+      ).resolves.toEqual([]);
     }));
 
   it('does not publish an event from an aborted transaction', () =>

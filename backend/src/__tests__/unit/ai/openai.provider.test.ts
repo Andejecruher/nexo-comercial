@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { NVIDIA_MODELS } from '../../../ai/config/multimodal-prompts';
 import { AIProviderInput } from '../../../ai/core/types';
 
 const openAiCreateMock = jest.fn<(...args: unknown[]) => Promise<unknown>>();
@@ -139,6 +140,7 @@ async function* makeStreamWithReasoning(): AsyncGenerator<unknown> {
       {
         delta: {
           content: 'answer',
+          reasoning: ' hidden',
         },
       },
     ],
@@ -153,6 +155,99 @@ describe('OpenAIProvider', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('diagnoses JSON, SSE and HTTP rejection without logging conversation content', async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, AI_NVIDIA_DIAGNOSTICS: 'true' });
+    const info = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const usage = {
+      prompt_tokens: 8,
+      completion_tokens: 5,
+      total_tokens: 13,
+      completion_tokens_details: { reasoning_tokens: 3 },
+    };
+    const reply = {
+      choices: [
+        {
+          finish_reason: 'length',
+          message: { content: null, reasoning_content: 'private reasoning', tool_calls: [] },
+        },
+      ],
+      usage,
+    };
+    async function* stream() {
+      yield { choices: [{ index: 0, delta: { content: 'private answer' } }] };
+      yield { choices: [{ index: 0, finish_reason: 'stop', delta: {} }] };
+      yield { choices: [], usage };
+    }
+    const wrap = (data: unknown) =>
+      Object.assign(Promise.resolve(data), {
+        withResponse: async () => ({ data, response: { status: 200, headers: new Headers() } }),
+      });
+    openAiCreateMock
+      .mockReturnValueOnce(wrap(reply))
+      .mockReturnValueOnce(wrap(stream()))
+      .mockRejectedValueOnce(Object.assign(new Error('private rejection'), { status: 429 }));
+    const provider = new OpenAIProvider();
+    const input = makeInput({
+      model: NVIDIA_MODELS.chat,
+      messages: [
+        { role: 'user', content: 'private input' },
+        { role: 'tool', content: '', toolCallId: 'private id' },
+      ],
+    });
+    expect((await provider.generate(input)).raw).toEqual(reply);
+    await provider.generate({ ...input, stream: true });
+    await expect(provider.generate(input)).rejects.toThrow('private rejection');
+    expect(info).toHaveBeenCalledWith(
+      'nvidia.chat.attempt',
+      expect.objectContaining({
+        httpStatus: 200,
+        durationMs: expect.any(Number),
+        messages: [
+          { role: 'user', content: 'text', chars: 13 },
+          { role: 'tool', content: 'empty', chars: 0 },
+        ],
+        pendingToolCalls: 0,
+        orphanToolResults: 1,
+      }),
+    );
+    expect(info).toHaveBeenCalledWith(
+      'nvidia.chat.attempt',
+      expect.objectContaining({ httpStatus: 429 }),
+    );
+    expect(info).toHaveBeenCalledWith(
+      'nvidia.chat.completion',
+      expect.objectContaining({
+        stream: false,
+        finishReason: 'length',
+        content: { content: 'null', chars: 0 },
+        reasoningContent: { content: 'text', chars: 17 },
+        toolCalls: 0,
+        toolCallsShape: 'array',
+        usage,
+      }),
+    );
+    expect(info).toHaveBeenCalledWith(
+      'nvidia.chat.completion',
+      expect.objectContaining({
+        stream: true,
+        finishReason: 'stop',
+        content: { content: 'text', chars: 14 },
+        toolCallsShape: 'absent',
+        usage,
+      }),
+    );
+    expect(JSON.stringify(info.mock.calls)).not.toContain('private');
+  });
+
+  it('keeps NVIDIA diagnostics off by default', async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, AI_NVIDIA_DIAGNOSTICS: undefined });
+    const info = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    openAiCreateMock.mockResolvedValueOnce({ choices: [] });
+    await new OpenAIProvider().generate(makeInput({ model: NVIDIA_MODELS.chat }));
+    expect(info).not.toHaveBeenCalled();
   });
 
   it('usa NVIDIA_API_KEY y la base URL de NVIDIA NIM', async () => {
@@ -251,11 +346,27 @@ describe('OpenAIProvider', () => {
     });
 
     const provider = new OpenAIProvider();
-    await provider.generate(makeInput({ stream: false }));
+    await expect(provider.generate(makeInput({ stream: false }))).resolves.not.toHaveProperty(
+      'reasoning',
+    );
 
     expect(openAiCreateMock).toHaveBeenCalledWith(expect.objectContaining({ stream: false }));
     expect(openAiCreateMock.mock.calls[0]?.[0]).not.toHaveProperty('stream_options');
   });
+
+  it.each([{ reasoning_content: 'analysis' }, { reasoning: 'analysis' }])(
+    'returns a separately typed non-stream reasoning field from %j',
+    async (fields) => {
+      openAiCreateMock.mockResolvedValueOnce({
+        choices: [{ message: { content: 'answer', ...fields } }],
+      });
+
+      await expect(new OpenAIProvider().generate(makeInput())).resolves.toMatchObject({
+        text: 'answer',
+        reasoning: 'analysis',
+      });
+    },
+  );
 
   it('requests token usage in the stream and tolerates a model rejecting only that option', async () => {
     const streamOptions = { include_usage: true };
@@ -290,7 +401,8 @@ describe('OpenAIProvider', () => {
       )
       .mockResolvedValueOnce(makeStreamWithReasoning());
     await expect(provider.generate(makeInput({ stream: true }))).resolves.toMatchObject({
-      text: 'thinking...answer',
+      text: 'answer',
+      reasoning: 'thinking... hidden',
     });
     expect(openAiCreateMock).toHaveBeenCalledTimes(3);
     expect(openAiCreateMock.mock.calls[2]?.[0]).not.toHaveProperty('stream_options');
@@ -379,20 +491,194 @@ describe('OpenAIProvider', () => {
     expect(response.toolCalls[0]).not.toHaveProperty('providerToolCallId');
   });
 
-  it('emite reasoning_content antes que content en el stream', async () => {
+  it('captures reasoning deltas without sending them through the stream callback', async () => {
     openAiCreateMock.mockResolvedValueOnce(makeStreamWithReasoning());
 
-    const streamedChunks: Array<{ textDelta: string }> = [];
-    const onChunk: NonNullable<AIProviderInput['onChunk']> = (chunk) => {
-      streamedChunks.push({ textDelta: chunk.textDelta });
-    };
+    const onChunk = jest.fn<NonNullable<AIProviderInput['onChunk']>>();
     const provider = new OpenAIProvider();
 
-    await provider.generate(makeInput({ stream: true, onChunk, tools: [] }));
+    await expect(
+      provider.generate(makeInput({ stream: true, onChunk, tools: [] })),
+    ).resolves.toMatchObject({ text: 'answer', reasoning: 'thinking... hidden' });
 
-    expect(streamedChunks[0]).toEqual({ textDelta: 'thinking...' });
-    expect(streamedChunks[1]).toEqual({ textDelta: 'answer' });
+    expect(onChunk).toHaveBeenCalledTimes(1);
+    expect(onChunk).toHaveBeenCalledWith({
+      textDelta: 'answer',
+      accumulatedText: 'answer',
+      raw: { choices: [{ delta: { content: 'answer' } }] },
+    });
   });
+
+  it('only emits visible Nemotron content and keeps the configured stream', async () => {
+    async function* stream() {
+      yield* makeStreamWithReasoning();
+      yield { choices: [{ index: 0, finish_reason: 'stop', delta: {} }] };
+    }
+    openAiCreateMock.mockResolvedValueOnce(stream());
+    const onChunk = jest.fn<NonNullable<AIProviderInput['onChunk']>>();
+    const response = await new OpenAIProvider().generate(
+      makeInput({ model: NVIDIA_MODELS.chat, maxTokens: 16384, stream: true, onChunk, tools: [] }),
+    );
+    expect(response.text).toBe('answer');
+    expect(response).toHaveProperty('reasoning', 'thinking... hidden');
+    expect(onChunk).toHaveBeenCalledTimes(1);
+    expect(onChunk).toHaveBeenCalledWith(
+      expect.objectContaining({ textDelta: 'answer', accumulatedText: 'answer' }),
+    );
+    const [payload] = openAiCreateMock.mock.calls[0];
+    expect(payload).toMatchObject({
+      max_tokens: 4096,
+      chat_template_kwargs: { thinking: false, enable_thinking: false },
+      stream: true,
+    });
+    expect(payload).not.toHaveProperty('reasoning_budget');
+  });
+
+  it('caps Nemotron reasoning with tools and sends the assistant call paired to its result', async () => {
+    openAiCreateMock.mockResolvedValueOnce({
+      choices: [{ finish_reason: 'stop', message: { content: 'Available departments' } }],
+    });
+    await new OpenAIProvider().generate(
+      makeInput({
+        model: NVIDIA_MODELS.chat,
+        maxTokens: 2048,
+        messages: [
+          { role: 'user', content: 'departamentos disponibles' },
+          {
+            role: 'assistant',
+            content: '',
+            toolCalls: [{ id: 'tc-1', name: 'assignDepartment', input: { slug: 'fixture' } }],
+          },
+          { role: 'tool', content: '{"ok":false}', toolCallId: 'tc-1' },
+        ],
+      }),
+    );
+    expect(openAiCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        max_tokens: 2048,
+        reasoning_budget: 512,
+        chat_template_kwargs: { thinking: false, enable_thinking: true },
+        tool_choice: 'auto',
+        messages: [
+          { role: 'user', content: 'departamentos disponibles' },
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              {
+                id: 'tc-1',
+                type: 'function',
+                function: { name: 'assignDepartment', arguments: '{"slug":"fixture"}' },
+              },
+            ],
+          },
+          { role: 'tool', content: '{"ok":false}', tool_call_id: 'tc-1' },
+        ],
+      }),
+    );
+  });
+
+  it.each([
+    [256, {}],
+    [4096, { enable_thinking: false }],
+  ])(
+    'does not spend a reasoning budget when capped at %i or explicitly disabled',
+    async (maxTokens, kwargs) => {
+      openAiCreateMock.mockResolvedValueOnce({ choices: [] });
+      await new OpenAIProvider().generate(
+        makeInput({ model: NVIDIA_MODELS.chat, maxTokens, chatTemplateKwargs: kwargs }),
+      );
+      const [payload] = openAiCreateMock.mock.calls[0];
+      expect(payload).toMatchObject({
+        max_tokens: maxTokens,
+        chat_template_kwargs: { enable_thinking: false },
+      });
+      expect(payload).not.toHaveProperty('reasoning_budget');
+    },
+  );
+
+  it('does not accept an interrupted Nemotron stream as a completed reply', async () => {
+    openAiCreateMock.mockResolvedValueOnce(makeStreamWithReasoning());
+    await expect(
+      new OpenAIProvider().generate(makeInput({ model: NVIDIA_MODELS.chat, stream: true })),
+    ).rejects.toThrow('Nemotron stream ended without a finish reason');
+  });
+
+  it('rejects malformed Nemotron tool arguments instead of interpreting them as empty input', async () => {
+    openAiCreateMock.mockResolvedValueOnce({
+      choices: [
+        {
+          finish_reason: 'tool_calls',
+          message: {
+            content: null,
+            tool_calls: [
+              {
+                id: 'call-malformed',
+                type: 'function',
+                function: { name: 'assignDepartment', arguments: '{"slug":' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    await expect(
+      new OpenAIProvider().generate(makeInput({ model: NVIDIA_MODELS.chat })),
+    ).rejects.toThrow('Invalid Nemotron tool calls');
+  });
+
+  it('assembles consistent Nemotron stream fragments into one tool call', async () => {
+    openAiCreateMock.mockResolvedValueOnce(makeOpenAiStream());
+    const response = await new OpenAIProvider().generate(
+      makeInput({ model: NVIDIA_MODELS.chat, stream: true }),
+    );
+    expect(response.toolCalls).toEqual([
+      {
+        id: 'call_1',
+        providerToolCallId: 'call_1',
+        name: 'assignDepartment',
+        input: { citizenId: 'citizen-1' },
+      },
+    ]);
+  });
+
+  it.each([
+    { id: 'different-id', function: { arguments: '}' } },
+    { function: { name: 'differentTool', arguments: '}' } },
+  ])(
+    'rejects conflicting Nemotron stream fragments before returning a tool call: %j',
+    async (fragment) => {
+      async function* stream() {
+        yield {
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call-1',
+                    function: { name: 'assignDepartment', arguments: '{"slug":"fixture"' },
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        yield {
+          choices: [
+            {
+              finish_reason: 'tool_calls',
+              delta: { tool_calls: [{ index: 0, ...fragment }] },
+            },
+          ],
+        };
+      }
+      openAiCreateMock.mockResolvedValueOnce(stream());
+      await expect(
+        new OpenAIProvider().generate(makeInput({ model: NVIDIA_MODELS.chat, stream: true })),
+      ).rejects.toThrow('Invalid Nemotron tool calls');
+    },
+  );
 
   it('retorna providerUnavailable si stream=true pero la respuesta no es async iterable', async () => {
     openAiCreateMock.mockResolvedValueOnce({ choices: [] });

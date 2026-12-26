@@ -38,8 +38,14 @@ describe('TicketActivityTabs', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it('keeps history and its scroll position when trace access is revoked and restored', () => {
-    get.mockImplementation(() => new Promise(() => {}));
+  it('keeps history and its scroll position when trace access is revoked and restored', async () => {
+    let respond: (result: { ok: true; data: TicketTracePage }) => void = () => undefined;
+    get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+    );
     const view = render(activity('demo'));
     const history = screen.getByText('Historial del ticket');
     history.scrollTop = 42;
@@ -53,6 +59,11 @@ describe('TicketActivityTabs', () => {
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument();
     expect(request.signal.aborted).toBe(true);
+    await act(async () => {
+      respond({ ok: true, data: { items: [], meta: { hasNextPage: false } } });
+    });
+    expect(screen.queryByRole('tab', { name: 'Trazas de IA' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Ejecuciones de IA' })).not.toBeInTheDocument();
 
     view.rerender(activity('demo'));
     expect(screen.getByRole('tab', { name: 'Mensajes', selected: true })).toBeVisible();

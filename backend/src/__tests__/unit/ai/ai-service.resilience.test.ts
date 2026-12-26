@@ -65,6 +65,59 @@ function buildService(params: {
 }
 
 describe('AIService batch context contracts', () => {
+  it('delivers an excluded fallback with a durable context marker', async () => {
+    const text = 'Fallback reply';
+    const { service, enqueue, create } = buildService({
+      run: async () => ({
+        handled: true,
+        runId: 'run',
+        responseText: text,
+        excludeFromAiContext: true,
+      }),
+    });
+    await expect(service.handleMessage(buildContext())).resolves.toEqual({
+      handled: true,
+      runId: 'run',
+    });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: text,
+        meta: {
+          source: 'ai',
+          aiRunId: 'run',
+          aiAgentName: 'Asistente municipal',
+          excludeFromAiContext: true,
+        },
+      }),
+    );
+    expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['blank', 'aborted'])(
+    'does not deliver a %s completion as an assistant message',
+    async (kind) => {
+      const controller = new AbortController();
+      const onStreamDone = jest.fn(async () => undefined);
+      const { service, enqueue, create } = buildService({
+        onStreamDone,
+        run: async () => {
+          if (kind === 'aborted') controller.abort();
+          return {
+            handled: true,
+            runId: 'run',
+            responseText: kind === 'blank' ? '  ' : 'Late reply',
+          };
+        },
+      });
+      await expect(
+        service.handleMessage({ ...buildContext(), abortSignal: controller.signal }),
+      ).resolves.toEqual({ handled: false, runId: 'run' });
+      expect(create).not.toHaveBeenCalled();
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(onStreamDone).toHaveBeenCalledWith(expect.objectContaining({ handled: false }));
+    },
+  );
+
   it('attributes the complete inbound batch even when the run produces no reply', async () => {
     const run = jest.fn(async (_input: unknown) => ({ handled: false, runId: 'run' }));
     const { service } = buildService({
@@ -129,8 +182,10 @@ describe('AIService batch context contracts', () => {
       }),
     };
     const recorder = new AiTraceRecorder(repo, 'run', 'correlation', new Date());
+    const onStreamDone = jest.fn(async () => undefined);
     const { service, enqueue } = buildService({
       run: async () => ({ handled: true, responseText: 'Ok', runId: 'run', trace: recorder }),
+      onStreamDone,
     });
     enqueue.mockImplementation(async () => {
       expect(repo.linkOutboundToRun).not.toHaveBeenCalled();
@@ -153,6 +208,7 @@ describe('AIService batch context contracts', () => {
       'dispatch failed',
     );
     expect(repo.linkOutboundToRun).toHaveBeenLastCalledWith('run', 'conv-1', 'ai:conv-1:batch:8');
+    expect(onStreamDone).toHaveBeenLastCalledWith(expect.objectContaining({ handled: true }));
   });
 
   it('passes excludeMessageIds to findRecentForAiContext in single-event path', async () => {

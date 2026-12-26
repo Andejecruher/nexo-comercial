@@ -76,8 +76,8 @@ describe('AI trace persistence on PostgreSQL', () => {
             communicationLineId: line.id,
             provider: 'openai',
             model: 'test',
-            inputMessage: 'private',
-            promptSnapshot: 'private',
+            inputMessage: '¿Hay citas?',
+            promptSnapshot: 'Ofrece horarios.\nAuthorization: private',
             correlationId: 'private',
             maxSteps: 4,
             inboundMessageIds,
@@ -113,7 +113,15 @@ describe('AI trace persistence on PostgreSQL', () => {
               id: attributed,
               terminationCode: 'error',
               totalTokens: 42,
-              steps: [{ sequenceOrder: 1, metadata: { totalTokens: 42 } }, { sequenceOrder: 2 }],
+              inputMessage: '¿Hay citas?',
+              promptSnapshot: 'Ofrece horarios.\n[Redactado]',
+              steps: [
+                {
+                  sequenceOrder: 1,
+                  metadata: { totalTokens: 42, messagesSent: null, reasoning: null },
+                },
+                { sequenceOrder: 2 },
+              ],
             },
           ],
           meta: { nextCursor: attributed, hasNextPage: true },
@@ -148,59 +156,84 @@ describe('AI trace persistence on PostgreSQL', () => {
     try {
       otherTenantId = (await createPostgresTestTenant(prisma, 'ai-trace-other')).id;
       const tenantId = owner.id;
-      const { runId, toolCallId, conversationId } = await runWithTenant(tenantId, async () => {
-        const citizen = await prisma.citizen.create({ data: { tenantId } });
-        const conversation = await prisma.conversation.create({
-          data: { tenantId, citizenId: citizen.id },
-        });
-        const agent = await prisma.aiAgent.create({
-          data: { tenantId, slug: 'trace', name: 'Trace', provider: 'openai', model: 'test' },
-        });
-        const topic = await prisma.aiTopic.create({
-          data: { tenantId, slug: 'trace', name: 'Trace' },
-        });
-        const prompt = await prisma.aiPrompt.create({
-          data: { tenantId, topicId: topic.id, name: 'Trace', content: 'Test' },
-        });
-        const line = await prisma.communicationLine.create({
-          data: { tenantId, externalIdentifier: randomUUID(), displayName: 'Trace' },
-        });
-        const run = await prisma.aiRun.create({
-          data: {
-            tenantId,
-            conversationId: conversation.id,
-            citizenId: citizen.id,
-            communicationLineId: line.id,
-            agentId: agent.id,
-            topicId: topic.id,
-            promptId: prompt.id,
-            provider: 'openai',
-            model: 'test',
-            inputMessage: 'test',
-            promptSnapshot: 'test',
-          },
-        });
-        expect(run.inboundMessageIds).toEqual([]);
-        const tool = await prisma.aiTool.create({
-          data: {
-            tenantId,
-            name: 'trace-tool',
-            description: 'Test',
-            type: 'external',
-            kind: 'external',
-          },
-        });
-        const toolCall = await prisma.aiToolCall.create({
-          data: {
-            tenantId,
+      const { runId, toolCallId, conversationId, ticketId } = await runWithTenant(
+        tenantId,
+        async () => {
+          const citizen = await prisma.citizen.create({ data: { tenantId } });
+          const conversation = await prisma.conversation.create({
+            data: { tenantId, citizenId: citizen.id },
+          });
+          const ticket = await prisma.ticket.create({
+            data: {
+              tenantId,
+              conversationId: conversation.id,
+              citizenId: citizen.id,
+              folio: 'trace',
+            },
+          });
+          const agent = await prisma.aiAgent.create({
+            data: { tenantId, slug: 'trace', name: 'Trace', provider: 'openai', model: 'test' },
+          });
+          const topic = await prisma.aiTopic.create({
+            data: { tenantId, slug: 'trace', name: 'Trace' },
+          });
+          const prompt = await prisma.aiPrompt.create({
+            data: { tenantId, topicId: topic.id, name: 'Trace', content: 'Test' },
+          });
+          const line = await prisma.communicationLine.create({
+            data: {
+              tenantId,
+              externalIdentifier: randomUUID(),
+              displayName: 'Trace',
+              whatsappAccessToken: 'fixture-line-token',
+              whatsappAppSecret: 'fixture-line-secret',
+            },
+          });
+          const run = await prisma.aiRun.create({
+            data: {
+              tenantId,
+              conversationId: conversation.id,
+              ticketId: ticket.id,
+              citizenId: citizen.id,
+              communicationLineId: line.id,
+              agentId: agent.id,
+              topicId: topic.id,
+              promptId: prompt.id,
+              provider: 'openai',
+              model: 'test',
+              inputMessage: 'test',
+              promptSnapshot: 'test',
+            },
+          });
+          expect(run.inboundMessageIds).toEqual([]);
+          const tool = await prisma.aiTool.create({
+            data: {
+              tenantId,
+              name: 'trace-tool',
+              description: 'Test',
+              type: 'external',
+              kind: 'external',
+            },
+          });
+          const toolCall = await prisma.aiToolCall.create({
+            data: {
+              tenantId,
+              runId: run.id,
+              toolId: tool.id,
+              toolName: tool.name,
+              inputPayload: { token: 'original-argument', city: 'Puebla' },
+              outputPayload: { count: 2, headers: { authorization: 'original-result-secret' } },
+              httpStatus: 200,
+            },
+          });
+          return {
             runId: run.id,
-            toolId: tool.id,
-            toolName: tool.name,
-            inputPayload: { token: 'original-argument' },
-          },
-        });
-        return { runId: run.id, toolCallId: toolCall.id, conversationId: conversation.id };
-      });
+            toolCallId: toolCall.id,
+            conversationId: conversation.id,
+            ticketId: ticket.id,
+          };
+        },
+      );
 
       const step = {
         sequenceOrder: 1,
@@ -210,16 +243,19 @@ describe('AI trace persistence on PostgreSQL', () => {
         toolCallId,
       } as const;
       await runWithTenant(otherTenantId, async () => {
+        await expect(repo.readRunLineSecrets(runId)).rejects.toThrow(
+          'Trace communication line unavailable',
+        );
         await expect(repo.createStep(runId, step)).rejects.toThrow();
         await expect(prisma.aiTraceStep.count({ where: { runId } })).resolves.toBe(0);
       });
       await runWithTenant(tenantId, async () => {
+        await expect(repo.readRunLineSecrets(runId)).resolves.toEqual([
+          'fixture-line-secret',
+          'fixture-line-token',
+        ]);
         await repo.createStep(runId, step);
         await expect(repo.createStep(runId, step)).rejects.toMatchObject({ code: 'P2002' });
-        await expect(
-          prisma.aiToolCall.findUniqueOrThrow({ where: { id: toolCallId } }),
-        ).resolves.toMatchObject({ inputPayload: { token: 'original-argument' } });
-
         const idempotencyKey = 'trace-outbound';
         const message = await prisma.message.create({
           data: { tenantId, conversationId, idempotencyKey, direction: 'outbound', body: 'test' },
@@ -234,6 +270,28 @@ describe('AI trace persistence on PostgreSQL', () => {
         await expect(
           prisma.aiRun.findUniqueOrThrow({ where: { id: runId } }),
         ).resolves.toMatchObject(link);
+
+        const page = await repo.listTicketRuns({ ticketId, limit: 1 });
+        expect(page?.items[0]).toMatchObject({
+          deliveryStatus: 'pending',
+          steps: [
+            {
+              metadata: {
+                input: { city: 'Puebla' },
+                output: { count: 2 },
+                toolKind: 'external',
+                httpStatus: 200,
+              },
+            },
+          ],
+        });
+        expect(JSON.stringify(page)).not.toMatch(/original-argument|original-result-secret/);
+        await expect(
+          prisma.aiToolCall.findUniqueOrThrow({ where: { id: toolCallId } }),
+        ).resolves.toMatchObject({
+          inputPayload: { token: 'original-argument', city: 'Puebla' },
+          outputPayload: { count: 2, headers: { authorization: 'original-result-secret' } },
+        });
 
         await prisma.aiToolCall.delete({ where: { id: toolCallId } });
         await expect(

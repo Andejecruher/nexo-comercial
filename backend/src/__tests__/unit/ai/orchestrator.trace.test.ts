@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import type { AIProvider, AIResponse } from '../../../ai/core/types';
+import type { AIMessage, AIProvider, AIResponse } from '../../../ai/core/types';
 import { AILogger } from '../../../ai/logging/ai.logger';
 import { AIOrchestrator, type OrchestratorLimits } from '../../../ai/orchestrator/orchestrator';
 import { ToolRunner } from '../../../ai/runners/tool.runner';
@@ -47,6 +47,8 @@ function setup(actualRunner?: ToolRunner, limits?: Partial<OrchestratorLimits>) 
   const linkOutboundToRun = jest
     .fn<AiTraceRepository['linkOutboundToRun']>()
     .mockResolvedValue(undefined);
+  const readRunLineSecrets = jest.fn<() => Promise<readonly string[]>>().mockResolvedValue([]);
+  const traceRepository = { createStep, updateRunSummary, linkOutboundToRun, readRunLineSecrets };
   const execution = jest.fn(async (...args: unknown[]) => {
     const observation = args[4] as { recorder: AiTraceRecorder; iteration: number };
     await observation.recorder.recordToolCall({
@@ -72,10 +74,12 @@ function setup(actualRunner?: ToolRunner, limits?: Partial<OrchestratorLimits>) 
     actualRunner ?? ({ execute: execution } as never),
     logger,
     limits,
-    { createStep, updateRunSummary, linkOutboundToRun },
+    traceRepository,
   );
-  const run = () => runWithTenant('tenant', () => orchestrator.run(input));
-  const steps = (): TraceStepWrite[] => createStep.mock.calls.map(([, step]) => step);
+  const run = (overrides?: Partial<Parameters<AIOrchestrator['run']>[0]>) =>
+    runWithTenant('tenant', () => orchestrator.run({ ...input, ...overrides }));
+  const steps = (): TraceStepWrite[] =>
+    createStep.mock.calls.map(([, step]) => step).sort((a, b) => a.sequenceOrder - b.sequenceOrder);
   return {
     create,
     update,
@@ -84,10 +88,21 @@ function setup(actualRunner?: ToolRunner, limits?: Partial<OrchestratorLimits>) 
     updateRunSummary,
     execution,
     createStep,
+    readRunLineSecrets,
     run,
     steps,
   };
 }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+const afterImmediate = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 const answer: AIResponse = { text: 'Respuesta', raw: {}, toolCalls: [] };
 const toolReply: AIResponse = {
@@ -103,6 +118,226 @@ const toolReply: AIResponse = {
 };
 
 describe('AIOrchestrator traces', () => {
+  it('finishes and totals the turn while an LLM trace write is pending', async () => {
+    const test = setup();
+    const write = deferred<void>();
+    let writing = false;
+    test.createStep.mockImplementation(async (_runId, step) => {
+      if (step.stepType === 'llm_call') {
+        writing = true;
+        await write.promise;
+      }
+    });
+    test.generate.mockResolvedValueOnce({
+      ...answer,
+      usage: { inputTokens: 7, outputTokens: 2 },
+    });
+    const turn = test.run();
+    try {
+      await expect(Promise.race([turn, afterImmediate()])).resolves.toMatchObject({
+        handled: true,
+        responseText: answer.text,
+      });
+      expect(writing).toBe(true);
+      expect(test.updateRunSummary).toHaveBeenCalledWith(
+        'run',
+        expect.objectContaining({ totalInputTokens: 7, totalOutputTokens: 2, totalTokens: 9 }),
+      );
+    } finally {
+      write.resolve(undefined);
+      await turn;
+    }
+  });
+
+  it('snapshots each iteration while line credentials load, then redacts bare credentials', async () => {
+    const test = setup();
+    const lookup = deferred<readonly string[]>();
+    const lineCredential = 'opaque-current-line-value';
+    test.readRunLineSecrets.mockReturnValue(lookup.promise);
+    test.generate
+      .mockResolvedValueOnce({
+        ...toolReply,
+        text: 'Assistant before tool',
+        reasoning: lineCredential,
+      })
+      .mockResolvedValueOnce({ ...answer, reasoning: `balanced ${lineCredential}` });
+
+    const turn = test.run();
+    try {
+      await expect(Promise.race([turn, afterImmediate()])).resolves.toMatchObject({
+        handled: true,
+        responseText: answer.text,
+      });
+      expect(test.readRunLineSecrets).toHaveBeenCalledTimes(1);
+      expect(test.steps().filter((step) => step.stepType === 'llm_call')).toHaveLength(0);
+    } finally {
+      lookup.resolve([lineCredential]);
+      await turn;
+      await afterImmediate();
+    }
+
+    const [initial, next] = test.steps().filter((step) => step.stepType === 'llm_call');
+    const firstMessages = [
+      { role: 'system', contentPreview: '' },
+      { role: 'user', contentPreview: 'text' },
+    ];
+    expect(initial?.metadata).toMatchObject({
+      messagesSent: firstMessages,
+      toolsOffered: ['assignDepartment'],
+      reasoning: '[Redactado]',
+    });
+    expect(next?.metadata).toMatchObject({
+      messagesSent: [
+        ...firstMessages,
+        { role: 'assistant', contentPreview: 'Assistant before tool' },
+        {
+          role: 'tool',
+          contentPreview: '{"assigned":true}',
+          toolCallId: 'provider-tool',
+          toolName: 'assignDepartment',
+        },
+      ],
+      toolsOffered: ['assignDepartment'],
+      reasoning: 'balanced [Redactado]',
+    });
+    expect(JSON.stringify(test.steps())).not.toContain(lineCredential);
+    expect(JSON.stringify(test.generate.mock.calls)).not.toContain(lineCredential);
+  });
+
+  it('captures what was sent per iteration and records a rejected provider call without output', async () => {
+    const test = setup();
+    const first = { ...toolReply, text: 'Assistant before tool', reasoning: 'provider reasoning' };
+    test.generate.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('provider failed'));
+
+    await expect(
+      test.run({
+        historyMessages: [{ role: 'user', content: 'history' }],
+      }),
+    ).resolves.not.toHaveProperty('reasoning');
+
+    const [initial, failed] = test.steps().filter((step) => step.stepType === 'llm_call');
+    const initialMessages = [
+      { role: 'system', contentPreview: '' },
+      { role: 'user', contentPreview: 'history' },
+      { role: 'user', contentPreview: 'text' },
+    ];
+    expect(initial).toMatchObject({
+      status: 'ok',
+      iteration: 1,
+      metadata: {
+        messagesSent: initialMessages,
+        toolsOffered: ['assignDepartment'],
+        reasoning: 'provider reasoning',
+        assistantText: 'Assistant before tool',
+        toolCallsRequested: [{ id: 'provider-tool', name: 'assignDepartment' }],
+      },
+    });
+    expect(failed).toMatchObject({
+      status: 'error',
+      iteration: 2,
+      metadata: {
+        messagesSent: [
+          ...initialMessages,
+          { role: 'assistant', contentPreview: 'Assistant before tool' },
+          {
+            role: 'tool',
+            toolCallId: 'provider-tool',
+            toolName: 'assignDepartment',
+            contentPreview: '{"assigned":true}',
+          },
+        ],
+        toolsOffered: ['assignDepartment'],
+        reasoning: null,
+        assistantText: null,
+        toolCallsRequested: [],
+      },
+    });
+    expect(JSON.stringify(test.steps())).not.toMatch(/Private prompt|private-tool-input/);
+  });
+
+  it('keeps content order and media indicators without persisting references or bytes', async () => {
+    const test = setup();
+    test.generate.mockResolvedValueOnce({
+      ...answer,
+      reasoning: 'provider note\nAuthorization: Bearer secret-value',
+    });
+    await test.run({
+      historyMessages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'before' },
+            { type: 'image_url', image_url: { url: 'https://service.test/media/private-image' } },
+            { type: 'input_audio', input_audio: { data: 'audio-bytes' } },
+            { type: 'text', text: 'data:image/png;base64,c2Vuc2l0aXZl after' },
+          ] as unknown as AIMessage['content'],
+        },
+      ],
+    });
+
+    const metadata = test.steps().find((step) => step.stepType === 'llm_call')?.metadata;
+    expect(metadata).toMatchObject({
+      messagesSent: [
+        { role: 'system', contentPreview: '' },
+        { role: 'user', contentPreview: expect.stringMatching(/before.*imagen.*audio.*after/s) },
+        { role: 'user', contentPreview: 'text' },
+      ],
+      reasoning: expect.stringMatching(/^provider note/),
+    });
+    expect(JSON.stringify(metadata)).not.toMatch(
+      /private-image|audio-bytes|c2Vuc2l0aXZl|secret-value/,
+    );
+  });
+
+  it('keeps the turn running when LLM capture preparation throws', async () => {
+    const test = setup();
+    const response = {
+      ...answer,
+      get reasoning(): string {
+        throw new Error('trace-only read failed');
+      },
+    };
+    test.generate.mockResolvedValueOnce(response);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(test.run()).resolves.toMatchObject({
+        handled: true,
+        responseText: 'Respuesta',
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('trace-only read failed');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('preserves the LLM detail shape and telemetry under a serialized UTF-8 byte limit', async () => {
+    const test = setup();
+    const large = 'é🙂"\\\n'.repeat(3000);
+    const response = {
+      ...answer,
+      usage: { inputTokens: 7, outputTokens: 2 },
+      reasoning: `reasoning ${large}`,
+      text: `assistant ${large}`,
+    };
+    test.generate.mockResolvedValueOnce(response);
+    await test.run({
+      historyMessages: Array.from({ length: 60 }, () => ({ role: 'user', content: large })),
+    });
+
+    const metadata = test.steps().find((step) => step.stepType === 'llm_call')?.metadata;
+    expect(metadata).toMatchObject({
+      inputTokens: 7,
+      outputTokens: 2,
+      messagesSent: expect.any(Array),
+      toolsOffered: ['assignDepartment'],
+      reasoning: expect.stringMatching(/^reasoning /),
+      assistantText: expect.stringMatching(/^assistant /),
+      toolCallsRequested: [],
+    });
+    expect(Buffer.byteLength(JSON.stringify(metadata), 'utf8')).toBeLessThanOrEqual(16_384);
+    expect(response.reasoning).toBe(`reasoning ${large}`);
+  });
+
   it('records causal steps, turn identity, prompt provenance and token totals', async () => {
     const test = setup();
     test.generate.mockResolvedValueOnce(toolReply).mockResolvedValueOnce({
