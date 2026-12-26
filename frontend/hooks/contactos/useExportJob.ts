@@ -8,7 +8,7 @@ import {
   triggerDownload,
   type ExportModule,
   type ExportJobStatus,
-} from '@/lib/ciudadanos/exports-api';
+} from '@/lib/contactos/exports-api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 

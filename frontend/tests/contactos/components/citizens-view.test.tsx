@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CitizensView } from '@/components/ciudadanos/citizens-view';
-import { useCitizens } from '@/hooks/ciudadanos/useCitizens';
+import { CitizensView } from '@/components/contactos/citizens-view';
+import { useCitizens } from '@/hooks/contactos/useCitizens';
 import { usePermissions } from '@/hooks/shared/usePermissions';
 import { adminUsersApi } from '@/lib/shared/admin-users-api';
 import { citizensApi, type Citizen } from '@/lib/shared/citizens-api';
 import { geoApi } from '@/lib/shared/geo-api';
 
-vi.mock('@/hooks/ciudadanos/useCitizens', () => ({ useCitizens: vi.fn() }));
+vi.mock('@/hooks/contactos/useCitizens', () => ({ useCitizens: vi.fn() }));
 vi.mock('@/hooks/shared/usePermissions', () => ({
   usePermissions: vi.fn(),
 }));
@@ -20,14 +20,14 @@ vi.mock('@/lib/shared/citizens-api', async (original) => ({
   ...(await original<object>()),
   citizensApi: { create: vi.fn(), update: vi.fn(), remove: vi.fn() },
 }));
-vi.mock('@/components/ciudadanos/CitizenFilters', () => ({ CitizenFilters: () => null }));
-vi.mock('@/components/ciudadanos/CitizenWhatsAppPanel', () => ({
+vi.mock('@/components/contactos/CitizenFilters', () => ({ CitizenFilters: () => null }));
+vi.mock('@/components/contactos/CitizenWhatsAppPanel', () => ({
   CitizenWhatsAppPanel: () => null,
 }));
 vi.mock('@/components/shared/catalogs/PaginationControls', () => ({
   PaginationControls: () => null,
 }));
-vi.mock('@/components/ciudadanos/ExportButton', () => ({ ExportButton: () => null }));
+vi.mock('@/components/contactos/ExportButton', () => ({ ExportButton: () => null }));
 
 const citizen: Citizen = {
   id: '123e4567-e89b-42d3-a456-426614174000',

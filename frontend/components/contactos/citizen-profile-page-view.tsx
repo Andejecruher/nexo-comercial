@@ -1,18 +1,18 @@
 'use client';
 
 import { KPIGrid, type KPIItem } from '@/components/shared/KPIGrid';
-import { CitizenAddressEditor } from '@/components/ciudadanos/CitizenAddressEditor';
-import { CitizenCrmPanel } from '@/components/ciudadanos/CitizenCrmPanel';
-import { CitizenProfile } from '@/components/ciudadanos/CitizenProfile';
-import { CitizenTagsPanel } from '@/components/ciudadanos/CitizenTagsPanel';
-import { CitizenTimelineSummary } from '@/components/ciudadanos/CitizenTimelineSummary';
+import { CitizenAddressEditor } from '@/components/contactos/CitizenAddressEditor';
+import { CitizenCrmPanel } from '@/components/contactos/CitizenCrmPanel';
+import { CitizenProfile } from '@/components/contactos/CitizenProfile';
+import { CitizenTagsPanel } from '@/components/contactos/CitizenTagsPanel';
+import { CitizenTimelineSummary } from '@/components/contactos/CitizenTimelineSummary';
 import { TICKET_STATUS_CONFIG } from '@/components/shared/tickets/TicketStatusBadge';
 import { TicketTable } from '@/components/shared/tickets/TicketTable';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useCitizenTickets } from '@/hooks/ciudadanos/useCitizenTickets';
+import { useCitizenTickets } from '@/hooks/contactos/useCitizenTickets';
 import { useCitizenProfile } from '@/hooks/shared/useCitizenProfile';
-import { useCitizenTags } from '@/hooks/ciudadanos/useCitizenTags';
+import { useCitizenTags } from '@/hooks/contactos/useCitizenTags';
 import { usePermissions } from '@/hooks/shared/usePermissions';
 import { useTags } from '@/hooks/shared/useTags';
 import { adminUsersApi, type PanelUserDto } from '@/lib/shared/admin-users-api';

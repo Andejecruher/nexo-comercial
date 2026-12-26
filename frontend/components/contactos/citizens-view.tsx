@@ -1,9 +1,9 @@
 'use client';
 
-import { ExportButton } from '@/components/ciudadanos/ExportButton';
+import { ExportButton } from '@/components/contactos/ExportButton';
 import { PaginationControls } from '@/components/shared/catalogs/PaginationControls';
-import { CitizenFilters } from '@/components/ciudadanos/CitizenFilters';
-import { CitizenForm } from '@/components/ciudadanos/CitizenForm';
+import { CitizenFilters } from '@/components/contactos/CitizenFilters';
+import { CitizenForm } from '@/components/contactos/CitizenForm';
 import { CitizenTable } from '@/components/shared/citizens/CitizenTable';
 import {
   AlertDialog,
@@ -23,7 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useCitizens } from '@/hooks/ciudadanos/useCitizens';
+import { useCitizens } from '@/hooks/contactos/useCitizens';
 import { usePermissions } from '@/hooks/shared/usePermissions';
 import { useTags } from '@/hooks/shared/useTags';
 import { adminUsersApi, type PanelUserDto } from '@/lib/shared/admin-users-api';

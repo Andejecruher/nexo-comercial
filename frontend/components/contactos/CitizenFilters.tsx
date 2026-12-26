@@ -34,7 +34,7 @@ import {
 import { ChevronDown, MapPin, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useState } from 'react';
-import { campaignUrl, WhatsAppIcon } from '@/components/ciudadanos/citizen-whatsapp-actions';
+import { campaignUrl, WhatsAppIcon } from '@/components/contactos/citizen-whatsapp-actions';
 
 interface CitizenFiltersProps {
   search: string;
