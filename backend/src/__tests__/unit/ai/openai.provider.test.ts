@@ -254,6 +254,52 @@ describe('OpenAIProvider', () => {
     await provider.generate(makeInput({ stream: false }));
 
     expect(openAiCreateMock).toHaveBeenCalledWith(expect.objectContaining({ stream: false }));
+    expect(openAiCreateMock.mock.calls[0]?.[0]).not.toHaveProperty('stream_options');
+  });
+
+  it('requests token usage in the stream and tolerates a model rejecting only that option', async () => {
+    const streamOptions = { include_usage: true };
+    openAiCreateMock.mockImplementationOnce(async (payload) => {
+      async function* completion() {
+        yield { choices: [{ delta: { content: 'answer' }, finish_reason: 'stop' }] };
+        if ((payload as { stream_options?: typeof streamOptions }).stream_options?.include_usage) {
+          yield {
+            choices: [],
+            usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
+          };
+        }
+      }
+      return completion();
+    });
+    const provider = new OpenAIProvider();
+    await expect(provider.generate(makeInput({ stream: true }))).resolves.toMatchObject({
+      text: 'answer',
+      usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10 },
+    });
+    expect(openAiCreateMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ stream: true, stream_options: streamOptions }),
+    );
+
+    openAiCreateMock
+      .mockRejectedValueOnce(
+        Object.assign(new Error('unsupported option'), {
+          status: 400,
+          param: 'stream_options',
+        }),
+      )
+      .mockResolvedValueOnce(makeStreamWithReasoning());
+    await expect(provider.generate(makeInput({ stream: true }))).resolves.toMatchObject({
+      text: 'thinking...answer',
+    });
+    expect(openAiCreateMock).toHaveBeenCalledTimes(3);
+    expect(openAiCreateMock.mock.calls[2]?.[0]).not.toHaveProperty('stream_options');
+
+    const invalidModel = Object.assign(new Error('invalid model'), { status: 400, param: 'model' });
+    openAiCreateMock.mockRejectedValueOnce(invalidModel);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(provider.generate(makeInput({ stream: true }))).rejects.toBe(invalidModel);
+    expect(openAiCreateMock).toHaveBeenCalledTimes(4);
   });
 
   it('consume stream incremental, emite chunks y reconstruye tool call parcial', async () => {

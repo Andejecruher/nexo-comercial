@@ -60,6 +60,15 @@ function logApiError(error: unknown, apiKey: string): void {
   });
 }
 
+function rejectsUsageStreamOption(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { status, param } = error as Record<string, unknown>;
+  return (
+    (status === 400 || status === 422) &&
+    (param === 'stream_options' || param === 'stream_options.include_usage')
+  );
+}
+
 export class OpenAIProvider extends BaseProvider {
   constructor(
     private readonly config: {
@@ -284,14 +293,27 @@ export class OpenAIProvider extends BaseProvider {
     const client = new OpenAIClient({ apiKey, baseURL, logLevel: 'off' });
 
     const payload = this.buildBasePayload(input);
+    const send = (body: Record<string, unknown>) => {
+      const request = input.abortSignal
+        ? client.chat.completions.create(body, { signal: input.abortSignal })
+        : client.chat.completions.create(body);
+      return this.resolveRequest(request, 'x-request-id');
+    };
 
     let completion: unknown;
     let requestId: string | undefined;
     try {
-      const request = input.abortSignal
-        ? client.chat.completions.create(payload, { signal: input.abortSignal })
-        : client.chat.completions.create(payload);
-      ({ data: completion, requestId } = await this.resolveRequest(request, 'x-request-id'));
+      try {
+        ({ data: completion, requestId } = await send(
+          input.stream ? { ...payload, stream_options: { include_usage: true } } : payload,
+        ));
+      } catch (error) {
+        // Only retry a validation rejection for the optional flag, before a stream exists.
+        if (!input.stream || input.abortSignal?.aborted || !rejectsUsageStreamOption(error)) {
+          throw error;
+        }
+        ({ data: completion, requestId } = await send(payload));
+      }
     } catch (err: unknown) {
       logApiError(err, apiKey);
       throw err;
