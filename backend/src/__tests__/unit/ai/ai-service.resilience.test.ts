@@ -4,6 +4,7 @@ import type { AIExecutionContext } from '../../../ai/core/types';
 import type { OrchestratorResult } from '../../../ai/orchestrator/orchestrator';
 import { AIService } from '../../../ai/services/ai.service';
 import { AiTraceRecorder } from '../../../ai/tracing/ai-trace.recorder';
+import { runWithTenant } from '../../../database/tenant-context';
 import type { AiTraceRepository } from '../../../repositories/ai-trace.repository';
 
 function buildContext(): AIExecutionContext {
@@ -24,6 +25,7 @@ function buildService(params: {
   }) => Promise<OrchestratorResult>;
   onStreamDone?: () => Promise<void>;
   onStreamChunk?: () => Promise<void>;
+  findInbound?: () => Promise<{ ticketId: string | null }[]>;
 }): {
   service: AIService;
   enqueue: jest.Mock;
@@ -36,7 +38,7 @@ function buildService(params: {
   const findByIdempotencyKey = jest.fn(async () => null);
 
   const service = new AIService({
-    prisma: {} as never,
+    prisma: { message: { findMany: params.findInbound ?? (async () => []) } } as never,
     outboxProcessor: { enqueue } as never,
     messageRepo: { findRecentForAiContext: findRecent, create, findByIdempotencyKey } as never,
     citizenRepo: {} as never,
@@ -63,6 +65,58 @@ function buildService(params: {
 }
 
 describe('AIService batch context contracts', () => {
+  it('attributes the complete inbound batch even when the run produces no reply', async () => {
+    const run = jest.fn(async (_input: unknown) => ({ handled: false, runId: 'run' }));
+    const { service } = buildService({
+      run,
+      findInbound: async () => [{ ticketId: 'ticket-a' }, { ticketId: 'ticket-a' }],
+    });
+
+    await runWithTenant('tenant-a', () =>
+      service.handleMessage({ ...buildContext(), excludeMessageIds: ['fragment'] }),
+    );
+
+    expect(run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        turn: expect.objectContaining({
+          ticketId: 'ticket-a',
+          inboundMessageIds: ['fragment', 'msg-in-1'],
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    {
+      label: 'mixed tickets',
+      findInbound: async () => [{ ticketId: 'ticket-a' }, { ticketId: 'ticket-b' }],
+    },
+    { label: 'missing fragment', findInbound: async () => [{ ticketId: 'ticket-a' }] },
+    {
+      label: 'failed lookup',
+      findInbound: async () => {
+        throw new Error('sensitive database failure');
+      },
+    },
+  ])('leaves attribution unset for $label without dropping the reply', async ({ findInbound }) => {
+    const run = jest.fn(async (_input: unknown) => ({
+      handled: true,
+      runId: 'run',
+      responseText: 'Ok',
+    }));
+    const { service, enqueue } = buildService({ run, findInbound });
+    await expect(
+      runWithTenant('tenant-a', () =>
+        service.handleMessage({ ...buildContext(), excludeMessageIds: ['fragment'] }),
+      ),
+    ).resolves.toEqual({ handled: true, runId: 'run' });
+    expect(run.mock.calls[0][0]).toMatchObject({
+      turn: { inboundMessageIds: ['fragment', 'msg-in-1'] },
+    });
+    expect(run.mock.calls[0][0]).not.toHaveProperty('turn.ticketId');
+    expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+
   it('links the durable outbound rows with the same turn key used for delivery', async () => {
     const repo = {
       createStep: jest.fn<AiTraceRepository['createStep']>().mockResolvedValue(undefined),

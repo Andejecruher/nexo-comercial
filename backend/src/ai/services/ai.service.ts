@@ -68,10 +68,12 @@ interface AIServiceDeps {
 export class AIService {
   private readonly agentRegistry: AgentRegistry;
   private readonly orchestrator: AIOrchestrator;
+  private readonly traceRepository: AiTraceRepository;
   readonly toolRunner: ToolRunner;
 
   constructor(private readonly deps: AIServiceDeps) {
     this.agentRegistry = new AgentRegistry(deps.prisma);
+    this.traceRepository = new AiTraceRepository(deps.prisma);
 
     const guardrails: FsmGuardrails = { ...DEFAULT_FSM_GUARDRAILS, ...deps.guardrails };
 
@@ -108,7 +110,7 @@ export class AIService {
         maxToolCalls: guardrails.maxToolCalls,
         duplicateToolLoopThreshold: guardrails.duplicateToolLoopThreshold,
       },
-      new AiTraceRepository(deps.prisma),
+      this.traceRepository,
     );
   }
 
@@ -159,7 +161,7 @@ export class AIService {
             lineId: resolved.lineId,
             agent: resolved.agent,
             historyMessages,
-            turn,
+            turn: { ...turn, ...(await this.resolveTraceTicket(context, turn.inboundMessageIds)) },
             onChunk: this.deps.onStreamChunk
               ? async ({ runId, provider, model, chunk, iteration }) => {
                   try {
@@ -230,6 +232,22 @@ export class AIService {
     }
 
     return { handled, runId: run.runId };
+  }
+
+  private async resolveTraceTicket(
+    context: AIExecutionContext,
+    inboundMessageIds: string[],
+  ): Promise<{ ticketId?: string }> {
+    try {
+      const ticketId = await this.traceRepository.resolveTurnTicket(
+        context.conversationId,
+        inboundMessageIds,
+      );
+      return ticketId ? { ticketId } : {};
+    } catch {
+      log('warn', 'ai.trace_ticket_lookup_failed', context.correlationId);
+      return {};
+    }
   }
 
   private async persistOutboundReply(

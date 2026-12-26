@@ -1,10 +1,13 @@
 import { NextFunction, Request, Response } from 'express';
 import { z, ZodError } from 'zod';
+import type { AiTraceRepository } from '../repositories/ai-trace.repository';
 import { MessageRepository, serializeMessageForJson } from '../repositories/message.repository';
 import type { TicketWithRelations } from '../repositories/ticket.repository';
+import type { AuthorizationService } from '../services/authorization.service';
 import { TicketService } from '../services/tickets/ticket.service';
 import { withSignedMediaUrls } from '../services/media/message-media-urls.service';
 import { TicketPriority, TicketStatus } from '../services/tickets/ticket.types';
+import { ForbiddenError, UnauthorizedError } from '../utils/app-error';
 
 const ConversationIdParam = z.object({ id: z.string().uuid() });
 const TicketIdParam = z.object({ ticketId: z.string().uuid() });
@@ -18,6 +21,11 @@ function blankToUndefined(value: unknown) {
 const optionalUuid = z.preprocess(blankToUndefined, z.string().uuid().optional());
 const optionalText = (max: number) =>
   z.preprocess(blankToUndefined, z.string().trim().min(1).max(max).optional());
+
+const TraceQuery = z.object({
+  cursor: optionalUuid,
+  limit: z.coerce.number().int().min(1).max(20).default(10),
+});
 
 const ListQuery = z.object({
   // Paginación offset (contrato actual del dashboard admin).
@@ -79,6 +87,8 @@ export class TicketsController {
   constructor(
     private readonly ticketService: TicketService,
     private readonly messageRepo: MessageRepository,
+    private readonly aiTraces: Pick<AiTraceRepository, 'listTicketRuns'>,
+    private readonly authorization: Pick<AuthorizationService, 'canViewTicketAiTraces'>,
   ) {}
 
   list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -175,7 +185,9 @@ export class TicketsController {
           }
         : null;
 
-      res.json({ ticket: { ...ticketToJson(ticket), conversation } });
+      const aiTraceTenantId = await this.resolveTraceAccess(req);
+      if (aiTraceTenantId) res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ ticket: { ...ticketToJson(ticket), conversation, aiTraceTenantId } });
     } catch (err) {
       if (err instanceof ZodError) {
         res.status(400).json({ error: 'Datos inválidos', details: err.issues });
@@ -209,4 +221,40 @@ export class TicketsController {
       next(err);
     }
   };
+
+  getAiTraces = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    try {
+      if (!req.user) throw new UnauthorizedError('Authentication required');
+      if (!(await this.authorization.canViewTicketAiTraces(req.user.id))) {
+        throw new ForbiddenError('Access denied. Ticket trace permission required.');
+      }
+      const { ticketId } = TicketIdParam.parse(req.params);
+      const query = TraceQuery.parse(req.query);
+      const result = await this.aiTraces.listTicketRuns({ ticketId, ...query });
+      if (!result) {
+        res.status(404).json({ error: 'Ticket no encontrado' });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      if (err instanceof ZodError) {
+        res.status(400).json({ error: 'Datos inválidos', details: err.issues });
+        return;
+      }
+      next(err);
+    }
+  };
+
+  private async resolveTraceAccess(req: Request): Promise<string | undefined> {
+    if (!req.tenantId || !req.user?.permissions?.includes('ai_traces.view')) return undefined;
+    try {
+      return (await this.authorization.canViewTicketAiTraces(req.user.id))
+        ? req.tenantId
+        : undefined;
+    } catch {
+      // Si falla este chequeo, se mantiene accesible el detalle sin habilitar las trazas.
+      return undefined;
+    }
+  }
 }

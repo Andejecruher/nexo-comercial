@@ -22,6 +22,7 @@ export interface CreateRunInput {
   maxSteps: number;
   correlationId: string;
   turnId?: string;
+  ticketId?: string;
   inboundMessageIds?: string[];
   routingReason?: ResolvedTopicPrompt['routingReason'];
   promptVersion?: number;
@@ -48,6 +49,7 @@ export class AILogger {
         maxSteps: input.maxSteps,
         correlationId: input.correlationId,
         turnId: input.turnId,
+        ticketId: input.ticketId,
         inboundMessageIds: input.inboundMessageIds,
         routingReason: input.routingReason,
         promptVersion: input.promptVersion,

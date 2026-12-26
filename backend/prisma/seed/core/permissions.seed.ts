@@ -146,6 +146,7 @@ export const MODULE_PERMISSIONS: readonly PermissionModule[] = [
   ]),
   defineModule('configuracion', 'etiquetas', 'etiquetas', ['view', 'create', 'update', 'delete']),
   defineModule('configuracion', 'ai', 'canales e IA', ['view', 'create', 'update', 'delete']),
+  defineModule('configuracion', 'ai_traces', 'trazas de IA', ['view']),
   defineModule('configuracion', 'analytics', 'analítica transversal', ['view']),
   defineModule('configuracion', 'roles', 'roles', ['view', 'create', 'update', 'delete', 'assign']),
   defineModule('configuracion', 'permissions', 'permisos', [

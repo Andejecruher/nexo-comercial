@@ -1626,6 +1626,8 @@ model AiAgentTopic {
 model AiRun {
   id                  String      @id @default(uuid()) @db.Uuid
   conversationId      String      @map("conversation_id") @db.Uuid
+  /// Referencia histórica del turno, no depende del ciclo de vida del ticket.
+  ticketId            String?     @map("ticket_id") @db.Uuid
   citizenId           String      @map("citizen_id") @db.Uuid
   communicationLineId String      @map("communication_line_id") @db.Uuid
   agentId             String      @map("agent_id") @db.Uuid
@@ -1674,6 +1676,7 @@ model AiRun {
   @@index([agentId, topicId, createdAt])
   @@index([tenantId])
   @@index([tenantId, conversationId, createdAt])
+  @@index([tenantId, ticketId, createdAt, id])
   @@map("ai_runs")
 }
 

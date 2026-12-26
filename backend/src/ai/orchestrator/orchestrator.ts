@@ -18,6 +18,7 @@ import { AiTraceRecorder } from '../tracing/ai-trace.recorder';
 interface AiTurn {
   id: string;
   inboundMessageIds: string[];
+  ticketId?: string;
 }
 
 export function resolveAiTurn(context: AIExecutionContext): AiTurn {
@@ -149,6 +150,7 @@ export class AIOrchestrator {
       maxSteps: this.limits.maxIterations,
       correlationId: input.context.correlationId,
       turnId: turn.id,
+      ticketId: turn.ticketId,
       inboundMessageIds: turn.inboundMessageIds,
       routingReason: topicPrompt.routingReason,
       promptVersion: topicPrompt.promptVersion,
