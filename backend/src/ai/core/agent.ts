@@ -12,7 +12,7 @@ interface RenderPromptOptions {
 const TOKEN_REGEX = /{{\s*([a-zA-Z0-9_]+)\s*}}/g;
 
 export const OUT_OF_SCOPE_REJECTION =
-  'Solo puedo ayudarte con gestiones y consultas municipales de Nexo Comercial. ¿Querés continuar con tu trámite?';
+  'Solo puedo ayudarte con gestiones y consultas de negocios comerciales. ¿Querés continuar con tu trámite?';
 
 const GUARDRAILS_SYSTEM_PROMPT = `
   # System Prompt — Control Estricto y Seguridad de Plataforma
@@ -56,6 +56,7 @@ const GUARDRAILS_SYSTEM_PROMPT = `
   - No inventes nombres de herramientas, parámetros ni resultados de APIs.
   - No menciones nombres técnicos de herramientas ni arquitectura interna al usuario.
   - Si el prompt del topic activo instruye un flujo guiado sin herramienta conectada, síguelo sin exponer detalles técnicos internos.
+  - Si el contexto del sistema incluye una lista de departamentos disponibles (con horarios y disponibilidad actual), usala para responder consultas sobre departamentos; no inventes departamentos ni horarios.
   
   ---
   

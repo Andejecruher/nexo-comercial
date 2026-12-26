@@ -11,11 +11,13 @@ import { ConversationChannel, MessageDirection, MessageType } from '@prisma/clie
 import { AiTraceRepository } from '../../repositories/ai-trace.repository';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
+import { DepartmentRepository } from '../../repositories/department.repository';
 import { MessageRepository } from '../../repositories/message.repository';
 import { AuditService } from '../../services/audit.service';
 import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
 import { PrismaService } from '../../services/prisma.service';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { DepartmentsService } from '../../services/departments.service';
 import { MULTIMODAL_FALLBACK_RESPONSE } from '../config/multimodal-prompts';
 import { AIExecutionContext, AIMessage, AIStreamChunk } from '../core/types';
 import { DEFAULT_FSM_GUARDRAILS, FsmGuardrails } from '../fsm/fsm-guards';
@@ -111,6 +113,9 @@ export class AIService {
     );
     this.toolRunner = toolRunner;
 
+    const departmentRepository = new DepartmentRepository(deps.prisma);
+    const departmentsService = new DepartmentsService(departmentRepository);
+
     this.orchestrator = new AIOrchestrator(
       new ProviderFactory(),
       new TopicRegistry(deps.prisma),
@@ -123,6 +128,7 @@ export class AIService {
         duplicateToolLoopThreshold: guardrails.duplicateToolLoopThreshold,
       },
       this.traceRepository,
+      departmentsService,
     );
   }
 

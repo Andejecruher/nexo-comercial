@@ -12,6 +12,7 @@ import { AILogger } from '../logging/ai.logger';
 import { ProviderFactory } from '../providers/provider.factory';
 import { ToolRegistry } from '../registry/tool.registry';
 import { TopicRegistry } from '../registry/topic.registry';
+import { DepartmentsService } from '../../services/departments.service';
 import { ToolRunner, ToolRunnerContext } from '../runners/tool.runner';
 import { evaluateOutputGuardrail } from '../security/output-guardrail';
 import { AiTraceRecorder } from '../tracing/ai-trace.recorder';
@@ -104,6 +105,7 @@ export class AIOrchestrator {
     private readonly logger: AILogger,
     limits?: Partial<OrchestratorLimits>,
     private readonly traceRepository?: ConstructorParameters<typeof AiTraceRecorder>[0],
+    private readonly departmentsService?: DepartmentsService,
   ) {
     this.limits = { ...DEFAULT_LIMITS, ...limits };
   }
@@ -124,6 +126,67 @@ export class AIOrchestrator {
       input.context.flowState as ConversationFlowState,
     );
 
+    // Contexto dinámico de departamentos disponibles para el tenant (horarios y
+    // disponibilidad actual). Se inyecta como sección adicional al system prompt
+    // para que el agente pueda responder consultas sobre departamentos sin
+    // inventar información ni llamar herramientas solo para listarlos.
+    let departmentsContext: string | undefined;
+    if (this.departmentsService) {
+      try {
+        const nowIso = new Date().toISOString();
+        const departments = await this.departmentsService.list({
+          cursor: undefined,
+          limit: 100,
+          filters: { isActive: true },
+        });
+        const lines: string[] = [];
+        for (const dept of departments.items) {
+          let availabilityText = 'disponibilidad no verificada';
+          try {
+            const availability = await this.departmentsService.availability(dept.slug, nowIso);
+            availabilityText = availability.isAvailable
+              ? `disponible ahora (${availability.currentInterval?.startTime ?? ''}-${availability.currentInterval?.endTime ?? ''})`
+              : `no disponible ahora (${availability.reason})`;
+            if (!availability.isAvailable && availability.nextAvailableAt) {
+              availabilityText += `, próximo disponible: ${availability.nextAvailableAt}`;
+            }
+          } catch {
+            availabilityText = 'disponibilidad no verificada';
+          }
+          const hours =
+            (Array.isArray(dept.schedule)
+              ? dept.schedule
+                  .filter((day) => day.isOpen && day.intervals.length > 0)
+                  .map(
+                    (day) =>
+                      `${day.dayOfWeek}: ${day.intervals.map((i) => `${i.startTime}-${i.endTime}`).join(', ')}`,
+                  )
+                  .join('; ')
+              : '');
+          lines.push(
+            `- ${dept.name} (slug: ${dept.slug})${dept.description ? ` — ${dept.description}` : ''}. Horario: ${hours || 'sin horario configurado'}. Estado actual: ${availabilityText}.`,
+          );
+        }
+        if (lines.length > 0) {
+          departmentsContext = `## Departamentos disponibles del negocio\n${lines.join('\n')}`;
+        }
+      } catch (error) {
+        console.warn(
+          JSON.stringify({
+            ts: new Date().toISOString(),
+            level: 'warn',
+            service: 'AIOrchestrator',
+            event: 'orchestrator.departments_context_failed',
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
+    }
+
+    const prependSections: string[] = [];
+    if (departmentsContext) prependSections.push(departmentsContext);
+    if (flowStatePromptInstruction) prependSections.push(flowStatePromptInstruction);
+
     const promptSnapshot = renderPrompt(
       topicPrompt.promptContent,
       {
@@ -133,7 +196,7 @@ export class AIOrchestrator {
         flowState: input.context.flowState,
       },
       {
-        prependSections: flowStatePromptInstruction ? [flowStatePromptInstruction] : undefined,
+        prependSections: prependSections.length > 0 ? prependSections : undefined,
       },
     );
 
