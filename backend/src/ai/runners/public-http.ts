@@ -6,7 +6,13 @@ const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 export function requestPublicHttp(
   url: URL,
-  options: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal },
+  options: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string;
+    signal: AbortSignal;
+    onStatus?: (status: number) => void;
+  },
 ): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
     const request = url.protocol === 'https:' ? https : http;
@@ -21,6 +27,13 @@ export function requestPublicHttp(
       },
       (response) => {
         const status = response.statusCode ?? 0;
+        if (response.statusCode !== undefined) {
+          try {
+            options.onStatus?.(response.statusCode);
+          } catch {
+            // La observación no debe interferir con el transporte.
+          }
+        }
         // Never follow a redirect or expose its destination or an upstream error body to the LLM.
         if (status < 200 || status >= 300) {
           resolve({ status, text: '' });

@@ -86,14 +86,18 @@ it('rejects other tenants, private endpoints and process environment credentials
 it('does not follow redirects or expose HTTP error response bodies', async () => {
   const send = makeTransport();
   const runner = new ExternalToolRunner(new ToolPolicy(), send);
+  const observeHttpStatus = jest.fn((_status: number) => {
+    throw new Error('observer failed');
+  });
   await runWithTenant('tenant-a', async () => {
     for (const status of [302, 503]) {
       send.mockResolvedValueOnce({ status, text: 'upstream diagnostics' });
-      await expect(runner.execute(tool, input)).rejects.toThrow(
+      await expect(runner.execute(tool, input, observeHttpStatus)).rejects.toThrow(
         new Error(`External tool HTTP ${status}`),
       );
     }
   });
+  expect(observeHttpStatus.mock.calls).toEqual([[302], [503]]);
   expect(send).toHaveBeenCalledTimes(2);
 });
 
@@ -107,11 +111,13 @@ it('aborts the transport and classifies a timeout without returning partial data
         ),
     );
     const runner = new ExternalToolRunner(new ToolPolicy(), send);
-    const pending = runWithTenant('tenant-a', () => runner.execute(tool, input));
+    const observeHttpStatus = jest.fn();
+    const pending = runWithTenant('tenant-a', () => runner.execute(tool, input, observeHttpStatus));
     const result = expect(pending).rejects.toThrow('External tool timed out after 5000ms');
     await jest.advanceTimersByTimeAsync(5000);
     await result;
     expect(send.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(observeHttpStatus).not.toHaveBeenCalled();
   } finally {
     jest.useRealTimers();
   }
