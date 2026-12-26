@@ -36,8 +36,11 @@ export function createTicketsRouter(controller: TicketsController, prisma: Prism
 
   router.get(
     '/:ticketId/ai-traces',
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      next();
+    },
     requireAnyPermission(prisma, [...TICKET_READ_PERMISSIONS]),
-    paginate(),
     controller.getAiTraces,
   );
 
