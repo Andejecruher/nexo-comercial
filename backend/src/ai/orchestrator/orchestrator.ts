@@ -144,11 +144,15 @@ export class AIOrchestrator {
           let availabilityText = 'disponibilidad no verificada';
           try {
             const availability = await this.departmentsService.availability(dept.slug, nowIso);
+            const intervalText = availability.currentInterval
+              ? ` (${availability.currentInterval.startTime}-${availability.currentInterval.endTime})`
+              : '';
             availabilityText = availability.isAvailable
-              ? `disponible ahora (${availability.currentInterval?.startTime ?? ''}-${availability.currentInterval?.endTime ?? ''})`
-              : `no disponible ahora (${availability.reason})`;
+              ? `disponible ahora${intervalText}`
+              : 'no disponible ahora';
             if (!availability.isAvailable && availability.nextAvailableAt) {
-              availabilityText += `, próximo disponible: ${availability.nextAvailableAt}`;
+              const next = availability.nextAvailableAt.replace('T', ' ').slice(0, 16);
+              availabilityText += `; próximo disponible: ${next}`;
             }
           } catch {
             availabilityText = 'disponibilidad no verificada';
@@ -164,7 +168,7 @@ export class AIOrchestrator {
                   .join('; ')
               : '');
           lines.push(
-            `- ${dept.name} (slug: ${dept.slug})${dept.description ? ` — ${dept.description}` : ''}. Horario: ${hours || 'sin horario configurado'}. Estado actual: ${availabilityText}.`,
+            `- ${dept.name}${dept.description ? ` — ${dept.description}` : ''}. Horario: ${hours || 'sin horario configurado'}. Estado actual: ${availabilityText}. (slug interno para transferencia: ${dept.slug})`,
           );
         }
         if (lines.length > 0) {

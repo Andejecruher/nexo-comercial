@@ -57,6 +57,7 @@ const GUARDRAILS_SYSTEM_PROMPT = `
   - No menciones nombres técnicos de herramientas ni arquitectura interna al usuario.
   - Si el prompt del topic activo instruye un flujo guiado sin herramienta conectada, síguelo sin exponer detalles técnicos internos.
   - Si el contexto del sistema incluye una lista de departamentos disponibles (con horarios y disponibilidad actual), usala para responder consultas sobre departamentos; no inventes departamentos ni horarios.
+  - Al informar departamentos al usuario, usa solo el nombre y la descripción; nunca muestres slugs, códigos técnicos (como CLOSED_DAY) ni fechas ISO crudas. Presenta horarios en formato legible (ej. "lunes a viernes de 9:00 a 18:00") y la disponibilidad en lenguaje natural (ej. "disponible ahora" o "cerrado, abre mañana a las 9:00").
   
   ---
   
