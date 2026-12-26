@@ -1,7 +1,7 @@
 import { AgentForm } from '@/components/ai/AgentForm';
 import { ModelConfigForm } from '@/components/ai/ModelConfigForm';
 import type { AiAgent } from '@/lib/shared/ai-api';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 const agent: AiAgent = {
@@ -17,6 +17,34 @@ const agent: AiAgent = {
 };
 
 describe('AI model configuration', () => {
+  it('groups agent details and model settings while preserving an existing configuration', async () => {
+    const onSubmit = vi.fn().mockResolvedValue({ success: true });
+    const onClose = vi.fn();
+    const configuredAgent = { ...agent, temperature: 0, maxTokens: 2048, isActive: false };
+    render(<AgentForm open agent={configuredAgent} onClose={onClose} onSubmit={onSubmit} />);
+
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar agente' }));
+    const details = within(dialog.getByRole('group', { name: 'Datos del agente' }));
+    const settings = within(dialog.getByRole('group', { name: 'Configuración del modelo' }));
+
+    expect(details.getByLabelText(/Nombre/)).toHaveValue(agent.name);
+    expect(details.getByLabelText(/Slug/)).toHaveValue(agent.slug);
+    expect(settings.getByRole('combobox', { name: /Proveedor/ })).toHaveTextContent('NVIDIA NIM');
+    expect(settings.getByLabelText(/Modelo/)).toHaveValue(agent.model);
+    expect(dialog.getByRole('switch', { name: 'Agente activo' })).not.toBeChecked();
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Guardar cambios' }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: agent.model,
+        temperature: 0,
+        maxTokens: 2048,
+        isActive: false,
+      }),
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
   it('suggests NVIDIA identifiers when creating an agent and saves the selected model', async () => {
     const onSubmit = vi.fn().mockResolvedValue({ success: true });
     const { container } = render(<AgentForm open onClose={vi.fn()} onSubmit={onSubmit} />);

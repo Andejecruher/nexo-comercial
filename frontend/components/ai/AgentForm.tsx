@@ -123,8 +123,8 @@ export function AgentForm({ open, agent, onClose, onSubmit }: AgentFormProps) {
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent className="@container/agent-form flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl [&>[data-slot=dialog-close]]:top-2 [&>[data-slot=dialog-close]]:right-2 [&>[data-slot=dialog-close]]:grid [&>[data-slot=dialog-close]]:size-11 [&>[data-slot=dialog-close]]:place-items-center">
+        <DialogHeader className="shrink-0 border-b px-4 pt-4 pr-14 pb-3 text-left @md/agent-form:px-6 @md/agent-form:pt-5 @md/agent-form:pr-16 @md/agent-form:pb-4">
           <DialogTitle>{agent ? 'Editar agente' : 'Nuevo agente'}</DialogTitle>
           <DialogDescription>
             Después de crear el agente, conecta sus tópicos y prompts desde su detalle y asígnalo a
@@ -132,145 +132,163 @@ export function AgentForm({ open, agent, onClose, onSubmit }: AgentFormProps) {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 py-2">
-          {/* Name */}
-          <div className="grid gap-1.5">
-            <Label htmlFor="agent-name">
-              Nombre <span className="text-destructive">*</span>
+        <div className="min-h-0 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 @md/agent-form:px-6 @md/agent-form:py-5">
+          <fieldset className="min-w-0">
+            <legend className="mb-3 text-sm font-semibold">Datos del agente</legend>
+            <div className="grid items-start gap-4 @md/agent-form:grid-cols-2">
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor="agent-name">
+                  Nombre <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  id="agent-name"
+                  value={form.name}
+                  onChange={(e) => set('name', e.target.value)}
+                  placeholder="Agente de atención ciudadana"
+                />
+                {errors.name && <p className="text-xs text-destructive">{errors.name}</p>}
+              </div>
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor="agent-slug">
+                  Slug <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  id="agent-slug"
+                  value={form.slug}
+                  onChange={(e) => set('slug', e.target.value.toLowerCase())}
+                  placeholder="agente-ciudadano"
+                  className="font-mono text-sm"
+                />
+                {errors.slug && <p className="text-xs text-destructive">{errors.slug}</p>}
+              </div>
+              <div className="col-span-full grid gap-1.5">
+                <Label htmlFor="agent-desc">Descripción</Label>
+                <Textarea
+                  id="agent-desc"
+                  value={form.description}
+                  onChange={(e) => set('description', e.target.value)}
+                  placeholder="Descripción del agente…"
+                  rows={2}
+                  className="resize-y"
+                />
+              </div>
+            </div>
+          </fieldset>
+
+          <div className="border-t pt-4">
+            <fieldset className="min-w-0">
+              <legend className="mb-3 text-sm font-semibold">Configuración del modelo</legend>
+              <div className="grid items-start gap-4 @md/agent-form:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor="agent-provider">
+                    Proveedor <span className="text-destructive">*</span>
+                  </Label>
+                  <Select
+                    value={form.provider}
+                    onValueChange={(v) => {
+                      set('provider', v as AIProvider);
+                      set('model', '');
+                    }}
+                  >
+                    <SelectTrigger id="agent-provider" className="w-full min-w-0">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="openai">{AI_PROVIDER_LABELS.openai}</SelectItem>
+                      <SelectItem value="anthropic">{AI_PROVIDER_LABELS.anthropic}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor="agent-model">
+                    Modelo <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
+                    id="agent-model"
+                    value={form.model}
+                    list="model-suggestions"
+                    onChange={(e) => set('model', e.target.value)}
+                    placeholder={AI_PROVIDER_MODELS[form.provider][0]}
+                    className="font-mono text-sm"
+                  />
+                  <datalist id="model-suggestions">
+                    {AI_PROVIDER_MODELS[form.provider].map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                  {errors.model && <p className="text-xs text-destructive">{errors.model}</p>}
+                </div>
+                {form.provider === 'openai' && (
+                  <p className="col-span-full -mt-2 text-xs leading-relaxed text-muted-foreground">
+                    {NVIDIA_MODEL_HELP}
+                  </p>
+                )}
+              </div>
+              <div className="mt-4 grid items-start gap-4 @xs/agent-form:grid-cols-2">
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor="agent-temp" className="leading-snug">
+                    Temperatura (0–2)
+                  </Label>
+                  <Input
+                    id="agent-temp"
+                    type="number"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    value={form.temperature}
+                    onChange={(e) => set('temperature', e.target.value)}
+                    placeholder="0.7"
+                  />
+                  {errors.temperature && (
+                    <p className="text-xs text-destructive">{errors.temperature}</p>
+                  )}
+                </div>
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor="agent-tokens" className="leading-snug">
+                    Max tokens
+                  </Label>
+                  <Input
+                    id="agent-tokens"
+                    type="number"
+                    min="1"
+                    value={form.maxTokens}
+                    onChange={(e) => set('maxTokens', e.target.value)}
+                    placeholder="2048"
+                  />
+                  {errors.maxTokens && (
+                    <p className="text-xs text-destructive">{errors.maxTokens}</p>
+                  )}
+                </div>
+              </div>
+            </fieldset>
+          </div>
+
+          <div className="flex items-center gap-3 rounded-lg border bg-muted/40 px-3">
+            <Label htmlFor="agent-active" className="min-h-11 flex-1 cursor-pointer">
+              Agente activo
             </Label>
-            <Input
-              id="agent-name"
-              value={form.name}
-              onChange={(e) => set('name', e.target.value)}
-              placeholder="Agente de atención ciudadana"
-            />
-            {errors.name && <p className="text-xs text-destructive">{errors.name}</p>}
-          </div>
-
-          {/* Slug */}
-          <div className="grid gap-1.5">
-            <Label htmlFor="agent-slug">
-              Slug <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="agent-slug"
-              value={form.slug}
-              onChange={(e) => set('slug', e.target.value.toLowerCase())}
-              placeholder="agente-ciudadano"
-              className="font-mono text-sm"
-            />
-            {errors.slug && <p className="text-xs text-destructive">{errors.slug}</p>}
-          </div>
-
-          {/* Description */}
-          <div className="grid gap-1.5">
-            <Label htmlFor="agent-desc">Descripción</Label>
-            <Textarea
-              id="agent-desc"
-              value={form.description}
-              onChange={(e) => set('description', e.target.value)}
-              placeholder="Descripción del agente…"
-              rows={2}
-              className="resize-none"
-            />
-          </div>
-
-          {/* Provider + Model */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="grid gap-1.5">
-              <Label>
-                Proveedor <span className="text-destructive">*</span>
-              </Label>
-              <Select
-                value={form.provider}
-                onValueChange={(v) => {
-                  set('provider', v as AIProvider);
-                  set('model', '');
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="openai">{AI_PROVIDER_LABELS.openai}</SelectItem>
-                  <SelectItem value="anthropic">{AI_PROVIDER_LABELS.anthropic}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="agent-model">
-                Modelo <span className="text-destructive">*</span>
-              </Label>
-              <Input
-                id="agent-model"
-                value={form.model}
-                list="model-suggestions"
-                onChange={(e) => set('model', e.target.value)}
-                placeholder={AI_PROVIDER_MODELS[form.provider][0]}
-                className="font-mono text-sm"
-              />
-              <datalist id="model-suggestions">
-                {AI_PROVIDER_MODELS[form.provider].map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
-              {errors.model && <p className="text-xs text-destructive">{errors.model}</p>}
-            </div>
-          </div>
-          {form.provider === 'openai' && (
-            <p className="text-xs text-muted-foreground">{NVIDIA_MODEL_HELP}</p>
-          )}
-
-          {/* Temperature + MaxTokens */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="grid gap-1.5">
-              <Label htmlFor="agent-temp">Temperatura (0–2)</Label>
-              <Input
-                id="agent-temp"
-                type="number"
-                min="0"
-                max="2"
-                step="0.1"
-                value={form.temperature}
-                onChange={(e) => set('temperature', e.target.value)}
-                placeholder="0.7"
-              />
-              {errors.temperature && (
-                <p className="text-xs text-destructive">{errors.temperature}</p>
-              )}
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="agent-tokens">Max tokens</Label>
-              <Input
-                id="agent-tokens"
-                type="number"
-                min="1"
-                value={form.maxTokens}
-                onChange={(e) => set('maxTokens', e.target.value)}
-                placeholder="2048"
-              />
-              {errors.maxTokens && <p className="text-xs text-destructive">{errors.maxTokens}</p>}
-            </div>
-          </div>
-
-          {/* Active */}
-          <div className="flex items-center gap-3">
             <Switch
               id="agent-active"
               checked={form.isActive}
               onCheckedChange={(v) => set('isActive', v)}
             />
-            <Label htmlFor="agent-active" className="cursor-pointer">
-              Agente activo
-            </Label>
           </div>
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={submitting}>
+        <DialogFooter className="grid shrink-0 grid-cols-2 border-t px-4 py-3 @md/agent-form:flex @md/agent-form:flex-row @md/agent-form:justify-end @md/agent-form:px-6">
+          <Button
+            variant="outline"
+            className="h-auto min-h-11"
+            onClick={onClose}
+            disabled={submitting}
+          >
             Cancelar
           </Button>
-          <Button onClick={handleSubmit} disabled={submitting}>
+          <Button
+            className="h-auto min-h-11 whitespace-normal"
+            onClick={handleSubmit}
+            disabled={submitting}
+          >
             {submitting ? 'Guardando…' : agent ? 'Guardar cambios' : 'Crear agente'}
           </Button>
         </DialogFooter>

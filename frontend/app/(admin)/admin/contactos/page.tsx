@@ -1,4 +1,4 @@
-import { CitizensView } from '@/components/ciudadanos/citizens-view';
+import { CitizensView } from '@/components/contactos/citizens-view';
 import { CONTACTS_PAGE_COPY } from '@/lib/shared/citizen-page-copy';
 import type { Metadata } from 'next';
 

@@ -1,4 +1,4 @@
-import { CitizenProfilePageView } from '@/components/ciudadanos/citizen-profile-page-view';
+import { CitizenProfilePageView } from '@/components/contactos/citizen-profile-page-view';
 import { CONTACT_PROFILE_PAGE_COPY } from '@/lib/shared/citizen-page-copy';
 import type { Metadata } from 'next';
 

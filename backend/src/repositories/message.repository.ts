@@ -143,7 +143,9 @@ export class MessageRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async findById(id: string): Promise<Message | null> {
-    return this.prisma.message.findUnique({ where: { id } });
+    return this.prisma.message.findFirst({
+      where: { id, tenantId: requireTenantId() },
+    });
   }
 
   async findConversationWithCitizenPhone(conversationId: string): Promise<{
@@ -294,7 +296,7 @@ export class MessageRepository {
 
   async findByExternalId(externalMessageId: string): Promise<Message | null> {
     return this.prisma.message.findFirst({
-      where: { externalMessageId },
+      where: { externalMessageId, tenantId: requireTenantId() },
     });
   }
 
@@ -410,7 +412,7 @@ export class MessageRepository {
 
   async getStatusTimeline(wamid: string): Promise<MessageStatus[]> {
     return this.prisma.messageStatus.findMany({
-      where: { wamid },
+      where: { wamid, tenantId: requireTenantId() },
       orderBy: { timestamp: 'asc' },
     });
   }
@@ -423,13 +425,14 @@ export class MessageRepository {
   /**
    * Obtiene los últimos N mensajes de una conversación para usarlos como
    * contexto histórico en el prompt del agente IA.
-   * Excluye mensajes con body vacío/blank y un mensaje específico por id.
+   * Excluye mensajes vacíos, fragmentos no procesados y fallbacks de IA.
    */
   async findRecentForAiContext(params: {
     conversationId: string;
     limit: number;
     excludeMessageId?: string;
     excludeMessageIds?: string[];
+    excludeLegacyAiReplyBodies?: readonly string[];
   }): Promise<Pick<Message, 'id' | 'body' | 'direction'>[]> {
     const excludeIds =
       params.excludeMessageIds ?? (params.excludeMessageId ? [params.excludeMessageId] : []);
@@ -437,13 +440,22 @@ export class MessageRepository {
     const excluded = excludeIds.length
       ? Prisma.sql`AND m.id NOT IN (${Prisma.join(excludeIds.map((id) => Prisma.sql`${id}::uuid`))})`
       : Prisma.empty;
+    const legacyFallbacks = params.excludeLegacyAiReplyBodies?.length
+      ? Prisma.sql`OR m.body IN (${Prisma.join(params.excludeLegacyAiReplyBodies)})`
+      : Prisma.empty;
     const rows = await this.prisma.$queryRaw<
       Pick<Message, 'id' | 'body' | 'direction'>[]
     >(Prisma.sql`
       SELECT m.id, m.body, m.direction::text AS direction
       FROM messages m
       WHERE m.conversation_id = ${params.conversationId}::uuid
+        AND m.tenant_id = ${requireTenantId()}::uuid
         ${excluded}
+        AND NOT (
+          m.direction = 'outbound'
+          AND COALESCE(m.meta->>'source', '') = 'ai'
+          AND (COALESCE(m.meta->>'excludeFromAiContext', '') = 'true' ${legacyFallbacks})
+        )
         AND NOT EXISTS (
           SELECT 1 FROM inbox_events ie
           WHERE ie.message_id = m.id AND ie.status IN ('pending', 'failed', 'processing')
@@ -463,7 +475,7 @@ export class MessageRepository {
   }): Promise<{ items: MessageWithStatuses[]; hasNextPage: boolean }> {
     await this.validateCursor(params.cursor, { conversationId: params.conversationId });
     const rows = await this.prisma.message.findMany({
-      where: { conversationId: params.conversationId },
+      where: { conversationId: params.conversationId, tenantId: requireTenantId() },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: params.limit + 1,
       ...(params.cursor ? { cursor: { id: params.cursor }, skip: 1 } : {}),
@@ -502,6 +514,7 @@ export class MessageRepository {
     });
     const rows = await this.prisma.message.findMany({
       where: {
+        tenantId: requireTenantId(),
         OR: [
           { ticketId: params.ticketId },
           { ticketMessages: { some: { ticketId: params.ticketId } } },
@@ -611,7 +624,9 @@ export class MessageRepository {
       FROM messages m LEFT JOIN inbox_events i ON i.wamid = m.external_message_id
       LEFT JOIN conversation_meta cm ON cm.conversation_id = m.conversation_id
       LEFT JOIN communication_lines cl ON cl.id = cm.communication_line_id
-      WHERE m.conversation_id = ${conversationId}::uuid AND m.direction = 'inbound'
+      WHERE m.conversation_id = ${conversationId}::uuid
+        AND m.tenant_id = ${requireTenantId()}::uuid
+        AND m.direction = 'inbound'
         AND (cm.communication_line_id IS NULL
           OR m.meta->>'lineId' = cm.communication_line_id::text
           OR i.payload->>'phoneNumberId' IN (cl.external_identifier, cl.whatsapp_phone_number_id)

@@ -8,6 +8,7 @@ import { serializeOutboxPayload } from '../../services/events/outbox-payload';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
 import { requireTenantId } from '../../database/tenant-context';
 import { ConversationChannel, MessageDirection, MessageType } from '@prisma/client';
+import { AiTraceRepository } from '../../repositories/ai-trace.repository';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
@@ -15,10 +16,17 @@ import { AuditService } from '../../services/audit.service';
 import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
 import { PrismaService } from '../../services/prisma.service';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { MULTIMODAL_FALLBACK_RESPONSE } from '../config/multimodal-prompts';
 import { AIExecutionContext, AIMessage, AIStreamChunk } from '../core/types';
 import { DEFAULT_FSM_GUARDRAILS, FsmGuardrails } from '../fsm/fsm-guards';
 import { AILogger } from '../logging/ai.logger';
-import { AIOrchestrator, OrchestratorResult } from '../orchestrator/orchestrator';
+import {
+  AIOrchestrator,
+  GUARDED_FALLBACK_RESPONSE,
+  OrchestratorResult,
+  OUTPUT_BLOCKED_FALLBACK_RESPONSE,
+  resolveAiTurn,
+} from '../orchestrator/orchestrator';
 import { ProviderFactory } from '../providers/provider.factory';
 import { AgentRegistry } from '../registry/agent.registry';
 import { ToolRegistry } from '../registry/tool.registry';
@@ -31,6 +39,11 @@ import { createStructuredLogger } from '../../utils/structured-logger';
 import { MultimodalService } from './multimodal.service';
 
 const log = createStructuredLogger('AIService');
+const LEGACY_AI_FALLBACKS = [
+  GUARDED_FALLBACK_RESPONSE,
+  OUTPUT_BLOCKED_FALLBACK_RESPONSE,
+  MULTIMODAL_FALLBACK_RESPONSE,
+];
 
 interface AIServiceDeps {
   multimodal?: Pick<MultimodalService, 'prepare'>;
@@ -67,10 +80,12 @@ interface AIServiceDeps {
 export class AIService {
   private readonly agentRegistry: AgentRegistry;
   private readonly orchestrator: AIOrchestrator;
+  private readonly traceRepository: AiTraceRepository;
   readonly toolRunner: ToolRunner;
 
   constructor(private readonly deps: AIServiceDeps) {
     this.agentRegistry = new AgentRegistry(deps.prisma);
+    this.traceRepository = new AiTraceRepository(deps.prisma);
 
     const guardrails: FsmGuardrails = { ...DEFAULT_FSM_GUARDRAILS, ...deps.guardrails };
 
@@ -87,7 +102,13 @@ export class AIService {
       realtimeNotifier: deps.realtimeNotifier,
     });
     const externalToolRunner = new ExternalToolRunner(new ToolPolicy());
-    const toolRunner = new ToolRunner(internalToolRunner, externalToolRunner, logger, undefined, deps.prisma);
+    const toolRunner = new ToolRunner(
+      internalToolRunner,
+      externalToolRunner,
+      logger,
+      undefined,
+      deps.prisma,
+    );
     this.toolRunner = toolRunner;
 
     this.orchestrator = new AIOrchestrator(
@@ -101,6 +122,7 @@ export class AIService {
         maxToolCalls: guardrails.maxToolCalls,
         duplicateToolLoopThreshold: guardrails.duplicateToolLoopThreshold,
       },
+      this.traceRepository,
     );
   }
 
@@ -119,6 +141,7 @@ export class AIService {
       conversationId: context.conversationId,
       limit: 20,
       excludeMessageIds: context.excludeMessageIds ?? [context.messageId],
+      excludeLegacyAiReplyBodies: LEGACY_AI_FALLBACKS,
     });
 
     const historyMessages: AIMessage[] = recentMessages.map((m) => ({
@@ -139,9 +162,10 @@ export class AIService {
       });
     }
 
+    const turn = resolveAiTurn(context);
     const run: OrchestratorResult =
       prepared?.status === 'fallback'
-        ? { handled: true, responseText: prepared.responseText }
+        ? { handled: true, responseText: prepared.responseText, excludeFromAiContext: true }
         : await this.orchestrator.run({
             context:
               prepared?.status === 'ready'
@@ -150,6 +174,7 @@ export class AIService {
             lineId: resolved.lineId,
             agent: resolved.agent,
             historyMessages,
+            turn: { ...turn, ...(await this.resolveTraceTicket(context, turn.inboundMessageIds)) },
             onChunk: this.deps.onStreamChunk
               ? async ({ runId, provider, model, chunk, iteration }) => {
                   try {
@@ -174,12 +199,10 @@ export class AIService {
     // cualquier señal efímera de realtime. Así, un fallo del transporte
     // (p. ej. Pub/Sub no disponible) nunca descarta la respuesta al ciudadano.
     let handled = false;
+    let replyPersisted = false;
     try {
-      if (run.handled && run.responseText) {
-        const idempotencyKey =
-          context.batchGeneration !== undefined
-            ? `ai:${context.conversationId}:batch:${context.batchGeneration}`
-            : `ai:${context.conversationId}:${context.messageId}`;
+      if (run.handled && run.responseText?.trim() && !context.abortSignal?.aborted) {
+        const idempotencyKey = turn.id;
 
         const aiAgentName = resolved.agent.name.trim();
         await this.persistOutboundReply(
@@ -190,34 +213,57 @@ export class AIService {
             source: 'ai',
             ...(run.runId ? { aiRunId: run.runId } : {}),
             ...(aiAgentName ? { aiAgentName } : {}),
+            ...(run.excludeFromAiContext ? { excludeFromAiContext: true } : {}),
           },
           context,
         );
+        replyPersisted = true;
 
-        await this.deps.outboxProcessor.enqueue(
-          context.phone,
-          {
-            messaging_product: 'whatsapp',
-            to: context.phone,
-            type: 'text',
-            text: { body: run.responseText },
-          },
-          idempotencyKey,
-          context.conversationId,
-          {
-            ...(context.lineExternalIdentifier
-              ? { lineExternalIdentifier: context.lineExternalIdentifier }
-              : {}),
-          },
-        );
+        try {
+          await this.deps.outboxProcessor.enqueue(
+            context.phone,
+            {
+              messaging_product: 'whatsapp',
+              to: context.phone,
+              type: 'text',
+              text: { body: run.responseText },
+            },
+            idempotencyKey,
+            context.conversationId,
+            {
+              ...(context.lineExternalIdentifier
+                ? { lineExternalIdentifier: context.lineExternalIdentifier }
+                : {}),
+            },
+          );
+        } finally {
+          // La fila de outbox puede existir aunque el despacho posterior falle.
+          await run.trace?.recordOutbound(context.conversationId, idempotencyKey);
+        }
 
         handled = true;
       }
     } finally {
-      await this.notifyStreamDone(context, run);
+      await this.notifyStreamDone(context, { runId: run.runId, handled: replyPersisted });
     }
 
     return { handled, runId: run.runId };
+  }
+
+  private async resolveTraceTicket(
+    context: AIExecutionContext,
+    inboundMessageIds: string[],
+  ): Promise<{ ticketId?: string }> {
+    try {
+      const ticketId = await this.traceRepository.resolveTurnTicket(
+        context.conversationId,
+        inboundMessageIds,
+      );
+      return ticketId ? { ticketId } : {};
+    } catch {
+      log('warn', 'ai.trace_ticket_lookup_failed', context.correlationId);
+      return {};
+    }
   }
 
   private async persistOutboundReply(
@@ -253,6 +299,7 @@ export class AIService {
             : await tx.ticket.findFirst({
                 where: { conversationId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
               });
+          execution.abortSignal?.throwIfAborted();
           const message = await this.deps.messageRepo.createInTransaction(tx, {
             conversationId,
             ticketId: active?.id,
@@ -317,6 +364,7 @@ export class AIService {
     }
 
     try {
+      execution.abortSignal?.throwIfAborted();
       await this.deps.messageRepo.create({
         conversationId,
         ...(ticketId ? { ticketId } : {}),

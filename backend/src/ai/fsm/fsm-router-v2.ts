@@ -32,6 +32,7 @@ import { ConversationFlowState } from '../../types/whatsapp.types';
 import { createStructuredLogger } from '../../utils/structured-logger';
 import { OwnershipLostError } from '../../utils/ownership-lost';
 import { AIService } from '../services/ai.service';
+import type { AiTraceRecorder } from '../tracing/ai-trace.recorder';
 import {
   buildBotBlockReason,
   DEFAULT_FSM_GUARDRAILS,
@@ -88,6 +89,29 @@ interface CachedConversationMeta {
   version: number;
   attendanceMode?: string | null;
   botEnabled?: boolean | null;
+  departmentSlug?: string;
+}
+
+export interface ToolTransitionObservation {
+  recorder: AiTraceRecorder;
+  iteration: number;
+  toolCallId: string;
+}
+
+interface ToolTransitionOptions {
+  departmentSlug?: string;
+  lockToken?: string;
+  observation?: ToolTransitionObservation;
+}
+
+function toStateSnapshot(meta: CachedConversationMeta | undefined) {
+  if (!meta) return undefined;
+  return {
+    flowState: meta.flowState,
+    attendanceMode: meta.attendanceMode ?? undefined,
+    botEnabled: meta.botEnabled ?? undefined,
+    departmentSlug: meta.departmentSlug,
+  };
 }
 
 // ─── FsmRouterV2 ──────────────────────────────────────────────────────────────
@@ -300,17 +324,72 @@ export class FsmRouterV2 {
     conversationId: string,
     toolKey: string,
     correlationId: string,
-    opts?: { departmentSlug?: string; lockToken?: string },
+    opts?: ToolTransitionOptions,
   ): Promise<ConversationFlowState | undefined> {
-    const meta = await this.readMeta(conversationId);
-    if (!meta) {
-      log('error', 'fsm_v2.tool_transition.no_meta', correlationId, {
+    const observation = opts?.observation;
+    const startedAt = observation ? new Date() : undefined;
+    let before: ReturnType<typeof toStateSnapshot> = undefined;
+    let effectiveState: ConversationFlowState | undefined;
+    let failed = false;
+    try {
+      const meta = await this.readMeta(conversationId);
+      if (!meta) {
+        log('error', 'fsm_v2.tool_transition.no_meta', correlationId, {
+          conversationId,
+          toolKey,
+        });
+        throw new Error(`No se encontró meta para conversación ${conversationId}`);
+      }
+
+      if (observation) before = toStateSnapshot(meta);
+      effectiveState = await this.applyToolTransition(
         conversationId,
         toolKey,
-      });
-      throw new Error(`No se encontró meta para conversación ${conversationId}`);
+        correlationId,
+        meta,
+        opts,
+      );
+      return effectiveState;
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      if (observation) {
+        const noOp =
+          !failed &&
+          (effectiveState === undefined ||
+            (toolKey !== 'assignDepartment' && effectiveState === before?.flowState));
+        const after = noOp ? before : before && (await this.readConfirmedState(conversationId));
+        const confirmed =
+          !failed &&
+          Boolean(
+            before &&
+            after &&
+            after.flowState === effectiveState &&
+            (before.flowState !== after.flowState ||
+              before.attendanceMode !== after.attendanceMode ||
+              before.botEnabled !== after.botEnabled ||
+              before.departmentSlug !== after.departmentSlug),
+          );
+        await observation.recorder.recordStateTransition({
+          name: toolKey,
+          status: failed ? 'error' : confirmed ? 'ok' : 'skipped',
+          toolCallId: observation.toolCallId,
+          iteration: observation.iteration,
+          startedAt,
+          metadata: { before, after, confirmed, source: toolKey },
+        });
+      }
     }
+  }
 
+  private async applyToolTransition(
+    conversationId: string,
+    toolKey: string,
+    correlationId: string,
+    meta: CachedConversationMeta,
+    opts?: ToolTransitionOptions,
+  ): Promise<ConversationFlowState | undefined> {
     const { flowState: currentState, version } = meta;
 
     // assignDepartment conserva semántica re-asignable (sin validación estricta de grafo):
@@ -536,7 +615,17 @@ export class FsmRouterV2 {
       version: ctx.meta.version,
       attendanceMode: ctx.attendanceMode,
       botEnabled: ctx.botEnabled,
+      departmentSlug: ctx.meta.departmentSlug ?? undefined,
     };
+  }
+
+  private async readConfirmedState(conversationId: string) {
+    try {
+      return toStateSnapshot(await this.readMeta(conversationId));
+    } catch {
+      // A diagnostic read must not change the result of the transition.
+      return undefined;
+    }
   }
 
   private async ensureMetaExists(conversationId: string): Promise<CachedConversationMeta> {

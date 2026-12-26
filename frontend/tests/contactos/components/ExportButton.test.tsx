@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { ExportButton } from '@/components/ciudadanos/ExportButton';
+import { ExportButton } from '@/components/contactos/ExportButton';
 
 describe('ExportButton', () => {
   it('exposes an accessible outline export button', () => {

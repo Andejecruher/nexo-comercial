@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { CitizenCrmPanel } from '@/components/ciudadanos/CitizenCrmPanel';
+import { CitizenCrmPanel } from '@/components/contactos/CitizenCrmPanel';
 import type { PanelUserDto } from '@/lib/shared/admin-users-api';
 import type { Citizen } from '@/lib/shared/citizens-api';
 

@@ -60,6 +60,12 @@ describe('ToolRunner — seguridad de escritura (B4-R4)', () => {
     await expect(runner.execute('run-3', call, [tool]))
       .rejects.toMatchObject({ code: 'TENANT_ACCESS_DENIED' });
     expect(external.execute).toHaveBeenCalledTimes(1);
+    expect(external.execute).toHaveBeenCalledWith(tool, call.input);
+    expect(logger.completeToolCall).toHaveBeenCalledWith(
+      'callId-1',
+      { rates: { MXN: 1900 } },
+      expect.any(Number),
+    );
   });
 
   it('marca incierto (UNCERTAIN_EXTERNAL_EFFECT) cuando una escritura falla por timeout/red', async () => {

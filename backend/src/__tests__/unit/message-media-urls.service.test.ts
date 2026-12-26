@@ -125,7 +125,9 @@ it('adds signed media to ticket history and prevents caching temporary credentia
   const repo = {
     listByTicket: jest.fn().mockResolvedValue({ items: [message('first')], hasNextPage: false }),
   };
-  const controller = new TicketsController({} as never, repo as never);
+  const controller = new TicketsController({} as never, repo as never, {} as never, {} as never, {
+    log: jest.fn(),
+  });
   const json = jest.fn();
   const setHeader = jest.fn();
   const next = jest.fn();

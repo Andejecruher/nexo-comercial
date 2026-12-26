@@ -31,91 +31,91 @@ export function AgentCard({
     PROVIDER_COLOR[agent.provider] ?? 'bg-muted text-muted-foreground border-border';
 
   return (
-    <div
-      className={`group relative flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm transition-all hover:shadow-md ${
-        agent.isActive ? 'border-border' : 'border-border/50 opacity-60'
-      }`}
-    >
-      {/* Top row */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+    <article className="flex min-w-0 flex-col rounded-xl border border-border bg-card shadow-sm transition-all hover:shadow-md">
+      <div className="flex flex-col gap-4 p-4">
+        <div className="flex min-h-11 items-center gap-3">
           <div
-            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${providerClass}`}
+            className={`flex size-10 shrink-0 items-center justify-center rounded-lg border ${providerClass}`}
           >
-            <Bot className="h-4 w-4" />
+            <Bot className="size-5" aria-hidden="true" />
           </div>
-          <div className="min-w-0">
-            <p className="text-sm font-semibold truncate">{agent.name}</p>
-            <code className="text-xs text-muted-foreground font-mono">{agent.slug}</code>
+          <div className="min-w-0 flex-1">
+            <h2 className="line-clamp-2 text-sm leading-snug font-semibold wrap-anywhere">
+              {agent.name}
+            </h2>
+            <code
+              className="mt-0.5 block truncate font-mono text-xs text-muted-foreground"
+              title={agent.slug}
+            >
+              {agent.slug}
+            </code>
           </div>
+          <Switch
+            checked={agent.isActive}
+            onCheckedChange={() => onToggle(agent)}
+            aria-label={agent.isActive ? 'Desactivar' : 'Activar'}
+            className="relative before:absolute before:inset-x-[-6px] before:inset-y-[-13px]"
+          />
         </div>
-        <Switch
-          checked={agent.isActive}
-          onCheckedChange={() => onToggle(agent)}
-          aria-label={agent.isActive ? 'Desactivar' : 'Activar'}
-          className="shrink-0"
-        />
+
+        {agent.description && (
+          <p className="line-clamp-2 text-sm leading-relaxed wrap-anywhere text-muted-foreground">
+            {agent.description}
+          </p>
+        )}
+
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+          <Badge variant="outline" className={providerClass}>
+            {agent.provider === 'openai' ? 'OpenAI' : 'Anthropic'}
+          </Badge>
+          <code className="min-w-0 font-mono text-xs leading-relaxed wrap-anywhere">
+            {agent.model}
+          </code>
+        </div>
+
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-relaxed text-muted-foreground tabular-nums empty:hidden">
+          {agent.temperature !== undefined && agent.temperature !== null && (
+            <span>T: {agent.temperature}</span>
+          )}
+          {agent.maxTokens !== undefined && agent.maxTokens !== null && (
+            <span>{agent.maxTokens} tok</span>
+          )}
+          {phoneLineCount > 0 && (
+            <span>
+              {phoneLineCount === 1 ? '1 línea asignada' : `${phoneLineCount} líneas asignadas`}
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Description */}
-      {agent.description && (
-        <p className="text-xs text-muted-foreground line-clamp-2">{agent.description}</p>
-      )}
-
-      {/* Model info */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="outline" className={`text-xs border ${providerClass}`}>
-          {agent.provider === 'openai' ? 'OpenAI' : 'Anthropic'}
-        </Badge>
-        <Badge variant="secondary" className="text-xs font-mono">
-          {agent.model}
-        </Badge>
-        {agent.temperature !== undefined && agent.temperature !== null && (
-          <Badge variant="outline" className="text-xs text-muted-foreground">
-            T: {agent.temperature}
-          </Badge>
-        )}
-        {agent.maxTokens !== undefined && agent.maxTokens !== null && (
-          <Badge variant="outline" className="text-xs text-muted-foreground">
-            {agent.maxTokens} tok
-          </Badge>
-        )}
-      </div>
-
-      {/* Counts */}
-      {phoneLineCount > 0 && (
-        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{phoneLineCount}</span> línea(s) asignada(s)
-        </div>
-      )}
-
-      {/* Actions */}
-      <div className="flex items-center gap-1 pt-1 border-t border-border/50">
-        <Link href={`/admin/ai/agents/${agent.id}`} className="flex-1">
-          <Button variant="ghost" size="sm" className="w-full justify-between text-xs h-7">
+      <div className="mt-auto flex flex-wrap items-center gap-x-2 border-t px-2 py-1">
+        <Button asChild variant="ghost" className="h-11 flex-1 justify-start">
+          <Link href={`/admin/ai/agents/${agent.id}`}>
             Ver detalle
-            <ChevronRight className="w-3 h-3" />
+            <ChevronRight className="size-4" aria-hidden="true" />
+          </Link>
+        </Button>
+        <div className="ml-auto flex items-center">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-11"
+            onClick={() => onEdit(agent)}
+            aria-label="Editar agente"
+          >
+            <Pencil className="size-4" aria-hidden="true" />
           </Button>
-        </Link>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 shrink-0"
-          onClick={() => onEdit(agent)}
-          aria-label="Editar agente"
-        >
-          <Pencil className="w-3.5 h-3.5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 shrink-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-          onClick={() => onDelete(agent)}
-          aria-label="Eliminar agente"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
+            onClick={() => onDelete(agent)}
+            aria-label="Eliminar agente"
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
       </div>
-    </div>
+    </article>
   );
 }

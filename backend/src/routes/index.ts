@@ -44,6 +44,7 @@ import {
   createPublicTenantsRouter,
   createTenantsRouter,
 } from './tenants.routes';
+import { AiTraceRepository } from '../repositories/ai-trace.repository';
 import { AuthorizationRepository } from '../repositories/authorization.repository';
 import { ConversationRepository } from '../repositories/conversation.repository';
 import { GeoRepository } from '../repositories/geo.repository';
@@ -305,7 +306,13 @@ export function registerRoutes(
     auditService,
     messageService,
   );
-  const ticketsController = new TicketsController(ticketService, messageRepo);
+  const ticketsController = new TicketsController(
+    ticketService,
+    messageRepo,
+    new AiTraceRepository(deps.prisma),
+    authorizationService,
+    auditService,
+  );
 
   // ── Rutas ──────────────────────────────────────────────────────────────────
 

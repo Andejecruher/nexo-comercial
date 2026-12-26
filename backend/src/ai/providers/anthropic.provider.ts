@@ -1,7 +1,16 @@
 import * as crypto from 'crypto';
 
 import { AIProviderInput, AIResponse, AIStreamChunk, AIToolCall } from '../core/types';
-import { BaseProvider } from './base.provider';
+import { BaseProvider, ProviderRequest } from './base.provider';
+
+type AnthropicConstructor = new (params: { apiKey: string }) => {
+  messages: {
+    create: (
+      payload: Record<string, unknown>,
+      requestOptions?: { signal: AbortSignal },
+    ) => ProviderRequest;
+  };
+};
 
 export class AnthropicProvider extends BaseProvider {
   private buildMessages(input: AIProviderInput): {
@@ -19,11 +28,16 @@ export class AnthropicProvider extends BaseProvider {
   private async consumeStream(
     stream: AsyncIterable<unknown>,
     onChunk?: (chunk: AIStreamChunk) => Promise<void> | void,
+    requestId?: string,
   ): Promise<AIResponse> {
     let text = '';
     let chunkCount = 0;
     let usage: AIResponse['usage'];
+    let reportedModel: string | undefined;
+    let finishReason: string | undefined;
 
+    const thinkingBlocks = new Map<number, string>();
+    const redactedThinkingBlocks = new Set<number>();
     const toolStates: Record<
       number,
       { id?: string; name?: string; inputJson: string; inputObject?: Record<string, unknown> }
@@ -36,17 +50,19 @@ export class AnthropicProvider extends BaseProvider {
 
       const root = event as Record<string, unknown>;
       chunkCount += 1;
+      usage = this.mergeUsage(root.usage, usage);
+      const type = root.type;
 
-      const eventUsage = this.normalizeUsage(root.usage);
-      if (eventUsage) {
-        usage = {
-          inputTokens: eventUsage.inputTokens ?? usage?.inputTokens,
-          outputTokens: eventUsage.outputTokens ?? usage?.outputTokens,
-          totalTokens: eventUsage.totalTokens ?? usage?.totalTokens,
-        };
+      if (type === 'message_start' && root.message && typeof root.message === 'object') {
+        const message = root.message as Record<string, unknown>;
+        reportedModel = this.nonEmptyString(message.model) ?? reportedModel;
+        usage = this.mergeUsage(message.usage, usage);
       }
 
-      const type = typeof root.type === 'string' ? root.type : '';
+      if (type === 'message_delta' && root.delta && typeof root.delta === 'object') {
+        const delta = root.delta as Record<string, unknown>;
+        finishReason = this.nonEmptyString(delta.stop_reason) ?? finishReason;
+      }
 
       if (type === 'content_block_start') {
         const index = typeof root.index === 'number' ? root.index : 0;
@@ -56,6 +72,13 @@ export class AnthropicProvider extends BaseProvider {
             : undefined;
         if (!block || typeof block.type !== 'string') {
           continue;
+        }
+
+        if (block.type === 'thinking' && typeof block.thinking === 'string') {
+          thinkingBlocks.set(index, block.thinking);
+        }
+        if (block.type === 'redacted_thinking') {
+          redactedThinkingBlocks.add(index);
         }
 
         if (block.type === 'tool_use') {
@@ -79,6 +102,14 @@ export class AnthropicProvider extends BaseProvider {
             : undefined;
         if (!delta || typeof delta.type !== 'string') {
           continue;
+        }
+
+        if (
+          delta.type === 'thinking_delta' &&
+          typeof delta.thinking === 'string' &&
+          !redactedThinkingBlocks.has(index)
+        ) {
+          thinkingBlocks.set(index, (thinkingBlocks.get(index) ?? '') + delta.thinking);
         }
 
         if (
@@ -110,7 +141,7 @@ export class AnthropicProvider extends BaseProvider {
     }
 
     const toolCalls: AIToolCall[] = Object.entries(toolStates)
-      .map(([index, value]) => {
+      .map(([index, value]): AIToolCall | undefined => {
         if (!value.name) {
           return undefined;
         }
@@ -118,19 +149,32 @@ export class AnthropicProvider extends BaseProvider {
           value.inputJson.length > 0
             ? this.parseToolInput(value.inputJson)
             : (value.inputObject ?? {});
+        const providerToolCallId = this.nonEmptyString(value.id);
 
         return {
           id: value.id ?? `anthropic-tool-${index}`,
+          ...(providerToolCallId ? { providerToolCallId } : {}),
           name: value.name,
           input: inputValue,
         };
       })
       .filter((value): value is AIToolCall => value !== undefined);
 
+    const reasoning = this.nonEmptyString(
+      [...thinkingBlocks.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, block]) => block)
+        .filter((block) => block.trim())
+        .join('\n'),
+    );
     return {
       text: text.trim(),
+      ...(reasoning !== undefined ? { reasoning } : {}),
       toolCalls,
-      usage,
+      usage: this.completeUsage(usage),
+      finishReason,
+      reportedModel,
+      requestId,
       raw: {
         streamed: true,
         chunkCount,
@@ -144,40 +188,24 @@ export class AnthropicProvider extends BaseProvider {
       return this.unavailable('ANTHROPIC_API_KEY is missing');
     }
 
-    let AnthropicConstructor:
-      | (new (params: { apiKey: string }) => {
-          messages: {
-            create: (
-              payload: Record<string, unknown>,
-              requestOptions?: { signal?: AbortSignal },
-            ) => Promise<unknown>;
-          };
-        })
-      | undefined;
+    let AnthropicClient: AnthropicConstructor | undefined;
 
     try {
       const moduleName = '@anthropic-ai/sdk';
       const mod = (await import(moduleName)) as { default?: unknown };
       if (typeof mod.default === 'function') {
-        AnthropicConstructor = mod.default as new (params: { apiKey: string }) => {
-          messages: {
-            create: (
-              payload: Record<string, unknown>,
-              requestOptions?: { signal?: AbortSignal },
-            ) => Promise<unknown>;
-          };
-        };
+        AnthropicClient = mod.default as AnthropicConstructor;
       }
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       return this.unavailable(`@anthropic-ai/sdk import failed: ${detail}`);
     }
 
-    if (!AnthropicConstructor) {
+    if (!AnthropicClient) {
       return this.unavailable('anthropic SDK export not available');
     }
 
-    const client = new AnthropicConstructor({ apiKey });
+    const client = new AnthropicClient({ apiKey });
     const { system, messages } = this.buildMessages(input);
 
     const payload: Record<string, unknown> = {
@@ -199,21 +227,23 @@ export class AnthropicProvider extends BaseProvider {
       payload.stream = true;
     }
 
-    const response = input.abortSignal
-      ? await client.messages.create(payload, { signal: input.abortSignal })
-      : await client.messages.create(payload);
+    const request = input.abortSignal
+      ? client.messages.create(payload, { signal: input.abortSignal })
+      : client.messages.create(payload);
+    const { data: response, requestId } = await this.resolveRequest(request, 'request-id');
 
     if (input.stream) {
       if (!this.isAsyncIterable(response)) {
         return this.unavailable('Anthropic stream mode is not available for this response');
       }
-      return this.consumeStream(response, input.onChunk);
+      return this.consumeStream(response, input.onChunk, requestId);
     }
 
     const root = response as Record<string, unknown>;
     const blocks = Array.isArray(root.content) ? root.content : [];
 
     const textParts: string[] = [];
+    const thinkingParts: string[] = [];
     const toolCalls = blocks
       .filter((block) => block && typeof block === 'object')
       .flatMap((block) => {
@@ -223,10 +253,17 @@ export class AnthropicProvider extends BaseProvider {
           return [];
         }
 
+        if (rec.type === 'thinking' && typeof rec.thinking === 'string' && rec.thinking.trim()) {
+          thinkingParts.push(rec.thinking);
+          return [];
+        }
+
         if (rec.type === 'tool_use' && typeof rec.name === 'string') {
+          const providerToolCallId = this.nonEmptyString(rec.id);
           return [
             {
               id: typeof rec.id === 'string' ? rec.id : crypto.randomUUID(),
+              ...(providerToolCallId ? { providerToolCallId } : {}),
               name: rec.name,
               input: this.parseToolInput(rec.input),
             },
@@ -236,10 +273,15 @@ export class AnthropicProvider extends BaseProvider {
         return [];
       });
 
+    const reasoning = this.nonEmptyString(thinkingParts.join('\n'));
     return {
       text: textParts.join('\n').trim(),
+      ...(reasoning !== undefined ? { reasoning } : {}),
       toolCalls,
-      usage: this.normalizeUsage(root.usage),
+      usage: this.completeUsage(this.mergeUsage(root.usage)),
+      finishReason: this.nonEmptyString(root.stop_reason),
+      reportedModel: this.nonEmptyString(root.model),
+      requestId,
       raw: root,
     };
   }

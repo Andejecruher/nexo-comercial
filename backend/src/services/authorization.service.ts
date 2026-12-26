@@ -1,4 +1,8 @@
+import { requireTenantId } from '../database/tenant-context';
 import type { PrismaService } from './prisma.service';
+
+export const TICKET_READ_PERMISSIONS = ['conversaciones.view', 'tickets.view'] as const;
+const TICKET_TRACE_PERMISSION = 'ai_traces.view';
 
 export type AuthenticatedUserProfile = {
   id: string;
@@ -75,5 +79,34 @@ export class AuthorizationService {
   async getUserPermissionSlugs(userId: string): Promise<string[]> {
     const profile = await this.getAuthenticatedUserProfile(userId);
     return profile?.permissions ?? [];
+  }
+
+  async canViewTicketAiTraces(userId: string): Promise<boolean> {
+    const tenantId = requireTenantId();
+    const roles = await this.prisma.userRole.findMany({
+      where: { userId, tenantId, user: { isActive: true } },
+      select: {
+        role: {
+          select: {
+            rolePermissions: {
+              where: {
+                permission: {
+                  isActive: true,
+                  slug: { in: [...TICKET_READ_PERMISSIONS, TICKET_TRACE_PERMISSION] },
+                },
+              },
+              select: { permission: { select: { slug: true } } },
+            },
+          },
+        },
+      },
+    });
+    const permissions = new Set(
+      roles.flatMap(({ role }) => role.rolePermissions.map(({ permission }) => permission.slug)),
+    );
+    return (
+      permissions.has(TICKET_TRACE_PERMISSION) &&
+      TICKET_READ_PERMISSIONS.some((permission) => permissions.has(permission))
+    );
   }
 }

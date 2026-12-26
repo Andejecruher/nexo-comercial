@@ -25,6 +25,30 @@ const addressFields = ['codigoPostal', 'estado', 'municipio', 'colonia'] as cons
 const selectClass =
   'border-input bg-background w-full min-w-0 min-h-11 rounded-md border px-3 text-base shadow-xs focus-visible:outline-2 focus-visible:outline-ring sm:text-sm';
 
+type CitizenCrmStageDraft = CitizenCrmStage | '';
+
+interface CitizenFormDraft {
+  name: string;
+  lastName: string;
+  phone: string;
+  email: string;
+  consentGiven: boolean;
+  crmStage: CitizenCrmStageDraft;
+  assignedUserId: string;
+  notes: string;
+  sourceChannel: CitizenSourceChannel;
+}
+
+function isCitizenCrmStage(value: string): value is CitizenCrmStage {
+  return CRM_STAGES.some((stage) => stage === value);
+}
+
+function crmStageFromCitizen(citizen?: Citizen): CitizenCrmStageDraft {
+  const match = CRM_STAGES.find((stage) => stage === citizen?.crmStage);
+  if (match) return match;
+  return citizen ? '' : 'lead';
+}
+
 function addressFromCitizen(citizen?: Citizen): GeoAddressValue {
   return {
     asentamientoId: citizen?.asentamientoId ?? null,
@@ -35,14 +59,14 @@ function addressFromCitizen(citizen?: Citizen): GeoAddressValue {
   };
 }
 
-function draftFromCitizen(citizen?: Citizen) {
+function draftFromCitizen(citizen?: Citizen): CitizenFormDraft {
   return {
     name: citizen?.name ?? '',
     lastName: citizen?.lastName ?? '',
     phone: citizen?.phone ?? '',
     email: citizen?.email ?? '',
     consentGiven: citizen?.consentGiven ?? false,
-    crmStage: CRM_STAGES.find((stage) => stage === citizen?.crmStage) ?? (citizen ? '' : 'lead'),
+    crmStage: crmStageFromCitizen(citizen),
     assignedUserId: citizen?.assignedUserId ?? '',
     notes: citizen?.notes ?? '',
     sourceChannel: 'manual' as CitizenSourceChannel,
@@ -235,7 +259,12 @@ export function CitizenForm({
           <select
             className={selectClass}
             value={draft.crmStage}
-            onChange={(event) => setField('crmStage', event.target.value as CitizenCrmStage)}
+            onChange={(event) => {
+              const nextStage = event.target.value;
+              if (nextStage === '' || isCitizenCrmStage(nextStage)) {
+                setField('crmStage', nextStage);
+              }
+            }}
           >
             <option value="" disabled>
               Sin etapa
