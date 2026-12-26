@@ -65,6 +65,7 @@ export interface TicketDto {
 /** Detalle de ticket: incluye la conversación subyacente para parches realtime. */
 export interface TicketDetailDto extends TicketDto {
   _rawDetail: ConversationDetailDto;
+  aiTraceTenantId?: string;
 }
 
 interface TicketApiDto {
@@ -89,6 +90,7 @@ interface TicketApiDto {
 
 interface TicketDetailApiDto extends TicketApiDto {
   conversation: ConversationDetailDto | null;
+  aiTraceTenantId?: string;
 }
 
 // ─── Mappers (respuesta de API → DTO de UI) ───────────────────────────────────
@@ -151,6 +153,7 @@ export function ticketDetailFromApi(dto: TicketDetailApiDto): TicketDetailDto {
   return {
     ...base,
     _rawDetail: dto.conversation ?? buildFallbackConversation(dto),
+    ...(dto.aiTraceTenantId ? { aiTraceTenantId: dto.aiTraceTenantId } : {}),
   };
 }
 
