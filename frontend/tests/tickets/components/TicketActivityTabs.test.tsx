@@ -38,6 +38,29 @@ describe('TicketActivityTabs', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it('keeps history and its scroll position when trace access is revoked and restored', () => {
+    get.mockImplementation(() => new Promise(() => {}));
+    const view = render(activity('demo'));
+    const history = screen.getByText('Historial del ticket');
+    history.scrollTop = 42;
+    selectTab('Trazas de IA');
+    const request = get.mock.calls[0]?.[1] as { signal: AbortSignal };
+
+    view.rerender(activity());
+    expect(screen.getByText('Historial del ticket')).toBe(history);
+    expect(history.scrollTop).toBe(42);
+    expect(history).toBeVisible();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument();
+    expect(request.signal.aborted).toBe(true);
+
+    view.rerender(activity('demo'));
+    expect(screen.getByRole('tab', { name: 'Mensajes', selected: true })).toBeVisible();
+    expect(screen.getByText('Historial del ticket')).toBe(history);
+    expect(history.scrollTop).toBe(42);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it('loads by ticket only after opening the tab and keeps earlier results when paginating', async () => {
     get
       .mockResolvedValueOnce({

@@ -130,3 +130,34 @@ it('advertises trace access only for the tenant that granted it', async () => {
     .expect(200);
   expect(detail.body.ticket.aiTraceTenantId).toBe(TEST_TENANT_ID);
 });
+
+it.each(['?limit=0', '?limit=1.5', '?cursor=invalid'])(
+  'rejects malformed or out-of-range pagination without reading data (%s)',
+  async (query) => {
+    const { app, listTicketRuns } = setup(['tickets.view', 'ai_traces.view']);
+    const result = await request(app)
+      .get(`${url}${query}`)
+      .set('x-test-user', 'user')
+      .expect('cache-control', 'private, no-store')
+      .expect(400);
+    expect(result.body.error).toBe('Datos inválidos');
+    expect(listTicketRuns).not.toHaveBeenCalled();
+  },
+);
+
+it('does not expose internal errors from the trace reader', async () => {
+  const { app, listTicketRuns } = setup(['tickets.view', 'ai_traces.view']);
+  const cursor = '550e8400-e29b-41d4-a716-446655440002';
+  listTicketRuns.mockRejectedValueOnce(new Error('internal fixture marker'));
+  const result = await request(app)
+    .get(`${url}?cursor=${cursor}`)
+    .set('x-test-user', 'user')
+    .expect('cache-control', 'private, no-store')
+    .expect(500);
+  expect(result.body).toEqual({
+    success: false,
+    error: 'Internal server error',
+    code: 'INTERNAL_ERROR',
+  });
+  expect(listTicketRuns).toHaveBeenCalledWith({ ticketId, cursor, limit: 10 });
+});
