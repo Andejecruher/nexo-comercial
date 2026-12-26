@@ -41,6 +41,11 @@ interface RunSummary {
   totalTokens?: number;
 }
 
+interface OutboundTraceLink {
+  outboundMessageId: string;
+  outboxEventId: string;
+}
+
 export class AiTraceRepository {
   constructor(
     private readonly prisma: Pick<
@@ -67,7 +72,11 @@ export class AiTraceRepository {
     await this.prisma.aiRun.update({ where: { id: runId, tenantId }, data: summary });
   }
 
-  async linkOutboundToRun(runId: string, conversationId: string, idempotencyKey: string) {
+  async linkOutboundToRun(
+    runId: string,
+    conversationId: string,
+    idempotencyKey: string,
+  ): Promise<OutboundTraceLink | undefined> {
     const tenantId = requireTenantId();
     const where = { tenantId_idempotencyKey: { tenantId, idempotencyKey }, conversationId };
     const [message, event] = await Promise.all([

@@ -1,7 +1,10 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { MessageDirection } from '@prisma/client';
 import type { AIExecutionContext } from '../../../ai/core/types';
+import type { OrchestratorResult } from '../../../ai/orchestrator/orchestrator';
 import { AIService } from '../../../ai/services/ai.service';
+import { AiTraceRecorder } from '../../../ai/tracing/ai-trace.recorder';
+import type { AiTraceRepository } from '../../../repositories/ai-trace.repository';
 
 function buildContext(): AIExecutionContext {
   return {
@@ -16,11 +19,9 @@ function buildContext(): AIExecutionContext {
 }
 
 function buildService(params: {
-  run: (input: { onChunk?: (payload: unknown) => Promise<void> | void }) => Promise<{
-    handled: boolean;
-    responseText?: string;
-    runId?: string;
-  }>;
+  run: (input: {
+    onChunk?: (payload: unknown) => Promise<void> | void;
+  }) => Promise<OrchestratorResult>;
   onStreamDone?: () => Promise<void>;
   onStreamChunk?: () => Promise<void>;
 }): {
@@ -62,6 +63,44 @@ function buildService(params: {
 }
 
 describe('AIService batch context contracts', () => {
+  it('links the durable outbound rows with the same turn key used for delivery', async () => {
+    const repo = {
+      createStep: jest.fn<AiTraceRepository['createStep']>().mockResolvedValue(undefined),
+      updateRunSummary: jest
+        .fn<AiTraceRepository['updateRunSummary']>()
+        .mockResolvedValue(undefined),
+      linkOutboundToRun: jest.fn<AiTraceRepository['linkOutboundToRun']>().mockResolvedValue({
+        outboundMessageId: 'message',
+        outboxEventId: 'event',
+      }),
+    };
+    const recorder = new AiTraceRecorder(repo, 'run', 'correlation', new Date());
+    const { service, enqueue } = buildService({
+      run: async () => ({ handled: true, responseText: 'Ok', runId: 'run', trace: recorder }),
+    });
+    enqueue.mockImplementation(async () => {
+      expect(repo.linkOutboundToRun).not.toHaveBeenCalled();
+    });
+    await expect(service.handleMessage({ ...buildContext(), batchGeneration: 7 })).resolves.toEqual(
+      { handled: true, runId: 'run' },
+    );
+    expect(repo.linkOutboundToRun).toHaveBeenCalledWith('run', 'conv-1', 'ai:conv-1:batch:7');
+    expect(repo.createStep).toHaveBeenCalledWith(
+      'run',
+      expect.objectContaining({
+        stepType: 'outbound',
+        metadata: { outboundMessageId: 'message', outboxEventId: 'event' },
+      }),
+    );
+    enqueue.mockImplementationOnce(async () => {
+      throw new Error('dispatch failed');
+    });
+    await expect(service.handleMessage({ ...buildContext(), batchGeneration: 8 })).rejects.toThrow(
+      'dispatch failed',
+    );
+    expect(repo.linkOutboundToRun).toHaveBeenLastCalledWith('run', 'conv-1', 'ai:conv-1:batch:8');
+  });
+
   it('passes excludeMessageIds to findRecentForAiContext in single-event path', async () => {
     const findRecent = jest.fn(async () => []);
     const enqueue = jest.fn(async () => undefined);

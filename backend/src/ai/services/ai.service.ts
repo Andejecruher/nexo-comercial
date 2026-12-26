@@ -8,6 +8,7 @@ import { serializeOutboxPayload } from '../../services/events/outbox-payload';
 import { PRISMA_INTERACTIVE_TRANSACTION_OPTIONS } from '../../database/transaction-options';
 import { requireTenantId } from '../../database/tenant-context';
 import { ConversationChannel, MessageDirection, MessageType } from '@prisma/client';
+import { AiTraceRepository } from '../../repositories/ai-trace.repository';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
 import { MessageRepository } from '../../repositories/message.repository';
@@ -18,7 +19,7 @@ import { TicketService } from '../../services/tickets/ticket.service';
 import { AIExecutionContext, AIMessage, AIStreamChunk } from '../core/types';
 import { DEFAULT_FSM_GUARDRAILS, FsmGuardrails } from '../fsm/fsm-guards';
 import { AILogger } from '../logging/ai.logger';
-import { AIOrchestrator, OrchestratorResult } from '../orchestrator/orchestrator';
+import { AIOrchestrator, OrchestratorResult, resolveAiTurn } from '../orchestrator/orchestrator';
 import { ProviderFactory } from '../providers/provider.factory';
 import { AgentRegistry } from '../registry/agent.registry';
 import { ToolRegistry } from '../registry/tool.registry';
@@ -87,7 +88,13 @@ export class AIService {
       realtimeNotifier: deps.realtimeNotifier,
     });
     const externalToolRunner = new ExternalToolRunner(new ToolPolicy());
-    const toolRunner = new ToolRunner(internalToolRunner, externalToolRunner, logger, undefined, deps.prisma);
+    const toolRunner = new ToolRunner(
+      internalToolRunner,
+      externalToolRunner,
+      logger,
+      undefined,
+      deps.prisma,
+    );
     this.toolRunner = toolRunner;
 
     this.orchestrator = new AIOrchestrator(
@@ -101,6 +108,7 @@ export class AIService {
         maxToolCalls: guardrails.maxToolCalls,
         duplicateToolLoopThreshold: guardrails.duplicateToolLoopThreshold,
       },
+      new AiTraceRepository(deps.prisma),
     );
   }
 
@@ -139,6 +147,7 @@ export class AIService {
       });
     }
 
+    const turn = resolveAiTurn(context);
     const run: OrchestratorResult =
       prepared?.status === 'fallback'
         ? { handled: true, responseText: prepared.responseText }
@@ -150,6 +159,7 @@ export class AIService {
             lineId: resolved.lineId,
             agent: resolved.agent,
             historyMessages,
+            turn,
             onChunk: this.deps.onStreamChunk
               ? async ({ runId, provider, model, chunk, iteration }) => {
                   try {
@@ -176,10 +186,7 @@ export class AIService {
     let handled = false;
     try {
       if (run.handled && run.responseText) {
-        const idempotencyKey =
-          context.batchGeneration !== undefined
-            ? `ai:${context.conversationId}:batch:${context.batchGeneration}`
-            : `ai:${context.conversationId}:${context.messageId}`;
+        const idempotencyKey = turn.id;
 
         const aiAgentName = resolved.agent.name.trim();
         await this.persistOutboundReply(
@@ -194,22 +201,27 @@ export class AIService {
           context,
         );
 
-        await this.deps.outboxProcessor.enqueue(
-          context.phone,
-          {
-            messaging_product: 'whatsapp',
-            to: context.phone,
-            type: 'text',
-            text: { body: run.responseText },
-          },
-          idempotencyKey,
-          context.conversationId,
-          {
-            ...(context.lineExternalIdentifier
-              ? { lineExternalIdentifier: context.lineExternalIdentifier }
-              : {}),
-          },
-        );
+        try {
+          await this.deps.outboxProcessor.enqueue(
+            context.phone,
+            {
+              messaging_product: 'whatsapp',
+              to: context.phone,
+              type: 'text',
+              text: { body: run.responseText },
+            },
+            idempotencyKey,
+            context.conversationId,
+            {
+              ...(context.lineExternalIdentifier
+                ? { lineExternalIdentifier: context.lineExternalIdentifier }
+                : {}),
+            },
+          );
+        } finally {
+          // La fila de outbox puede existir aunque el despacho posterior falle.
+          await run.trace?.recordOutbound(context.conversationId, idempotencyKey);
+        }
 
         handled = true;
       }

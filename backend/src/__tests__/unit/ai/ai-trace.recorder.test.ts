@@ -50,8 +50,17 @@ describe('AiTraceRecorder', () => {
       apiKey: 'key',
       headers: { customAuth: 'private' },
       promptSnapshot: 'prompt',
-      nested: [{ 'Set-Cookie': 'session', rawBody: 'raw', label: 'a'.repeat(700) }],
+      nested: [
+        {
+          'Set-Cookie': 'session',
+          rawBody: 'raw',
+          httpResponseBody: 'upstream',
+          clientSecret: 'private',
+          label: 'a'.repeat(700),
+        },
+      ],
       url: 'https://service.test/route?token=private',
+      description: 'Called https://service.test/route?token=private',
     };
     await recorder.recordRouting({ metadata });
     expect(repo.createStep.mock.calls[0]?.[1].metadata).toEqual({
