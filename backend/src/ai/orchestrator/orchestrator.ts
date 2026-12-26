@@ -3,6 +3,7 @@ import { STATE_LABELS } from '../../config/conversation-states';
 import { requireTenantId } from '../../database/tenant-context';
 import type { RunTerminationCode } from '../../repositories/ai-trace.repository';
 import { ConversationFlowState } from '../../types/whatsapp.types';
+import { NVIDIA_MODELS } from '../config/multimodal-prompts';
 import { renderPrompt } from '../core/agent';
 import { AIExecutionContext, AIMessage, AIResponse, AIStreamChunk } from '../core/types';
 import { buildFlowStatePromptInstruction, isAiBlocked } from '../fsm/fsm-guards';
@@ -67,6 +68,7 @@ export interface OrchestratorResult {
   trace?: AiTraceRecorder;
   /** Razón por la que el guardrail cortó el loop, si aplica */
   guardReason?: 'max_iterations' | 'max_tool_calls';
+  excludeFromAiContext?: boolean;
 }
 
 export interface OrchestratorLimits {
@@ -84,10 +86,10 @@ const DEFAULT_LIMITS: OrchestratorLimits = {
   duplicateToolLoopThreshold: 3,
 };
 
-const GUARDED_FALLBACK_RESPONSE =
+export const GUARDED_FALLBACK_RESPONSE =
   'Estoy procesando tu solicitud, pero me quedé sin contexto para completarla. ¿Podés repetir tu último dato en un solo mensaje para continuar?';
 
-const OUTPUT_BLOCKED_FALLBACK_RESPONSE =
+export const OUTPUT_BLOCKED_FALLBACK_RESPONSE =
   'Estoy teniendo un problema técnico para responder en este momento. Por favor, reformulá tu consulta municipal en un solo mensaje.';
 
 /** Loop ReAct con límites de iteraciones y tool calls configurables. */
@@ -166,6 +168,7 @@ export class AIOrchestrator {
     let guardReason: OrchestratorResult['guardReason'];
     let terminationCode: RunTerminationCode = 'error';
     let modelCompleted = false;
+    const nemotron = input.agent.provider === 'openai' && input.agent.model === NVIDIA_MODELS.chat;
     const toolLoopCounter = new Map<string, { toolName: string; count: number }>();
     // Estado terminal AI-bloqueado observado en el resultado de una transition-tool.
     // Una vez seteado, el modelo no debe invocar más tools sobre el estado terminal.
@@ -202,31 +205,48 @@ export class AIOrchestrator {
       };
 
       while (iterations < this.limits.maxIterations) {
+        input.context.abortSignal?.throwIfAborted();
         iterations += 1;
 
-        const provider = this.providerFactory.create(input.agent.provider);
+        // Post-transición a estado AI-bloqueado no se anuncian tools: el modelo
+        // sólo debe redactar su mensaje final (ambos providers toleran []).
+        const tools = terminalFlowState ? [] : allowedTools;
         const llmStartedAt = new Date();
-        const recordLlmCall = (response?: AIResponse) =>
-          trace?.recordLlmCall({
-            name: input.agent.provider,
-            iteration: iterations,
-            startedAt: llmStartedAt,
-            finishedAt: new Date(),
-            status: !response ? 'error' : response.providerUnavailable ? 'skipped' : 'ok',
-            metadata: {
-              provider: input.agent.provider,
-              requestedModel: input.agent.model,
-              reportedModel: response?.reportedModel,
-              requestId: response?.requestId,
-              inputTokens: response?.usage?.inputTokens,
-              outputTokens: response?.usage?.outputTokens,
-              totalTokens: response?.usage?.totalTokens,
-              finishReason: response?.finishReason,
-              toolCallsRequestedCount: response?.toolCalls.length,
+        const recordLlmCall = (response?: AIResponse, unusable = false) =>
+          trace?.recordLlmCall(
+            {
+              name: input.agent.provider,
+              iteration: iterations,
+              startedAt: llmStartedAt,
+              finishedAt: new Date(),
+              status:
+                !response || unusable ? 'error' : response.providerUnavailable ? 'skipped' : 'ok',
+              metadata: {
+                provider: input.agent.provider,
+                requestedModel: input.agent.model,
+                reportedModel: response?.reportedModel,
+                requestId: response?.requestId,
+                inputTokens: response?.usage?.inputTokens,
+                outputTokens: response?.usage?.outputTokens,
+                totalTokens: response?.usage?.totalTokens,
+                finishReason: response?.finishReason,
+                toolCallsRequestedCount: response?.toolCalls.length,
+              },
             },
-          });
+            () => ({
+              messages,
+              tools,
+              reasoning: response?.reasoning,
+              assistantText:
+                response && !evaluateOutputGuardrail(response.text).blocked
+                  ? response.text
+                  : undefined,
+              toolCalls: response?.toolCalls,
+            }),
+          );
         let response: AIResponse;
         try {
+          const provider = this.providerFactory.create(input.agent.provider);
           response = await provider.generate({
             model: input.agent.model,
             temperature: input.agent.temperature,
@@ -265,15 +285,22 @@ export class AIOrchestrator {
                 }
               : undefined,
             messages,
-            // Post-transición a estado AI-bloqueado no se anuncian tools: el modelo
-            // sólo debe redactar su mensaje final (ambos providers toleran []).
-            tools: terminalFlowState ? [] : allowedTools,
+            tools,
           });
         } catch (error) {
-          await recordLlmCall();
+          void recordLlmCall();
           throw error;
         }
-        await recordLlmCall(response);
+        const hasText = Boolean(nemotron ? response.text.trim() : response.text);
+        const hasCalls = response.toolCalls.length > 0;
+        const unusable =
+          nemotron &&
+          !response.providerUnavailable &&
+          ((!hasText && !hasCalls) ||
+            response.finishReason === 'length' ||
+            response.finishReason === 'content_filter');
+        void recordLlmCall(response, unusable);
+        input.context.abortSignal?.throwIfAborted();
 
         if (response.providerUnavailable) {
           const reason = response.raw.reason;
@@ -282,17 +309,25 @@ export class AIOrchestrator {
           return { handled: false, runId, ...(trace ? { trace } : {}) };
         }
 
-        if (response.text) {
-          finalText = response.text;
-          messages.push({ role: 'assistant', content: response.text });
+        if (unusable) throw new Error('Unusable AI completion');
+
+        if (hasText) finalText = response.text;
+        if (hasText || (nemotron && hasCalls)) {
+          messages.push({
+            role: 'assistant',
+            content: response.text,
+            ...(nemotron && hasCalls ? { toolCalls: response.toolCalls } : {}),
+          });
         }
 
-        if (response.toolCalls.length === 0) {
+        if (!hasCalls) {
           modelCompleted = true;
           break;
         }
 
+        let terminalNotice: AIMessage | undefined;
         for (const [position, call] of response.toolCalls.entries()) {
+          input.context.abortSignal?.throwIfAborted();
           // Skip gracioso post-transición terminal: si la conversación quedó en un
           // estado AI-bloqueado, cualquier tool adicional es inválida (incidente:
           // una transición re-invocada sobre CLOSED). No se ejecuta, no cuenta
@@ -388,12 +423,15 @@ export class AIOrchestrator {
               : undefined;
           if (resultFlowState && isAiBlocked(resultFlowState) && terminalFlowState === undefined) {
             terminalFlowState = resultFlowState;
-            messages.push({
+            const notice: AIMessage = {
               role: 'user',
               content: `[SISTEMA] La conversación pasó al estado "${STATE_LABELS[terminalFlowState]}" (${terminalFlowState}). Ya no podés invocar herramientas. Escribí únicamente tu mensaje final al ciudadano (breve y cordial) y terminá tu turno.`,
-            });
+            };
+            if (nemotron) terminalNotice = notice;
+            else messages.push(notice);
           }
         }
+        if (terminalNotice) messages.push(terminalNotice);
 
         if (guardReason === 'max_tool_calls') {
           console.warn(
@@ -413,8 +451,8 @@ export class AIOrchestrator {
         }
       }
 
-      // Verificar si se cortó por maxIterations (llegó al límite sin break por texto)
-      if (!guardReason && iterations >= this.limits.maxIterations) {
+      input.context.abortSignal?.throwIfAborted();
+      if (!guardReason && !modelCompleted && iterations >= this.limits.maxIterations) {
         guardReason = 'max_iterations';
         console.warn(
           JSON.stringify({
@@ -504,6 +542,7 @@ export class AIOrchestrator {
         responseText: finalText.trim() || undefined,
         runId,
         guardReason,
+        ...(guardReason || outputGuardrail.blocked ? { excludeFromAiContext: true } : {}),
         ...(trace ? { trace } : {}),
       };
     } catch (error) {

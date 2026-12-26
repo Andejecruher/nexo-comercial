@@ -36,6 +36,8 @@ export class AnthropicProvider extends BaseProvider {
     let reportedModel: string | undefined;
     let finishReason: string | undefined;
 
+    const thinkingBlocks = new Map<number, string>();
+    const redactedThinkingBlocks = new Set<number>();
     const toolStates: Record<
       number,
       { id?: string; name?: string; inputJson: string; inputObject?: Record<string, unknown> }
@@ -72,6 +74,13 @@ export class AnthropicProvider extends BaseProvider {
           continue;
         }
 
+        if (block.type === 'thinking' && typeof block.thinking === 'string') {
+          thinkingBlocks.set(index, block.thinking);
+        }
+        if (block.type === 'redacted_thinking') {
+          redactedThinkingBlocks.add(index);
+        }
+
         if (block.type === 'tool_use') {
           toolStates[index] = {
             id: typeof block.id === 'string' ? block.id : undefined,
@@ -93,6 +102,14 @@ export class AnthropicProvider extends BaseProvider {
             : undefined;
         if (!delta || typeof delta.type !== 'string') {
           continue;
+        }
+
+        if (
+          delta.type === 'thinking_delta' &&
+          typeof delta.thinking === 'string' &&
+          !redactedThinkingBlocks.has(index)
+        ) {
+          thinkingBlocks.set(index, (thinkingBlocks.get(index) ?? '') + delta.thinking);
         }
 
         if (
@@ -143,8 +160,16 @@ export class AnthropicProvider extends BaseProvider {
       })
       .filter((value): value is AIToolCall => value !== undefined);
 
+    const reasoning = this.nonEmptyString(
+      [...thinkingBlocks.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, block]) => block)
+        .filter((block) => block.trim())
+        .join('\n'),
+    );
     return {
       text: text.trim(),
+      ...(reasoning !== undefined ? { reasoning } : {}),
       toolCalls,
       usage: this.completeUsage(usage),
       finishReason,
@@ -218,12 +243,18 @@ export class AnthropicProvider extends BaseProvider {
     const blocks = Array.isArray(root.content) ? root.content : [];
 
     const textParts: string[] = [];
+    const thinkingParts: string[] = [];
     const toolCalls = blocks
       .filter((block) => block && typeof block === 'object')
       .flatMap((block) => {
         const rec = block as Record<string, unknown>;
         if (rec.type === 'text' && typeof rec.text === 'string') {
           textParts.push(rec.text);
+          return [];
+        }
+
+        if (rec.type === 'thinking' && typeof rec.thinking === 'string' && rec.thinking.trim()) {
+          thinkingParts.push(rec.thinking);
           return [];
         }
 
@@ -242,8 +273,10 @@ export class AnthropicProvider extends BaseProvider {
         return [];
       });
 
+    const reasoning = this.nonEmptyString(thinkingParts.join('\n'));
     return {
       text: textParts.join('\n').trim(),
+      ...(reasoning !== undefined ? { reasoning } : {}),
       toolCalls,
       usage: this.completeUsage(this.mergeUsage(root.usage)),
       finishReason: this.nonEmptyString(root.stop_reason),

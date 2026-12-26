@@ -34,7 +34,12 @@ export function createTicketsRouter(controller: TicketsController, prisma: Prism
     controller.getTicketMessages,
   );
 
-  router.get('/:ticketId/ai-traces', controller.getAiTraces);
+  router.get(
+    '/:ticketId/ai-traces',
+    requireAnyPermission(prisma, [...TICKET_READ_PERMISSIONS]),
+    paginate(),
+    controller.getAiTraces,
+  );
 
   /* eslint-enable @typescript-eslint/no-misused-promises */
 

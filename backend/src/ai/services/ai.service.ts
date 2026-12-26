@@ -16,10 +16,17 @@ import { AuditService } from '../../services/audit.service';
 import { OutboxProcessorService } from '../../services/events/outbox-processor.service';
 import { PrismaService } from '../../services/prisma.service';
 import { TicketService } from '../../services/tickets/ticket.service';
+import { MULTIMODAL_FALLBACK_RESPONSE } from '../config/multimodal-prompts';
 import { AIExecutionContext, AIMessage, AIStreamChunk } from '../core/types';
 import { DEFAULT_FSM_GUARDRAILS, FsmGuardrails } from '../fsm/fsm-guards';
 import { AILogger } from '../logging/ai.logger';
-import { AIOrchestrator, OrchestratorResult, resolveAiTurn } from '../orchestrator/orchestrator';
+import {
+  AIOrchestrator,
+  GUARDED_FALLBACK_RESPONSE,
+  OrchestratorResult,
+  OUTPUT_BLOCKED_FALLBACK_RESPONSE,
+  resolveAiTurn,
+} from '../orchestrator/orchestrator';
 import { ProviderFactory } from '../providers/provider.factory';
 import { AgentRegistry } from '../registry/agent.registry';
 import { ToolRegistry } from '../registry/tool.registry';
@@ -32,6 +39,11 @@ import { createStructuredLogger } from '../../utils/structured-logger';
 import { MultimodalService } from './multimodal.service';
 
 const log = createStructuredLogger('AIService');
+const LEGACY_AI_FALLBACKS = [
+  GUARDED_FALLBACK_RESPONSE,
+  OUTPUT_BLOCKED_FALLBACK_RESPONSE,
+  MULTIMODAL_FALLBACK_RESPONSE,
+];
 
 interface AIServiceDeps {
   multimodal?: Pick<MultimodalService, 'prepare'>;
@@ -129,6 +141,7 @@ export class AIService {
       conversationId: context.conversationId,
       limit: 20,
       excludeMessageIds: context.excludeMessageIds ?? [context.messageId],
+      excludeLegacyAiReplyBodies: LEGACY_AI_FALLBACKS,
     });
 
     const historyMessages: AIMessage[] = recentMessages.map((m) => ({
@@ -152,7 +165,7 @@ export class AIService {
     const turn = resolveAiTurn(context);
     const run: OrchestratorResult =
       prepared?.status === 'fallback'
-        ? { handled: true, responseText: prepared.responseText }
+        ? { handled: true, responseText: prepared.responseText, excludeFromAiContext: true }
         : await this.orchestrator.run({
             context:
               prepared?.status === 'ready'
@@ -186,8 +199,9 @@ export class AIService {
     // cualquier señal efímera de realtime. Así, un fallo del transporte
     // (p. ej. Pub/Sub no disponible) nunca descarta la respuesta al ciudadano.
     let handled = false;
+    let replyPersisted = false;
     try {
-      if (run.handled && run.responseText) {
+      if (run.handled && run.responseText?.trim() && !context.abortSignal?.aborted) {
         const idempotencyKey = turn.id;
 
         const aiAgentName = resolved.agent.name.trim();
@@ -199,9 +213,11 @@ export class AIService {
             source: 'ai',
             ...(run.runId ? { aiRunId: run.runId } : {}),
             ...(aiAgentName ? { aiAgentName } : {}),
+            ...(run.excludeFromAiContext ? { excludeFromAiContext: true } : {}),
           },
           context,
         );
+        replyPersisted = true;
 
         try {
           await this.deps.outboxProcessor.enqueue(
@@ -228,7 +244,7 @@ export class AIService {
         handled = true;
       }
     } finally {
-      await this.notifyStreamDone(context, run);
+      await this.notifyStreamDone(context, { runId: run.runId, handled: replyPersisted });
     }
 
     return { handled, runId: run.runId };
@@ -283,6 +299,7 @@ export class AIService {
             : await tx.ticket.findFirst({
                 where: { conversationId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
               });
+          execution.abortSignal?.throwIfAborted();
           const message = await this.deps.messageRepo.createInTransaction(tx, {
             conversationId,
             ticketId: active?.id,
@@ -347,6 +364,7 @@ export class AIService {
     }
 
     try {
+      execution.abortSignal?.throwIfAborted();
       await this.deps.messageRepo.create({
         conversationId,
         ...(ticketId ? { ticketId } : {}),

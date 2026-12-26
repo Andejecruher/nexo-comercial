@@ -24,6 +24,7 @@ export interface AIMessage {
   content: string;
   name?: string;
   toolCallId?: string;
+  toolCalls?: AIToolCall[];
 }
 
 export interface AIToolDefinition {
@@ -68,6 +69,8 @@ export interface AIStreamChunk {
 
 export interface AIResponse {
   text: string;
+  /** Razonamiento explícito del proveedor, reservado para la traza interna. */
+  reasoning?: string;
   toolCalls: AIToolCall[];
   raw: Record<string, unknown>;
   usage?: AIUsage;

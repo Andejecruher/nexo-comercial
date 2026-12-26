@@ -3,6 +3,7 @@ import { z, ZodError } from 'zod';
 import type { AiTraceRepository } from '../repositories/ai-trace.repository';
 import { MessageRepository, serializeMessageForJson } from '../repositories/message.repository';
 import type { TicketWithRelations } from '../repositories/ticket.repository';
+import type { AuditService } from '../services/audit.service';
 import type { AuthorizationService } from '../services/authorization.service';
 import { TicketService } from '../services/tickets/ticket.service';
 import { withSignedMediaUrls } from '../services/media/message-media-urls.service';
@@ -89,6 +90,7 @@ export class TicketsController {
     private readonly messageRepo: MessageRepository,
     private readonly aiTraces: Pick<AiTraceRepository, 'listTicketRuns'>,
     private readonly authorization: Pick<AuthorizationService, 'canViewTicketAiTraces'>,
+    private readonly audit: Pick<AuditService, 'log'>,
   ) {}
 
   list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -236,6 +238,14 @@ export class TicketsController {
         res.status(404).json({ error: 'Ticket no encontrado' });
         return;
       }
+      await this.audit.log({
+        tenantId: req.tenantId,
+        actorId: req.user.id,
+        action: 'ticket.ai_traces.view',
+        targetType: 'ticket',
+        targetId: ticketId,
+        metadata: { runCount: result.items.length },
+      });
       res.json(result);
     } catch (err) {
       if (err instanceof ZodError) {
@@ -252,7 +262,16 @@ export class TicketsController {
       return (await this.authorization.canViewTicketAiTraces(req.user.id))
         ? req.tenantId
         : undefined;
-    } catch {
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          level: 'warn',
+          service: 'TicketsController',
+          event: 'ticket.ai_traces.resolve_access_failed',
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
       // Si falla este chequeo, se mantiene accesible el detalle sin habilitar las trazas.
       return undefined;
     }

@@ -311,6 +311,7 @@ export function registerRoutes(
     messageRepo,
     new AiTraceRepository(deps.prisma),
     authorizationService,
+    auditService,
   );
 
   // ── Rutas ──────────────────────────────────────────────────────────────────

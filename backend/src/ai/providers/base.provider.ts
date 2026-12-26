@@ -6,7 +6,7 @@ export type ProviderRequest = Promise<unknown> & {
   withResponse?: () => Promise<{
     data: unknown;
     request_id?: unknown;
-    response?: { headers: Pick<Headers, 'get'> };
+    response?: { headers: Pick<Headers, 'get'>; status?: number };
   }>;
 };
 
@@ -20,13 +20,14 @@ export abstract class BaseProvider implements AIProvider {
   protected async resolveRequest(
     request: ProviderRequest,
     requestIdHeader: string,
-  ): Promise<{ data: unknown; requestId?: string }> {
+  ): Promise<{ data: unknown; requestId?: string; httpStatus?: number }> {
     const result = request.withResponse ? await request.withResponse() : undefined;
     const data = result ? result.data : await request;
     const sdkRequestId =
       data && typeof data === 'object' && '_request_id' in data ? data._request_id : undefined;
     return {
       data,
+      httpStatus: result?.response?.status,
       requestId:
         this.nonEmptyString(result?.request_id) ??
         this.nonEmptyString(result?.response?.headers.get(requestIdHeader)) ??

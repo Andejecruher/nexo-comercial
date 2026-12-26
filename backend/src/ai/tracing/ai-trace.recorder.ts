@@ -5,7 +5,8 @@ import type {
   TraceStepWrite,
 } from '../../repositories/ai-trace.repository';
 import { createStructuredLogger } from '../../utils/structured-logger';
-import type { AIUsage } from '../core/types';
+import type { AIMessage, AIToolCall, AIToolDefinition, AIUsage } from '../core/types';
+import { redactTraceText } from './trace-redaction';
 
 const log = createStructuredLogger('AiTraceRecorder');
 const OMITTED_KEYS = new Set([
@@ -47,6 +48,7 @@ const OMITTED_KEYS = new Set([
 ]);
 const MAX_STRING_LENGTH = 500;
 const MAX_METADATA_ENTRIES = 100;
+const MAX_METADATA_BYTES = 16_384;
 const UNSAFE_STRING = /https?:\/\/\S*[?#]|\bBearer\s+\S+/i;
 
 function sanitizeMetadata(metadata: Record<string, unknown> = {}): Prisma.InputJsonObject {
@@ -95,15 +97,168 @@ type StepInput = Omit<
 
 type LlmStep = StepInput & { metadata: Record<string, unknown> & AIUsage };
 
+interface LlmCapture {
+  messages: readonly AIMessage[];
+  tools: readonly Pick<AIToolDefinition, 'name'>[];
+  reasoning?: string;
+  assistantText?: string;
+  toolCalls?: readonly Pick<AIToolCall, 'id' | 'name'>[];
+}
+
+interface LlmCaptureSnapshot {
+  messages: readonly Pick<AIMessage, 'role' | 'content' | 'toolCallId' | 'name'>[];
+  tools: readonly string[];
+  reasoning?: string;
+  assistantText?: string;
+  toolCalls: readonly Pick<AIToolCall, 'id' | 'name'>[];
+}
+
+type TraceRecorderRepository = Pick<
+  AiTraceRepository,
+  'createStep' | 'updateRunSummary' | 'linkOutboundToRun'
+> &
+  Partial<Pick<AiTraceRepository, 'readRunLineSecrets'>>;
+
+const jsonBytes = (value: Prisma.InputJsonValue | null): number =>
+  Buffer.byteLength(JSON.stringify(value), 'utf8');
+
+function boundedMetadata(metadata: Prisma.InputJsonObject, availableBytes: number) {
+  const entries: [string, Prisma.InputJsonValue][] = [];
+  let remaining = availableBytes - 2;
+  for (const [key, value] of Object.entries(metadata)) {
+    if (value === undefined || value === null) continue;
+    const bytes = jsonBytes(key) + 1 + jsonBytes(value) + (entries.length ? 1 : 0);
+    if (bytes <= remaining) {
+      entries.push([key, value]);
+      remaining -= bytes;
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+function fitTraceText(safe: string, maxJsonBytes: number): string {
+  if (jsonBytes(safe) <= maxJsonBytes) return safe;
+  const suffix = '… [Truncado]';
+  let remaining = maxJsonBytes - jsonBytes(suffix);
+  if (remaining < 0) return '';
+  let result = '';
+  for (const character of safe) {
+    remaining -= jsonBytes(character) - 2;
+    if (remaining < 0) break;
+    result += character;
+  }
+  return result + suffix;
+}
+
+function snapshotMessageText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts: string[] = [];
+  for (const part of content.slice(0, MAX_METADATA_ENTRIES)) {
+    if (!part || typeof part !== 'object') continue;
+    const { type, text } = part as Record<string, unknown>;
+    if (
+      (type === 'text' || type === 'input_text' || type === 'output_text') &&
+      typeof text === 'string'
+    ) {
+      parts.push(text);
+    } else if (type === 'image' || type === 'image_url' || type === 'input_image') {
+      parts.push('[imagen]');
+    } else if (type === 'audio' || type === 'input_audio' || type === 'audio_url') {
+      parts.push('[audio]');
+    } else if (type === 'video' || type === 'video_url' || type === 'input_video') {
+      parts.push('[video]');
+    } else if (type === 'file' || type === 'input_file' || type === 'document') {
+      parts.push('[archivo]');
+    }
+  }
+  return parts.join('\n');
+}
+
+function snapshotLlmCapture(capture: LlmCapture): LlmCaptureSnapshot {
+  return {
+    messages: capture.messages.slice(0, MAX_METADATA_ENTRIES).map((message) => ({
+      role: message.role,
+      content: message.role === 'system' ? '' : snapshotMessageText(message.content),
+      toolCallId: message.toolCallId,
+      name: message.name,
+    })),
+    tools: capture.tools.slice(0, MAX_METADATA_ENTRIES).map(({ name }) => name),
+    reasoning: capture.reasoning,
+    assistantText: capture.assistantText,
+    toolCalls:
+      capture.toolCalls?.slice(0, MAX_METADATA_ENTRIES).map(({ id, name }) => ({ id, name })) ?? [],
+  };
+}
+
+function llmMetadata(
+  telemetry: Prisma.InputJsonObject,
+  capture: LlmCaptureSnapshot,
+  secrets: readonly string[],
+): Prisma.InputJsonObject {
+  const emptyDetail = {
+    messagesSent: [],
+    toolsOffered: [],
+    reasoning: null,
+    assistantText: null,
+    toolCallsRequested: [],
+  };
+  const detailBytes = jsonBytes(emptyDetail);
+  const legacy = boundedMetadata(telemetry, MAX_METADATA_BYTES - detailBytes + 1);
+  let remaining = MAX_METADATA_BYTES - jsonBytes(legacy) - detailBytes + 1;
+  const addText = (value: string | undefined) => {
+    const limit = Math.min(3072, remaining + jsonBytes(null));
+    if (!value?.trim() || limit < 8) return null;
+    const safe = fitTraceText(redactTraceText(value, limit, secrets), limit);
+    if (!safe) return null;
+    remaining -= jsonBytes(safe) - jsonBytes(null);
+    return safe;
+  };
+  const addList = <T>(
+    source: readonly T[],
+    maxBytes: number,
+    summarize: (value: T) => Prisma.InputJsonValue,
+  ) => {
+    const output: Prisma.InputJsonValue[] = [];
+    let budget = Math.min(maxBytes, remaining);
+    for (const value of source) {
+      if (budget <= 0 || output.length === MAX_METADATA_ENTRIES) break;
+      const entry = summarize(value);
+      const bytes = jsonBytes(entry) + (output.length ? 1 : 0);
+      if (bytes > budget) break;
+      output.push(entry);
+      remaining -= bytes;
+      budget -= bytes;
+    }
+    return output;
+  };
+  return {
+    ...legacy,
+    reasoning: addText(capture.reasoning),
+    assistantText: addText(capture.assistantText),
+    toolsOffered: addList(capture.tools, 1536, (tool) => redactTraceText(tool, 128, secrets)),
+    toolCallsRequested: addList(capture.toolCalls, 2048, (call) => ({
+      id: redactTraceText(call.id, 128, secrets),
+      name: redactTraceText(call.name, 128, secrets),
+    })),
+    messagesSent: addList(capture.messages, 8192, (message) => ({
+      role: message.role,
+      contentPreview: redactTraceText(message.content, 1024, secrets),
+      ...(message.toolCallId
+        ? { toolCallId: redactTraceText(message.toolCallId, 128, secrets) }
+        : {}),
+      ...(message.name ? { toolName: redactTraceText(message.name, 128, secrets) } : {}),
+    })),
+  };
+}
+
 export class AiTraceRecorder {
   private sequenceOrder = 0;
   private readonly usage: AIUsage = {};
+  private lineSecrets?: Promise<readonly string[] | undefined>;
 
   constructor(
-    private readonly repo: Pick<
-      AiTraceRepository,
-      'createStep' | 'updateRunSummary' | 'linkOutboundToRun'
-    >,
+    private readonly repo: TraceRecorderRepository,
     private readonly runId: string,
     private readonly correlationId: string,
     private readonly startedAt: Date,
@@ -113,19 +268,24 @@ export class AiTraceRecorder {
     return this.record('routing', step);
   }
 
-  recordLlmCall(step: LlmStep): Promise<void> {
-    return this.record('llm_call', step, () => {
-      const { inputTokens, outputTokens, totalTokens } = step.metadata;
-      this.addTokens('inputTokens', inputTokens);
-      this.addTokens('outputTokens', outputTokens);
-      this.addTokens(
-        'totalTokens',
-        totalTokens ??
-          (inputTokens !== undefined && outputTokens !== undefined
-            ? inputTokens + outputTokens
-            : undefined),
-      );
-    });
+  recordLlmCall(step: LlmStep, capture?: () => LlmCapture): Promise<void> {
+    return this.record(
+      'llm_call',
+      step,
+      () => {
+        const { inputTokens, outputTokens, totalTokens } = step.metadata;
+        this.addTokens('inputTokens', inputTokens);
+        this.addTokens('outputTokens', outputTokens);
+        this.addTokens(
+          'totalTokens',
+          totalTokens ??
+            (inputTokens !== undefined && outputTokens !== undefined
+              ? inputTokens + outputTokens
+              : undefined),
+        );
+      },
+      capture,
+    );
   }
 
   recordToolCall(step: StepInput): Promise<void> {
@@ -174,10 +334,20 @@ export class AiTraceRecorder {
     }
   }
 
+  private async readLineSecrets(): Promise<readonly string[] | undefined> {
+    try {
+      return await this.repo.readRunLineSecrets?.(this.runId);
+    } catch {
+      this.warn('read_run_line_secrets');
+      return undefined;
+    }
+  }
+
   private record(
     stepType: TraceStepWrite['stepType'],
     step: StepInput,
     beforeWrite?: () => void,
+    llmCapture?: () => LlmCapture,
   ): Promise<void> {
     const sequenceOrder = ++this.sequenceOrder;
     return this.attempt(stepType, async () => {
@@ -189,6 +359,10 @@ export class AiTraceRecorder {
         startedAt = new Date(),
         finishedAt = new Date(),
       } = step;
+      const safeMetadata = sanitizeMetadata(metadata);
+      // El orquestador puede modificar el historial en cuanto retorna esta llamada.
+      const capture = llmCapture && snapshotLlmCapture(llmCapture());
+      const secrets = capture && (await (this.lineSecrets ??= this.readLineSecrets()));
       await this.repo.createStep(this.runId, {
         sequenceOrder,
         stepType,
@@ -203,7 +377,10 @@ export class AiTraceRecorder {
         startedAt,
         finishedAt,
         durationMs: step.durationMs ?? Math.max(0, finishedAt.getTime() - startedAt.getTime()),
-        metadata: sanitizeMetadata(metadata),
+        metadata:
+          capture && secrets
+            ? llmMetadata(safeMetadata, capture, secrets)
+            : boundedMetadata(safeMetadata, MAX_METADATA_BYTES),
       });
     });
   }
