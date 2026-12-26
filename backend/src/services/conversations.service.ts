@@ -622,8 +622,27 @@ export class ConversationsService {
       throw AppError.conflict(`El departamento "${department.name}" está inactivo`);
     }
 
+    // Criterio unificado si la fuente lo expone (excepciones + schedule estructurado).
+    if (this.departmentHoursSource.availability) {
+      try {
+        const availability = await this.departmentHoursSource.availability(
+          departmentSlug,
+          this.now().toISOString(),
+        );
+        if (!availability.isAvailable) {
+          throw AppError.conflict(
+            `El departamento "${department.name}" está fuera de horario de atención`,
+          );
+        }
+        return;
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        // Fail-open ante errores de lookup.
+        return;
+      }
+    }
+
     const schedule = parseServiceSchedule(department.serviceSchedule);
-    // Zona del tenant activo por encima de la embebida en el schedule histórico.
     const tenantTz = this.departmentHoursSource.findTenantTimezone
       ? await resolveTenantTimeZone(this.departmentHoursSource, this.fallbackTz)
       : undefined;

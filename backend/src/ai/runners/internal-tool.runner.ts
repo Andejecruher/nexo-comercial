@@ -15,6 +15,7 @@ import { RealtimeNotifier } from '../../services/realtime/realtime-notifier.serv
  *  3. Registrarla en `toolMap` con su `key`.
  */
 import { DepartmentRepository } from '../../repositories';
+import { DepartmentsService } from '../../services/departments.service';
 import { CatalogRepository } from '../../repositories/catalog.repository';
 import { CitizenRepository } from '../../repositories/citizen.repository';
 import { ConversationRepository } from '../../repositories/conversation.repository';
@@ -61,6 +62,13 @@ export class InternalToolRunner {
     const tagContactTool = new TagContactTool(deps.prisma, deps.auditService);
     const closeTicketTool = new CloseTicketTool(deps.ticketService);
     const departmentRepo = new DepartmentRepository(deps.prisma);
+    const departmentsService = new DepartmentsService(departmentRepo);
+    const departmentHoursSource = {
+      findHoursBySlug: (slug: string) => departmentRepo.findHoursBySlug(slug),
+      listActiveForResolution: () => departmentRepo.listActiveForResolution(),
+      findTenantTimezone: () => departmentRepo.findTenantTimezone(),
+      availability: (slug: string, at: string) => departmentsService.availability(slug, at),
+    };
     const geoRepo = new GeoRepository(deps.prisma);
     const validateNeighborhoodTool = new ValidateNeighborhoodTool(geoRepo);
     const upsertContactProfileTool = new UpsertContactProfileTool(deps.citizenRepo, geoRepo);
@@ -76,7 +84,7 @@ export class InternalToolRunner {
     const searchCatalogTool = new SearchCatalogTool(catalogRepo);
     const createLeadTool = new CreateLeadTool(leadRepo, catalogRepo, departmentRepo);
 
-    const assignDepartmentV2Tool = new AssignDepartmentV2Tool(deps.ticketService, departmentRepo);
+    const assignDepartmentV2Tool = new AssignDepartmentV2Tool(deps.ticketService, departmentHoursSource);
 
     const escalateToHumanTool = new EscalateToHumanTool(deps.prisma, deps.ticketService);
 

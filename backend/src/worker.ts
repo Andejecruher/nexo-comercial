@@ -13,6 +13,7 @@ import { ConversationsService } from './services/conversations.service';
 import { MessageService } from './services/message.service';
 import { MessageRepository } from './repositories/message.repository';
 import { DepartmentRepository } from './repositories/department.repository';
+import { DepartmentsService } from './services/departments.service';
 import { TicketService } from './services/tickets/ticket.service';
 import { ConversationStateMachine } from './services/orchestrator/conversation-state-machine';
 import { CampaignWorkerService } from './services/campaigns/campaign-worker.service';
@@ -175,7 +176,16 @@ async function startWorker(): Promise<void> {
       prisma,
       bulkTickets,
       bulkMessageRepo,
-      new DepartmentRepository(prisma),
+      (() => {
+          const repo = new DepartmentRepository(prisma);
+          const service = new DepartmentsService(repo);
+          return {
+            findHoursBySlug: (slug: string) => repo.findHoursBySlug(slug),
+            listActiveForResolution: () => repo.listActiveForResolution(),
+            findTenantTimezone: () => repo.findTenantTimezone(),
+            availability: (slug: string, at: string) => service.availability(slug, at),
+          };
+        })(),
     ),
     new MessageService(
       bulkMessageRepo,

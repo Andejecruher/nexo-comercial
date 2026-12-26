@@ -49,12 +49,23 @@ type DepartmentHoursRow = {
   serviceSchedule: unknown;
 };
 
+/** Resultado mínimo de disponibilidad compartido con DepartmentsService. */
+export interface DepartmentAvailabilityLike {
+  isAvailable: boolean;
+  reason: string;
+  effectiveSchedule: Array<{ startTime: string; endTime: string }>;
+  currentInterval: { startTime: string; endTime: string } | null;
+  nextAvailableAt?: string | null;
+}
+
 /** Fuente de horario de departamento (subset usado por la tool). */
 export interface DepartmentHoursSource {
   findHoursBySlug(slug: string): Promise<DepartmentHoursRow | null>;
   listActiveForResolution(): Promise<DepartmentSlugCandidate[]>;
   /** Opcional en implementaciones legacy/tests: zona IANA del tenant activo. */
   findTenantTimezone?: TenantTimezoneSource['findTenantTimezone'];
+  /** Opcional: criterio unificado (excepciones + schedule estructurado). */
+  availability?: (slug: string, at: string) => Promise<DepartmentAvailabilityLike>;
 }
 
 /** Resultado cuando el departamento está fuera de horario (no se transfiere). */
@@ -65,6 +76,7 @@ export type AssignDepartmentClosedOutput = {
   departmentName?: string;
   reason: 'OUTSIDE_SERVICE_HOURS' | 'DEPARTMENT_INACTIVE';
   serviceHours?: string;
+  nextAvailableAt?: string | null;
   aiActive: true;
 };
 
@@ -272,9 +284,44 @@ export class AssignDepartmentV2Tool {
       };
     }
 
+    // Criterio unificado (excepciones + schedule estructurado) si la fuente lo
+    // expone. Mantiene coherencia con el panel admin y el contexto inyectado.
+    if (this.hoursSource?.availability) {
+      try {
+        const availability = await this.hoursSource.availability(
+          departmentSlug,
+          this.now().toISOString(),
+        );
+        if (availability.isAvailable) return undefined;
+        const reason =
+          availability.reason === 'DEPARTMENT_INACTIVE'
+            ? 'DEPARTMENT_INACTIVE'
+            : 'OUTSIDE_SERVICE_HOURS';
+        return {
+          conversationId,
+          assigned: false,
+          departmentSlug,
+          departmentName: department.name,
+          reason,
+          ...(department.serviceHours ? { serviceHours: department.serviceHours } : {}),
+          ...(availability.nextAvailableAt
+            ? { nextAvailableAt: availability.nextAvailableAt }
+            : {}),
+          aiActive: true,
+        };
+      } catch (err: unknown) {
+        log('warn', 'fsm_v2.assign_department.availability_failed', {
+          conversationId,
+          departmentSlug,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        // Fail-open: no bloquear la transferencia si no se pudo verificar.
+        return undefined;
+      }
+    }
+
+    // Fallback legacy (serviceSchedule JSON + isOpenAt).
     const schedule = parseServiceSchedule(department.serviceSchedule);
-    // La zona del tenant activo manda sobre la embebida en el JSON histórico
-    // del horario; sin tenant válido se conserva la del schedule/fallback.
     const tenantTz = this.hoursSource?.findTenantTimezone
       ? await resolveTenantTimeZone(this.hoursSource, this.fallbackTz)
       : undefined;

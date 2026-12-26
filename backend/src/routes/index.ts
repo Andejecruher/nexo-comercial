@@ -292,6 +292,12 @@ export function registerRoutes(
   const messagesController = new MessagesController(outboxProcessor, messageService);
   const handoverController = new HandoverController(stateMachine, conversationRepo);
 
+  const departmentHoursSource = {
+    findHoursBySlug: (slug: string) => departmentRepository.findHoursBySlug(slug),
+    listActiveForResolution: () => departmentRepository.listActiveForResolution(),
+    findTenantTimezone: () => departmentRepository.findTenantTimezone(),
+    availability: (slug: string, at: string) => departmentsService.availability(slug, at),
+  };
   const conversationsService = new ConversationsService(
     conversationRepo,
     stateMachine,
@@ -299,7 +305,7 @@ export function registerRoutes(
     deps.prisma,
     ticketService,
     messageRepo,
-    departmentRepository,
+    departmentHoursSource,
   );
   const conversationsController = new ConversationsController(
     conversationsService,
