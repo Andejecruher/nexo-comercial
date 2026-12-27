@@ -7,6 +7,14 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum PermissionScope {
+  PLATFORM
+  TENANT
+  BOTH
+
+  @@map("permission_scope")
+}
+
 enum SourceChannel {
   whatsapp
   web
@@ -148,6 +156,8 @@ model User {
 
   memberships TenantMembership[]
 
+  platformRoles PlatformUserRole[]
+
   @@index([email])
   @@map("users")
 }
@@ -253,17 +263,22 @@ model PasswordReset {
 
 model Role {
   id          String   @id @default(uuid()) @db.Uuid
-  name        String   @unique @db.VarChar(50)
-  slug        String   @unique @db.VarChar(80)
+  name        String   @db.VarChar(50)
+  slug        String   @db.VarChar(80)
   description String?  @db.VarChar(255)
+  tenantId    String?  @map("tenant_id") @db.Uuid
+  isSystem    Boolean  @default(false) @map("is_system")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   userRoles       UserRole[]
   rolePermissions RolePermission[]
-
   tenantMemberships TenantMembership[]
+  platformUserRoles PlatformUserRole[]
 
+  @@index([tenantId])
   @@index([name])
   @@index([slug])
   @@map("roles")
@@ -275,10 +290,11 @@ model Permission {
   slug        String   @unique @db.VarChar(120)
   module      String   @db.VarChar(80)
   description String?  @db.VarChar(255)
-  isActive    Boolean  @default(true) @map("is_active")
-  isSystem    Boolean  @default(false) @map("is_system")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  isActive    Boolean         @default(true) @map("is_active")
+  isSystem    Boolean         @default(false) @map("is_system")
+  scope       PermissionScope @default(TENANT) @map("scope")
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   rolePermissions RolePermission[]
 
@@ -286,6 +302,7 @@ model Permission {
   @@index([slug])
   @@index([isActive])
   @@index([isSystem])
+  @@index([scope])
   @@map("permissions")
 }
 
@@ -2187,6 +2204,7 @@ model Tenant {
   owner        User?           @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   memberships           TenantMembership[]
+  roles                 Role[]
   communicationLines    CommunicationLine[]
   departments           Department[]
   tags                  Tag[]
@@ -2262,6 +2280,21 @@ model TenantMembership {
   @@index([tenantId])
   @@index([roleId])
   @@map("tenant_memberships")
+}
+
+model PlatformUserRole {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId], map: "uq_platform_user_roles_user_role")
+  @@index([userId])
+  @@index([roleId])
+  @@map("platform_user_roles")
 }
 
 model TenantBranding {

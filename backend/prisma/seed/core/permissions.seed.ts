@@ -23,6 +23,8 @@ export type PermissionAction =
   | 'deactivate'
   | 'test';
 
+import type { PermissionScope } from '@prisma/client';
+
 export interface PermissionDef {
   /** Nombre legible del permiso. */
   readonly name: string;
@@ -32,6 +34,8 @@ export interface PermissionDef {
   readonly module: string;
   /** Descripción funcional del permiso. */
   readonly description: string;
+  /** Scope del permiso: PLATFORM, TENANT o BOTH. */
+  readonly scope: PermissionScope;
 }
 
 export interface PermissionModule {
@@ -80,6 +84,7 @@ function defineModule(
   module: string,
   label: string,
   actions: readonly PermissionAction[],
+  scope: PermissionScope | Partial<Record<PermissionAction, PermissionScope>> = 'TENANT',
 ): PermissionModule {
   return {
     group,
@@ -91,6 +96,7 @@ function defineModule(
       name: `${ACTION_LABELS[action]} ${label}`,
       module,
       description: `${ACTION_DESCRIPTIONS[action]} registros del módulo ${label}.`,
+      scope: (typeof scope === 'string' ? scope : (scope[action] ?? 'TENANT')) as PermissionScope,
     })),
   };
 }
@@ -148,7 +154,7 @@ export const MODULE_PERMISSIONS: readonly PermissionModule[] = [
   defineModule('configuracion', 'ai', 'canales e IA', ['view', 'create', 'update', 'delete']),
   defineModule('configuracion', 'ai_traces', 'trazas de IA', ['view']),
   defineModule('configuracion', 'analytics', 'analítica transversal', ['view']),
-  defineModule('configuracion', 'roles', 'roles', ['view', 'create', 'update', 'delete', 'assign']),
+  defineModule('configuracion', 'roles', 'roles', ['view', 'create', 'update', 'delete', 'assign'], 'BOTH' as PermissionScope),
   defineModule('configuracion', 'permissions', 'permisos', [
     'view',
     'create',
@@ -156,7 +162,7 @@ export const MODULE_PERMISSIONS: readonly PermissionModule[] = [
     'delete',
     'manage',
     'deactivate',
-  ]),
+  ], { view: 'BOTH', manage: 'BOTH', create: 'PLATFORM', update: 'PLATFORM', delete: 'PLATFORM', deactivate: 'PLATFORM' }),
   defineModule('configuracion', 'email-diagnostics', 'email diagnostics', [
     'view',
     'create',
@@ -215,6 +221,7 @@ export async function seedPermissions(prisma: SeedPrisma): Promise<void> {
           description: permission.description,
           isActive: true,
           isSystem: true,
+          scope: permission.scope,
         },
         create: {
           name: permission.name,
@@ -223,6 +230,7 @@ export async function seedPermissions(prisma: SeedPrisma): Promise<void> {
           description: permission.description,
           isActive: true,
           isSystem: true,
+          scope: permission.scope,
         },
       }),
     ),
