@@ -32,6 +32,11 @@ export function requireRole(allowedRoles: PanelRole[]): RequestHandler {
       return;
     }
 
+    if (req.user.isPlatformAdmin === true) {
+      next();
+      return;
+    }
+
     const hasAccess = req.user.roles.some((role) => allowedRoles.includes(role));
 
     if (!hasAccess) {

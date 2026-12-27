@@ -11,6 +11,7 @@ import { JwtPayload as JwtLibPayload } from 'jsonwebtoken';
 /** Roles válidos del panel. Agregar aquí si se necesitan más. */
 export const PANEL_ROLES = [
   'SUPER_ADMIN',
+  'TENANT_ADMIN',
   'COORDINADOR',
   'CAPTURISTA',
   'OPERADOR_CHAT',
@@ -36,6 +37,8 @@ export interface AccessTokenPayload extends JwtLibPayload {
   roles: PanelRole[];
   /** Tenant activo opcional (claim de contexto multi-tenant) */
   tenantId?: string;
+  /** Indica si el usuario es administrador de plataforma (super_admin global) */
+  isPlatformAdmin?: boolean;
   /** Tipo de token — para distinguir access vs refresh */
   type: 'access';
 }
@@ -79,6 +82,8 @@ export interface AuthenticatedUser {
   scope?: ScopeContext;
   /** Tenant opcional transportado en el access token (claim) */
   tenantId?: string;
+  /** Indica si el usuario es administrador de plataforma (super_admin global) */
+  isPlatformAdmin?: boolean;
 }
 
 declare global {

@@ -9,6 +9,7 @@ import { ForbiddenError, UnauthorizedError } from '../utils/app-error';
  */
 export const PANEL_ACCESS_ROLES: ReadonlySet<PanelRole> = new Set<PanelRole>([
   'SUPER_ADMIN',
+  'TENANT_ADMIN',
   'COORDINADOR',
   'CAPTURISTA',
   'OPERADOR_CHAT',
@@ -27,6 +28,10 @@ export function requirePanelRole(): RequestHandler {
   return (req: Request, _res: Response, next: NextFunction): void => {
     if (!req.user) {
       next(new UnauthorizedError('Authentication required'));
+      return;
+    }
+    if (req.user.isPlatformAdmin === true) {
+      next();
       return;
     }
     if (!hasPanelAccess(req.user.roles)) {

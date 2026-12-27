@@ -23,6 +23,11 @@ export function checkRole(allowedRoles: PanelRole[]) {
       return;
     }
 
+    if (req.user.isPlatformAdmin === true) {
+      next();
+      return;
+    }
+
     const userRoles = req.user.roles;
     const hasAccess = userRoles.some((role) => allowedRoles.includes(role));
 

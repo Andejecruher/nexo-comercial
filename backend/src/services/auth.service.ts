@@ -16,6 +16,7 @@
  */
 import { z } from 'zod';
 import { env } from '../config/env.config';
+import { runAsSystem } from '../database/tenant-context';
 import type { AuthenticatedUser, PanelRole, ScopeContext } from '../types/auth.types';
 import { AppError } from '../utils/app-error';
 import { hasPermission } from '../utils/authorization.util';
@@ -109,12 +110,27 @@ export class AuthService {
     // Login exitoso — limpiar contadores
     await this.lockout.clearFailures(normalizedEmail);
 
-    const roles = extractRoles(user.userRoles);
+    const memberships = await runAsSystem(() =>
+      this.prisma.tenantMembership.findMany({
+        where: { userId: user.id, status: 'active' },
+        select: { tenantId: true },
+        take: 2,
+      }),
+    );
+    const resolvedTenantId = memberships.length === 1 ? memberships[0]!.tenantId : undefined;
+    const tenantUserRoles = resolvedTenantId
+      ? user.userRoles.filter((ur) => ur.tenantId === resolvedTenantId)
+      : user.userRoles;
+    const roles = extractRoles(tenantUserRoles);
+    const platformAdmin = await this.isPlatformAdmin(user.id);
+    if (platformAdmin && !roles.includes('SUPER_ADMIN')) {
+      roles.push('SUPER_ADMIN');
+    }
 
     let permissions: string[] | undefined;
     let permissionsByModule: Record<string, string[]> | undefined;
     if (this.authorization) {
-      const profile = await this.authorization.getAuthenticatedUserProfile(user.id);
+      const profile = await this.authorization.getAuthenticatedUserProfile(user.id, resolvedTenantId);
       if (profile) {
         permissions = profile.permissions;
         permissionsByModule = profile.permissionsByModule;
@@ -133,6 +149,8 @@ export class AuthService {
       permissions,
       permissionsByModule,
       scope,
+      isPlatformAdmin: platformAdmin,
+      ...(resolvedTenantId ? { tenantId: resolvedTenantId } : {}),
     };
 
     const tokens = await this._issueTokens(authUser, deviceId);
@@ -300,12 +318,29 @@ export class AuthService {
     // 5. Rotar tokens — consumir sesión anterior (single-use), emitir nueva
     await this.prisma.refreshSession.delete({ where: { id: session.id } });
 
-    const roles = extractRoles(user.userRoles);
+    const memberships = await runAsSystem(() =>
+      this.prisma.tenantMembership.findMany({
+        where: { userId: user.id, status: 'active' },
+        select: { tenantId: true },
+        take: 2,
+      }),
+    );
+    const resolvedTenantId = memberships.length === 1 ? memberships[0]!.tenantId : undefined;
+    const tenantUserRoles = resolvedTenantId
+      ? user.userRoles.filter((ur) => ur.tenantId === resolvedTenantId)
+      : user.userRoles;
+    const roles = extractRoles(tenantUserRoles);
+    const platformAdmin = await this.isPlatformAdmin(user.id);
+    if (platformAdmin && !roles.includes('SUPER_ADMIN')) {
+      roles.push('SUPER_ADMIN');
+    }
     const authUser: AuthenticatedUser = {
       id: user.id,
       email: user.email,
       fullName: user.fullName ?? null,
       roles,
+      isPlatformAdmin: platformAdmin,
+      ...(resolvedTenantId ? { tenantId: resolvedTenantId } : {}),
     };
 
     return this._issueTokens(authUser, tokenDeviceId);
@@ -325,15 +360,19 @@ export class AuthService {
         ? await this.scopeService.resolveScope(profile.id)
         : undefined;
 
+      const platformAdmin = await this.isPlatformAdmin(profile.id);
+      const roles = profile.roles.map((role) => role.name as PanelRole);
+      if (platformAdmin && !roles.includes('SUPER_ADMIN')) roles.push('SUPER_ADMIN');
       return {
         id: profile.id,
         email: profile.email,
         fullName: profile.fullName,
-        roles: profile.roles.map((role) => role.name as PanelRole),
+        roles,
         isActive: profile.isActive,
         permissions: profile.permissions,
         permissionsByModule: profile.permissionsByModule,
         scope,
+        isPlatformAdmin: platformAdmin,
       };
     }
 
@@ -343,6 +382,10 @@ export class AuthService {
       throw AppError.unauthorized('Usuario no disponible');
     }
 
+    const platformAdmin = await this.isPlatformAdmin(user.id);
+    const roles = extractRoles(user.userRoles);
+    if (platformAdmin && !roles.includes('SUPER_ADMIN')) roles.push('SUPER_ADMIN');
+
     const scope: ScopeContext | undefined = this.scopeService
       ? await this.scopeService.resolveScope(user.id)
       : undefined;
@@ -351,8 +394,9 @@ export class AuthService {
       id: user.id,
       email: user.email,
       fullName: user.fullName ?? null,
-      roles: extractRoles(user.userRoles),
+      roles,
       scope,
+      isPlatformAdmin: platformAdmin,
     };
   }
 
@@ -432,6 +476,13 @@ export class AuthService {
   }
 
   // ── Privados ────────────────────────────────────────────────────────────────
+
+  private async isPlatformAdmin(userId: string): Promise<boolean> {
+    const count = await this.prisma.platformUserRole.count({
+      where: { userId, role: { tenantId: null, slug: 'super-admin' } },
+    });
+    return count > 0;
+  }
 
   /**
    * Emite un nuevo par de tokens y persiste la sesión en PostgreSQL.

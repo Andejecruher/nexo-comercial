@@ -1,4 +1,4 @@
-import { requireTenantId } from '../database/tenant-context';
+import { getCurrentTenantId, requireTenantId } from '../database/tenant-context';
 import type { PrismaService } from './prisma.service';
 
 export const TICKET_READ_PERMISSIONS = ['conversaciones.view', 'tickets.view'] as const;
@@ -17,7 +17,12 @@ export type AuthenticatedUserProfile = {
 export class AuthorizationService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getAuthenticatedUserProfile(userId: string): Promise<AuthenticatedUserProfile | null> {
+  async getAuthenticatedUserProfile(
+    userId: string,
+    tenantId?: string | null,
+  ): Promise<AuthenticatedUserProfile | null> {
+    const resolvedTenantId = tenantId ?? getCurrentTenantId() ?? null;
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -27,6 +32,7 @@ export class AuthorizationService {
         isActive: true,
         userRoles: {
           select: {
+            tenantId: true,
             role: {
               select: {
                 id: true,
@@ -45,19 +51,52 @@ export class AuthorizationService {
 
     if (!user || !user.isActive) return null;
 
-    const roles = user.userRoles.map(({ role }) => ({
-      id: role.id,
-      name: role.name,
-      slug: role.slug,
-    }));
-    const permissionEntries = user.userRoles.flatMap(({ role }) =>
-      role.rolePermissions.map(({ permission }) => permission),
-    );
-    const permissions = Array.from(
-      new Set(permissionEntries.map((permission) => permission.slug)),
-    ).sort();
-    const permissionsByModule: Record<string, string[]> = {};
+    // Plataforma?
+    const platformAdminCount = await this.prisma.platformUserRole.count({
+      where: { userId, role: { tenantId: null, slug: 'super-admin' } },
+    });
+    const isPlatformAdmin = platformAdminCount > 0;
 
+    // Filtrar roles por tenant activo (fail-closed si no hay tenant y no es plataforma)
+    let filteredUserRoles = user.userRoles;
+    if (resolvedTenantId) {
+      filteredUserRoles = user.userRoles.filter((ur) => ur.tenantId === resolvedTenantId);
+    } else if (!isPlatformAdmin) {
+      filteredUserRoles = [];
+    }
+
+    // Si es platform admin sin tenant, agregar roles de plataforma
+    let platformRoles: Array<{ role: { id: string; name: string; slug: string; rolePermissions: Array<{ permission: { slug: string; module: string } }> } }> = [];
+    if (isPlatformAdmin && !resolvedTenantId) {
+      const prs = await this.prisma.platformUserRole.findMany({
+        where: { userId },
+        select: {
+          role: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              rolePermissions: {
+                where: { permission: { isActive: true } },
+                select: { permission: { select: { slug: true, module: true } } },
+              },
+            },
+          },
+        },
+      });
+      platformRoles = prs as typeof platformRoles;
+    }
+
+    const roles = [
+      ...filteredUserRoles.map(({ role }) => ({ id: role.id, name: role.name, slug: role.slug })),
+      ...platformRoles.map(({ role }) => ({ id: role.id, name: role.name, slug: role.slug })),
+    ];
+    const permissionEntries = [
+      ...filteredUserRoles.flatMap(({ role }) => role.rolePermissions.map(({ permission }) => permission)),
+      ...platformRoles.flatMap(({ role }) => role.rolePermissions.map(({ permission }) => permission)),
+    ];
+    const permissions = Array.from(new Set(permissionEntries.map((p) => p.slug))).sort();
+    const permissionsByModule: Record<string, string[]> = {};
     for (const permission of permissions) {
       const [module, action] = permission.split('.');
       if (!module || !action) continue;
@@ -76,8 +115,8 @@ export class AuthorizationService {
     };
   }
 
-  async getUserPermissionSlugs(userId: string): Promise<string[]> {
-    const profile = await this.getAuthenticatedUserProfile(userId);
+  async getUserPermissionSlugs(userId: string, tenantId?: string | null): Promise<string[]> {
+    const profile = await this.getAuthenticatedUserProfile(userId, tenantId);
     return profile?.permissions ?? [];
   }
 

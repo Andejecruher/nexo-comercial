@@ -44,6 +44,7 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction):
       fullName: decoded.fullName,
       roles: decoded.roles,
       ...(decoded.tenantId ? { tenantId: decoded.tenantId } : {}),
+      ...(decoded.isPlatformAdmin ? { isPlatformAdmin: true } : {}),
     };
 
     req.user = user;

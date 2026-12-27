@@ -20,7 +20,13 @@ export function requirePermissions(
           return;
         }
 
-        const userPermissions = await authorization.getUserPermissionSlugs(req.user.id);
+        if (req.user.isPlatformAdmin === true) {
+          req.user.permissions = req.user.permissions ?? [];
+          next();
+          return;
+        }
+
+        const userPermissions = await authorization.getUserPermissionSlugs(req.user.id, req.tenantId);
         req.user.permissions = userPermissions;
         const allowed =
           mode === 'any'
@@ -44,3 +50,17 @@ export const requireAnyPermission = (
   prisma: PrismaService,
   permissions: string[],
 ): RequestHandler => requirePermissions(prisma, permissions, 'any');
+
+export function requirePlatformAdmin(): RequestHandler {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      next(new UnauthorizedError('Authentication required'));
+      return;
+    }
+    if (req.user.isPlatformAdmin !== true) {
+      next(new ForbiddenError('Access denied. Platform admin required.'));
+      return;
+    }
+    next();
+  };
+}

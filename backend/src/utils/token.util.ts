@@ -34,6 +34,7 @@ export function signAccessToken(user: AuthenticatedUser): string {
     roles: user.roles,
     type: 'access',
     ...(user.tenantId ? { tenantId: user.tenantId } : {}),
+    ...(user.isPlatformAdmin ? { isPlatformAdmin: true } : {}),
   };
 
   const accessToken = sign(payload, env.JWT_SECRET, {

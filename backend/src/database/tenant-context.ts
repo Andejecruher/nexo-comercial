@@ -24,6 +24,7 @@ const log = createStructuredLogger('TenantContext');
 
 export type TenantSecurityErrorCode =
   | 'TENANT_CONTEXT_MISSING'
+  | 'PLATFORM_NO_TENANT'
   | 'TENANT_CONTEXT_CONFLICT'
   | 'TENANT_ACCESS_DENIED'
   | 'TENANT_ISOLATION_VIOLATION'
@@ -133,7 +134,7 @@ export function requireTenantId(): string {
       context?.mode === 'system'
         ? 'A tenant context is required (system context is active)'
         : 'A tenant context is required for this operation',
-      'TENANT_CONTEXT_MISSING',
+      context?.mode === 'system' ? 'PLATFORM_NO_TENANT' : 'TENANT_CONTEXT_MISSING',
     );
   }
   return context.tenantId;

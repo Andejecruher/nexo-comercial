@@ -32,10 +32,8 @@ export function getTenantIdHeader(req: Pick<Request, 'headers'>): string | null 
   return null;
 }
 
-const PLATFORM_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'super-admin']);
-
-function isPlatformAdmin(user: { roles?: string[] }): boolean {
-  return (user.roles ?? []).some((role) => PLATFORM_ADMIN_ROLES.has(role));
+function isPlatformAdmin(user: { isPlatformAdmin?: boolean }): boolean {
+  return user.isPlatformAdmin === true;
 }
 
 async function resolveAndContinue(
