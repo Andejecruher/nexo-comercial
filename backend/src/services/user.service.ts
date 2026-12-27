@@ -499,12 +499,18 @@ export class UserService {
   }
 
   async assignRole(userId: string, roleId: string): Promise<UserResponse> {
-    requireTenantId();
+    const tenantId = requireTenantId();
     const membership = await this.users.findMembershipByUserId(userId);
     if (!membership) {
       throw AppError.notFound('Usuario no encontrado');
     }
-    await this.ensureRoleExists(roleId);
+    const role = await this.users.findRoleById(roleId);
+    if (!role) {
+      throw AppError.notFound('Rol no encontrado');
+    }
+    if (role.tenantId !== tenantId) {
+      throw AppError.forbidden('No se puede asignar un rol de otro tenant o de plataforma');
+    }
 
     try {
       await this.users.assignRole(userId, roleId);
@@ -519,10 +525,15 @@ export class UserService {
   }
 
   async removeRole(userId: string, roleId: string): Promise<UserResponse> {
-    requireTenantId();
+    const tenantId = requireTenantId();
     const membership = await this.users.findMembershipByUserId(userId);
     if (!membership) {
       throw AppError.notFound('Usuario no encontrado');
+    }
+
+    const role = await this.users.findRoleById(roleId);
+    if (!role || role.tenantId !== tenantId) {
+      throw AppError.forbidden('No se puede remover un rol de otro tenant o de plataforma');
     }
 
     const existingAssignment = await this.users.findRoleAssignment(userId, roleId);
@@ -531,18 +542,19 @@ export class UserService {
       throw AppError.notFound('El rol no está asignado al usuario');
     }
 
+    // Evitar dejar al tenant sin ningun tenant-admin activo
+    if (role.slug === 'tenant-admin') {
+      const count = await this.users.countUsersWithRole(tenantId, roleId);
+      if (count <= 1) {
+        throw AppError.badRequest('No se puede remover el ultimo administrador del tenant');
+      }
+    }
+
     await this.users.removeRoleAssignmentById(existingAssignment.id);
 
     return this.getUserById(userId);
   }
 
-
-  private async ensureRoleExists(roleId: string): Promise<void> {
-    const role = await this.users.findRoleById(roleId);
-    if (!role) {
-      throw AppError.notFound('Rol no encontrado');
-    }
-  }
 
   private toResponse(user: UserWithRoles): UserResponse {
     const latestInvitation = user.invitations?.[0];

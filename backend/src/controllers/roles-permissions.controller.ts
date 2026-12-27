@@ -10,9 +10,11 @@ import {
   ReplacePermissionsSchema,
   RoleIdParamSchema,
   RolePermissionParamSchema,
+  RoleQuerySchema,
   RolesPermissionsService,
   UpdateRoleSchema,
   UpdatePermissionSchema,
+  type RolePermissionContext,
 } from '../services/roles-permissions.service';
 import { AppError } from '../utils/app-error';
 
@@ -30,20 +32,29 @@ export class RolesPermissionsController {
     private readonly audit: AuditService,
   ) {}
 
+  private buildCtx(req: Request): RolePermissionContext {
+    return {
+      isPlatformAdmin: req.user?.isPlatformAdmin === true,
+      currentTenantId: req.tenantId ?? null,
+    };
+  }
+
   listPermissions = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      res.json(await this.service.listPermissions(PermissionQuerySchema.parse(req.query)));
+      const ctx = this.buildCtx(req);
+      res.json(await this.service.listPermissions(PermissionQuerySchema.parse(req.query), ctx));
     } catch (e) {
       handle(e, next);
     }
   };
   listAssignablePermissions = async (
-    _req: Request,
+    req: Request,
     res: Response,
     next: NextFunction,
   ): Promise<void> => {
     try {
-      res.json({ permissions: await this.service.listAssignablePermissions() });
+      const ctx = this.buildCtx(req);
+      res.json({ permissions: await this.service.listAssignablePermissions(ctx) });
     } catch (e) {
       next(e);
     }
@@ -59,7 +70,8 @@ export class RolesPermissionsController {
   createPermission = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const data = CreatePermissionSchema.parse(req.body);
-      const permission = await this.service.createPermission(data);
+      const ctx = this.buildCtx(req);
+      const permission = await this.service.createPermission(data, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: 'permission.create',
@@ -76,8 +88,9 @@ export class RolesPermissionsController {
     try {
       const { id } = PermissionIdParamSchema.parse(req.params);
       const data = UpdatePermissionSchema.parse(req.body);
+      const ctx = this.buildCtx(req);
       const before = await this.service.getPermission(id);
-      const permission = await this.service.updatePermission(id, data);
+      const permission = await this.service.updatePermission(id, data, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: 'permission.update',
@@ -94,7 +107,8 @@ export class RolesPermissionsController {
     try {
       const { id } = PermissionIdParamSchema.parse(req.params);
       const { isActive } = PermissionStatusSchema.parse(req.body);
-      const permission = await this.service.setPermissionStatus(id, isActive);
+      const ctx = this.buildCtx(req);
+      const permission = await this.service.setPermissionStatus(id, isActive, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: isActive ? 'permission.activate' : 'permission.deactivate',
@@ -115,17 +129,20 @@ export class RolesPermissionsController {
       handle(e, next);
     }
   };
-  listRoles = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+  listRoles = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      res.json({ roles: await this.service.listRoles() });
+      const ctx = this.buildCtx(req);
+      const opts = RoleQuerySchema.parse(req.query);
+      res.json({ roles: await this.service.listRoles(ctx, opts) });
     } catch (e) {
-      next(e);
+      handle(e, next);
     }
   };
   getRole = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = RoleIdParamSchema.parse(req.params);
-      res.json({ role: await this.service.getRole(id) });
+      const ctx = this.buildCtx(req);
+      res.json({ role: await this.service.getRole(id, ctx) });
     } catch (e) {
       handle(e, next);
     }
@@ -133,7 +150,8 @@ export class RolesPermissionsController {
   createRole = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const data = CreateRoleSchema.parse(req.body);
-      const role = await this.service.createRole(data);
+      const ctx = this.buildCtx(req);
+      const role = await this.service.createRole(data, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: 'role.create',
@@ -150,7 +168,8 @@ export class RolesPermissionsController {
     try {
       const { id } = RoleIdParamSchema.parse(req.params);
       const data = UpdateRoleSchema.parse(req.body);
-      const role = await this.service.updateRole(id, data);
+      const ctx = this.buildCtx(req);
+      const role = await this.service.updateRole(id, data, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: 'role.update',
@@ -166,7 +185,8 @@ export class RolesPermissionsController {
   deleteRole = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = RoleIdParamSchema.parse(req.params);
-      await this.service.deleteRole(id);
+      const ctx = this.buildCtx(req);
+      await this.service.deleteRole(id, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: 'role.delete',
@@ -186,7 +206,8 @@ export class RolesPermissionsController {
     try {
       const { id } = RoleIdParamSchema.parse(req.params);
       const { permissionIds } = ReplacePermissionsSchema.parse(req.body);
-      const role = await this.service.replacePermissions(id, permissionIds);
+      const ctx = this.buildCtx(req);
+      const role = await this.service.replacePermissions(id, permissionIds, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: 'role.permissions.replace',
@@ -202,7 +223,8 @@ export class RolesPermissionsController {
   addRolePermission = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id, permissionId } = RolePermissionParamSchema.parse(req.params);
-      const role = await this.service.addPermission(id, permissionId);
+      const ctx = this.buildCtx(req);
+      const role = await this.service.addPermission(id, permissionId, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: 'role.permission.add',
@@ -218,7 +240,8 @@ export class RolesPermissionsController {
   removeRolePermission = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id, permissionId } = RolePermissionParamSchema.parse(req.params);
-      const role = await this.service.removePermission(id, permissionId);
+      const ctx = this.buildCtx(req);
+      const role = await this.service.removePermission(id, permissionId, ctx);
       await this.audit.logFromRequest(req, {
         actorId: req.user?.id,
         action: 'role.permission.remove',

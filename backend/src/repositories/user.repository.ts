@@ -23,6 +23,7 @@ export const userWithRolesSelect = {
   },
   userRoles: {
     select: {
+      tenantId: true,
       role: {
         select: {
           id: true,
@@ -136,7 +137,7 @@ export class UserRepository {
   }
 
   async findRoleById(roleId: string) {
-    return this.prisma.role.findUnique({ where: { id: roleId }, select: { id: true } });
+    return this.prisma.role.findUnique({ where: { id: roleId }, select: { id: true, tenantId: true, isSystem: true, slug: true, name: true } });
   }
 
   async createPendingWithInvitation(
@@ -610,6 +611,10 @@ export class UserRepository {
       where: { tenantId, userId, roleId },
       select: { id: true },
     });
+  }
+
+  async countUsersWithRole(tenantId: string, roleId: string): Promise<number> {
+    return this.prisma.userRole.count({ where: { tenantId, roleId } });
   }
 
   async removeRoleAssignmentById(assignmentId: string) {

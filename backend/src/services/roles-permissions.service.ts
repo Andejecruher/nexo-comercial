@@ -11,6 +11,7 @@ type PermissionRow = {
   description?: string | null;
   isActive?: boolean;
   isSystem?: boolean;
+  scope?: string;
   createdAt?: Date;
   updatedAt?: Date;
   roleCount?: number;
@@ -21,6 +22,8 @@ type RoleRow = {
   name: string;
   slug: string;
   description: string | null;
+  tenantId: string | null;
+  isSystem: boolean;
   createdAt: Date;
   updatedAt: Date;
   rolePermissions?: Array<{ permission: PermissionRow }>;
@@ -40,6 +43,8 @@ export type RoleResponse = {
   name: string;
   slug: string;
   description: string | null;
+  tenantId: string | null;
+  isSystem: boolean;
   createdAt: Date;
   updatedAt: Date;
   permissions: PermissionRow[];
@@ -71,6 +76,10 @@ export type PermissionRoleSummary = {
 };
 
 export const RoleIdParamSchema = z.object({ id: z.string() });
+export const RoleQuerySchema = z.object({
+  scope: z.enum(['platform', 'tenant', 'all']).optional(),
+  tenantId: z.string().uuid().optional(),
+});
 export const RolePermissionParamSchema = z.object({
   id: z.string(),
   permissionId: z.string(),
@@ -83,6 +92,7 @@ export const CreateRoleSchema = z.object({
     .regex(/^[a-z0-9_-]+$/)
     .max(80),
   description: z.string().trim().max(255).nullable().optional(),
+  tenantId: z.string().uuid().optional(),
 });
 export const UpdateRoleSchema = CreateRoleSchema.partial().refine(
   (data) => Object.keys(data).length > 0,
@@ -128,7 +138,13 @@ export function normalizePermissionKey(value: string): string {
     .replace(/^\.|\.$/g, '');
 }
 
-const SYSTEM_ROLES = new Set(['SUPER_ADMIN']);
+const SYSTEM_ROLES = new Set(['SUPER_ADMIN', 'TENANT_ADMIN']);
+export const RESERVED_ROLE_SLUGS = new Set(['super-admin', 'super_admin', 'platform-admin', 'tenant-admin']);
+
+export type RolePermissionContext = {
+  isPlatformAdmin: boolean;
+  currentTenantId: string | null;
+};
 
 /** Roles shown as avatars per row before collapsing into a counter. */
 const ROLES_PREVIEW_LIMIT = 3;
@@ -139,6 +155,8 @@ function toRoleResponse(role: RoleRow): RoleResponse {
     name: role.name,
     slug: role.slug,
     description: role.description,
+    tenantId: role.tenantId,
+    isSystem: role.isSystem,
     createdAt: role.createdAt,
     updatedAt: role.updatedAt,
     permissions: (role.rolePermissions ?? [])
@@ -150,14 +168,21 @@ function toRoleResponse(role: RoleRow): RoleResponse {
 export class RolesPermissionsService {
   constructor(private readonly repository: AuthorizationRepository) {}
 
-  async listAssignablePermissions(): Promise<PermissionRow[]> {
-    return this.repository.listAssignablePermissions();
+  async listAssignablePermissions(ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null }): Promise<PermissionRow[]> {
+    const all = await this.repository.listAssignablePermissions();
+    if (ctx.isPlatformAdmin) return all as PermissionRow[];
+    return (all as PermissionRow[]).filter((p) => ['TENANT', 'BOTH'].includes(p.scope ?? 'TENANT'));
   }
 
   async listPermissions(
     input: z.infer<typeof PermissionQuerySchema>,
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
   ): Promise<PermissionListResponse> {
+    const scopeFilter: Prisma.PermissionWhereInput = ctx.isPlatformAdmin
+      ? {}
+      : { scope: { in: ['TENANT', 'BOTH'] } };
     const facetWhere: Prisma.PermissionWhereInput = {
+      ...scopeFilter,
       ...(input.search && {
         OR: ['name', 'slug', 'module', 'description'].map((field) => ({
           [field]: { contains: input.search, mode: 'insensitive' },
@@ -204,7 +229,8 @@ export class RolesPermissionsService {
     return { ...data, roleCount: _count.rolePermissions };
   }
 
-  async createPermission(input: z.infer<typeof CreatePermissionSchema>): Promise<Permission> {
+  async createPermission(input: z.infer<typeof CreatePermissionSchema>, ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null }): Promise<Permission> {
+    if (!ctx.isPlatformAdmin) throw AppError.forbidden('Solo la plataforma puede crear permisos');
     const slug = this.validatePermissionKey(input.slug);
     try {
       return await this.repository.createPermission({
@@ -222,7 +248,9 @@ export class RolesPermissionsService {
   async updatePermission(
     id: string,
     input: z.infer<typeof UpdatePermissionSchema>,
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
   ): Promise<Permission> {
+    if (!ctx.isPlatformAdmin) throw AppError.forbidden('Solo la plataforma puede editar permisos');
     const current = await this.getPermission(id);
     if (
       input.slug !== undefined &&
@@ -248,7 +276,9 @@ export class RolesPermissionsService {
   async setPermissionStatus(
     id: string,
     isActive: boolean,
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
   ): Promise<Permission & { affectedRoles: number }> {
+    if (!ctx.isPlatformAdmin) throw AppError.forbidden('Solo la plataforma puede desactivar permisos');
     const current = await this.getPermission(id);
     if (!isActive && current.isSystem) {
       throw AppError.badRequest('Los permisos críticos del sistema no pueden desactivarse');
@@ -262,21 +292,59 @@ export class RolesPermissionsService {
     return this.repository.listPermissionRoles(id);
   }
 
-  async listRoles(): Promise<RoleResponse[]> {
+  async listRoles(
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
+    options?: { scope?: 'platform' | 'tenant' | 'all'; tenantId?: string },
+  ): Promise<RoleResponse[]> {
     const roles = await this.repository.listRoles();
-    return roles.map(toRoleResponse);
+    let filtered = roles as RoleRow[];
+    if (!ctx.isPlatformAdmin) {
+      filtered = filtered.filter((r) => r.tenantId === ctx.currentTenantId);
+    } else {
+      const scope = options?.scope ?? 'all';
+      if (scope === 'platform') {
+        filtered = filtered.filter((r) => r.tenantId === null);
+      } else if (scope === 'tenant') {
+        const tid = options?.tenantId ?? ctx.currentTenantId;
+        filtered = filtered.filter((r) => r.tenantId === tid);
+      } else if (options?.tenantId) {
+        filtered = filtered.filter((r) => r.tenantId === options.tenantId);
+      }
+    }
+    return filtered.map(toRoleResponse);
   }
 
-  async getRole(id: string): Promise<RoleResponse> {
+  async getRole(id: string, ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null }): Promise<RoleResponse> {
     const role = await this.repository.getRole(id);
     if (!role) throw AppError.notFound('Rol no encontrado');
-    return toRoleResponse(role);
+    const r = role as RoleRow;
+    if (!ctx.isPlatformAdmin && r.tenantId !== ctx.currentTenantId) {
+      throw AppError.notFound('Rol no encontrado');
+    }
+    return toRoleResponse(r);
   }
 
-  async createRole(input: z.infer<typeof CreateRoleSchema>): Promise<RoleRecord> {
+  async createRole(
+    input: z.infer<typeof CreateRoleSchema>,
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
+  ): Promise<RoleRecord> {
+    if (RESERVED_ROLE_SLUGS.has(input.slug.toLowerCase())) {
+      throw AppError.badRequest('Slug de rol reservado');
+    }
+    const tenantId = ctx.isPlatformAdmin
+      ? (input.tenantId ?? null)
+      : ctx.currentTenantId;
+    if (!ctx.isPlatformAdmin && tenantId === null) {
+      throw AppError.badRequest('tenantId requerido');
+    }
     try {
-      const role = await this.repository.createRole(input);
-      return role;
+      const role = await this.repository.createRole({
+        name: input.name,
+        slug: input.slug,
+        description: input.description,
+        tenantId,
+      } as never);
+      return role as RoleRecord;
     } catch (error) {
       if (this.repository.isUniqueError(error))
         throw AppError.conflict('Nombre o slug de rol duplicado');
@@ -284,10 +352,23 @@ export class RolesPermissionsService {
     }
   }
 
-  async updateRole(id: string, input: z.infer<typeof UpdateRoleSchema>): Promise<RoleRecord> {
-    const existing = await this.getRole(id);
+  async updateRole(
+    id: string,
+    input: z.infer<typeof UpdateRoleSchema>,
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
+  ): Promise<RoleRecord> {
+    const existing = await this.getRole(id, ctx);
+    if (!ctx.isPlatformAdmin && existing.tenantId !== ctx.currentTenantId) {
+      throw AppError.notFound('Rol no encontrado');
+    }
+    if (existing.isSystem && input.slug && RESERVED_ROLE_SLUGS.has(input.slug.toLowerCase())) {
+      throw AppError.badRequest('No se puede modificar el slug de un rol del sistema');
+    }
     if (SYSTEM_ROLES.has(existing.name) && (input.name || input.slug)) {
       throw AppError.badRequest('No se puede renombrar un rol del sistema');
+    }
+    if (input.slug && RESERVED_ROLE_SLUGS.has(input.slug.toLowerCase()) && !ctx.isPlatformAdmin) {
+      throw AppError.badRequest('Slug de rol reservado');
     }
     try {
       return await this.repository.updateRole(id, input);
@@ -298,25 +379,59 @@ export class RolesPermissionsService {
     }
   }
 
-  async deleteRole(id: string): Promise<void> {
-    const existing = await this.getRole(id);
-    if (SYSTEM_ROLES.has(existing.name))
+  async deleteRole(id: string, ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null }): Promise<void> {
+    const existing = await this.getRole(id, ctx);
+    if (!ctx.isPlatformAdmin && existing.tenantId !== ctx.currentTenantId) {
+      throw AppError.notFound('Rol no encontrado');
+    }
+    if (existing.isSystem) {
       throw AppError.badRequest('No se puede eliminar un rol del sistema');
+    }
+    if (SYSTEM_ROLES.has(existing.name)) {
+      throw AppError.badRequest('No se puede eliminar un rol del sistema');
+    }
     await this.repository.deleteRole(id);
   }
 
-  async replacePermissions(roleId: string, permissionIds: string[]): Promise<RoleResponse> {
-    await this.ensureRoleExists(roleId);
+  async replacePermissions(
+    roleId: string,
+    permissionIds: string[],
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
+  ): Promise<RoleResponse> {
+    const role = await this.getRole(roleId, ctx);
+    if (!ctx.isPlatformAdmin && role.tenantId !== ctx.currentTenantId) {
+      throw AppError.notFound('Rol no encontrado');
+    }
     const uniqueIds = Array.from(new Set(permissionIds));
+    // Validar scope para roles de tenant
+    if (role.tenantId !== null && uniqueIds.length > 0) {
+      const perms = await this.repository.findPermissionsByIds(uniqueIds);
+      if (perms.some((p) => !['TENANT', 'BOTH'].includes(p.scope))) {
+        throw AppError.forbidden('No se pueden asignar permisos de plataforma a un rol de tenant');
+      }
+    }
     const count = await this.repository.countPermissionsAssignableToRole(roleId, uniqueIds);
     if (count !== uniqueIds.length)
       throw AppError.badRequest('Uno o más permisos no existen o están inactivos');
     await this.repository.replaceRolePermissions(roleId, uniqueIds);
-    return this.getRole(roleId);
+    return this.getRole(roleId, ctx);
   }
 
-  async addPermission(roleId: string, permissionId: string): Promise<RoleResponse> {
-    await this.ensureRoleExists(roleId);
+  async addPermission(
+    roleId: string,
+    permissionId: string,
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
+  ): Promise<RoleResponse> {
+    const role = await this.getRole(roleId, ctx);
+    if (!ctx.isPlatformAdmin && role.tenantId !== ctx.currentTenantId) {
+      throw AppError.notFound('Rol no encontrado');
+    }
+    if (role.tenantId !== null) {
+      const perm = await this.repository.getPermission(permissionId);
+      if (perm && !['TENANT', 'BOTH'].includes(perm.scope)) {
+        throw AppError.forbidden('No se pueden asignar permisos de plataforma a un rol de tenant');
+      }
+    }
     await this.ensurePermissionsExist([permissionId]);
     try {
       await this.repository.addRolePermission(roleId, permissionId);
@@ -326,11 +441,18 @@ export class RolesPermissionsService {
       }
       throw error;
     }
-    return this.getRole(roleId);
+    return this.getRole(roleId, ctx);
   }
 
-  async removePermission(roleId: string, permissionId: string): Promise<RoleResponse> {
-    await this.ensureRoleExists(roleId);
+  async removePermission(
+    roleId: string,
+    permissionId: string,
+    ctx: RolePermissionContext = { isPlatformAdmin: true, currentTenantId: null },
+  ): Promise<RoleResponse> {
+    const role = await this.getRole(roleId, ctx);
+    if (!ctx.isPlatformAdmin && role.tenantId !== ctx.currentTenantId) {
+      throw AppError.notFound('Rol no encontrado');
+    }
     try {
       await this.repository.removeRolePermission(roleId, permissionId);
     } catch (error) {
@@ -339,11 +461,7 @@ export class RolesPermissionsService {
       }
       throw error;
     }
-    return this.getRole(roleId);
-  }
-
-  private async ensureRoleExists(roleId: string): Promise<void> {
-    await this.getRole(roleId);
+    return this.getRole(roleId, ctx);
   }
 
   private async ensurePermissionsExist(permissionIds: string[]): Promise<void> {

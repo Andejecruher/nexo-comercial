@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { RolesPermissionsController } from '../controllers/roles-permissions.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
-import { requirePermissions } from '../middlewares/permission.middleware';
+import { requirePermissions, requirePlatformAdmin } from '../middlewares/permission.middleware';
 import type { AuditService } from '../services/audit.service';
 import type { PrismaService } from '../services/prisma.service';
 import type { RolesPermissionsService } from '../services/roles-permissions.service';
@@ -17,7 +17,7 @@ export function createRolesPermissionsRouter(
   const ctrl = new RolesPermissionsController(service, audit);
 
   router.use(authMiddleware, requirePanelRole());
-  router.use(createTenantContextMiddleware(prisma));
+  router.use(createTenantContextMiddleware(prisma, { allowPlatformAdminSystem: true }));
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 
@@ -40,16 +40,19 @@ export function createRolesPermissionsRouter(
   router.post(
     '/permissions',
     requirePermissions(prisma, 'permissions.create'),
+    requirePlatformAdmin(),
     ctrl.createPermission,
   );
   router.patch(
     '/permissions/:id',
     requirePermissions(prisma, 'permissions.update'),
+    requirePlatformAdmin(),
     ctrl.updatePermission,
   );
   router.patch(
     '/permissions/:id/status',
     requirePermissions(prisma, 'permissions.deactivate'),
+    requirePlatformAdmin(),
     ctrl.setPermissionStatus,
   );
   router.get('/roles', requirePermissions(prisma, 'roles.view'), ctrl.listRoles);

@@ -77,6 +77,13 @@ export class AuthorizationRepository {
     });
   }
 
+  findPermissionsByIds(ids: string[]): Prisma.PrismaPromise<Array<{ id: string; scope: string }>> {
+    return this.prisma.permission.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, scope: true },
+    }) as unknown as Prisma.PrismaPromise<Array<{ id: string; scope: string }>>;
+  }
+
   createPermission(data: Prisma.PermissionCreateInput): Prisma.PrismaPromise<Permission> {
     return this.prisma.permission.create({ data });
   }
@@ -107,16 +114,17 @@ export class AuthorizationRepository {
     });
   }
 
-  getRoleByName(name: string): Prisma.PrismaPromise<{ id: string } | null> {
-    return this.prisma.role.findUnique({ where: { name }, select: { id: true } });
+  getRoleByName(name: string, tenantId: string | null = null): Prisma.PrismaPromise<{ id: string } | null> {
+    return this.prisma.role.findFirst({ where: { name, tenantId }, select: { id: true } });
   }
 
   createRole(data: {
     name: string;
     slug: string;
     description?: string | null;
+    tenantId?: string | null;
   }): Prisma.PrismaPromise<Role> {
-    return this.prisma.role.create({ data });
+    return this.prisma.role.create({ data: { ...data, tenantId: data.tenantId ?? null } });
   }
 
   updateRole(
