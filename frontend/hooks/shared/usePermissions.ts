@@ -21,6 +21,7 @@ export interface UsePermissionsReturn {
   guards: Guards;
   can: (permission: Permission) => boolean;
   roles: string[];
+  isPlatformAdmin: boolean;
 }
 
 export function usePermissions(): UsePermissionsReturn {
@@ -35,14 +36,19 @@ export function usePermissions(): UsePermissionsReturn {
     [user],
   );
 
-  const guards = useMemo(() => createGuards(roles, permissions), [roles, permissions]);
-
-  const can = useCallback(
-    (permission: Permission) => hasPermission(permissions, permission),
-    [permissions],
+  const isPlatformAdmin = useMemo(
+    () => user?.isPlatformAdmin ?? authStorage.getUser()?.isPlatformAdmin ?? false,
+    [user],
   );
 
-  return { guards, can, roles };
+  const guards = useMemo(() => createGuards(roles, permissions, isPlatformAdmin), [roles, permissions, isPlatformAdmin]);
+
+  const can = useCallback(
+    (permission: Permission) => isPlatformAdmin || hasPermission(permissions, permission),
+    [permissions, isPlatformAdmin],
+  );
+
+  return { guards, can, roles, isPlatformAdmin };
 }
 
 export { createGuards, hasPermission };

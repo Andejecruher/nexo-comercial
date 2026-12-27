@@ -32,8 +32,8 @@ export function hasAnyRole(roles: UserRole[], required: UserRole[]): boolean {
 
 // ─── Guards reutilizables (factory) ──────────────────────────────────────────
 
-export function createGuards(roles: UserRole[], permissions: string[]) {
-  const can = (permission: Permission) => hasPermission(permissions, permission);
+export function createGuards(roles: UserRole[], permissions: string[], isPlatformAdmin: boolean = false) {
+  const can = (permission: Permission) => isPlatformAdmin || hasPermission(permissions, permission);
 
   return {
     /** Puede ver el panel de control / resumen (indicadores de atención) */
@@ -66,7 +66,7 @@ export function createGuards(roles: UserRole[], permissions: string[]) {
     canUpdatePermissions: () => can('permissions.update'),
     canDeactivatePermissions: () => can('permissions.update'),
     /** Es super admin */
-    isSuperAdmin: () => roles.includes('SUPER_ADMIN'),
+    isSuperAdmin: () => isPlatformAdmin || roles.includes('SUPER_ADMIN'),
     /** Es coordinador; conserva el comportamiento supervisor de tickets y bandeja. */
     isCoordinator: () => roles.includes('COORDINADOR'),
     /** Es líder; el rol se conserva para flujos operativos compartidos. */

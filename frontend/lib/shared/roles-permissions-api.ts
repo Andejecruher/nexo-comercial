@@ -15,7 +15,8 @@ export interface PermissionDto {
   createdAt: string;
   updatedAt: string;
   isActive: boolean;
-  isSystem: boolean;
+  isSystem?: boolean;
+  scope?: 'PLATFORM' | 'TENANT' | 'BOTH';
   roleCount: number;
   /** First few roles using this permission; absent on the assignable endpoint. */
   rolesPreview?: RolePreviewDto[];
@@ -31,6 +32,8 @@ export interface RoleDto {
   name: string;
   slug: string;
   description?: string | null;
+  tenantId?: string | null;
+  isSystem?: boolean;
   createdAt: string;
   updatedAt: string;
   permissions: PermissionDto[];
@@ -40,6 +43,7 @@ export interface CreateRolePayload {
   name: string;
   slug: string;
   description?: string | null;
+  tenantId?: string | null;
 }
 
 export type UpdateRolePayload = Partial<CreateRolePayload>;
@@ -77,8 +81,12 @@ export interface PermissionPayload {
 }
 
 export const rolesPermissionsApi = {
-  listRoles() {
-    return apiClient.get<RolesResponse>('/admin/roles');
+  listRoles(params?: { scope?: 'platform' | 'tenant' | 'all'; tenantId?: string }) {
+    const search = new URLSearchParams();
+    if (params?.scope) search.set('scope', params.scope);
+    if (params?.tenantId) search.set('tenantId', params.tenantId);
+    const query = search.toString();
+    return apiClient.get<RolesResponse>(`/admin/roles${query ? `?${query}` : ''}`);
   },
   getRole(id: string) {
     return apiClient.get<RoleResponse>(`/admin/roles/${id}`);
@@ -125,8 +133,8 @@ export const rolesPermissionsApi = {
   },
 };
 
-export function isSystemRole(role: Pick<RoleDto, 'name' | 'slug'>): boolean {
-  return role.name.toUpperCase() === 'SUPER_ADMIN' || role.slug === 'super-admin';
+export function isSystemRole(role: Pick<RoleDto, 'name' | 'slug' | 'isSystem'>): boolean {
+  return role.isSystem === true || role.name.toUpperCase() === 'SUPER_ADMIN' || role.slug === 'super-admin';
 }
 
 export function getApiErrorMessage(status: number, fallback: string): string {

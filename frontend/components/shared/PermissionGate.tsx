@@ -36,7 +36,11 @@ export function PermissionGate({
   roles,
   fallback = null,
 }: PermissionGateProps) {
-  const { can, roles: userRoles } = usePermissions();
+  const { can, roles: userRoles, isPlatformAdmin } = usePermissions();
+
+  if (isPlatformAdmin) {
+    return <>{children}</>;
+  }
 
   let hasAccess = true;
 

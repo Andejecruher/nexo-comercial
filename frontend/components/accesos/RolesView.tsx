@@ -28,13 +28,18 @@ import { Plus, RefreshCw, Search, Shield, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 export function RolesView() {
-  const { guards } = usePermissions();
+  const { guards, isPlatformAdmin } = usePermissions();
   const canView = guards.canViewRoles();
   const canCreate = guards.canCreateRoles();
   const canEdit = guards.canUpdateRoles();
   const canDelete = guards.canDeleteRoles();
   const canManagePermissions = guards.canManagePermissions();
-  const { roles, loading, error, refresh, createRole, updateRole, deleteRole } = useRolesCatalog();
+  const [scope, setScope] = useState<'all' | 'platform' | 'tenant'>('all');
+  const [tenantId, setTenantId] = useState('');
+  const catalogParams = isPlatformAdmin
+    ? { scope, tenantId: scope === 'tenant' && tenantId ? tenantId : undefined }
+    : undefined;
+  const { roles, loading, error, refresh, createRole, updateRole, deleteRole } = useRolesCatalog(catalogParams);
   const [search, setSearch] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleDto | undefined>();
@@ -51,7 +56,9 @@ export function RolesView() {
     setFormOpen(true);
   };
   const submitRole = async (payload: CreateRolePayload) =>
-    editingRole ? updateRole(editingRole.id, payload) : createRole(payload);
+    editingRole
+      ? updateRole(editingRole.id, payload)
+      : createRole({ ...payload, tenantId: isPlatformAdmin && scope === 'tenant' ? tenantId || null : undefined });
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -80,6 +87,27 @@ export function RolesView() {
             </p>
           </div>
           <div className="flex gap-2">
+            {isPlatformAdmin && (
+              <>
+                <select
+                  className="rounded-md border px-2 py-1 text-sm"
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value as 'all' | 'platform' | 'tenant')}
+                >
+                  <option value="all">Todos</option>
+                  <option value="platform">Plataforma</option>
+                  <option value="tenant">Tenant</option>
+                </select>
+                {scope === 'tenant' && (
+                  <Input
+                    value={tenantId}
+                    onChange={(e) => setTenantId(e.target.value)}
+                    placeholder="tenantId"
+                    className="w-48"
+                  />
+                )}
+              </>
+            )}
             <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </Button>

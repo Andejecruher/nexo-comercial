@@ -7,13 +7,18 @@ import type { StoredUser } from '@/lib/shared/auth-storage';
  */
 export const PANEL_ACCESS_ROLES = [
   'SUPER_ADMIN',
+  'TENANT_ADMIN',
   'COORDINADOR',
   'CAPTURISTA',
   'OPERADOR_CHAT',
   'LIDER',
 ] as const;
 
-export function hasPanelAccess(roles: readonly string[] | undefined): boolean {
+export function hasPanelAccess(
+  roles: readonly string[] | undefined,
+  isPlatformAdmin?: boolean,
+): boolean {
+  if (isPlatformAdmin === true) return true;
   return (roles ?? []).some((role) => (PANEL_ACCESS_ROLES as readonly string[]).includes(role));
 }
 

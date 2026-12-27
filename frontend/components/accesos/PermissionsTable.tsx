@@ -234,6 +234,11 @@ function TypeStatus({ permission }: { permission: PermissionDto }) {
       ) : (
         <Badge variant="outline">Personalizado</Badge>
       )}
+      {permission.scope && (
+        <Badge variant="secondary" className="text-xs">
+          {permission.scope}
+        </Badge>
+      )}
       <TableStatusBadge active={permission.isActive} />
     </div>
   );

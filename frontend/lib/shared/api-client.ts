@@ -133,7 +133,9 @@ async function request<T>(
 
       // Tenant failures (invalid tenant, missing membership, ambiguity) are
       // recoverable: the tenant provider refreshes the workspace list.
+      const isPlatformAdmin = authStorage.getUser()?.isPlatformAdmin === true;
       if (
+        !isPlatformAdmin &&
         code !== undefined &&
         code.startsWith('TENANT_') &&
         (res.status === 400 || res.status === 403)

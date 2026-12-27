@@ -58,8 +58,15 @@ import { useMemo, useState } from 'react';
 const PAGE_SIZE_OPTIONS = [10, 15, 25, 50];
 
 export function PermissionsView() {
-  const { guards } = usePermissions();
+  const { guards, isPlatformAdmin } = usePermissions();
   const canView = guards.canViewPermissions();
+  if (!isPlatformAdmin) {
+    return (
+      <div className="p-6">
+        <AccessDeniedState />
+      </div>
+    );
+  }
   const canCreate = guards.canCreatePermissions();
   const canEdit = guards.canUpdatePermissions();
   const canChangeStatus = guards.canDeactivatePermissions();

@@ -48,6 +48,7 @@ interface LoginApiResponse {
     permissionsByModule?: Record<string, string[]>;
     isActive?: boolean;
     scope?: StoredUser['scope'];
+    isPlatformAdmin?: boolean;
   };
 }
 
@@ -247,6 +248,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         permissionsByModule: apiUser.permissionsByModule,
         isActive: apiUser.isActive ?? true,
         scope: apiUser.scope,
+        isPlatformAdmin: apiUser.isPlatformAdmin,
       });
 
       const storedUser = authStorage.getUser();

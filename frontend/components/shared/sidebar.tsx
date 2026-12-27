@@ -40,6 +40,7 @@ type NavChild = {
   children?: NavChild[];
   requiredPermissions?: Permission[];
   requiredRoles?: UserRole[];
+  platformOnly?: boolean;
 };
 type NavItem = {
   icon: NavIcon;
@@ -49,6 +50,7 @@ type NavItem = {
   children?: NavChild[];
   requiredPermissions?: Permission[];
   requiredRoles?: UserRole[];
+  platformOnly?: boolean;
 };
 
 const NAV_ITEMS: NavItem[] = [
@@ -157,6 +159,7 @@ const NAV_ITEMS: NavItem[] = [
             label: 'Permisos',
             href: '/admin/accesos/permissions',
             requiredPermissions: ['permissions.view'],
+            platformOnly: true,
           },
         ],
       },
@@ -185,7 +188,7 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
   const [openSubgroups, setOpenSubgroups] = useState<Record<string, boolean>>({});
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
-  const { can, roles } = usePermissions();
+  const { can, roles, isPlatformAdmin } = usePermissions();
   const { activeTenant } = useTenant();
 
   useEffect(
@@ -196,6 +199,7 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
   );
 
   const canShowChild = (child: NavChild): boolean =>
+    (!child.platformOnly || (isPlatformAdmin && !activeTenant)) &&
     (!child.requiredPermissions ||
       child.requiredPermissions.some((permission) => can(permission))) &&
     (!child.requiredRoles || child.requiredRoles.some((role) => roles.includes(role)));
@@ -206,6 +210,7 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
       : child;
 
   const canShowItem = (item: NavItem) =>
+    (!item.platformOnly || (isPlatformAdmin && !activeTenant)) &&
     (!item.requiredPermissions || item.requiredPermissions.some((permission) => can(permission))) &&
     (!item.requiredRoles || item.requiredRoles.some((role) => roles.includes(role)));
 

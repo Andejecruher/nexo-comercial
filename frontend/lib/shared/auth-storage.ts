@@ -16,7 +16,7 @@ const KEYS = {
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
-export type UserRole = 'SUPER_ADMIN' | 'COORDINADOR' | 'CAPTURISTA' | 'OPERADOR_CHAT' | 'LIDER';
+export type UserRole = 'SUPER_ADMIN' | 'TENANT_ADMIN' | 'COORDINADOR' | 'CAPTURISTA' | 'OPERADOR_CHAT' | 'LIDER';
 
 export type ScopeKind = 'admin' | 'none';
 
@@ -37,6 +37,7 @@ export interface StoredUser {
   permissions?: string[];
   permissionsByModule?: Record<string, string[]>;
   scope?: ScopeContext;
+  isPlatformAdmin?: boolean;
 }
 
 // ─── Helpers internos ─────────────────────────────────────────────────────────

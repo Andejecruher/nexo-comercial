@@ -64,12 +64,12 @@ function hasModuleFacets(value: unknown): value is { modules: PermissionModuleFa
   );
 }
 
-export function useRolesCatalog() {
+export function useRolesCatalog(params?: { scope?: 'platform' | 'tenant' | 'all'; tenantId?: string }) {
   const [state, setState] = useState<AsyncState<RoleDto[]>>({ data: EMPTY_ROLES, loading: true });
 
   const refresh = useCallback(async () => {
     setState((prev) => ({ ...prev, loading: true, error: undefined }));
-    const result = await rolesPermissionsApi.listRoles();
+    const result = await rolesPermissionsApi.listRoles(params);
     if (result.ok) {
       setState({ data: result.data.roles, loading: false });
       return;
@@ -79,7 +79,9 @@ export function useRolesCatalog() {
       loading: false,
       error: getApiErrorMessage(result.status, result.message),
     });
-  }, []);
+    // params intentionally drives refresh identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params?.scope, params?.tenantId]);
 
   useEffect(() => {
     void refresh();
