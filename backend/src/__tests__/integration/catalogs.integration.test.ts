@@ -85,6 +85,7 @@ jest.mock('../../middlewares/permission.middleware', () => {
       mode: 'all' | 'any' = 'all',
     ) => guard(permissions, mode),
     requireAnyPermission: (_prisma: unknown, permissions: string[]) => guard(permissions, 'any'),
+    requirePlatformAdmin: () => (_req: unknown, _res: unknown, next: (err?: unknown) => void) => next(),
   };
 });
 

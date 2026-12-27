@@ -155,6 +155,7 @@ const prismaService = {
       fullName: 'Admin Test',
       isActive: true,
       userRoles: mockAuthenticatedRoles.map((role) => ({
+        tenantId: '550e8400-e29b-41d4-a716-4466554400aa',
         role: {
           id: role,
           name: role,

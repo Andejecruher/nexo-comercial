@@ -17,6 +17,12 @@ function createMocks() {
       findUnique: jest.fn<AsyncMock<[unknown], unknown>>().mockResolvedValue(null),
       create: jest.fn<AsyncMock<[unknown], unknown>>().mockResolvedValue({}),
     },
+    tenantMembership: {
+      findMany: jest.fn<AsyncMock<[unknown], unknown[]>>().mockResolvedValue([]),
+    },
+    platformUserRole: {
+      count: jest.fn<AsyncMock<[unknown], number>>().mockResolvedValue(0),
+    },
   };
   const lockout = {
     checkLockout: jest.fn<AsyncMock<[string], void>>().mockResolvedValue(undefined),

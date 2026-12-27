@@ -20,6 +20,10 @@ export interface TenantResolverStub {
     findFirst: jest.Mock;
     findMany: jest.Mock;
   };
+  platformUserRole: {
+    count: jest.Mock;
+    findMany: jest.Mock;
+  };
 }
 
 export function createTenantResolverStub(tenantId: string = TEST_TENANT_ID): TenantResolverStub {
@@ -30,6 +34,10 @@ export function createTenantResolverStub(tenantId: string = TEST_TENANT_ID): Ten
     },
     tenant: {
       findUnique: jest.fn(async () => ({ id: tenantId, status: 'active' })),
+    },
+    platformUserRole: {
+      count: jest.fn(async () => 0),
+      findMany: jest.fn(async () => []),
     },
     communicationLine: {
       findUnique: jest.fn(async () => null),

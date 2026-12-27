@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import { runWithTenant } from '../../database/tenant-context';
 import { AuthorizationService } from '../../services/authorization.service';
 
 describe('AuthorizationService', () => {
@@ -12,6 +13,7 @@ describe('AuthorizationService', () => {
           isActive: true,
           userRoles: [
             {
+              tenantId: 'tenant-1',
               role: {
                 id: 'r1',
                 name: 'A',
@@ -23,6 +25,7 @@ describe('AuthorizationService', () => {
               },
             },
             {
+              tenantId: 'tenant-1',
               role: {
                 id: 'r2',
                 name: 'B',
@@ -36,10 +39,14 @@ describe('AuthorizationService', () => {
           ],
         } as never),
       },
+    platformUserRole: {
+      count: jest.fn().mockResolvedValue(0),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
     } as any;
 
     const service = new AuthorizationService(prisma);
-    const profile = await service.getAuthenticatedUserProfile('u1');
+    const profile = await runWithTenant('tenant-1', () => service.getAuthenticatedUserProfile('u1'));
 
     expect(profile?.permissions).toEqual(['roles.view', 'users.create', 'users.view']);
     expect(profile?.permissionsByModule).toEqual({ roles: ['view'], users: ['create', 'view'] });

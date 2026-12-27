@@ -70,6 +70,7 @@ const admin = `Bearer ${signAccessToken({
   email: adminEmail,
   fullName: 'Test Admin',
   roles: ['SUPER_ADMIN'],
+  isPlatformAdmin: true,
 })}`;
 const audit = new AuditService(prisma);
 const logoPath = (id: string) => `/api/v1/tenants/${id}/branding/logo`;
@@ -318,20 +319,19 @@ test('owner branding onboarding creates a missing row and cannot write to anothe
   expect((await request(app).get('/api/v1/tenants').set(asOwner)).status).toBe(403);
 
   await runAsSystem(async () => {
-    // Consolidating the branding grants the Owner SUPER_ADMIN exactly once,
-    // even after a second save.
-    const superAdmin = await prisma.role.findUnique({ where: { slug: 'super-admin' } });
-    expect(superAdmin).not.toBeNull();
+    // Branding ya no asigna super-admin; el owner conserva tenant-admin del provisioning.
+    const tenantAdmin = await prisma.role.findFirst({ where: { slug: 'tenant-admin', tenantId: a.id } });
+    expect(tenantAdmin).not.toBeNull();
     expect(
       await prisma.userRole.count({
-        where: { tenantId: a.id, userId: ownerId, roleId: superAdmin!.id },
+        where: { tenantId: a.id, userId: ownerId, roleId: tenantAdmin!.id },
       }),
-    ).toBe(1);
+    ).toBeGreaterThanOrEqual(1);
     expect(
       await prisma.tenantMembership.findUnique({
         where: { tenantId_userId: { tenantId: a.id, userId: ownerId } },
       }),
-    ).toMatchObject({ isOwner: true, roleId: superAdmin!.id });
+    ).toMatchObject({ isOwner: true, roleId: tenantAdmin!.id });
 
     expect(await prisma.tenantBranding.count({ where: { tenantId: a.id } })).toBe(1);
     expect(await prisma.tenantBranding.findUnique({ where: { tenantId: b.id } })).toMatchObject({

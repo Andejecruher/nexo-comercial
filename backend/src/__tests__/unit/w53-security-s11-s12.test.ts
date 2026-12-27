@@ -13,6 +13,10 @@ describe('W5.3 S11/S12 executable security checks', () => {
           userRoles: [], // permission revoked in DB
         }) as never,
       },
+      platformUserRole: {
+        count: (jest.fn() as any).mockResolvedValue(0),
+        findMany: (jest.fn() as any).mockResolvedValue([]),
+      },
     } as any;
     const service = new AuthorizationService(prisma);
     const slugs = await service.getUserPermissionSlugs('u1');
@@ -30,6 +34,10 @@ describe('W5.3 S11/S12 executable security checks', () => {
           isActive: true,
           userRoles: [],
         }) as any,
+      },
+      platformUserRole: {
+        count: (jest.fn() as any).mockResolvedValue(0),
+        findMany: (jest.fn() as any).mockResolvedValue([]),
       },
     } as any;
     const service = new AuthorizationService(prisma);
