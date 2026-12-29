@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { FormProvider, useForm } from 'react-hook-form';
+import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import type { FieldErrors } from 'react-hook-form';
 import { ArrowRight, CheckCircle2, MailCheck, MailWarning } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
@@ -198,7 +198,7 @@ export function TenantRegistrationWizard() {
     defaultValues: defaults,
     mode: 'onBlur',
   });
-  const v = form.watch();
+  const v = { ...defaults, ...useWatch({ control: form.control }) };
   const [step, setStep] = useState(0),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),

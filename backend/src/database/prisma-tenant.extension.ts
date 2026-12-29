@@ -29,9 +29,17 @@ import { visibleAiTools } from './ai-tool-scope';
 import { getTenantContext, TenantSecurityError, type TenantContext } from './tenant-context';
 
 /**
- * 47 tablas operativas con `tenant_id NOT NULL`.
+ * Tablas operativas con `tenant_id NOT NULL`.
  */
 export const TENANT_OPERATIONAL_MODELS = [
+  'Contact',
+  'Board',
+  'BoardColumn',
+  'BoardItem',
+  'Product',
+  'Order',
+  'OrderItem',
+  'StockMovement',
   'ExportJob',
   'UserInvitation',
   'UserRole',
@@ -88,7 +96,7 @@ export const TENANT_OPERATIONAL_MODELS = [
  */
 export const TENANT_MANAGEMENT_MODELS = ['TenantMembership', 'TenantBranding'] as const;
 
-/** Todos los modelos con `tenantId` obligatorio (47 operativos + 2 de gestión). */
+/** Todos los modelos con `tenantId` obligatorio (52 operativos + 2 de gestión). */
 export const TENANT_SCOPED_MODELS = [
   ...TENANT_OPERATIONAL_MODELS,
   ...TENANT_MANAGEMENT_MODELS,
@@ -102,6 +110,7 @@ const HYBRID_SET = new Set<string>(HYBRID_TENANT_MODELS);
 
 /** Campos JSON/opacos cuyo contenido no debe interpretarse como filtros de tenant. */
 const OPAQUE_PAYLOAD_KEYS = new Set([
+  'customFields',
   'metadata',
   'config',
   'payload',

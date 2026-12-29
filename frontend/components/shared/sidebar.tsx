@@ -20,6 +20,9 @@ import {
   MessageSquare,
   MessagesSquare,
   NotepadTextDashed,
+  Package,
+  ShoppingCart,
+  LayoutGrid,
   Settings,
   ShieldUserIcon,
   Tag,
@@ -54,6 +57,15 @@ type NavItem = {
 };
 
 const NAV_ITEMS: NavItem[] = [
+  {
+    icon: ShoppingCart,
+    label: 'GESTIÓN COMERCIAL',
+    children: [
+      { icon: Package, label: 'Inventario', href: '/inventory' },
+      { icon: ShoppingCart, label: 'Pedidos', href: '/orders' },
+      { icon: LayoutGrid, label: 'Tableros', href: '/boards' },
+    ],
+  },
   {
     icon: Bell,
     label: 'GESTIÓN DE WHATSAPP',

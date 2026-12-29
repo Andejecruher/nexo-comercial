@@ -6,13 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   listConversations: vi.fn(),
-  replace: vi.fn(),
+  router: { replace: vi.fn(), push: vi.fn() },
+  searchParams: new URLSearchParams('status=active'),
 }));
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: mocks.replace, push: vi.fn() }),
+  useRouter: () => mocks.router,
   usePathname: () => '/admin/conversaciones',
-  useSearchParams: () => new URLSearchParams('status=active'),
+  useSearchParams: () => mocks.searchParams,
 }));
 
 vi.mock('@/lib/shared/messaging-api', async (importOriginal) => {

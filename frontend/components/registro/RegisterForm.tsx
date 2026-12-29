@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { type Resolver, useForm } from 'react-hook-form';
+import { type Resolver, useForm, useWatch } from 'react-hook-form';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -49,7 +49,7 @@ export function RegisterForm() {
   const {
     register,
     handleSubmit,
-    watch,
+    control,
     setValue,
     setError,
     formState: { errors, isSubmitting, dirtyFields },
@@ -66,8 +66,7 @@ export function RegisterForm() {
     },
   });
 
-  const slug = watch('slug');
-  const password = watch('password');
+  const [slug, password] = useWatch({ control, name: ['slug', 'password'] });
   const strength = useMemo(() => getContraseñaStrength(password || ''), [password]);
   const subdomain = (slug || 'tu-empresa').replace(/^-+|-+$/g, '') || 'tu-empresa';
 

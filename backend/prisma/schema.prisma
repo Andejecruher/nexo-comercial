@@ -2187,6 +2187,14 @@ enum TenantStatus {
 }
 
 model Tenant {
+  boards         Board[]
+  boardColumns   BoardColumn[]
+  boardItems     BoardItem[]
+  contacts       Contact[]
+  products       Product[]
+  orders         Order[]
+  orderItems     OrderItem[]
+  stockMovements StockMovement[]
   id           String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name         String          @db.VarChar(150)
   slug         String          @unique(map: "uq_tenants_slug") @db.VarChar(100)
@@ -2309,4 +2317,203 @@ model TenantBranding {
   tenant                Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@map("tenant_branding")
+}
+
+enum OrderStatus {
+  draft
+  pending
+  paid
+  shipped
+  completed
+  cancelled
+}
+
+enum StockReason {
+  sale
+  restock
+  manual_adjustment
+  cancellation
+}
+
+model Contact {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  name   String
+  email  String?
+  phone  String?
+  orders Order[]
+
+  customFields Json   @default("{}") @map("custom_fields") @db.JsonB
+  searchText   String @default("") @map("search_text")
+
+  @@unique([tenantId, id])
+  @@index([customFields], type: Gin)
+  @@index([tenantId])
+  @@map("contacts")
+}
+
+model Product {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  sku            String
+  name           String
+  description    String?
+  price          Decimal         @db.Decimal(14, 2)
+  cost           Decimal         @default(0) @db.Decimal(14, 2)
+  stock          Int             @default(0)
+  trackInventory Boolean         @default(true) @map("track_inventory")
+  items          OrderItem[]
+  movements      StockMovement[]
+
+  customFields Json   @default("{}") @map("custom_fields") @db.JsonB
+  searchText   String @default("") @map("search_text")
+
+  @@unique([tenantId, sku])
+  @@unique([tenantId, id])
+  @@index([customFields], type: Gin)
+  @@index([tenantId])
+  @@map("products")
+}
+
+model Order {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  contactId String          @map("contact_id") @db.Uuid
+  contact   Contact         @relation(fields: [tenantId, contactId], references: [tenantId, id], onDelete: Restrict)
+  status    OrderStatus     @default(pending)
+  subtotal  Decimal         @db.Decimal(30, 2)
+  tax       Decimal         @default(0) @db.Decimal(30, 2)
+  total     Decimal         @db.Decimal(30, 2)
+  notes     String?
+  items     OrderItem[]
+  movements StockMovement[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  orderId   String  @map("order_id") @db.Uuid
+  order     Order   @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  productId String  @map("product_id") @db.Uuid
+  product   Product @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+  quantity  Int
+  unitPrice Decimal @map("unit_price") @db.Decimal(14, 2)
+  lineTotal Decimal @map("line_total") @db.Decimal(30, 2)
+
+  @@unique([tenantId, orderId, productId])
+  @@unique([tenantId, id])
+  @@index([tenantId])
+  @@map("order_items")
+}
+
+model StockMovement {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  orderId   String?     @map("order_id") @db.Uuid
+  order     Order?      @relation(fields: [tenantId, orderId], references: [tenantId, id], onDelete: Restrict)
+  productId String      @map("product_id") @db.Uuid
+  product   Product     @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Restrict)
+  delta     Int
+  reason    StockReason
+  notes     String?
+  /// Identificador histórico. PostgreSQL comprueba la membresía activa al registrar el movimiento.
+  createdBy String @map("created_by") @db.Uuid
+
+  @@unique([tenantId, id])
+  @@index([tenantId, productId, createdAt])
+  @@index([tenantId])
+  @@map("stock_movements")
+}
+
+enum BoardColumnType {
+  text
+  number
+  date
+  boolean
+  status
+  relation
+}
+
+model Board {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String        @map("tenant_id") @db.Uuid
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt   DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  name        String
+  description String?
+  icon        String?
+  columns     BoardColumn[]
+  items       BoardItem[]
+
+  @@unique([tenantId, id])
+  @@map("boards")
+}
+
+model BoardColumn {
+  id         String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String          @map("tenant_id") @db.Uuid
+  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  boardId    String          @map("board_id") @db.Uuid
+  board      Board           @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Restrict)
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt  DateTime?       @map("deleted_at") @db.Timestamptz(6)
+  name       String
+  type       BoardColumnType
+  config     Json            @default("{}") @db.JsonB
+  position   Int             @default(0)
+  isRequired Boolean         @default(false) @map("is_required")
+
+  @@index([tenantId, boardId])
+  @@map("board_columns")
+}
+
+model BoardItem {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  boardId    String    @map("board_id") @db.Uuid
+  board      Board     @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Restrict)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(6)
+  title      String
+  values     Json      @default("{}") @db.JsonB
+  position   Int       @default(0)
+  searchText String    @default("") @map("search_text")
+
+  @@index([tenantId, boardId])
+  @@index([values], type: Gin)
+  @@map("board_items")
 }

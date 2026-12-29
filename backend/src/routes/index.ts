@@ -1,3 +1,4 @@
+import { createCommerceRouter } from './commerce.routes';
 import { DeliveryStatusService } from '../services/whatsapp/delivery-status.service';
 import { MessageMediaService } from '../services/media/message-media.service';
 import { createCampaignsRouter } from './campaigns.routes';
@@ -343,6 +344,7 @@ export function registerRoutes(
     '/auth',
     createAuthRouter(authService, auditService, lockoutService, deps.prisma, rateLimiter),
   );
+  apiRouter.use('/commerce', createCommerceRouter(deps.prisma));
   apiRouter.use('/users', createUserProfileRouter(userService, auditService, deps.prisma));
   apiRouter.use('/admin', createUsersRouter(userService, auditService, deps.prisma));
   apiRouter.use('/admin', createNotificationsRouter(deps.prisma));
