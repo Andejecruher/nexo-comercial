@@ -1,3 +1,4 @@
+import { createCommerceRouter } from './commerce.routes';
 import { DeliveryStatusService } from '../services/whatsapp/delivery-status.service';
 import { MessageMediaService } from '../services/media/message-media.service';
 import { createCampaignsRouter } from './campaigns.routes';
@@ -149,11 +150,13 @@ export function registerRoutes(
     new TenantEmailBrandingService(tenants, tenantLogoStorage),
   );
   const userRepository = new UserRepository(deps.prisma);
+  const authorizationService = new AuthorizationService(deps.prisma);
   const tenantProvisioning = new TenantProvisioningService(
     tenants,
     userRepository,
     tenantLogo,
     emailService,
+    authorizationService,
   );
   const tenantModule = {
     prisma: deps.prisma,
@@ -177,7 +180,6 @@ export function registerRoutes(
   const systemRepository = new SystemRepository(deps.prisma);
   const tagRepository = new TagRepository(deps.prisma);
   const authorizationRepository = new AuthorizationRepository(deps.prisma);
-  const authorizationService = new AuthorizationService(deps.prisma);
   const scopeService = new ScopeService(deps.prisma);
   const rolesPermissionsService = new RolesPermissionsService(authorizationRepository);
   const emailDiagnosticsService = new EmailDiagnosticsService(emailService, rateLimiter);
@@ -343,6 +345,7 @@ export function registerRoutes(
     '/auth',
     createAuthRouter(authService, auditService, lockoutService, deps.prisma, rateLimiter),
   );
+  apiRouter.use('/commerce', createCommerceRouter(deps.prisma));
   apiRouter.use('/users', createUserProfileRouter(userService, auditService, deps.prisma));
   apiRouter.use('/admin', createUsersRouter(userService, auditService, deps.prisma));
   apiRouter.use('/admin', createNotificationsRouter(deps.prisma));

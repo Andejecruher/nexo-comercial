@@ -10,7 +10,7 @@ import { env } from '../config/env.config';
 import { prismaClientOptions } from './prisma-client-options';
 import { tenantIsolationExtension } from './prisma-tenant.extension';
 
-export function createExtendedPrismaClient() {
+function createExtendedPrismaClient() {
   return new PrismaClient(prismaClientOptions()).$extends(tenantIsolationExtension);
 }
 

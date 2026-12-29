@@ -17,6 +17,7 @@ const tenantMembershipSchema = z.object({
   }),
   isOwner: z.boolean(),
   role: z.string().nullable(),
+  permissions: z.array(z.string()).optional(),
 });
 
 const tenantMembershipsSchema = z.object({ memberships: z.array(tenantMembershipSchema) });

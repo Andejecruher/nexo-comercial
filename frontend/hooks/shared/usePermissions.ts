@@ -16,6 +16,7 @@ import {
 import { authStorage } from '@/lib/shared/auth-storage';
 import { useCallback, useMemo } from 'react';
 import { useAuth } from '@/hooks/shared/useAuth';
+import { useOptionalTenant } from '@/hooks/shared/useTenant';
 
 export interface UsePermissionsReturn {
   guards: Guards;
@@ -26,14 +27,15 @@ export interface UsePermissionsReturn {
 
 export function usePermissions(): UsePermissionsReturn {
   const { user } = useAuth();
+  const tenantPermissions = useOptionalTenant()?.activeTenant?.permissions;
 
   const roles = useMemo(() => {
     return user?.roles ?? authStorage.getUser()?.roles ?? [];
   }, [user]);
 
   const permissions = useMemo(
-    () => user?.permissions ?? authStorage.getUser()?.permissions ?? [],
-    [user],
+    () => tenantPermissions ?? user?.permissions ?? authStorage.getUser()?.permissions ?? [],
+    [tenantPermissions, user],
   );
 
   const isPlatformAdmin = useMemo(
@@ -41,7 +43,10 @@ export function usePermissions(): UsePermissionsReturn {
     [user],
   );
 
-  const guards = useMemo(() => createGuards(roles, permissions, isPlatformAdmin), [roles, permissions, isPlatformAdmin]);
+  const guards = useMemo(
+    () => createGuards(roles, permissions, isPlatformAdmin),
+    [roles, permissions, isPlatformAdmin],
+  );
 
   const can = useCallback(
     (permission: Permission) => isPlatformAdmin || hasPermission(permissions, permission),

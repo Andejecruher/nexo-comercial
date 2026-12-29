@@ -44,7 +44,10 @@ function buildMatrix(): Readonly<Record<string, readonly string[]>> {
 const MATRIX = buildMatrix();
 
 export async function seedRolePermissions(prisma: SeedPrisma): Promise<void> {
-  const roles = await prisma.role.findMany({ select: { id: true, slug: true } });
+  const roles = await prisma.role.findMany({
+    where: { tenantId: null },
+    select: { id: true, slug: true },
+  });
   const permissions = await prisma.permission.findMany({ select: { id: true, slug: true } });
 
   const roleIdBySlug = new Map(roles.map((role) => [role.slug, role.id]));

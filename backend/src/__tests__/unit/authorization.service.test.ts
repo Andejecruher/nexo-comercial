@@ -39,14 +39,16 @@ describe('AuthorizationService', () => {
           ],
         } as never),
       },
-    platformUserRole: {
-      count: jest.fn().mockResolvedValue(0),
-      findMany: jest.fn().mockResolvedValue([]),
-    },
+      platformUserRole: {
+        count: jest.fn<() => Promise<number>>().mockResolvedValue(0),
+        findMany: jest.fn(),
+      },
     } as any;
 
     const service = new AuthorizationService(prisma);
-    const profile = await runWithTenant('tenant-1', () => service.getAuthenticatedUserProfile('u1'));
+    const profile = await runWithTenant('tenant-1', () =>
+      service.getAuthenticatedUserProfile('u1'),
+    );
 
     expect(profile?.permissions).toEqual(['roles.view', 'users.create', 'users.view']);
     expect(profile?.permissionsByModule).toEqual({ roles: ['view'], users: ['create', 'view'] });

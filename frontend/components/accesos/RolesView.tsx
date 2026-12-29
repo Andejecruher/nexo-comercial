@@ -39,7 +39,8 @@ export function RolesView() {
   const catalogParams = isPlatformAdmin
     ? { scope, tenantId: scope === 'tenant' && tenantId ? tenantId : undefined }
     : undefined;
-  const { roles, loading, error, refresh, createRole, updateRole, deleteRole } = useRolesCatalog(catalogParams);
+  const { roles, loading, error, refresh, createRole, updateRole, deleteRole } =
+    useRolesCatalog(catalogParams);
   const [search, setSearch] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleDto | undefined>();
@@ -58,7 +59,10 @@ export function RolesView() {
   const submitRole = async (payload: CreateRolePayload) =>
     editingRole
       ? updateRole(editingRole.id, payload)
-      : createRole({ ...payload, tenantId: isPlatformAdmin && scope === 'tenant' ? tenantId || null : undefined });
+      : createRole({
+          ...payload,
+          tenantId: isPlatformAdmin && scope === 'tenant' ? tenantId || null : undefined,
+        });
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);

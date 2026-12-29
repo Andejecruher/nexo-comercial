@@ -1,4 +1,5 @@
 import { runWithTenant } from '../../../src/database/tenant-context';
+import { isDefaultCommerceRole } from '../../../src/config/commerce-permissions';
 import { hashPassword, type SeedPrisma } from '../shared/utils';
 import type { SeedTenant } from '../core/tenant.seed';
 import { TENANT_DEFAULT_ROLES } from '../core/roles.seed';
@@ -82,6 +83,7 @@ export async function seedSuperadmin(prisma: SeedPrisma, tenant: SeedTenant): Pr
     const permIdBySlug = new Map(tenantPermissions.map((p) => [p.slug, p.id]));
 
     const whatsapp = slugsForGroup('whatsapp');
+    const commerce = slugsForGroup('comercio');
     const eventosView = slugsForModuleActions('eventos', ['view']);
     const coordinadorConfig = [
       ...slugsForModule('departamentos'),
@@ -90,7 +92,7 @@ export async function seedSuperadmin(prisma: SeedPrisma, tenant: SeedTenant): Pr
     ];
 
     const matrix: Record<string, string[]> = {
-      'coordinador': [...whatsapp, ...eventosView, ...coordinadorConfig],
+      'coordinador': [...whatsapp, ...eventosView, ...coordinadorConfig, ...commerce],
       'capturista': [...slugsForModule('eventos')],
       'operador-chat': [...whatsapp],
       'lider': [...eventosView],
@@ -100,9 +102,11 @@ export async function seedSuperadmin(prisma: SeedPrisma, tenant: SeedTenant): Pr
       const roleId = roleBySlug.get(def.slug);
       if (!roleId) continue;
       const count = await prisma.rolePermission.count({ where: { roleId } });
-      if (count > 0) continue;
       let slugs: string[];
-      if (def.slug === 'tenant-admin') {
+      if (count > 0) {
+        // Los roles del demo ya sembrados conservan su matriz y reciben los nuevos permisos.
+        slugs = isDefaultCommerceRole(def.slug) ? [...commerce] : [];
+      } else if (def.slug === 'tenant-admin') {
         slugs = tenantPermissions.map((p) => p.slug);
       } else {
         slugs = matrix[def.slug] ?? [];

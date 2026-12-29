@@ -1,0 +1,70 @@
+import { Router } from 'express';
+import { boardsController, commerceController } from '../controllers/commerce.controller';
+import { authMiddleware } from '../middlewares/auth.middleware';
+import { requirePanelRole } from '../middlewares/panel-role.middleware';
+import { requirePermissions } from '../middlewares/permission.middleware';
+import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
+import { BoardsService } from '../services/boards/boards.service';
+import { CommerceService } from '../services/commerce/commerce.service';
+import type { PrismaService } from '../services/prisma.service';
+
+export function createCommerceRouter(prisma: PrismaService): Router {
+  const router = Router();
+  const ctrl = commerceController(new CommerceService(prisma));
+  const permit = (permission: string) => requirePermissions(prisma, permission);
+  router.use(
+    authMiddleware,
+    requirePanelRole(),
+    createTenantContextMiddleware(prisma, { allowDefaultTenantFallback: false }),
+  );
+  router
+    .route('/contacts')
+    .get(permit('contactos_comerciales.view'), ctrl.listContacts)
+    .post(permit('contactos_comerciales.create'), ctrl.createContact);
+  router
+    .route('/contacts/:id')
+    .get(permit('contactos_comerciales.view'), ctrl.getContact)
+    .patch(permit('contactos_comerciales.update'), ctrl.updateContact)
+    .delete(permit('contactos_comerciales.delete'), ctrl.deleteContact);
+  router
+    .route('/products')
+    .get(permit('inventario.view'), ctrl.listProducts)
+    .post(permit('inventario.create'), ctrl.createProduct);
+  router
+    .route('/products/:id')
+    .get(permit('inventario.view'), ctrl.getProduct)
+    .patch(permit('inventario.update'), ctrl.updateProduct)
+    .delete(permit('inventario.delete'), ctrl.deleteProduct);
+  router.get('/products/:id/movements', permit('inventario.view'), ctrl.listMovements);
+  router.post('/products/:id/adjust-stock', permit('inventario.adjust'), ctrl.adjustStock);
+  router
+    .route('/orders')
+    .get(permit('pedidos.view'), ctrl.listOrders)
+    .post(permit('pedidos.create'), ctrl.createOrder);
+  router.get('/orders/:id', permit('pedidos.view'), ctrl.getOrder);
+  router.post('/orders/:id/cancel', permit('pedidos.cancel'), ctrl.cancelOrder);
+  const boards = boardsController(new BoardsService(prisma));
+  router
+    .route('/boards')
+    .get(permit('tableros.view'), boards.listBoards)
+    .post(permit('tableros.create'), boards.createBoard);
+  router
+    .route('/boards/:boardId')
+    .get(permit('tableros.view'), boards.getBoardSchema)
+    .patch(permit('tableros.update'), boards.updateBoard)
+    .delete(permit('tableros.delete'), boards.deleteBoard);
+  const updateBoard = permit('tableros.update');
+  router.post('/boards/:boardId/columns', updateBoard, boards.createColumn);
+  router.patch('/boards/:boardId/columns/reorder', updateBoard, boards.reorderColumns);
+  router
+    .route('/boards/:boardId/columns/:columnId')
+    .patch(updateBoard, boards.updateColumn)
+    .delete(updateBoard, boards.deleteColumn);
+  router.post('/boards/:boardId/items/search', permit('tableros.view'), boards.listItems);
+  router.post('/boards/:boardId/items', updateBoard, boards.createItem);
+  router
+    .route('/boards/:boardId/items/:itemId')
+    .patch(updateBoard, boards.updateItem)
+    .delete(updateBoard, boards.deleteItem);
+  return router;
+}

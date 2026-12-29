@@ -64,6 +64,15 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const currentStatus = STATUS_OPTIONS.find((s) => s.value === status)!;
 
   const PAGE_TITLES: Record<string, { title: string; subtitle: string }> = {
+    '/inventory': {
+      title: 'Inventario — Nexo Comercial',
+      subtitle: 'Gestión comercial · Catálogo y existencias',
+    },
+    '/orders': { title: 'Pedidos — Nexo Comercial', subtitle: 'Gestión comercial · Pedidos' },
+    '/boards': {
+      title: 'Tableros — Nexo Comercial',
+      subtitle: 'Gestión comercial · Tableros personalizados',
+    },
     '/perfil': { title: 'Mi perfil — Nexo Comercial', subtitle: 'Información de tu cuenta' },
     '/admin': {
       title: 'Configuraciones — Nexo Comercial',
@@ -150,31 +159,33 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
 
   const page =
     PAGE_TITLES[pathname] ??
-    (pathname.startsWith('/admin/accesos/roles/')
-      ? {
-          title: 'Permisos del rol — Nexo Comercial',
-          subtitle: 'Configuración · Asignación de permisos por rol',
-        }
-      : pathname.startsWith('/admin/ai/')
-        ? PAGE_TITLES['/admin/ai']
-        : pathname.startsWith('/admin/contactos/')
-          ? CONTACT_PROFILE_PAGE_COPY
-          : pathname.startsWith('/admin/tickets/')
-            ? {
-                title: 'Ticket — Nexo Comercial',
-                subtitle: 'Detalle de caso contacto',
-              }
-            : pathname === '/admin/eventos/new'
+    (pathname.startsWith('/boards/')
+      ? PAGE_TITLES['/boards']
+      : pathname.startsWith('/admin/accesos/roles/')
+        ? {
+            title: 'Permisos del rol — Nexo Comercial',
+            subtitle: 'Configuración · Asignación de permisos por rol',
+          }
+        : pathname.startsWith('/admin/ai/')
+          ? PAGE_TITLES['/admin/ai']
+          : pathname.startsWith('/admin/contactos/')
+            ? CONTACT_PROFILE_PAGE_COPY
+            : pathname.startsWith('/admin/tickets/')
               ? {
-                  title: 'Nueva jornada — Nexo Comercial',
-                  subtitle: 'Alta de jornada de atención y agenda operativa',
+                  title: 'Ticket — Nexo Comercial',
+                  subtitle: 'Detalle de caso contacto',
                 }
-              : pathname.startsWith('/admin/eventos/')
+              : pathname === '/admin/eventos/new'
                 ? {
-                    title: 'Jornada — Nexo Comercial',
-                    subtitle: 'Registros y asistencia ciudadana',
+                    title: 'Nueva jornada — Nexo Comercial',
+                    subtitle: 'Alta de jornada de atención y agenda operativa',
                   }
-                : PAGE_TITLES['/admin']);
+                : pathname.startsWith('/admin/eventos/')
+                  ? {
+                      title: 'Jornada — Nexo Comercial',
+                      subtitle: 'Registros y asistencia ciudadana',
+                    }
+                  : PAGE_TITLES['/admin']);
 
   // Iniciales para el avatar
   const initials = user?.fullName
