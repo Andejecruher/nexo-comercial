@@ -150,11 +150,13 @@ export function registerRoutes(
     new TenantEmailBrandingService(tenants, tenantLogoStorage),
   );
   const userRepository = new UserRepository(deps.prisma);
+  const authorizationService = new AuthorizationService(deps.prisma);
   const tenantProvisioning = new TenantProvisioningService(
     tenants,
     userRepository,
     tenantLogo,
     emailService,
+    authorizationService,
   );
   const tenantModule = {
     prisma: deps.prisma,
@@ -178,7 +180,6 @@ export function registerRoutes(
   const systemRepository = new SystemRepository(deps.prisma);
   const tagRepository = new TagRepository(deps.prisma);
   const authorizationRepository = new AuthorizationRepository(deps.prisma);
-  const authorizationService = new AuthorizationService(deps.prisma);
   const scopeService = new ScopeService(deps.prisma);
   const rolesPermissionsService = new RolesPermissionsService(authorizationRepository);
   const emailDiagnosticsService = new EmailDiagnosticsService(emailService, rateLimiter);

@@ -61,9 +61,24 @@ const NAV_ITEMS: NavItem[] = [
     icon: ShoppingCart,
     label: 'GESTIÓN COMERCIAL',
     children: [
-      { icon: Package, label: 'Inventario', href: '/inventory' },
-      { icon: ShoppingCart, label: 'Pedidos', href: '/orders' },
-      { icon: LayoutGrid, label: 'Tableros', href: '/boards' },
+      {
+        icon: Package,
+        label: 'Inventario',
+        href: '/inventory',
+        requiredPermissions: ['inventario.view'],
+      },
+      {
+        icon: ShoppingCart,
+        label: 'Pedidos',
+        href: '/orders',
+        requiredPermissions: ['pedidos.view'],
+      },
+      {
+        icon: LayoutGrid,
+        label: 'Tableros',
+        href: '/boards',
+        requiredPermissions: ['tableros.view'],
+      },
     ],
   },
   {

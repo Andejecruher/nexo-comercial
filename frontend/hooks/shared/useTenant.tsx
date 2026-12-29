@@ -173,8 +173,12 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   return <TenantContext.Provider value={value}>{children}</TenantContext.Provider>;
 }
 
+export function useOptionalTenant(): TenantContextValue | undefined {
+  return useContext(TenantContext);
+}
+
 export function useTenant(): TenantContextValue {
-  const context = useContext(TenantContext);
+  const context = useOptionalTenant();
   if (!context) {
     throw new Error('useTenant debe usarse dentro de <TenantProvider>.');
   }

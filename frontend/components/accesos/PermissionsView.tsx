@@ -59,14 +59,17 @@ const PAGE_SIZE_OPTIONS = [10, 15, 25, 50];
 
 export function PermissionsView() {
   const { guards, isPlatformAdmin } = usePermissions();
-  const canView = guards.canViewPermissions();
-  if (!isPlatformAdmin) {
+  if (!isPlatformAdmin || !guards.canViewPermissions()) {
     return (
       <div className="p-6">
         <AccessDeniedState />
       </div>
     );
   }
+  return <PermissionsCatalog guards={guards} />;
+}
+
+function PermissionsCatalog({ guards }: { guards: ReturnType<typeof usePermissions>['guards'] }) {
   const canCreate = guards.canCreatePermissions();
   const canEdit = guards.canUpdatePermissions();
   const canChangeStatus = guards.canDeactivatePermissions();
@@ -105,13 +108,6 @@ export function PermissionsView() {
   const [rolesTarget, setRolesTarget] = useState<PermissionDto>();
   const [roles, setRoles] = useState<Pick<RoleDto, 'id' | 'name' | 'slug' | 'description'>[]>([]);
   const [rolesLoading, setRolesLoading] = useState(false);
-  if (!canView)
-    return (
-      <div className="p-6">
-        <AccessDeniedState />
-      </div>
-    );
-
   const resetPaging = () => setPage(1);
   const hasFilters =
     Boolean(search) || moduleFilter !== 'all' || statusFilter !== 'all' || typeFilter !== 'all';

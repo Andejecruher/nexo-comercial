@@ -266,6 +266,7 @@ export interface UserTenantMembershipDto {
   };
   isOwner: boolean;
   role: string | null;
+  permissions?: string[];
 }
 
 export const ResendOwnerInvitationSchema = z.strictObject({

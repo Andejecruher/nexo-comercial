@@ -134,7 +134,11 @@ export const rolesPermissionsApi = {
 };
 
 export function isSystemRole(role: Pick<RoleDto, 'name' | 'slug' | 'isSystem'>): boolean {
-  return role.isSystem === true || role.name.toUpperCase() === 'SUPER_ADMIN' || role.slug === 'super-admin';
+  return (
+    role.isSystem === true ||
+    role.name.toUpperCase() === 'SUPER_ADMIN' ||
+    role.slug === 'super-admin'
+  );
 }
 
 export function getApiErrorMessage(status: number, fallback: string): string {

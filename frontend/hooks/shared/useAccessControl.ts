@@ -64,7 +64,10 @@ function hasModuleFacets(value: unknown): value is { modules: PermissionModuleFa
   );
 }
 
-export function useRolesCatalog(params?: { scope?: 'platform' | 'tenant' | 'all'; tenantId?: string }) {
+export function useRolesCatalog(params?: {
+  scope?: 'platform' | 'tenant' | 'all';
+  tenantId?: string;
+}) {
   const [state, setState] = useState<AsyncState<RoleDto[]>>({ data: EMPTY_ROLES, loading: true });
 
   const refresh = useCallback(async () => {

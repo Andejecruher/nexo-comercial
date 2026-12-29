@@ -10,6 +10,7 @@ const openMenu = (trigger: HTMLElement) => fireEvent.keyDown(trigger, { key: 'En
 vi.mock('@/hooks/shared/usePermissions', () => ({
   usePermissions: () => ({
     can: () => true,
+    isPlatformAdmin: true,
     roles: ['SUPER_ADMIN'],
     guards: {
       canViewPermissions: () => true,

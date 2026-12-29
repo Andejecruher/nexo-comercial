@@ -32,7 +32,7 @@ describe('AiTraceRepository', () => {
     ).rejects.toMatchObject({ code: 'TENANT_CONTEXT_MISSING' });
     await expect(
       runAsSystem(() => repo.linkOutboundToRun('run', 'conversation', 'key'), 'test:trace'),
-    ).rejects.toMatchObject({ code: 'TENANT_CONTEXT_MISSING' });
+    ).rejects.toMatchObject({ code: 'PLATFORM_NO_TENANT' });
     for (const method of [create, update, findMessage, findEvent])
       expect(method).not.toHaveBeenCalled();
   });

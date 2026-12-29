@@ -1,4 +1,5 @@
 import type { SeedPrisma } from '../shared/utils';
+import { COMMERCE_PERMISSION_MODULES } from '../../../src/config/commerce-permissions';
 
 /**
  * RBAC Permission Seed — Nexo Comercial
@@ -11,7 +12,7 @@ import type { SeedPrisma } from '../shared/utils';
  * de roles; NO se persiste (el modelo `Permission` solo guarda `module`).
  */
 
-export type PermissionGroup = 'whatsapp' | 'campana' | 'configuracion';
+export type PermissionGroup = 'comercio' | 'whatsapp' | 'campana' | 'configuracion';
 export type PermissionAction =
   | 'view'
   | 'create'
@@ -20,6 +21,8 @@ export type PermissionAction =
   | 'export'
   | 'manage'
   | 'assign'
+  | 'adjust'
+  | 'cancel'
   | 'deactivate'
   | 'test';
 
@@ -59,6 +62,8 @@ const ACTION_LABELS: Record<PermissionAction, string> = {
   export: 'Exportar',
   manage: 'Administrar',
   assign: 'Asignar',
+  adjust: 'Ajustar existencias de',
+  cancel: 'Cancelar',
   deactivate: 'Activar o desactivar',
   test: 'Testear',
 };
@@ -71,6 +76,8 @@ const ACTION_DESCRIPTIONS: Record<PermissionAction, string> = {
   export: 'Exportar',
   manage: 'Administrar asignaciones de',
   assign: 'Asignar o remover',
+  adjust: 'Ajustar existencias de',
+  cancel: 'Cancelar',
   deactivate: 'Activar o desactivar',
   test: 'Testear',
 };
@@ -102,6 +109,7 @@ function defineModule(
 }
 
 export const MODULE_PERMISSIONS: readonly PermissionModule[] = [
+  ...COMMERCE_PERMISSION_MODULES.map((entry) => ({ ...entry, group: 'comercio' as const })),
   // ──────────────────────────────────────────────────────────────────────
   // GESTIÓN DE WHATSAPP
   // ──────────────────────────────────────────────────────────────────────

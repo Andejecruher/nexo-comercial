@@ -16,7 +16,13 @@ const KEYS = {
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
-export type UserRole = 'SUPER_ADMIN' | 'TENANT_ADMIN' | 'COORDINADOR' | 'CAPTURISTA' | 'OPERADOR_CHAT' | 'LIDER';
+export type UserRole =
+  | 'SUPER_ADMIN'
+  | 'TENANT_ADMIN'
+  | 'COORDINADOR'
+  | 'CAPTURISTA'
+  | 'OPERADOR_CHAT'
+  | 'LIDER';
 
 export type ScopeKind = 'admin' | 'none';
 

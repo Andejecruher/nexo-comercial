@@ -3,6 +3,10 @@ import { applyDefaultCommercialAiTemplate } from '../../ai/templates/default-com
 // TENANT_DEFAULT_ROLES definido localmente abajo (evita importar desde prisma/seed en src)
 import { ensureGlobalInternalTools } from '../../ai/templates/global-internal-tools';
 import { env } from '../../config/env.config';
+import {
+  COMMERCE_PERMISSION_CATALOG,
+  isDefaultCommerceRole,
+} from '../../config/commerce-permissions';
 import { runAsSystem, runWithTenant } from '../../database/tenant-context';
 import type {
   ProvisionedTenant,
@@ -13,6 +17,7 @@ import type { UserRepository } from '../../repositories/user.repository';
 import { AppError } from '../../utils/app-error';
 import { hashPassword } from '../../utils/password.util';
 import { mapPrismaError } from '../../utils/prisma-errors';
+import type { AuthorizationService } from '../authorization.service';
 import { formatExpiration } from '../email/format';
 import type { EmailService } from '../email/email.service';
 import {
@@ -59,13 +64,30 @@ function isUniqueViolation(error: unknown, field: string): boolean {
   return typeof target === 'string' && target.includes(field);
 }
 
-const TENANT_DEFAULT_ROLES: Array<{ name: string; slug: string; description: string; isSystem: boolean }> = [
-  { name: 'TENANT_ADMIN', slug: 'tenant-admin', description: 'Administrador del tenant.', isSystem: true },
+const TENANT_DEFAULT_ROLES: Array<{
+  name: string;
+  slug: string;
+  description: string;
+  isSystem: boolean;
+}> = [
+  {
+    name: 'TENANT_ADMIN',
+    slug: 'tenant-admin',
+    description: 'Administrador del tenant.',
+    isSystem: true,
+  },
   { name: 'COORDINADOR', slug: 'coordinador', description: 'Coordina operadores.', isSystem: true },
   { name: 'CAPTURISTA', slug: 'capturista', description: 'Captura eventos.', isSystem: true },
-  { name: 'OPERADOR_CHAT', slug: 'operador-chat', description: 'Atiende conversaciones.', isSystem: true },
+  {
+    name: 'OPERADOR_CHAT',
+    slug: 'operador-chat',
+    description: 'Atiende conversaciones.',
+    isSystem: true,
+  },
   { name: 'LIDER', slug: 'lider', description: 'Consulta.', isSystem: true },
 ];
+
+const commercePermissionSlugs = new Set(COMMERCE_PERMISSION_CATALOG.map(({ slug }) => slug));
 
 export interface ProvisionContext {
   actorId?: string;
@@ -92,6 +114,7 @@ export class TenantProvisioningService {
     private readonly users: UserRepository,
     private readonly logo: Pick<TenantLogoService, 'uploadForNewTenant' | 'discard' | 'publicUrl'>,
     private readonly email?: EmailService,
+    private readonly authorization?: Pick<AuthorizationService, 'getUserPermissionSlugs'>,
   ) {}
 
   async provision(
@@ -135,8 +158,21 @@ export class TenantProvisioningService {
     let created: ProvisionedTenant;
     try {
       await runAsSystem(
-        () => this.tenants.transaction(ensureGlobalInternalTools, { isolationLevel: 'ReadCommitted' }),
-        'tenant-provisioning:global-ai-tools',
+        () =>
+          this.tenants.transaction(
+            async (tx) => {
+              await ensureGlobalInternalTools(tx);
+              await tx.permission.createMany({
+                data: COMMERCE_PERMISSION_CATALOG.map((permission) => ({
+                  ...permission,
+                  isSystem: true,
+                })),
+                skipDuplicates: true,
+              });
+            },
+            { isolationLevel: 'ReadCommitted' },
+          ),
+        'tenant-provisioning:global-catalogs',
       );
 
       // Todavía no existe contexto de tenant: el tenant se está creando junto
@@ -169,36 +205,47 @@ export class TenantProvisioningService {
 
               const roleBySlug = new Map(createdRoles.map((r) => [r.slug, r.id]));
               const tenantPermissions = await tx.permission.findMany({
-                where: { scope: { in: ['TENANT', 'BOTH'] } },
+                where: { scope: { in: ['TENANT', 'BOTH'] }, isActive: true },
                 select: { id: true, slug: true, module: true },
               });
-              const permIdBySlug = new Map(tenantPermissions.map((p) => [p.slug, p.id]));
-
-              const whatsappModules = ['indicadores_atencion', 'conversaciones', 'tickets', 'contactos', 'campanas_whatsapp', 'mensajes_masivos', 'plantillas'];
-              const whatsapp = tenantPermissions.filter((p) => whatsappModules.includes(p.module)).map((p) => p.slug);
-              const eventosView = tenantPermissions.filter((p) => p.module === 'eventos' && p.slug.endsWith('.view')).map((p) => p.slug);
+              const whatsappModules = [
+                'indicadores_atencion',
+                'conversaciones',
+                'tickets',
+                'contactos',
+                'campanas_whatsapp',
+                'mensajes_masivos',
+                'plantillas',
+              ];
+              const whatsapp = tenantPermissions
+                .filter((p) => whatsappModules.includes(p.module))
+                .map((p) => p.slug);
+              const eventosView = tenantPermissions
+                .filter((p) => p.module === 'eventos' && p.slug.endsWith('.view'))
+                .map((p) => p.slug);
               const coordinadorConfig = tenantPermissions
                 .filter((p) => ['departamentos', 'etiquetas', 'analytics'].includes(p.module))
                 .map((p) => p.slug);
 
               const matrix: Record<string, string[]> = {
-                'coordinador': [...whatsapp, ...eventosView, ...coordinadorConfig],
-                'capturista': tenantPermissions.filter((p) => p.module === 'eventos').map((p) => p.slug),
+                coordinador: [...whatsapp, ...eventosView, ...coordinadorConfig],
+                capturista: tenantPermissions
+                  .filter((p) => p.module === 'eventos')
+                  .map((p) => p.slug),
                 'operador-chat': [...whatsapp],
-                'lider': [...eventosView],
+                lider: [...eventosView],
               };
 
               for (const { slug, id: roleId } of createdRoles) {
-                let slugs: string[];
-                if (slug === 'tenant-admin') {
-                  slugs = tenantPermissions.map((p) => p.slug);
-                } else {
-                  slugs = matrix[slug] ?? [];
-                }
-                const rows = slugs
-                  .map((s) => permIdBySlug.get(s))
-                  .filter((x): x is string => Boolean(x))
-                  .map((permissionId) => ({ roleId, permissionId }));
+                const defaults = matrix[slug] ?? [];
+                const rows = tenantPermissions
+                  .filter(
+                    (permission) =>
+                      slug === 'tenant-admin' ||
+                      defaults.includes(permission.slug) ||
+                      (isDefaultCommerceRole(slug) && commercePermissionSlugs.has(permission.slug)),
+                  )
+                  .map(({ id: permissionId }) => ({ roleId, permissionId }));
                 if (rows.length > 0) {
                   await tx.rolePermission.createMany({ data: rows, skipDuplicates: true });
                 }
@@ -277,7 +324,19 @@ export class TenantProvisioningService {
       'tenant-context:list-user-memberships',
     );
 
-    return memberships.map((membership) => toUserTenantMembershipDto(membership, this.logo));
+    const authorization = this.authorization;
+    if (!authorization) {
+      return memberships.map((membership) => toUserTenantMembershipDto(membership, this.logo));
+    }
+
+    return Promise.all(
+      memberships.map(async (membership) => ({
+        ...toUserTenantMembershipDto(membership, this.logo),
+        permissions: await runWithTenant(membership.tenantId, () =>
+          authorization.getUserPermissionSlugs(userId, membership.tenantId),
+        ),
+      })),
+    );
   }
 
   /**

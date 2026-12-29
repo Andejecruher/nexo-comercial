@@ -12,6 +12,7 @@ import type { PrismaService } from '../../services/prisma.service';
 import { signAccessToken } from '../../utils/token.util';
 import { createTestApp } from '../setup/test-app';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
+import { grantTestCommercePermissions } from './support/commerce-permissions';
 import { createPostgresTestTenant } from './support/test-tenant';
 
 describe('Tableros dinámicos en PostgreSQL', () => {
@@ -62,6 +63,13 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       });
     const auth = (verb: 'get' | 'post' | 'patch' | 'delete', path: string) =>
       request(app)[verb](path).set('Authorization', bearer);
+    await auth('get', origin).expect(403);
+    await grantTestCommercePermissions(db, tenant, actor, [
+      'tableros.view',
+      'tableros.create',
+      'tableros.update',
+      'tableros.delete',
+    ]);
     await request(app).get(origin).expect(401);
     await auth('get', origin).set('X-Tenant-Id', other).expect(403);
 

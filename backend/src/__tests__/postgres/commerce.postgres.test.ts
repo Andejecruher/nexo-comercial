@@ -10,6 +10,7 @@ import { runWithTenant } from '../../database/tenant-context';
 import { UserRepository } from '../../repositories/user.repository';
 import { CommerceService } from '../../services/commerce/commerce.service';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
+import { grantTestCommercePermissions } from './support/commerce-permissions';
 import { createPostgresTestTenant } from './support/test-tenant';
 
 describe('Núcleo comercial en PostgreSQL', () => {
@@ -64,6 +65,19 @@ describe('Núcleo comercial en PostgreSQL', () => {
       .set('X-Tenant-Id', other)
       .expect(403);
     const payload = { sku: randomUUID(), name: 'Venta', price: '5.20' };
+    await grantTestCommercePermissions(db, other, actor, ['inventario.view', 'inventario.create']);
+    await request(app).get('/commerce/products').set('Authorization', bearer).expect(403);
+    await grantTestCommercePermissions(db, tenant, actor, ['inventario.view']);
+    await request(app).get('/commerce/products').set('Authorization', bearer).expect(200);
+    await request(app)
+      .post('/commerce/products')
+      .set('Authorization', bearer)
+      .send(payload)
+      .expect(403);
+    await grantTestCommercePermissions(db, tenant, actor, [
+      'inventario.create',
+      'inventario.delete',
+    ]);
     await request(app)
       .post('/commerce/products')
       .set('Authorization', bearer)
