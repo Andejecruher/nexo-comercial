@@ -121,7 +121,7 @@ function buildFallbackConversation(dto: TicketApiDto): ConversationDetailDto {
     citizen: {
       id: dto.citizenId,
       phone: dto.citizenPhone ?? '',
-      name: dto.citizenName ?? 'Ciudadano',
+      name: dto.citizenName ?? 'Contacto',
     },
   };
 }
@@ -132,7 +132,7 @@ export function ticketFromApi(dto: TicketApiDto): TicketDto {
     folio: dto.folio,
     conversationId: dto.conversationId,
     citizenId: dto.citizenId,
-    citizenName: dto.citizenName ?? 'Ciudadano',
+    citizenName: dto.citizenName ?? 'Contacto',
     citizenPhone: dto.citizenPhone ?? '',
     status: dto.status,
     priority: dto.priority,

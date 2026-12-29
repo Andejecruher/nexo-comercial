@@ -75,10 +75,10 @@ describe('named variables', () => {
     fireEvent.input(input, { target: { value: '9mal' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onRename).not.toHaveBeenCalled();
-    fireEvent.input(input, { target: { value: 'ciudadano' } });
+    fireEvent.input(input, { target: { value: 'contacto' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(onRename).toHaveBeenCalledWith('nombre', 'ciudadano');
-    expect(screen.getByTestId('value').textContent).toBe('{{ciudadano}} y {{ciudadano}}');
+    expect(onRename).toHaveBeenCalledWith('nombre', 'contacto');
+    expect(screen.getByTestId('value').textContent).toBe('{{contacto}} y {{contacto}}');
   });
   it('uses double click or Alt+Enter for the example without editing the name', () => {
     vi.useFakeTimers();

@@ -53,7 +53,7 @@ export function CitizenTable({
   onToggleSelectAll,
   onEdit,
   onDelete,
-  emptyMessage = 'No hay ciudadanos para los filtros seleccionados',
+  emptyMessage = 'No hay contactos para los filtros seleccionados',
   agentsMap,
 }: CitizenTableProps) {
   const router = useRouter();

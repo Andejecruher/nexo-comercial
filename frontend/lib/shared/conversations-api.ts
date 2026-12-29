@@ -52,7 +52,7 @@ export interface ConversationDetailResponse {
 
 export type MessageDirection = 'inbound' | 'outbound';
 
-/** Remitente humano de un mensaje outbound — null para ciudadano o bot IA. */
+/** Remitente humano de un mensaje outbound — null para contacto o bot IA. */
 export interface MessageSenderDto {
   id: string;
   fullName: string | null;

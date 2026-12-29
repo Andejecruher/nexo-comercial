@@ -55,7 +55,7 @@ function makeTicket(conversation: ConversationDetailDto): TicketDetailDto {
     folio: '20260627100000_0000_0000',
     conversationId: conversation.id,
     citizenId: conversation.citizenId,
-    citizenName: conversation.citizen?.name ?? 'Ciudadano',
+    citizenName: conversation.citizen?.name ?? 'Contacto',
     citizenPhone: conversation.citizen?.phone ?? '',
     status: 'OPEN',
     priority: 'MEDIUM',

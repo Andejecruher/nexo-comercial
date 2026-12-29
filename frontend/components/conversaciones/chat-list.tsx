@@ -227,7 +227,7 @@ export function ChatList({
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             className="pl-9 h-9 text-sm"
-            placeholder="Buscar ciudadano o colonia..."
+            placeholder="Buscar contacto o colonia..."
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
           />

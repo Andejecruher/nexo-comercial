@@ -39,7 +39,7 @@ export function CitizenProfilePageView({ citizenId }: CitizenProfilePageViewProp
   const tickets = useCitizenTickets(citizenId);
 
   const { roles, can } = usePermissions();
-  const canEdit = can('ciudadanos.update');
+  const canEdit = can('contactos.update');
   const isSupervisor = useMemo(
     () => roles.some((r) => r === 'COORDINADOR' || r === 'SUPER_ADMIN'),
     [roles],

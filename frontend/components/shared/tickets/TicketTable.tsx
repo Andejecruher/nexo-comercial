@@ -3,7 +3,7 @@
 /**
  * TicketTable — Tabla CRM de tickets con columnas estándar.
  *
- * Columnas: id, ciudadano, estado, prioridad, departamento, asignado, fecha.
+ * Columnas: id, contacto, estado, prioridad, departamento, asignado, fecha.
  * Filas clickeables navegan al detalle.
  */
 
@@ -35,7 +35,7 @@ interface TicketTableProps {
   error: string | undefined;
   /** Mapa de userId → usuario para mostrar nombre del agente */
   agentsMap?: Map<string, PanelUserDto>;
-  /** Oculta la columna Ciudadano cuando la tabla ya está acotada a un ciudadano. */
+  /** Oculta la columna Contacto cuando la tabla ya está acotada a un contacto. */
   hideCitizenColumn?: boolean;
   /** Mensaje del empty state, para contextos sin filtros. */
   emptyMessage?: string;
@@ -90,7 +90,7 @@ export const TicketTable = memo(function TicketTable({
 }: TicketTableProps) {
   const headers = [
     'Folio',
-    ...(hideCitizenColumn ? [] : ['Ciudadano']),
+    ...(hideCitizenColumn ? [] : ['Contacto']),
     'Estado',
     'Prioridad',
     'Depto.',
@@ -197,7 +197,7 @@ export const TicketTable = memo(function TicketTable({
           <TableHeader>
             <TableRow>
               <TableHead className="w-27.5">Folio</TableHead>
-              {!hideCitizenColumn && <TableHead>Ciudadano</TableHead>}
+              {!hideCitizenColumn && <TableHead>Contacto</TableHead>}
               <TableHead className="w-30">Estado</TableHead>
               <TableHead className="w-27.5">Prioridad</TableHead>
               <TableHead className="w-35">Depto.</TableHead>

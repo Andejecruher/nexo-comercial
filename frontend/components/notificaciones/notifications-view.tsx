@@ -226,7 +226,7 @@ function EmptyState({ filtered }: { filtered: boolean }) {
 function mapRealtimeNotification(entry: NotificationEntry): Notification {
   const isHandover = entry.type === 'conversation.handover';
   const type: NotificationType = isHandover ? 'cambio_departamento' : 'mensaje_nuevo';
-  const name = entry.contactName?.trim() || entry.phone || 'Ciudadano';
+  const name = entry.contactName?.trim() || entry.phone || 'Contacto';
 
   return {
     id: entry.id,

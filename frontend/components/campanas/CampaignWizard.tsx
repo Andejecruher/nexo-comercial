@@ -92,7 +92,7 @@ export function CampaignWizard() {
         setSource('citizen');
         if (eligible.length !== ids.length) {
           setError(
-            `${ids.length - eligible.length} ciudadano(s) no se agregaron porque no tienen teléfono, consentimiento o ya no están disponibles.`,
+            `${ids.length - eligible.length} contacto(s) no se agregaron porque no tienen teléfono, consentimiento o ya no están disponibles.`,
           );
         }
         setLoadingAudience(false);
@@ -100,7 +100,7 @@ export function CampaignWizard() {
       .catch(() => {
         if (active) {
           setError(
-            'No se pudo cargar la audiencia seleccionada. Vuelve a Ciudadanos e inténtalo de nuevo.',
+            'No se pudo cargar la audiencia seleccionada. Vuelve a Contactos e inténtalo de nuevo.',
           );
           setLoadingAudience(false);
         }
@@ -258,7 +258,7 @@ export function CampaignWizard() {
         )}
         {loadingAudience && (
           <p role="status" className="text-sm text-muted-foreground">
-            Cargando ciudadanos seleccionados…
+            Cargando contactos seleccionados…
           </p>
         )}
         <fieldset
@@ -331,9 +331,7 @@ export function CampaignWizard() {
                   }}
                 >
                   <option value="csv">Subir CSV</option>
-                  {can('ciudadanos.view') && (
-                    <option value="citizen">Ciudadanos registrados</option>
-                  )}
+                  {can('contactos.view') && <option value="citizen">Contactos registrados</option>}
                 </select>
               </label>
               {source === 'csv' ? (

@@ -35,7 +35,7 @@ describe('ContactEditor', () => {
     expect(screen.queryByText('Teléfonos separados por comas')).not.toBeInTheDocument();
     expect(screen.queryByText('Correo electrónico (opcional)')).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Buscar ciudadano'), { target: { value: 'Mar' } });
+    fireEvent.change(screen.getByLabelText('Buscar contacto'), { target: { value: 'Mar' } });
     await waitFor(() =>
       expect(list).toHaveBeenCalledWith(
         expect.objectContaining({ search: 'Mar' }),

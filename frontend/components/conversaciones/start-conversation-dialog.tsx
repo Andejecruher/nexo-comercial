@@ -226,7 +226,7 @@ export function StartConversationDialog({
         if (phone) setNewPhone(phone);
       } else {
         setResults([]);
-        toast.error('No se pudo buscar ciudadanos', { description: result.message });
+        toast.error('No se pudo buscar contactos', { description: result.message });
       }
     }, 300);
 
@@ -281,7 +281,7 @@ export function StartConversationDialog({
 
     if (!created.ok) {
       setCreating(false);
-      toast.error('No se pudo crear el ciudadano', { description: created.message });
+      toast.error('No se pudo crear el contacto', { description: created.message });
       return;
     }
 
@@ -289,13 +289,13 @@ export function StartConversationDialog({
     setCreating(false);
 
     if (!ensured.ok) {
-      toast.error('El ciudadano se creó, pero no se pudo abrir la conversación', {
+      toast.error('El contacto se creó, pero no se pudo abrir la conversación', {
         description: ensured.message,
       });
       return;
     }
 
-    toast.success('Ciudadano y conversación creados');
+    toast.success('Contacto y conversación creados');
     selectConversation(ensured.data.conversation);
   };
 
@@ -313,7 +313,7 @@ export function StartConversationDialog({
         <DialogHeader>
           <DialogTitle>Iniciar conversación</DialogTitle>
           <DialogDescription>
-            Busca un ciudadano registrado o crea uno nuevo con su teléfono.
+            Busca un contacto registrado o crea uno nuevo con su teléfono.
           </DialogDescription>
         </DialogHeader>
 
@@ -452,7 +452,7 @@ export function StartConversationDialog({
                   <div className="flex items-start gap-2 text-sm text-foreground">
                     <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                     <p>
-                      No hay un ciudadano con ese número. Completa el registro para iniciar la
+                      No hay un contacto con ese número. Completa el registro para iniciar la
                       conversación.
                     </p>
                   </div>
@@ -477,7 +477,7 @@ export function StartConversationDialog({
                       className="h-9 text-sm"
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Nombre del ciudadano"
+                      placeholder="Nombre del contacto"
                     />
                   </div>
                   <Button

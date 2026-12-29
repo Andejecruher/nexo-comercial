@@ -168,7 +168,7 @@ export function EventRegistrationsTable({
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur-sm">
               <tr className="border-b">
                 <th className="px-4 py-3 text-left text-xs uppercase text-muted-foreground">
-                  Ciudadano
+                  Contacto
                 </th>
                 <th className="px-4 py-3 text-left text-xs uppercase text-muted-foreground">
                   Registro

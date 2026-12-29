@@ -608,7 +608,7 @@ export function TemplateForm({
           <DialogHeader>
             <DialogTitle>Vista previa</DialogTitle>
             <DialogDescription>
-              Así se verá la plantilla en el teléfono del ciudadano.
+              Así se verá la plantilla en el teléfono del contacto.
             </DialogDescription>
           </DialogHeader>
           <WhatsAppMobilePreview {...preview} />

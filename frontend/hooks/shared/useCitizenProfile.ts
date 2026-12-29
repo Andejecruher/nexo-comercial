@@ -36,7 +36,7 @@ export function useCitizenProfile(citizenId: string | undefined) {
       setProfile(profileResult.data);
     } else {
       setError(profileResult.message);
-      toast.error('No se pudo cargar el perfil del ciudadano', {
+      toast.error('No se pudo cargar el perfil del contacto', {
         description: profileResult.message,
       });
     }

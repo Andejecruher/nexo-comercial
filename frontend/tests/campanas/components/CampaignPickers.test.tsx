@@ -185,7 +185,7 @@ describe('CampaignAudiencePicker', () => {
       vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
     });
     expect(
-      await screen.findByText('No hay ciudadanos para los filtros seleccionados'),
+      await screen.findByText('No hay contactos para los filtros seleccionados'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
 

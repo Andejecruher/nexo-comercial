@@ -131,7 +131,7 @@ export function CitizensView() {
                 codigoPostal: citizensState.filters.codigoPostal,
               }}
             />
-            {can('ciudadanos.create') && (
+            {can('contactos.create') && (
               <Button
                 className="max-sm:flex-1"
                 onClick={(event) => {
@@ -174,8 +174,8 @@ export function CitizensView() {
           selectedCitizenIds={citizensState.selectedCitizenIds}
           onToggleCitizen={citizensState.toggleCitizenSelection}
           onToggleSelectAll={citizensState.toggleSelectAllCurrentPage}
-          onEdit={can('ciudadanos.update') ? openEdit : undefined}
-          onDelete={can('ciudadanos.delete') ? setDeleting : undefined}
+          onEdit={can('contactos.update') ? openEdit : undefined}
+          onDelete={can('contactos.delete') ? setDeleting : undefined}
           emptyMessage="No hay contactos para los filtros seleccionados"
         />
 

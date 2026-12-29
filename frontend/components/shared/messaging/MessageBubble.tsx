@@ -69,7 +69,7 @@ export interface MessageRenderable {
 
 /**
  * Reacción de WhatsApp sobre un mensaje — vive en `meta.reaction`.
- * `emoji: null` significa que el ciudadano retiró su reacción.
+ * `emoji: null` significa que el contacto retiró su reacción.
  */
 export interface MessageReactionLike {
   emoji: string | null;

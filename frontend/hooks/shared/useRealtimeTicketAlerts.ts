@@ -82,7 +82,7 @@ export function useRealtimeTicketAlerts(): void {
     toast.success('Ticket cerrado', {
       id: `ticket-close-${conversationId}`,
       duration: Infinity,
-      description: 'El ticket fue cerrado. Confirmá con el ciudadano si precisa seguimiento.',
+      description: 'El ticket fue cerrado. Confirmá con el contacto si precisa seguimiento.',
       action: {
         label: 'Ver ticket',
         onClick: () => router.push(`${TICKET_DETAIL_PREFIX}${conversationId}`),

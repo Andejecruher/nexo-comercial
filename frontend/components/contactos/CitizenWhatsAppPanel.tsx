@@ -31,7 +31,7 @@ export function CitizenWhatsAppPanel({ selectedCitizenIds }: CitizenWhatsAppPane
         <div className="space-y-2 rounded-xl border bg-muted/20 p-3">
           <p className="text-sm font-medium">Asignación masiva</p>
           <p className="text-xs text-muted-foreground">
-            Ciudadanos seleccionados: {selectedCitizenIds.length}
+            Contactos seleccionados: {selectedCitizenIds.length}
           </p>
 
           <Button asChild className="w-full sm:w-auto">

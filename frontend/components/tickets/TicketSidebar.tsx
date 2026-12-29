@@ -4,7 +4,7 @@
  * TicketSidebar — Panel lateral de acciones del ticket.
  *
  * Muestra:
- * - Info del ciudadano y ticket
+ * - Info del contacto y ticket
  * - Cambiar asignación / handover / cerrar / reabrir
  * - Confirmaciones para acciones críticas (cerrar, handover)
  */
@@ -111,7 +111,7 @@ export const TicketSidebar = memo(function TicketSidebar({
             <span className="text-foreground">{FLOW_STATE_LABELS[ticket.flowState]}</span>
           </InfoRow>
 
-          <InfoRow label="Ciudadano">
+          <InfoRow label="Contacto">
             <div>
               <p className="font-medium text-foreground">{ticket.citizenName}</p>
               <p className="text-xs text-muted-foreground">{ticket.citizenPhone}</p>

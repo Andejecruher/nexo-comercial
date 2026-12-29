@@ -3,13 +3,13 @@
 // ---------------------------------------------------------------------------
 
 export type NotificationType =
-  | 'mensaje_nuevo' // Ciudadano envió un mensaje
+  | 'mensaje_nuevo' // Contacto envió un mensaje
   | 'cambio_departamento' // Ticket reasignado a otro departamento
   | 'cierre_ticket' // Ticket marcado como resuelto
   | 'asignacion' // Ticket asignado a un agente
   | 'mencion' // Agente fue mencionado en una conversación
   | 'alerta_sistema' // Aviso del sistema (backup, mantenimiento, etc.)
-  | 'nuevo_ciudadano' // Nuevo ciudadano registrado
+  | 'nuevo_contacto' // Nuevo contacto registrado
   | 'evento_proximo'; // Recordatorio de evento próximo
 
 export interface Notification {
@@ -59,8 +59,8 @@ export const NOTIFICATION_CONFIG: Record<
     bg: 'bg-rose-50',
     iconName: 'AlertTriangle',
   },
-  nuevo_ciudadano: {
-    label: 'Nuevo ciudadano',
+  nuevo_contacto: {
+    label: 'Nuevo contacto',
     color: 'text-teal-600',
     bg: 'bg-teal-50',
     iconName: 'UserPlus',
@@ -131,8 +131,8 @@ export const MOCK_NOTIFICATIONS: Notification[] = [
   },
   {
     id: 'n6',
-    type: 'nuevo_ciudadano',
-    title: 'Nuevo ciudadano registrado',
+    type: 'nuevo_contacto',
+    title: 'Nuevo contacto registrado',
     description: 'Lupita Flores Mendoza se registró desde La Joya, Cintalapa.',
     timestamp: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(),
     read: true,

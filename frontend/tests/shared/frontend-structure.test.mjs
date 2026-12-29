@@ -42,7 +42,7 @@ test('legacy routes, helpers, assets and landing anchors are removed', () => {
   for (const target of [
     'app/jovenes',
     'components/jovenes',
-    'hooks/useRegistroCiudadano.ts',
+    'hooks/useRegistroContacto.ts',
     'lib/public-registro-api.ts',
     'lib/public-eventos-api.ts',
     'lib/registro-errors.ts',

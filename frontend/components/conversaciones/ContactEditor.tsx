@@ -68,7 +68,7 @@ export function ContactEditor({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Compartir contacto</DialogTitle>
-          <DialogDescription>Busca y selecciona un ciudadano registrado.</DialogDescription>
+          <DialogDescription>Busca y selecciona un contacto registrado.</DialogDescription>
         </DialogHeader>
         {selected ? (
           <div className="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm">
@@ -79,12 +79,12 @@ export function ContactEditor({
               <p className="text-muted-foreground">{selected.neighborhood}</p>
             ) : null}
             <Button type="button" variant="outline" size="sm" onClick={reset}>
-              Cambiar ciudadano
+              Cambiar contacto
             </Button>
           </div>
         ) : (
           <label className="space-y-1.5 text-sm font-medium">
-            Buscar ciudadano
+            Buscar contacto
             <Input
               autoFocus
               value={query}

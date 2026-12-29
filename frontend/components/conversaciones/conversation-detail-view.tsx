@@ -140,7 +140,7 @@ export function ConversationDetailView({ conversationId }: ConversationDetailVie
             <Link href="/admin/conversaciones">← Inbox</Link>
           </Button>
           <h1 className="text-xl font-black text-foreground">
-            {conv.citizen.name || 'Ciudadano'}{' '}
+            {conv.citizen.name || 'Contacto'}{' '}
             <span className="text-muted-foreground font-mono text-sm">{conv.citizen.phone}</span>
           </h1>
           <div className="flex flex-wrap gap-2 items-center text-sm">

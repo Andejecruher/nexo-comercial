@@ -185,7 +185,7 @@ describe('useNotificationStore', () => {
       flowState: 'HUMAN_FLOW',
       channel: 'whatsapp',
       priority: 'HIGH',
-      departmentSlug: 'atencion-ciudadana',
+      departmentSlug: 'atención ciudadana_slug',
     });
 
     const entry = useNotificationStore.getState().notifications[0];
@@ -195,6 +195,6 @@ describe('useNotificationStore', () => {
     expect(entry.flowState).toBe('HUMAN_FLOW');
     expect(entry.channel).toBe('whatsapp');
     expect(entry.priority).toBe('HIGH');
-    expect(entry.departmentSlug).toBe('atencion-ciudadana');
+    expect(entry.departmentSlug).toBe('atención ciudadana_slug');
   });
 });

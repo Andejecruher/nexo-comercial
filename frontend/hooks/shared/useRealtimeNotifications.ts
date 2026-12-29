@@ -188,7 +188,7 @@ export function useRealtimeNotifications(): void {
               id: `close-${conversationId}`,
               duration: Infinity,
               description:
-                'El ticket fue cerrado. Confirmá con el ciudadano si precisa seguimiento.',
+                'El ticket fue cerrado. Confirmá con el contacto si precisa seguimiento.',
               action: normalized.conversationId
                 ? {
                     label: 'Ver',

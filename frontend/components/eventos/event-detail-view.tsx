@@ -218,9 +218,9 @@ export function EventDetailView({ eventId }: EventDetailViewProps) {
 
           <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
             <section className="flex min-h-0 flex-col space-y-3 rounded-2xl border bg-card p-4">
-              <h2 className="text-sm font-semibold">Registrar ciudadano</h2>
+              <h2 className="text-sm font-semibold">Registrar contacto</h2>
               <div className="space-y-3">
-                <Label htmlFor="cit-search">Buscar ciudadano (nombre o teléfono)</Label>
+                <Label htmlFor="cit-search">Buscar contacto (nombre o teléfono)</Label>
                 <Input
                   id="cit-search"
                   value={citizenSearch}

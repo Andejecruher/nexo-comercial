@@ -111,9 +111,9 @@ beforeEach(() => {
 });
 
 describe('CitizensView actions', () => {
-  it('does not offer creation without ciudadanos.create', () => {
+  it('does not offer creation without contactos.create', () => {
     vi.mocked(usePermissions).mockReturnValue({
-      can: (permission: string) => permission === 'ciudadanos.view',
+      can: (permission: string) => permission === 'contactos.view',
       roles: [],
     } as unknown as ReturnType<typeof usePermissions>);
     render(<CitizensView />);

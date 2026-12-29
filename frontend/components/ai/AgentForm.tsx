@@ -156,7 +156,7 @@ export function AgentForm({ open, agent, onClose, onSubmit }: AgentFormProps) {
                   id="agent-slug"
                   value={form.slug}
                   onChange={(e) => set('slug', e.target.value.toLowerCase())}
-                  placeholder="agente-ciudadano"
+                  placeholder="agente-contacto"
                   className="font-mono text-sm"
                 />
                 {errors.slug && <p className="text-xs text-destructive">{errors.slug}</p>}

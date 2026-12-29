@@ -276,7 +276,7 @@ export function InboxView() {
           {chatWindow}
         </section>
         <aside
-          aria-label="Perfil del ciudadano"
+          aria-label="Perfil del contacto"
           className="hidden h-full min-h-0 w-80 shrink-0 xl:block"
         >
           {hasProfileColumn && <CitizenProfile citizenId={activeChat?.citizen.id} />}
@@ -284,9 +284,9 @@ export function InboxView() {
       </div>
       <SheetContent className="h-dvh max-h-dvh w-full gap-0 overflow-hidden p-0 sm:max-w-sm [&>button]:text-foreground [&>button>svg]:text-current">
         <SheetHeader className="sr-only">
-          <SheetTitle>Perfil del ciudadano</SheetTitle>
+          <SheetTitle>Perfil del contacto</SheetTitle>
           <SheetDescription>
-            Información y tickets del ciudadano de la conversación activa.
+            Información y tickets del contacto de la conversación activa.
           </SheetDescription>
         </SheetHeader>
         {activeChat && !hasProfileColumn && <CitizenProfile citizenId={activeChat.citizen.id} />}

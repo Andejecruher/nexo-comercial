@@ -11,7 +11,7 @@ const MODULE_LABELS: Record<string, string> = {
   indicadores_atencion: 'Indicadores de Atención',
   conversaciones: 'Conversaciones',
   tickets: 'Tickets',
-  ciudadanos: 'Ciudadanos',
+  contactos: 'Contactos',
   campanas_whatsapp: 'Campañas de WhatsApp',
   mensajes_masivos: 'Mensajes Masivos',
   plantillas: 'Plantillas',

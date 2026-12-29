@@ -23,7 +23,7 @@ export function CustomerWindowBanner({
       <p>
         {error
           ? `No se pudo verificar la ventana: ${error}`
-          : 'La ventana de atención de 24 horas está cerrada. Envía una plantilla aprobada para retomar el contacto; podrás enviar mensajes libres cuando el ciudadano responda.'}
+          : 'La ventana de atención de 24 horas está cerrada. Envía una plantilla aprobada para retomar el contacto; podrás enviar mensajes libres cuando el contacto responda.'}
       </p>
       <Button type="button" variant="outline" className="mt-2" onClick={onStart}>
         Iniciar conversación con plantilla

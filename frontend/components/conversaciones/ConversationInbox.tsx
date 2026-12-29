@@ -29,7 +29,7 @@ export function ConversationInbox({
           <thead>
             <tr className="border-b bg-muted/40">
               <th className="px-4 py-3 text-left text-xs uppercase text-muted-foreground">
-                Ciudadano
+                Contacto
               </th>
               <th className="px-4 py-3 text-left text-xs uppercase text-muted-foreground">
                 Teléfono

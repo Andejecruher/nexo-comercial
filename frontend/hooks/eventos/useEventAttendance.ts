@@ -99,7 +99,7 @@ export function useEventAttendance(eventId: string) {
       const result = await eventsApi.register(eventId, payload);
       setActionLoading(false);
       if (result.ok) {
-        toast.success('Ciudadano registrado');
+        toast.success('Contacto registrado');
         return { ok: true as const, registration: result.data.registration };
       }
       toast.error('No se pudo registrar', { description: result.message });

@@ -1,13 +1,13 @@
 'use client';
 
 /**
- * useCitizenTickets — Tickets de un único ciudadano.
+ * useCitizenTickets — Tickets de un único contacto.
  *
  * Variante acotada de useResponsivePagination: el backend filtra por citizenId
  * (`GET /tickets?citizenId=`), por lo que no hay filtros client-side ni
  * sincronización con la URL.
  *
- * Pagina por offset con acumulación acotada: el perfil de un ciudadano tiene
+ * Pagina por offset con acumulación acotada: el perfil de un contacto tiene
  * pocos tickets, así que "cargar más" agrega una página de 50 sin riesgo de
  * crecer sin control.
  */
@@ -26,7 +26,7 @@ export function useCitizenTickets(citizenId: string | undefined) {
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
 
-  /** Descarta respuestas fuera de orden al cambiar de ciudadano o de página. */
+  /** Descarta respuestas fuera de orden al cambiar de contacto o de página. */
   const requestId = useRef(0);
 
   const fetchPage = useCallback(
@@ -57,7 +57,7 @@ export function useCitizenTickets(citizenId: string | undefined) {
         setPage(targetPage);
       } else {
         setError(result.message);
-        toast.error('No se pudieron cargar los tickets del ciudadano', {
+        toast.error('No se pudieron cargar los tickets del contacto', {
           description: result.message,
         });
       }

@@ -46,9 +46,9 @@ describe('Template form submission', () => {
     expect(sample.selectionEnd).toBe(sample.value.length);
     fireEvent.click(screen.getByRole('button', { name: 'Editar {{nombre}}' }));
     const input = await screen.findByRole('textbox', { name: 'Nombre de variable inline' });
-    fireEvent.input(input, { target: { value: 'ciudadano' } });
+    fireEvent.input(input, { target: { value: 'contacto' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(screen.getByLabelText('Muestra de {{ciudadano}} *')).toHaveValue('María');
+    expect(screen.getByLabelText('Muestra de {{contacto}} *')).toHaveValue('María');
     expect(screen.getByText('María', { selector: 'strong' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
     await waitFor(() => expect(saved).toHaveBeenCalledWith('line'));
@@ -56,8 +56,8 @@ describe('Template form submission', () => {
       'line',
       'template-1',
       expect.objectContaining({
-        body: 'Hola *{{ciudadano}}*',
-        examples: { ciudadano: 'María' },
+        body: 'Hola *{{contacto}}*',
+        examples: { contacto: 'María' },
       }),
     );
   });

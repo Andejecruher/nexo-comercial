@@ -123,7 +123,7 @@ export const MOCK_TOAST_EVENTS: MockToastEvent[] = [
       toast.success('Ticket cerrado', {
         id: `close-${conversationId}`,
         duration: Infinity,
-        description: 'El ticket fue cerrado. Confirmá con el ciudadano si precisa seguimiento.',
+        description: 'El ticket fue cerrado. Confirmá con el contacto si precisa seguimiento.',
         action: {
           label: 'Ver',
           onClick: () => navigate(buildConversationsHref({ conversationId })),

@@ -119,7 +119,7 @@ export function TicketsListView() {
         {/* Header */}
         <div ref={listTopRef} className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-black text-foreground">Casos ciudadanos</h1>
+            <h1 className="text-xl font-black text-foreground">Casos contactos</h1>
             <p className="text-xs text-muted-foreground">
               Gestión de reportes y seguimiento ·{' '}
               {loading && pagination.totalItems === 0

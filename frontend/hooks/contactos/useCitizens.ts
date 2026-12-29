@@ -134,7 +134,7 @@ export function useCitizens() {
       );
     } else {
       setError(result.message);
-      toast.error('No se pudo cargar el listado de ciudadanos', { description: result.message });
+      toast.error('No se pudo cargar el listado de contactos', { description: result.message });
     }
 
     setLoading(false);

@@ -215,7 +215,7 @@ export function ChatWindow({
                   <AlertDialogTitle>Cerrar esta conversación</AlertDialogTitle>
                   <AlertDialogDescription>
                     Se cerrará el ticket activo, se liberará al agente o departamento asignado y el
-                    bot atenderá la próxima interacción del ciudadano.
+                    bot atenderá la próxima interacción del contacto.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

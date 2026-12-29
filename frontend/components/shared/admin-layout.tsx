@@ -79,7 +79,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
     },
     '/admin/tickets': {
       title: 'Casos — Nexo Comercial',
-      subtitle: 'Gestión de whatsapp · Reportes ciudadanos y seguimiento operativo',
+      subtitle: 'Gestión de whatsapp · Reportes contactos y seguimiento operativo',
     },
     '/admin/contactos': CONTACTS_PAGE_COPY,
     '/admin/campanas': {
@@ -162,7 +162,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
           : pathname.startsWith('/admin/tickets/')
             ? {
                 title: 'Ticket — Nexo Comercial',
-                subtitle: 'Detalle de caso ciudadano',
+                subtitle: 'Detalle de caso contacto',
               }
             : pathname === '/admin/eventos/new'
               ? {

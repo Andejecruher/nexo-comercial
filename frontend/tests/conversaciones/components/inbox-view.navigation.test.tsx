@@ -37,7 +37,7 @@ vi.mock('@/components/conversaciones/chat-list', () => ({
   ),
 }));
 vi.mock('@/components/conversaciones/citizen-profile', () => ({
-  CitizenProfile: ({ citizenId }: { citizenId?: string }) => <div>Ciudadano {citizenId}</div>,
+  CitizenProfile: ({ citizenId }: { citizenId?: string }) => <div>Contacto {citizenId}</div>,
 }));
 vi.mock('@/components/conversaciones/MessageComposer', () => ({
   MessageComposer: function Composer() {
@@ -147,8 +147,8 @@ describe('InboxView navigation', () => {
     });
     const trigger = screen.getByRole('button', { name: 'Ver perfil' });
     fireEvent.click(trigger);
-    const dialog = screen.getByRole('dialog', { name: 'Perfil del ciudadano' });
-    expect(within(dialog).getByText('Ciudadano cit-1')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: 'Perfil del contacto' });
+    expect(within(dialog).getByText('Contacto cit-1')).toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Mensaje' })).toHaveValue('Borrador pendiente');

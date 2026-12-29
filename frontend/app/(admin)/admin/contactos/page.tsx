@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   description: CONTACTS_PAGE_COPY.subtitle,
 };
 
-export default function AdminCiudadanosPage() {
+export default function AdminContactosPage() {
   return (
     <div className="h-full">
       <CitizensView />

@@ -158,7 +158,7 @@ export interface MessageApi {
 }
 
 /**
- * Reacción de WhatsApp sobre un mensaje. `emoji: null` indica que el ciudadano
+ * Reacción de WhatsApp sobre un mensaje. `emoji: null` indica que el contacto
  * retiró su reacción (el badge debe desaparecer).
  */
 export interface MessageReactionApi {
@@ -380,7 +380,7 @@ export const messagingApi = {
    * Contexto de una conversación puntual (`GET /conversations/:id`).
    *
    * El backend responde `{ conversation }` con el contexto de la conversación
-   * (ciudadano, meta y línea). Se tipa como `ConversationListItemApi` porque el
+   * (contacto, meta y línea). Se tipa como `ConversationListItemApi` porque el
    * mapeo a la UI comparte esa forma; los campos derivados de la lista
    * (`inboxStatus`, `unreadCount`, `lastMessagePreview`, `botAgent`) viajan
    * ausentes y el mapeo los resuelve con sus valores por defecto.

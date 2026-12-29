@@ -113,7 +113,7 @@ export function CitizenProfile({ citizenId, onClose }: CitizenProfileProps) {
   if (!citizenId) {
     return (
       <div className="w-full min-w-0 shrink-0 h-full border-l border-border bg-card flex items-center justify-center text-muted-foreground text-sm p-6 text-center">
-        Selecciona una conversación para ver el perfil ciudadano.
+        Selecciona una conversación para ver el perfil contacto.
       </div>
     );
   }
@@ -144,7 +144,7 @@ export function CitizenProfile({ citizenId, onClose }: CitizenProfileProps) {
   if (!profile) {
     return (
       <div className="w-full min-w-0 shrink-0 h-full border-l border-border bg-card flex items-center justify-center text-muted-foreground text-sm p-6 text-center">
-        No se encontró el ciudadano solicitado.
+        No se encontró el contacto solicitado.
       </div>
     );
   }
@@ -161,12 +161,12 @@ export function CitizenProfile({ citizenId, onClose }: CitizenProfileProps) {
       className="w-full min-w-0 shrink-0 h-full min-h-0 border-l border-border bg-card flex flex-col"
     >
       <div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
-        <span className="text-sm font-semibold text-foreground">Perfil Ciudadano</span>
+        <span className="text-sm font-semibold text-foreground">Perfil Contacto</span>
         {onClose && (
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar perfil ciudadano"
+            aria-label="Cerrar perfil contacto"
             className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground transition-colors"
           >
             <X className="w-4 h-4" />
@@ -304,7 +304,7 @@ export function CitizenProfile({ citizenId, onClose }: CitizenProfileProps) {
           )}
 
           {!loading && !ticketsError && tickets.length === 0 && (
-            <p className="text-xs text-muted-foreground">Este ciudadano aún no tiene tickets.</p>
+            <p className="text-xs text-muted-foreground">Este contacto aún no tiene tickets.</p>
           )}
 
           <div className="space-y-2">

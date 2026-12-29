@@ -122,8 +122,7 @@ export function CampaignAudiencePicker({
         />
       </label>
       <p>
-        {Object.keys(selected).length} seleccionados · Solo ciudadanos con consentimiento y
-        teléfono.
+        {Object.keys(selected).length} seleccionados · Solo contactos con consentimiento y teléfono.
       </p>
       {error && (
         <p role="alert" className="text-destructive">
@@ -149,7 +148,7 @@ export function CampaignAudiencePicker({
           Anterior
         </Button>
         <span>
-          Página {cursorHistory.length + 1} · {rows.length} ciudadanos en esta página
+          Página {cursorHistory.length + 1} · {rows.length} contactos en esta página
         </span>
         <Button
           variant="outline"

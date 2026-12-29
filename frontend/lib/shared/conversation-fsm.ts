@@ -46,7 +46,7 @@ export function canHandoverToHuman(flowState: ConversationFlowState): boolean {
 
 export const FLOW_STATE_LABELS: Record<ConversationFlowState, string> = {
   BOT_FLOW: 'Asistente',
-  REGISTERING: 'Registro ciudadano',
+  REGISTERING: 'Registro contacto',
   DEPARTMENT_ROUTING: 'Canalizado',
   HUMAN_FLOW: 'En Gestión',
   ESCALATED: 'Escalado',

@@ -45,7 +45,7 @@ export const MessageInput = memo(function MessageInput({
 
   const isDisabled = !canSend || sending;
   const placeholder = canSend
-    ? 'Escribí un mensaje al ciudadano (WhatsApp)… · Ctrl+Enter para enviar'
+    ? 'Escribí un mensaje al contacto (WhatsApp)… · Ctrl+Enter para enviar'
     : 'No podés enviar mensajes en el estado actual o sin asignación.';
 
   return (
@@ -58,7 +58,7 @@ export const MessageInput = memo(function MessageInput({
         disabled={isDisabled}
         rows={3}
         className="resize-none focus-visible:ring-1"
-        aria-label="Mensaje saliente al ciudadano"
+        aria-label="Mensaje saliente al contacto"
       />
       <div className="flex items-center justify-between gap-2">
         <p className="text-[11px] text-muted-foreground">

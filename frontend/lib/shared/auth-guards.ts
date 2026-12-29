@@ -32,7 +32,11 @@ export function hasAnyRole(roles: UserRole[], required: UserRole[]): boolean {
 
 // ─── Guards reutilizables (factory) ──────────────────────────────────────────
 
-export function createGuards(roles: UserRole[], permissions: string[], isPlatformAdmin: boolean = false) {
+export function createGuards(
+  roles: UserRole[],
+  permissions: string[],
+  isPlatformAdmin: boolean = false,
+) {
   const can = (permission: Permission) => isPlatformAdmin || hasPermission(permissions, permission);
 
   return {
@@ -40,8 +44,8 @@ export function createGuards(roles: UserRole[], permissions: string[], isPlatfor
     canView: () => can('indicadores_atencion.view'),
     /** Puede ver la bandeja de entrada (chat/inbox) */
     canViewInbox: () => can('conversaciones.view'),
-    /** Puede ver ciudadanos */
-    canViewCitizens: () => can('ciudadanos.view'),
+    /** Puede ver contactos */
+    canViewContacts: () => can('contactos.view'),
     /** Puede ver eventos */
     canViewEvents: () => can('eventos.view'),
     /** Puede gestionar usuarios admin */

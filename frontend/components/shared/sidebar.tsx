@@ -80,7 +80,7 @@ const NAV_ITEMS: NavItem[] = [
         icon: Users,
         label: 'Contactos',
         href: '/admin/contactos',
-        requiredPermissions: ['ciudadanos.view'],
+        requiredPermissions: ['contactos.view'],
       },
       {
         icon: Megaphone,

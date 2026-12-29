@@ -116,7 +116,7 @@ vi.mock('@/components/conversaciones/start-conversation-dialog', () => ({
   StartConversationDialog: () => null,
 }));
 vi.mock('@/components/conversaciones/citizen-profile', () => ({
-  CitizenProfile: ({ citizenId }: { citizenId?: string }) => <div>Ciudadano {citizenId}</div>,
+  CitizenProfile: ({ citizenId }: { citizenId?: string }) => <div>Contacto {citizenId}</div>,
 }));
 vi.mock('@/components/conversaciones/MessageComposer', () => ({
   MessageComposer: () => <div />,

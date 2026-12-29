@@ -107,7 +107,7 @@ export function ConversationThread({
           onChange={(e) => setDraft(e.target.value)}
           placeholder={
             canSend
-              ? 'Escribí un mensaje al ciudadano (WhatsApp)…'
+              ? 'Escribí un mensaje al contacto (WhatsApp)…'
               : 'No podés enviar mensajes en este estado o asignación.'
           }
           disabled={!windowState.isOpen || !canSend || sending}

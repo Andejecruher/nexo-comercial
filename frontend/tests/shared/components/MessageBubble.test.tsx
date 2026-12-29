@@ -25,10 +25,10 @@ function sender(fullName: string | null, id = 'user-agent', email = 'agente@test
 }
 
 describe('MessageBubble — resolución de remitente', () => {
-  it('inbound no muestra nombre: el ciudadano ya está en el encabezado', () => {
+  it('inbound no muestra nombre: el contacto ya está en el encabezado', () => {
     render(<MessageBubble message={message({ direction: 'inbound', body: 'Sin agua ayer' })} />);
     expect(screen.getByText('Sin agua ayer')).toBeDefined();
-    expect(screen.queryByText('Ciudadano')).toBeNull();
+    expect(screen.queryByText('Contacto')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
   });
 

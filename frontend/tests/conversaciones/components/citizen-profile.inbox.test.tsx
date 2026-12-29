@@ -60,7 +60,7 @@ function hookResult(overrides: Record<string, unknown> = {}) {
 }
 
 describe('CitizenProfile — panel de bandeja', () => {
-  it('pide seleccionar una conversación cuando no hay ciudadano', () => {
+  it('pide seleccionar una conversación cuando no hay contacto', () => {
     mockUseCitizenProfile.mockReturnValue(
       hookResult({
         profile: undefined,
@@ -70,7 +70,7 @@ describe('CitizenProfile — panel de bandeja', () => {
 
     render(<CitizenProfile />);
     expect(
-      screen.getByText('Selecciona una conversación para ver el perfil ciudadano.'),
+      screen.getByText('Selecciona una conversación para ver el perfil contacto.'),
     ).toBeInTheDocument();
   });
 

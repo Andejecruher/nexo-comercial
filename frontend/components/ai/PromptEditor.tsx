@@ -190,10 +190,10 @@ export function PromptEditor({
               onChange={(e) => set('content', e.target.value)}
               placeholder={`Sos un asistente de atención ciudadana para Cintalapa de Figueroa, Chiapas.
 
-Tu objetivo es registrar quejas, sugerencias y solicitudes de los ciudadanos de manera empática y eficiente.
+Tu objetivo es registrar quejas, sugerencias y solicitudes de los contactos de manera empática y eficiente.
 
 Podés usar las siguientes variables dinámicas:
-- {{ciudadano_nombre}}: nombre del ciudadano
+- {{contacto_nombre}}: nombre del contacto
 - {{fecha_actual}}: fecha y hora actual
 - {{departamento}}: departamento asignado`}
               rows={14}

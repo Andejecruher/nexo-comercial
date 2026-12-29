@@ -80,7 +80,7 @@ export const TicketFilters = memo(function TicketFilters({
           ref={searchRef}
           value={searchDraft}
           onChange={(e) => setSearchDraft(e.target.value)}
-          placeholder="Buscar ciudadano, teléfono, ID…"
+          placeholder="Buscar contacto, teléfono, ID…"
           className="h-11 pl-8 pr-12 text-base sm:text-sm"
           aria-label="Buscar tickets"
         />
