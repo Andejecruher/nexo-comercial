@@ -50,10 +50,10 @@ El módulo legado `barrios` ya no se siembra ni protege rutas administrativas. L
 | `tickets` | `tickets.create` | Crear tickets | Crear registros del modulo tickets. |
 | `tickets` | `tickets.update` | Actualizar tickets | Editar registros del modulo tickets. |
 | `tickets` | `tickets.delete` | Eliminar tickets | Eliminar o desactivar registros del modulo tickets. |
-| `ciudadanos` | `ciudadanos.view` | Ver ciudadanos | Listar y consultar registros del modulo ciudadanos. |
-| `ciudadanos` | `ciudadanos.create` | Crear ciudadanos | Crear registros del modulo ciudadanos. |
-| `ciudadanos` | `ciudadanos.update` | Actualizar ciudadanos | Editar registros del modulo ciudadanos. |
-| `ciudadanos` | `ciudadanos.delete` | Eliminar ciudadanos | Eliminar o desactivar registros del modulo ciudadanos. |
+| `contactos` | `contactos.view` | Ver contactos | Listar y consultar registros del modulo contactos. |
+| `contactos` | `contactos.create` | Crear contactos | Crear registros del modulo contactos. |
+| `contactos` | `contactos.update` | Actualizar contactos | Editar registros del modulo contactos. |
+| `contactos` | `contactos.delete` | Eliminar contactos | Eliminar o desactivar registros del modulo contactos. |
 | `campanas_whatsapp` | `campanas_whatsapp.view` | Ver campanas de WhatsApp | Listar y consultar registros del modulo campanas de WhatsApp. |
 | `campanas_whatsapp` | `campanas_whatsapp.create` | Crear campanas de WhatsApp | Crear registros del modulo campanas de WhatsApp. |
 | `campanas_whatsapp` | `campanas_whatsapp.update` | Actualizar campanas de WhatsApp | Editar registros del modulo campanas de WhatsApp. |
@@ -128,7 +128,7 @@ El módulo legado `barrios` ya no se siembra ni protege rutas administrativas. L
 | `SUPER_ADMIN` | `super-admin` | Acceso total al sistema. Gestion de usuarios, roles y configuracion. | 66 |
 | `COORDINADOR` | `coordinador` | Coordina operadores y gestiona WhatsApp, eventos y configuracion operativa. | 36 |
 | `CAPTURISTA` | `capturista` | Captura y gestiona jornadas y eventos. | 4 |
-| `OPERADOR_CHAT` | `operador-chat` | Atiende conversaciones de ciudadanos y gestiona WhatsApp. | 26 |
+| `OPERADOR_CHAT` | `operador-chat` | Atiende conversaciones de contactos y gestiona WhatsApp. | 26 |
 | `LIDER` | `lider` | Consulta jornadas y eventos. | 1 |
 
 ### 2.2 Matrix (permission per role)
@@ -147,10 +147,10 @@ Legend: **Y** = assigned, **-** = not assigned.
 | `tickets.create` | Y | Y | - | Y | - |
 | `tickets.update` | Y | Y | - | Y | - |
 | `tickets.delete` | Y | Y | - | Y | - |
-| `ciudadanos.view` | Y | Y | - | Y | - |
-| `ciudadanos.create` | Y | Y | - | Y | - |
-| `ciudadanos.update` | Y | Y | - | Y | - |
-| `ciudadanos.delete` | Y | Y | - | Y | - |
+| `contactos.view` | Y | Y | - | Y | - |
+| `contactos.create` | Y | Y | - | Y | - |
+| `contactos.update` | Y | Y | - | Y | - |
+| `contactos.delete` | Y | Y | - | Y | - |
 | `campanas_whatsapp.view` | Y | Y | - | Y | - |
 | `campanas_whatsapp.create` | Y | Y | - | Y | - |
 | `campanas_whatsapp.update` | Y | Y | - | Y | - |
@@ -238,15 +238,15 @@ The backend uses two guard mechanisms:
 | `handover.routes.ts` | `POST /take` | `requirePermissions` (all) | `conversaciones.update` |
 | | `POST /release` | `requirePermissions` (all) | `conversaciones.update` |
 | | `POST /escalate` | `requirePermissions` (all) | `conversaciones.update` |
-| `citizens.routes.ts` | `GET /` | `requirePermissions` (all) | `ciudadanos.view` |
-| | `GET /:id` | `requirePermissions` (all) | `ciudadanos.view` |
-| | `GET /:id/profile` | `requirePermissions` (all) | `ciudadanos.view` |
-| | `POST /` | `requirePermissions` (all) | `ciudadanos.create` |
-| | `PATCH /:id` | `requirePermissions` (all) | `ciudadanos.update` |
-| | `DELETE /:id` | `requirePermissions` (all) | `ciudadanos.delete` |
-| | `POST /:id/tags/:tagId` | `requirePermissions` (all) | `ciudadanos.update` |
-| | `DELETE /:id/tags/:tagId` | `requirePermissions` (all) | `ciudadanos.update` |
-| | `POST /tags/bulk` | `requirePermissions` (all) | `ciudadanos.update` |
+| `citizens.routes.ts` | `GET /` | `requirePermissions` (all) | `contactos.view` |
+| | `GET /:id` | `requirePermissions` (all) | `contactos.view` |
+| | `GET /:id/profile` | `requirePermissions` (all) | `contactos.view` |
+| | `POST /` | `requirePermissions` (all) | `contactos.create` |
+| | `PATCH /:id` | `requirePermissions` (all) | `contactos.update` |
+| | `DELETE /:id` | `requirePermissions` (all) | `contactos.delete` |
+| | `POST /:id/tags/:tagId` | `requirePermissions` (all) | `contactos.update` |
+| | `DELETE /:id/tags/:tagId` | `requirePermissions` (all) | `contactos.update` |
+| | `POST /tags/bulk` | `requirePermissions` (all) | `contactos.update` |
 | `tags.routes.ts` | `GET /tags` | `requirePermissions` (all) | `etiquetas.view` |
 | | `POST /tags` | `requirePermissions` (all) | `etiquetas.create` |
 | | `PATCH /tags/:id` | `requirePermissions` (all) | `etiquetas.update` |
@@ -346,7 +346,7 @@ resolve against the server-provided `permissions` array.
 |-------------|------------------------|
 | `canView()` | `indicadores_atencion.view` |
 | `canViewInbox()` | `conversaciones.view` |
-| `canViewCitizens()` | `ciudadanos.view` |
+| `canViewCitizens()` | `contactos.view` |
 | `canViewEvents()` | `eventos.view` |
 | `canManageUsers()` | `users.view` |
 | `canManageSettings()` | `configuracion.view` |
@@ -374,7 +374,7 @@ Each sidebar item gates visibility via `requiredPermissions`. The
 | Indicadores de Atencion | `/admin/indicadores/atencion` | `indicadores_atencion.view` |
 | Bandeja de entrada | `/admin/conversaciones` | `conversaciones.view` |
 | Tickets | `/admin/tickets` | `tickets.view` |
-| Ciudadanos | `/admin/contactos` | `ciudadanos.view` |
+| Contactos | `/admin/contactos` | `contactos.view` |
 | Crear Campana | `/admin/campanas` | `campanas_whatsapp.view` |
 | Mensajes Masivos | `/admin/mensajes-masivos` | `mensajes_masivos.view` |
 | Plantillas | `/admin/plantillas` | `plantillas.view` |
