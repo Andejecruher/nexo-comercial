@@ -113,7 +113,7 @@ export const MODULE_PERMISSIONS: readonly PermissionModule[] = [
     'delete',
   ]),
   defineModule('whatsapp', 'tickets', 'tickets', ['view', 'create', 'update', 'delete']),
-  defineModule('whatsapp', 'ciudadanos', 'ciudadanos', ['view', 'create', 'update', 'delete']),
+  defineModule('whatsapp', 'contactos', 'contactos', ['view', 'create', 'update', 'delete']),
   defineModule('whatsapp', 'campanas_whatsapp', 'campañas de WhatsApp', [
     'view',
     'create',

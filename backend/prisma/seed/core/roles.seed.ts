@@ -44,7 +44,7 @@ export const TENANT_DEFAULT_ROLES: readonly RoleDef[] = [
   {
     name: 'OPERADOR_CHAT',
     slug: 'operador-chat',
-    description: 'Atiende conversaciones de ciudadanos y gestiona WhatsApp.',
+    description: 'Atiende conversaciones de contactos y gestiona WhatsApp.',
     isSystem: true,
   },
   {

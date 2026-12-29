@@ -24,33 +24,33 @@ export function createCitizensRouter(
 
   /* eslint-disable @typescript-eslint/no-misused-promises */
 
-  router.get('/', requirePermissions(prisma, ['ciudadanos.view'], 'all'), paginate(), ctrl.list);
+  router.get('/', requirePermissions(prisma, ['contactos.view'], 'all'), paginate(), ctrl.list);
 
-  router.post('/', requirePermissions(prisma, ['ciudadanos.create'], 'all'), ctrl.create);
-  router.get('/:id', requirePermissions(prisma, ['ciudadanos.view'], 'all'), ctrl.get);
-  router.patch('/:id', requirePermissions(prisma, ['ciudadanos.update'], 'all'), ctrl.update);
-  router.delete('/:id', requirePermissions(prisma, ['ciudadanos.delete'], 'all'), ctrl.remove);
+  router.post('/', requirePermissions(prisma, ['contactos.create'], 'all'), ctrl.create);
+  router.get('/:id', requirePermissions(prisma, ['contactos.view'], 'all'), ctrl.get);
+  router.patch('/:id', requirePermissions(prisma, ['contactos.update'], 'all'), ctrl.update);
+  router.delete('/:id', requirePermissions(prisma, ['contactos.delete'], 'all'), ctrl.remove);
 
   router.post(
     '/:id/tags/:tagId',
-    requirePermissions(prisma, ['ciudadanos.update'], 'all'),
+    requirePermissions(prisma, ['contactos.update'], 'all'),
     ctrl.assignTag,
   );
   router.delete(
     '/:id/tags/:tagId',
-    requirePermissions(prisma, ['ciudadanos.update'], 'all'),
+    requirePermissions(prisma, ['contactos.update'], 'all'),
     ctrl.removeTag,
   );
   router.post(
     '/tags/bulk',
-    requirePermissions(prisma, ['ciudadanos.update'], 'all'),
+    requirePermissions(prisma, ['contactos.update'], 'all'),
     ctrl.bulkTagAssignment,
   );
 
-  router.get('/:id/profile', requirePermissions(prisma, ['ciudadanos.view'], 'all'), ctrl.profile);
+  router.get('/:id/profile', requirePermissions(prisma, ['contactos.view'], 'all'), ctrl.profile);
   router.get(
     '/:id/tickets',
-    requirePermissions(prisma, ['ciudadanos.view'], 'all'),
+    requirePermissions(prisma, ['contactos.view'], 'all'),
     ctrl.recentTickets,
   );
 

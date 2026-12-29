@@ -72,9 +72,9 @@ export function createCampaignsRouter(prisma: PrismaService): Router {
       // Citizen source needs the same permission as its selector endpoint.
       if (
         parsed.data.audience.source === 'citizen' &&
-        !hasAllPermissions(req.user?.permissions ?? [], ['ciudadanos.view'])
+        !hasAllPermissions(req.user?.permissions ?? [], ['contactos.view'])
       ) {
-        throw AppError.forbidden('Necesitas permiso para consultar ciudadanos');
+        throw AppError.forbidden('Necesitas permiso para consultar contactos');
       }
       res.status(202).json(await service.create(parsed.data, req.user!.id, key.data));
     }),

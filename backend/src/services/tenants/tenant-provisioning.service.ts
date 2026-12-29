@@ -174,7 +174,7 @@ export class TenantProvisioningService {
               });
               const permIdBySlug = new Map(tenantPermissions.map((p) => [p.slug, p.id]));
 
-              const whatsappModules = ['indicadores_atencion', 'conversaciones', 'tickets', 'ciudadanos', 'campanas_whatsapp', 'mensajes_masivos', 'plantillas'];
+              const whatsappModules = ['indicadores_atencion', 'conversaciones', 'tickets', 'contactos', 'campanas_whatsapp', 'mensajes_masivos', 'plantillas'];
               const whatsapp = tenantPermissions.filter((p) => whatsappModules.includes(p.module)).map((p) => p.slug);
               const eventosView = tenantPermissions.filter((p) => p.module === 'eventos' && p.slug.endsWith('.view')).map((p) => p.slug);
               const coordinadorConfig = tenantPermissions
