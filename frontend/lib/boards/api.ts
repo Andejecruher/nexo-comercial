@@ -6,6 +6,7 @@ export interface Board {
   id: string;
   name: string;
   description?: string | null;
+  icon?: string | null;
 }
 export interface Column {
   id: string;
@@ -49,8 +50,23 @@ async function unwrap<T>(
 export const boardsApi = {
   list: (offset = 0) =>
     unwrap(apiClient.get<Envelope<Board[]>>(`${base}/boards?limit=51&offset=${offset}`)),
-  create: (name: string, description: string) =>
-    unwrap(apiClient.post<Envelope<Board>>(`${base}/boards`, { name, description })),
+  create: (name: string, description: string, icon?: string) =>
+    unwrap(
+      apiClient.post<Envelope<Board>>(`${base}/boards`, {
+        name,
+        description,
+        ...(icon ? { icon } : {}),
+      }),
+    ),
+  updateColumn: (
+    id: string,
+    columnId: string,
+    data: Partial<Pick<Column, 'name' | 'type' | 'config' | 'isRequired' | 'position'>>,
+  ) => unwrap(apiClient.patch<Envelope<Column>>(`${base}/boards/${id}/columns/${columnId}`, data)),
+  reorderColumns: (id: string, columnIds: string[]) =>
+    unwrap(
+      apiClient.patch<Envelope<Column[]>>(`${base}/boards/${id}/columns/reorder`, { columnIds }),
+    ),
   schema: (id: string) =>
     unwrap(apiClient.get<Envelope<{ board: Board; columns: Column[] }>>(`${base}/boards/${id}`)),
   column: (

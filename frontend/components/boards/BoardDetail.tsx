@@ -1,6 +1,9 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Plus } from 'lucide-react';
+import { ColumnTypePicker } from '@/components/boards/ColumnTypePicker';
+import { getBoardIcon } from '@/components/boards/CreateBoardDialog';
 import {
   boardsApi,
   operators,
@@ -16,6 +19,14 @@ import {
   type Operator,
 } from '@/lib/boards/api';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -39,6 +50,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import {
   Table,
   TableBody,
@@ -306,6 +325,7 @@ export function BoardDetail({ boardId }: { boardId: string }) {
   const [filters, setFilters] = useState<Filter[]>([]);
   const [offset, setOffset] = useState(0);
   const [columnOpen, setColumnOpen] = useState(false);
+  const [editingColumn, setEditingColumn] = useState<Column>();
   const [columnName, setColumnName] = useState('');
   const [columnType, setColumnType] = useState<ColumnType>('text');
   const [required, setRequired] = useState(false);
@@ -360,20 +380,38 @@ export function BoardDetail({ boardId }: { boardId: string }) {
       setBusy(false);
     }
   }
-  async function createColumn(e: React.FormEvent) {
+  function openColumnEditor(column?: Column) {
+    setError('');
+    setEditingColumn(column);
+    setColumnName(column?.name ?? '');
+    setColumnType(column?.type ?? 'text');
+    setRequired(column?.isRequired ?? false);
+    setOptions(column?.config.options?.map((option) => option.label).join('\n') ?? '');
+    setOptionColors(
+      Object.fromEntries(
+        (column?.config.options ?? [])
+          .filter((option) => option.color)
+          .map((option) => [option.label, option.color as string]),
+      ),
+    );
+    setTarget(column?.config.target_entity ?? 'products');
+    setColumnOpen(true);
+  }
+  async function saveColumn(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const labels = options
       .split('\n')
-      .map((x) => x.trim())
+      .map((value) => value.trim())
       .filter(Boolean);
-    if (
-      !columnName.trim() ||
-      (columnType === 'status' && (!labels.length || new Set(labels).size !== labels.length))
-    ) {
-      setError('Ingresa un nombre y opciones de estado distintas.');
+    if (!columnName.trim()) {
+      setError('Ingresa un nombre para la columna.');
       return;
     }
-    const config =
+    if (columnType === 'status' && (!labels.length || new Set(labels).size !== labels.length)) {
+      setError('Agrega opciones de estado distintas entre sí.');
+      return;
+    }
+    const config: Column['config'] =
       columnType === 'status'
         ? {
             options: labels.map((label) => ({
@@ -384,22 +422,42 @@ export function BoardDetail({ boardId }: { boardId: string }) {
         : columnType === 'relation'
           ? { target_entity: target }
           : {};
-    if (
-      await action(() =>
-        boardsApi.column(boardId, {
-          name: columnName.trim(),
-          type: columnType,
-          config,
-          isRequired: required,
-        }),
-      )
-    ) {
+    const data = {
+      name: columnName.trim(),
+      type: columnType,
+      config,
+      isRequired: required,
+    };
+    const saved = await action(() =>
+      editingColumn
+        ? boardsApi.updateColumn(boardId, editingColumn.id, data)
+        : boardsApi.column(boardId, data),
+    );
+    if (saved) {
       setColumnOpen(false);
+      setEditingColumn(undefined);
       setColumnName('');
       setOptions('');
       setOptionColors({});
       setRequired(false);
+      setTarget('products');
     }
+  }
+  async function moveColumn(columnId: string, direction: -1 | 1) {
+    const currentIndex = columns.findIndex((column) => column.id === columnId);
+    const nextIndex = currentIndex + direction;
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= columns.length) return;
+    const nextColumns = [...columns];
+    [nextColumns[currentIndex], nextColumns[nextIndex]] = [
+      nextColumns[nextIndex],
+      nextColumns[currentIndex],
+    ];
+    await action(() =>
+      boardsApi.reorderColumns(
+        boardId,
+        nextColumns.map((column) => column.id),
+      ),
+    );
   }
   async function createRow(e: React.FormEvent) {
     e.preventDefault();
@@ -436,19 +494,26 @@ export function BoardDetail({ boardId }: { boardId: string }) {
         Volver a tableros
       </Link>
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-semibold">{board?.name ?? 'Tablero'}</h2>
-          {board?.description && <p className="text-muted-foreground">{board.description}</p>}
+        <div className="flex min-w-0 items-center gap-3">
+          {(() => {
+            const BoardGlyph = getBoardIcon(board?.icon);
+            return (
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <BoardGlyph className="size-5" aria-hidden="true" />
+              </span>
+            );
+          })()}
+          <div className="min-w-0">
+            <h2 className="truncate text-2xl font-semibold">{board?.name ?? 'Tablero'}</h2>
+            {board?.description && (
+              <p className="text-pretty text-muted-foreground">{board.description}</p>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            onClick={() => {
-              setError('');
-              setColumnOpen(true);
-            }}
-          >
-            + Columna
+          <Button variant="outline" onClick={() => openColumnEditor()}>
+            <Plus data-icon="inline-start" />
+            Agregar columna
           </Button>
           <Button
             onClick={() => {
@@ -563,15 +628,54 @@ export function BoardDetail({ boardId }: { boardId: string }) {
         </div>
       ) : items.length ? (
         <>
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-card shadow-sm">
+          <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
             <Table>
-              <TableHeader className="bg-slate-50">
+              <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead>Título</TableHead>
-                  {columns.map((c) => (
-                    <TableHead key={c.id}>
-                      {c.name}
-                      {c.isRequired ? ' *' : ''}
+                  {columns.map((column, index) => (
+                    <TableHead key={column.id} className="min-w-40">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate" title={column.name}>
+                          {column.name}
+                          {column.isRequired ? ' *' : ''}
+                        </span>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Acciones para la columna ${column.name}`}
+                            >
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem onSelect={() => openColumnEditor(column)}>
+                                <Pencil data-icon="inline-start" />
+                                Editar columna
+                              </DropdownMenuItem>
+                              {index > 0 && (
+                                <DropdownMenuItem onSelect={() => void moveColumn(column.id, -1)}>
+                                  <ArrowUp data-icon="inline-start" />
+                                  Mover a la izquierda
+                                </DropdownMenuItem>
+                              )}
+                              {index < columns.length - 1 && (
+                                <DropdownMenuItem onSelect={() => void moveColumn(column.id, 1)}>
+                                  <ArrowDown data-icon="inline-start" />
+                                  Mover a la derecha
+                                </DropdownMenuItem>
+                              )}
+                            </DropdownMenuGroup>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                      <Badge variant="outline" className="mt-1 font-normal">
+                        {typeLabels[column.type]}
+                      </Badge>
                     </TableHead>
                   ))}
                   <TableHead>Acciones</TableHead>
@@ -643,115 +747,137 @@ export function BoardDetail({ boardId }: { boardId: string }) {
           </EmptyHeader>
         </Empty>
       )}
-      <Dialog open={columnOpen} onOpenChange={setColumnOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Agregar columna</DialogTitle>
-            <DialogDescription>
-              Define el tipo de información que guardará la columna.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={createColumn} className="space-y-4">
-            <div className="space-y-1">
-              <Label htmlFor="column-name">Nombre</Label>
-              <Input
-                id="column-name"
-                value={columnName}
-                onChange={(e) => setColumnName(e.target.value)}
-                required
-                maxLength={250}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="column-type">Tipo</Label>
-              <select
-                id="column-type"
-                className={`${selectClass} w-full`}
-                value={columnType}
-                onChange={(e) => setColumnType(e.target.value as ColumnType)}
-              >
-                {Object.entries(typeLabels).map(([type, label]) => (
-                  <option key={type} value={type}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {columnType === 'status' && (
-              <div className="space-y-1">
-                <Label htmlFor="status-options">Opciones, una por línea</Label>
-                <textarea
-                  id="status-options"
-                  className="min-h-24 w-full rounded-md border border-input bg-background p-2"
-                  value={options}
-                  onChange={(e) => setOptions(e.target.value)}
+      <Sheet open={columnOpen} onOpenChange={setColumnOpen}>
+        <SheetContent
+          side="right"
+          className="w-full gap-0 overflow-y-auto sm:max-w-xl [&>button>svg]:!text-foreground"
+        >
+          <SheetHeader className="border-b">
+            <SheetTitle>{editingColumn ? 'Editar columna' : 'Agregar columna'}</SheetTitle>
+            <SheetDescription>
+              Define el tipo, las opciones y los valores que guardará este campo.
+            </SheetDescription>
+          </SheetHeader>
+          <form onSubmit={saveColumn} className="flex min-h-0 flex-1 flex-col">
+            <FieldGroup className="gap-4 overflow-y-auto p-4">
+              <Field>
+                <FieldLabel htmlFor="column-name">Nombre</FieldLabel>
+                <Input
+                  id="column-name"
+                  value={columnName}
+                  onChange={(event) => setColumnName(event.target.value)}
+                  required
+                  maxLength={250}
                 />
-                {options
-                  .split('\n')
-                  .map((label) => label.trim())
-                  .filter((label, index, all) => label && all.indexOf(label) === index)
-                  .map((label) => (
-                    <div key={label} className="flex items-center gap-2">
-                      <Label htmlFor={`color-${label}`}>Color de {label}</Label>
-                      <input
-                        id={`color-${label}`}
-                        type="color"
-                        value={optionColors[label] ?? '#711b2c'}
-                        onChange={(e) =>
-                          setOptionColors((previous) => ({ ...previous, [label]: e.target.value }))
-                        }
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          setOptionColors((previous) => {
-                            const next = { ...previous };
-                            delete next[label];
-                            return next;
-                          })
-                        }
+              </Field>
+              <ColumnTypePicker value={columnType} onValueChange={setColumnType} />
+              {columnType === 'status' && (
+                <FieldGroup className="gap-3 rounded-lg border p-3">
+                  <Field>
+                    <FieldLabel htmlFor="status-options">Opciones de estado</FieldLabel>
+                    <textarea
+                      id="status-options"
+                      aria-describedby="status-options-description"
+                      className="min-h-24 w-full rounded-md border border-input bg-background p-3 text-sm leading-relaxed focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      value={options}
+                      onChange={(event) => setOptions(event.target.value)}
+                      placeholder={'Pendiente\nEn proceso\nCompletado'}
+                    />
+                    <p id="status-options-description" className="text-sm text-muted-foreground">
+                      Una opción por línea. Puedes asignar un color a cada una.
+                    </p>
+                  </Field>
+                  {options
+                    .split('\n')
+                    .map((label) => label.trim())
+                    .filter((label, index, all) => label && all.indexOf(label) === index)
+                    .map((label) => (
+                      <div
+                        key={label}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/40 p-2"
                       >
-                        Usar color predeterminado
-                      </Button>
-                    </div>
-                  ))}
-              </div>
-            )}
-            {columnType === 'relation' && (
-              <div className="space-y-1">
-                <Label htmlFor="relation-target">Relacionar con</Label>
-                <select
-                  id="relation-target"
-                  className={selectClass}
-                  value={target}
-                  onChange={(e) => setTarget(e.target.value as 'products' | 'contacts')}
-                >
-                  <option value="products">Productos</option>
-                  <option value="contacts">Contactos</option>
-                </select>
-              </div>
-            )}
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={required}
-                onChange={(e) => setRequired(e.target.checked)}
-              />{' '}
-              Obligatoria
-            </label>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-            <DialogFooter>
-              <Button disabled={busy}>Crear columna</Button>
-            </DialogFooter>
+                        <span className="flex min-w-0 items-center gap-2 truncate text-sm">
+                          <span
+                            aria-hidden="true"
+                            className="size-3 shrink-0 rounded-full border border-border"
+                            style={{ backgroundColor: optionColors[label] ?? '#711b2c' }}
+                          />
+                          <span className="truncate">{label}</span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <label htmlFor={`color-${label}`} className="sr-only">
+                            Color de {label}
+                          </label>
+                          <input
+                            id={`color-${label}`}
+                            type="color"
+                            aria-label={`Color de ${label}`}
+                            value={optionColors[label] ?? '#711b2c'}
+                            onChange={(event) =>
+                              setOptionColors((previous) => ({
+                                ...previous,
+                                [label]: event.target.value,
+                              }))
+                            }
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              setOptionColors((previous) => {
+                                const next = { ...previous };
+                                delete next[label];
+                                return next;
+                              })
+                            }
+                          >
+                            Predeterminado
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                </FieldGroup>
+              )}
+              {columnType === 'relation' && (
+                <Field>
+                  <FieldLabel htmlFor="relation-target">Relacionar con</FieldLabel>
+                  <select
+                    id="relation-target"
+                    className={selectClass}
+                    value={target}
+                    onChange={(event) => setTarget(event.target.value as 'products' | 'contacts')}
+                  >
+                    <option value="products">Productos</option>
+                    <option value="contacts">Contactos</option>
+                  </select>
+                </Field>
+              )}
+              <Field className="flex-row items-center gap-2">
+                <Checkbox
+                  id="column-required"
+                  checked={required}
+                  onCheckedChange={(checked) => setRequired(checked === true)}
+                />
+                <FieldLabel htmlFor="column-required">Obligatoria</FieldLabel>
+              </Field>
+              {error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+            </FieldGroup>
+            <SheetFooter className="mt-auto flex-row justify-end border-t bg-background px-4 py-3">
+              <Button type="button" variant="outline" onClick={() => setColumnOpen(false)}>
+                Cerrar
+              </Button>
+              <Button type="submit" disabled={busy || !columnName.trim()}>
+                {editingColumn ? 'Guardar cambios' : 'Crear columna'}
+              </Button>
+            </SheetFooter>
           </form>
-        </DialogContent>
-      </Dialog>
+        </SheetContent>
+      </Sheet>
       <Dialog open={rowOpen} onOpenChange={setRowOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>

@@ -1,8 +1,10 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Archive, ArrowUpDown, Eye, History, MoreHorizontal, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   Dialog,
   DialogContent,
@@ -11,7 +13,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -29,6 +41,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { commerce, type Movement, type Product } from '@/lib/inventory/api';
+import { ProductDetailsSheet } from '@/components/inventory/ProductDetailsSheet';
 
 type Form = {
   sku: string;
@@ -50,6 +63,13 @@ const blank = (): Form => ({
   trackInventory: true,
   fields: [],
 });
+function customFieldLabel(value: unknown) {
+  if (value == null) return '—';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value) ?? String(value);
+}
+
 export function Inventory() {
   const requestId = useRef(0);
   const movementRequestId = useRef(0);
@@ -63,11 +83,15 @@ export function Inventory() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [stockProduct, setStockProduct] = useState<Product>();
+  const [detailProduct, setDetailProduct] = useState<Product>();
+  const [archiveCandidate, setArchiveCandidate] = useState<Product>();
+  const [archiveBusy, setArchiveBusy] = useState(false);
   const [delta, setDelta] = useState('');
   const [reason, setReason] = useState('restock');
   const [notes, setNotes] = useState('');
   const [movements, setMovements] = useState<Movement[]>([]);
   const [loadingMovements, setLoadingMovements] = useState(false);
+  const [movementError, setMovementError] = useState('');
   const load = useCallback(async () => {
     const id = ++requestId.current;
     setLoading(true);
@@ -159,6 +183,8 @@ export function Inventory() {
   const showStock = async (p: Product) => {
     const request = ++movementRequestId.current;
     setError('');
+    setMovementError('');
+    setDetailProduct(undefined);
     setStockProduct(p);
     setDelta('');
     setNotes('');
@@ -172,6 +198,38 @@ export function Inventory() {
       if (request === movementRequestId.current) setError((e as Error).message);
     } finally {
       if (request === movementRequestId.current) setLoadingMovements(false);
+    }
+  };
+  const showDetails = async (p: Product) => {
+    const request = ++movementRequestId.current;
+    setStockProduct(undefined);
+    setDetailProduct(p);
+    setMovements([]);
+    setMovementError('');
+    setLoadingMovements(true);
+    try {
+      const data = await commerce<Movement[]>(`/products/${p.id}/movements`);
+      if (request === movementRequestId.current) setMovements(data);
+    } catch (e) {
+      if (request === movementRequestId.current) {
+        setMovementError((e as Error).message || 'No se pudo cargar el historial.');
+      }
+    } finally {
+      if (request === movementRequestId.current) setLoadingMovements(false);
+    }
+  };
+  const archiveProduct = async () => {
+    if (!archiveCandidate) return;
+    setArchiveBusy(true);
+    try {
+      await commerce<unknown>(`/products/${archiveCandidate.id}`, 'DELETE');
+      setDetailProduct(undefined);
+      setArchiveCandidate(undefined);
+      await load();
+    } catch (e) {
+      setError((e as Error).message || 'No se pudo archivar el producto.');
+    } finally {
+      setArchiveBusy(false);
     }
   };
   const adjust = async () => {
@@ -234,8 +292,8 @@ export function Inventory() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-card shadow-sm">
-          <Table>
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
+          <Table className="min-w-[850px]">
             <TableHeader>
               <TableRow>
                 <TableHead>Nombre</TableHead>
@@ -243,39 +301,130 @@ export function Inventory() {
                 <TableHead>Tipo</TableHead>
                 <TableHead>Precio</TableHead>
                 <TableHead>Existencia</TableHead>
-                <TableHead>Acciones</TableHead>
+                <TableHead>Campos personalizados</TableHead>
+                <TableHead className="text-right">Acciones</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {products.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell>{p.name}</TableCell>
-                  <TableCell>{p.sku}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline">{p.trackInventory ? 'Producto' : 'Servicio'}</Badge>
-                  </TableCell>
-                  <TableCell>{p.price}</TableCell>
-                  <TableCell>
-                    {p.trackInventory
-                      ? p.stock
-                        ? `${p.stock} disponibles`
-                        : 'Sin existencias'
-                      : 'No aplica'}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex gap-2">
-                      <Button variant="outline" onClick={() => showForm(p)}>
-                        Editar
+              {products.map((p) => {
+                const fields = Object.entries(p.customFields ?? {});
+                return (
+                  <TableRow key={p.id}>
+                    <TableCell>
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="h-auto justify-start p-0 text-left font-medium"
+                        onClick={() => void showDetails(p)}
+                      >
+                        {p.name}
                       </Button>
-                      {p.trackInventory && (
-                        <Button variant="outline" onClick={() => void showStock(p)}>
-                          Ajustar stock
-                        </Button>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+                    </TableCell>
+                    <TableCell>{p.sku}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline">{p.trackInventory ? 'Producto' : 'Servicio'}</Badge>
+                    </TableCell>
+                    <TableCell>{p.price}</TableCell>
+                    <TableCell>
+                      {p.trackInventory
+                        ? p.stock
+                          ? `${p.stock} disponibles`
+                          : 'Sin existencias'
+                        : 'No aplica'}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {fields.slice(0, 2).map(([key, value]) => (
+                          <Badge key={key} variant="secondary" className="max-w-44 truncate">
+                            {key}: {customFieldLabel(value)}
+                          </Badge>
+                        ))}
+                        {fields.length > 2 && (
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                aria-label={`Ver ${fields.length - 2} ${fields.length === 3 ? 'campo personalizado' : 'campos personalizados'} más de ${p.name}`}
+                              >
+                                +{fields.length - 2}
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent
+                              align="start"
+                              className="max-h-72 max-w-sm overflow-y-auto"
+                            >
+                              <dl className="grid gap-3">
+                                {fields.slice(2).map(([key, value]) => (
+                                  <div key={key} className="min-w-0">
+                                    <dt className="truncate text-xs font-medium text-muted-foreground">
+                                      {key}
+                                    </dt>
+                                    <dd className="break-words text-sm">
+                                      {customFieldLabel(value)}
+                                    </dd>
+                                  </div>
+                                ))}
+                              </dl>
+                            </PopoverContent>
+                          </Popover>
+                        )}
+                        {fields.length === 0 && (
+                          <span className="text-sm text-muted-foreground">—</span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end gap-2">
+                        {p.trackInventory && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void showStock(p)}
+                          >
+                            <ArrowUpDown data-icon="inline-start" />± Stock
+                          </Button>
+                        )}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Más acciones para ${p.name}`}
+                            >
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem onSelect={() => void showDetails(p)}>
+                                <Eye data-icon="inline-start" />
+                                Ver detalle
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => showForm(p)}>
+                                <Pencil data-icon="inline-start" />
+                                Editar
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => void showDetails(p)}>
+                                <History data-icon="inline-start" />
+                                Historial de movimientos
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onSelect={() => setArchiveCandidate(p)}>
+                              <Archive data-icon="inline-start" />
+                              Archivar producto
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>
@@ -345,51 +494,73 @@ export function Inventory() {
               />{' '}
               Controlar existencias
             </label>
-            <h3 className="font-medium">Campos personalizados</h3>
-            {form.fields.map((field, i) => (
-              <div className="flex gap-2" key={i}>
-                <Input
-                  aria-label={`Clave ${i + 1}`}
-                  placeholder="Clave"
-                  value={field.key}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      fields: form.fields.map((f, j) =>
-                        j === i ? { ...f, key: e.target.value } : f,
-                      ),
-                    })
-                  }
-                />
-                <Input
-                  aria-label={`Valor ${i + 1}`}
-                  placeholder="Valor"
-                  value={field.value}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      fields: form.fields.map((f, j) =>
-                        j === i ? { ...f, value: e.target.value, unchanged: false } : f,
-                      ),
-                    })
-                  }
-                />
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    setForm({ ...form, fields: form.fields.filter((_, j) => j !== i) })
-                  }
-                >
-                  Quitar
-                </Button>
+            <section className="flex flex-col gap-3" aria-labelledby="product-custom-fields-label">
+              <div>
+                <h3 id="product-custom-fields-label" className="font-medium">
+                  Campos personalizados
+                </h3>
+                <p className="text-sm text-muted-foreground">
+                  Agrega pares clave y valor; las claves deben ser únicas.
+                </p>
               </div>
-            ))}
-            <Button
-              variant="outline"
-              onClick={() => setForm({ ...form, fields: [...form.fields, { key: '', value: '' }] })}
-            >
-              Agregar campo
-            </Button>
+              <div className="flex flex-col gap-3">
+                {form.fields.map((field, i) => (
+                  <div className="flex items-end gap-2" key={i}>
+                    <FieldGroup className="grid flex-1 gap-2 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor={`product-custom-key-${i}`}>Clave</FieldLabel>
+                        <Input
+                          id={`product-custom-key-${i}`}
+                          value={field.key}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              fields: form.fields.map((f, j) =>
+                                j === i ? { ...f, key: e.target.value } : f,
+                              ),
+                            })
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor={`product-custom-value-${i}`}>Valor</FieldLabel>
+                        <Input
+                          id={`product-custom-value-${i}`}
+                          value={field.value}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              fields: form.fields.map((f, j) =>
+                                j === i ? { ...f, value: e.target.value, unchanged: false } : f,
+                              ),
+                            })
+                          }
+                        />
+                      </Field>
+                    </FieldGroup>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      aria-label={`Quitar campo personalizado ${i + 1}`}
+                      onClick={() =>
+                        setForm({ ...form, fields: form.fields.filter((_, j) => j !== i) })
+                      }
+                    >
+                      Quitar
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  setForm({ ...form, fields: [...form.fields, { key: '', value: '' }] })
+                }
+              >
+                Agregar campo
+              </Button>
+            </section>
             {error && (
               <p role="alert" className="text-destructive">
                 {error}
@@ -489,6 +660,41 @@ export function Inventory() {
           )}
         </DialogContent>
       </Dialog>
+      <ProductDetailsSheet
+        product={detailProduct}
+        movements={movements}
+        movementsLoading={loadingMovements}
+        movementError={movementError}
+        open={Boolean(detailProduct)}
+        onOpenChange={(next) => {
+          if (!next) {
+            movementRequestId.current++;
+            setDetailProduct(undefined);
+          }
+        }}
+        onEdit={(product) => {
+          setDetailProduct(undefined);
+          showForm(product);
+        }}
+        onAdjustStock={(product) => void showStock(product)}
+      />
+      <ConfirmDialog
+        open={Boolean(archiveCandidate)}
+        title="Archivar producto"
+        description={
+          archiveCandidate
+            ? `¿Archivar ${archiveCandidate.name}? Dejará de aparecer en el inventario activo.`
+            : undefined
+        }
+        confirmText="Archivar producto"
+        confirmingText="Archivando…"
+        confirming={archiveBusy}
+        variant="destructive"
+        onOpenChange={(next) => {
+          if (!next) setArchiveCandidate(undefined);
+        }}
+        onConfirm={archiveProduct}
+      />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { AdminLayout } from '@/components/shared/admin-layout';
+import { BoardsNavigationSection } from '@/components/boards/BoardsNavigationSection';
 import { ProtectedRoute } from '@/components/shared/ProtectedRoute';
 import { RealtimeNotificationsLayer } from '@/components/shared/providers/realtime-notifications-layer';
 import { RealtimeProvider } from '@/components/shared/providers/realtime-provider';
@@ -30,7 +31,7 @@ export default function AdminLayoutWrapper({ children }: { children: React.React
       <TenantGate>
         <RealtimeProvider>
           <TenantScope>
-            <AdminLayout>{children}</AdminLayout>
+            <AdminLayout navigationExtension={<BoardsNavigationSection />}>{children}</AdminLayout>
           </TenantScope>
           <RealtimeNotificationsLayer />
         </RealtimeProvider>

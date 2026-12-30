@@ -2,6 +2,10 @@ import { apiClient } from '@/lib/shared/api-client';
 
 export type Status = 'draft' | 'pending' | 'paid' | 'shipped' | 'completed' | 'cancelled';
 export type Contact = { id: string; name: string; email?: string | null };
+export type ContactDetail = Contact & {
+  phone?: string | null;
+  customFields?: Record<string, unknown>;
+};
 export type Product = {
   id: string;
   name: string;
@@ -52,6 +56,7 @@ export const ordersApi = {
       `/orders?limit=100&offset=${offset}${status ? `&status=${encodeURIComponent(status)}` : ''}`,
     ),
   detail: (id: string) => request<OrderDetail>(`/orders/${encodeURIComponent(id)}`),
+  contact: (id: string) => request<ContactDetail>(`/contacts/${encodeURIComponent(id)}`),
   contacts: (q: string) => request<Contact[]>(`/contacts?limit=100&q=${encodeURIComponent(q)}`),
   product: (id: string) => request<Product>(`/products/${encodeURIComponent(id)}`),
   products: (q: string) => request<Product[]>(`/products?limit=100&q=${encodeURIComponent(q)}`),
