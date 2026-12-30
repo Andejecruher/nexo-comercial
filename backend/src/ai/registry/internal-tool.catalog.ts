@@ -8,16 +8,35 @@ import { searchCatalogSchema } from '../tools/search-catalog.tool';
 import { searchKnowledgeBaseSchema } from '../tools/search-knowledge-base.tool';
 import { tagContactSchema } from '../tools/tag-contact.tool';
 import { upsertContactProfileSchema } from '../tools/upsert-contact-profile.tool';
+import {
+  COMMERCE_TOOL_SCHEMAS,
+  INTERNAL_ADMIN_TOOLS,
+  commerceInputSchema,
+  type CommerceToolName,
+} from './commerce-tool.registry';
 
 function entry(description: string, schema: z.ZodType) {
   return {
     description,
-    inputSchema: z.toJSONSchema(schema, { target: 'draft-07' }),
+    inputSchema: z.toJSONSchema(schema, { target: 'draft-07', io: 'input' }),
   };
 }
 
 /** Catálogo del servidor compartido por el registry y el seed, no configurable por el LLM. */
 export const INTERNAL_TOOL_CATALOG = {
+  ...(Object.fromEntries(
+    INTERNAL_ADMIN_TOOLS.map((name) => [
+      name,
+      {
+        description:
+          `Herramienta comercial ${name}. Consulta datos reales del tenant; las listas aceptan limit y offset. ` +
+          (name === 'create_order'
+            ? 'Después de la confirmación explícita del resumen (productos, cantidades y total), registra el pedido. Envía contactId del contacto e items con productId y quantity de cada partida. Solo confirma la compra si esta herramienta devuelve el pedido creado.'
+            : 'No inventes precios, existencias ni resultados.'),
+        inputSchema: commerceInputSchema(COMMERCE_TOOL_SCHEMAS[name]),
+      },
+    ]),
+  ) as Record<CommerceToolName, ReturnType<typeof entry>>),
   upsertContactProfile: entry(
     'Crea o actualiza los datos de perfil del contacto actual en la conversación (nombre, correo, dirección, intereses o consentimiento).',
     upsertContactProfileSchema,
@@ -40,7 +59,7 @@ export const INTERNAL_TOOL_CATALOG = {
     closeTicketSchema,
   ),
   searchKnowledgeBase: entry(
-    'Busca información oficial del negocio: preguntas frecuentes, horarios, sucursales, políticas de envío, devoluciones, garantías, métodos de pago o requisitos. Úsala siempre antes de responder políticas o datos operativos. NO la uses para consultar precios ni stock de productos (para eso usa searchCatalog).',
+    'Busca información oficial del negocio: preguntas frecuentes, horarios, sucursales, políticas de envío, devoluciones, garantías, métodos de pago o requisitos. Úsala siempre antes de responder políticas o datos operativos. NO la uses para consultar precios ni stock de productos (para eso usa search_products / get_product_detail).',
     searchKnowledgeBaseSchema,
   ),
   searchCatalog: entry(

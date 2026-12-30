@@ -429,6 +429,13 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       const board = await boards.createBoard({ name: 'Automatización' });
       const tools = createCommerceToolRegistry(boards, commerce, actor);
       expect(Object.keys(tools)).toEqual([
+        'search_products',
+        'get_product_detail',
+        'search_contacts',
+        'create_contact',
+        'list_orders',
+        'get_order_detail',
+        'cancel_order',
         'get_board_schema',
         'list_board_items',
         'create_board_item',

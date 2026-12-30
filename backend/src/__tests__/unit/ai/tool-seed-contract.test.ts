@@ -4,6 +4,7 @@ import { SeedTenant } from '../../../../prisma/seed/core/tenant.seed';
 import { SeedPrisma } from '../../../../prisma/seed/shared/utils';
 import { AuditService } from '../../../services/audit.service';
 import { runWithTenant } from '../../../database/tenant-context';
+import { CUSTOMER_SALES_TOOLS } from '../../../ai/registry/commerce-tool.registry';
 
 jest.mock('../../../utils/crypto', () => ({ encrypt: (value: string) => `encrypted:${value}` }));
 
@@ -79,21 +80,38 @@ function makeFakePrisma() {
 describe('AI tool seed and runtime contracts', () => {
   it('links the external example only to the configured demo tenant sales topic', async () => {
     const { prisma } = makeFakePrisma();
-    await seedAiModule(prisma as unknown as SeedPrisma, { id: tenantId, slug: 'demo' } as SeedTenant);
-    await seedAiModule(prisma as unknown as SeedPrisma, { id: otherTenantId, slug: 'other' } as SeedTenant);
+    await seedAiModule(
+      prisma as unknown as SeedPrisma,
+      { id: tenantId, slug: 'demo' } as SeedTenant,
+    );
+    await seedAiModule(
+      prisma as unknown as SeedPrisma,
+      { id: otherTenantId, slug: 'other' } as SeedTenant,
+    );
 
-    const external = prisma.aiTool.create.mock.calls.filter(([args]) => args.data.kind === 'external');
+    const external = prisma.aiTool.create.mock.calls.filter(
+      ([args]) => args.data.kind === 'external',
+    );
     expect(external).toHaveLength(1);
     expect(external[0][0].data).toMatchObject({
-      tenantId, name: 'getExchangeRate', externalUrl: 'https://api.frankfurter.dev/v1/latest',
-      externalMethod: 'GET', timeoutMs: 5000,
+      tenantId,
+      name: 'getExchangeRate',
+      externalUrl: 'https://api.frankfurter.dev/v1/latest',
+      externalMethod: 'GET',
+      timeoutMs: 5000,
       inputSchema: { properties: { amount: { default: 1 } } },
     });
-    const tool = await prisma.aiTool.create.mock.results[10].value;
-    expect(prisma.aiTopicTool.upsert.mock.calls.map(([args]) => args.create)
-      .filter((link) => link.toolId === tool.id)).toEqual([
-        expect.objectContaining({ tenantId, topicId: `topic:${tenantId}:ventas_y_pedidos` }),
-      ]);
+    const externalIndex = prisma.aiTool.create.mock.calls.findIndex(
+      ([args]) => args.data.kind === 'external',
+    );
+    const tool = await prisma.aiTool.create.mock.results[externalIndex].value;
+    expect(
+      prisma.aiTopicTool.upsert.mock.calls
+        .map(([args]) => args.create)
+        .filter((link) => link.toolId === tool.id),
+    ).toEqual([
+      expect.objectContaining({ tenantId, topicId: `topic:${tenantId}:ventas_y_pedidos` }),
+    ]);
   });
 
   it('does not retire external tools or their links based on historical IDs', async () => {
@@ -124,14 +142,18 @@ describe('AI tool seed and runtime contracts', () => {
       for (const key of [
         'conversationId',
         'citizenId',
-        'contactId',
-        'phone',
         'tenantId',
+        'tenant_id',
         'source',
         'ticketId',
       ]) {
         expect(tool.inputSchema.properties).not.toHaveProperty(key);
       }
+      // Datos comerciales editables no sustituyen la identidad de sesión: el runner los restringe.
+      if (tool.internalKey !== 'create_order')
+        expect(tool.inputSchema.properties).not.toHaveProperty('contactId');
+      if (!['search_contacts', 'create_contact'].includes(tool.internalKey))
+        expect(tool.inputSchema.properties).not.toHaveProperty('phone');
     }
 
     // Agente genérico por clave compuesta del tenant, sin UUID fijo.
@@ -164,7 +186,7 @@ describe('AI tool seed and runtime contracts', () => {
     );
     expect(keysForTopic('ventas_y_pedidos')).toEqual(
       [
-        'searchCatalog',
+        ...CUSTOMER_SALES_TOOLS,
         'searchKnowledgeBase',
         'createLead',
         'upsertContactProfile',
@@ -178,7 +200,7 @@ describe('AI tool seed and runtime contracts', () => {
     expect(keysForTopic('atencion_general')).toEqual(
       [
         'searchKnowledgeBase',
-        'searchCatalog',
+        ...CUSTOMER_SALES_TOOLS,
         'createLead',
         'upsertContactProfile',
         'confirmContactRegistration',
@@ -233,9 +255,7 @@ describe('AI tool seed and runtime contracts', () => {
       expect(create).not.toHaveProperty('id');
       expect([tenantId, otherTenantId]).toContain(create.tenantId);
     }
-    const topicKeys = new Set(
-      topicCreates.map((create) => `${create.tenantId}:${create.slug}`),
-    );
+    const topicKeys = new Set(topicCreates.map((create) => `${create.tenantId}:${create.slug}`));
     expect(topicKeys.size).toBe(6);
 
     const linkCreates = prisma.aiTopicTool.upsert.mock.calls.map(([args]) => args.create);

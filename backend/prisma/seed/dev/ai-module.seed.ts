@@ -47,10 +47,7 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenant: SeedTenant): Pro
     const obsoleteTools = await prisma.aiTool.findMany({
       where: {
         kind: 'internal',
-        OR: [
-          { internalKey: null },
-          { internalKey: { notIn: Object.keys(INTERNAL_TOOL_CATALOG) } },
-        ],
+        OR: [{ internalKey: null }, { internalKey: { notIn: Object.keys(INTERNAL_TOOL_CATALOG) } }],
       },
       select: { id: true },
     });
@@ -70,12 +67,15 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenant: SeedTenant): Pro
 
   // Agente + tópicos + prompts desde la plantilla comercial genérica.
   // El contenido demo (conocimiento/catálogo neutro) solo va en seed de dev.
-  const applied = await runSeedStep('AI agent & topics (commercial template): synchronized', async () =>
-    applyDefaultCommercialAiTemplate(prisma as unknown as CommercialTemplatePrisma, tenantId, {
-      businessName: process.env.SEED_BUSINESS_NAME?.trim() || undefined,
-      timezone: tenant.timezone,
-      includeDemoContent: true,
-    }),
+  const applied = await runSeedStep(
+    'AI agent & topics (commercial template): synchronized',
+    async () =>
+      applyDefaultCommercialAiTemplate(prisma as unknown as CommercialTemplatePrisma, tenantId, {
+        businessName: process.env.SEED_BUSINESS_NAME?.trim() || 'Belleza Jafra',
+        jafraDemo: true,
+        timezone: tenant.timezone,
+        includeDemoContent: true,
+      }),
   );
 
   if (tenant.slug === seedTenantSlug()) {
@@ -98,8 +98,7 @@ async function seedAiModuleInTenant(prisma: SeedPrisma, tenant: SeedTenant): Pro
     const channel = ConversationChannel.whatsapp;
     const externalIdentifier = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() ?? '';
     const phoneNumber = process.env.SEED_WHATSAPP_PHONE?.trim() || DEV_WHATSAPP_PHONE;
-    const displayName =
-      process.env.SEED_WHATSAPP_DISPLAY_NAME?.trim() || DEV_WHATSAPP_DISPLAY_NAME;
+    const displayName = process.env.SEED_WHATSAPP_DISPLAY_NAME?.trim() || DEV_WHATSAPP_DISPLAY_NAME;
     const lineData = {
       channel,
       externalIdentifier,

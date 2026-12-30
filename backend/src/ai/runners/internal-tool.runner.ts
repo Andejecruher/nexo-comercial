@@ -38,6 +38,23 @@ import { SearchKnowledgeBaseTool } from '../tools/search-knowledge-base.tool';
 import { TagContactTool } from '../tools/tag-contact.tool';
 import { ValidateNeighborhoodTool } from '../tools/validate-neighborhood.tool';
 import { requireToolExecutionContext, ToolExecutionContext } from '../core/tool-execution-context';
+import { CommerceService } from '../../services/commerce/commerce.service';
+import { BoardsService } from '../../services/boards/boards.service';
+import { createCommerceToolRegistry, isCommerceToolName } from '../registry/commerce-tool.registry';
+import type { CommerceToolName } from '../registry/commerce-tool.registry';
+import { AppError, ValidationError } from '../../utils/app-error';
+import { TenantSecurityError } from '../../database/tenant-context';
+import { createStructuredLogger } from '../../utils/structured-logger';
+
+const log = createStructuredLogger('InternalToolRunner');
+
+export function logCommerceToolRejection(
+  toolName: CommerceToolName,
+  reason: string,
+  context?: ToolExecutionContext,
+): void {
+  log('warn', 'internal_tool.rejected', context?.correlationId, { toolName, reason });
+}
 
 interface InternalToolDeps {
   citizenRepo: CitizenRepository;
@@ -57,8 +74,12 @@ interface InternalTool {
 
 export class InternalToolRunner {
   private readonly toolMap: Map<string, InternalTool>;
+  private readonly commerce: CommerceService;
+  private readonly boards: BoardsService;
 
   constructor(deps: InternalToolDeps) {
+    this.commerce = new CommerceService(deps.prisma);
+    this.boards = new BoardsService(deps.prisma);
     const tagContactTool = new TagContactTool(deps.prisma, deps.auditService);
     const closeTicketTool = new CloseTicketTool(deps.ticketService);
     const departmentRepo = new DepartmentRepository(deps.prisma);
@@ -84,7 +105,10 @@ export class InternalToolRunner {
     const searchCatalogTool = new SearchCatalogTool(catalogRepo);
     const createLeadTool = new CreateLeadTool(leadRepo, catalogRepo, departmentRepo);
 
-    const assignDepartmentV2Tool = new AssignDepartmentV2Tool(deps.ticketService, departmentHoursSource);
+    const assignDepartmentV2Tool = new AssignDepartmentV2Tool(
+      deps.ticketService,
+      departmentHoursSource,
+    );
 
     const escalateToHumanTool = new EscalateToHumanTool(deps.prisma, deps.ticketService);
 
@@ -112,6 +136,40 @@ export class InternalToolRunner {
     input: Record<string, unknown>,
     context?: ToolExecutionContext,
   ): Promise<Record<string, unknown>> {
+    if (isCommerceToolName(toolKey)) {
+      try {
+        const session = requireToolExecutionContext(context);
+        log('info', 'internal_tool.invoked', session.correlationId, {
+          toolName: toolKey,
+          profile: session.commerceProfile ?? 'customer',
+        });
+        const tools = createCommerceToolRegistry(
+          this.boards,
+          this.commerce,
+          session.commerceActorId,
+          session.commerceProfile === 'admin'
+            ? { profile: 'admin' }
+            : { profile: 'customer', phone: session.phone },
+        );
+        const result = await tools[toolKey].execute(input);
+        return Array.isArray(result) ? { items: result } : { ...result };
+      } catch (error) {
+        if (
+          error instanceof TenantSecurityError ||
+          (error instanceof AppError && error.statusCode === 403)
+        ) {
+          logCommerceToolRejection(toolKey, error.code ?? 'FORBIDDEN', context);
+        } else if (error instanceof ValidationError) {
+          log('warn', 'internal_tool.validation_failed', context?.correlationId, {
+            toolName: toolKey,
+            issueCount: error.issues.length,
+          });
+        } else {
+          log('warn', 'internal_tool.failed', context?.correlationId, { toolName: toolKey });
+        }
+        throw error;
+      }
+    }
     const session = requireToolExecutionContext(context);
     // Delegación a tools registradas
     const tool = this.toolMap.get(toolKey);

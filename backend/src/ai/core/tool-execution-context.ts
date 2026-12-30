@@ -6,8 +6,12 @@ export interface ToolExecutionContext {
   conversationId: string;
   citizenId?: string;
   phone: string;
+  correlationId?: string;
   /** Tópico de IA resuelto por el orquestador; opcional y nunca aceptado del modelo. */
   topicId?: string;
+  /** Solo un llamador interno autorizado puede establecer este perfil; el canal público usa customer. */
+  commerceProfile?: 'customer' | 'admin';
+  commerceActorId?: string;
 }
 
 export function requireToolExecutionContext(

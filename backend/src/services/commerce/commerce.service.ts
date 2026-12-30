@@ -11,6 +11,7 @@ import {
 } from '@prisma/client';
 import { requireTenantId } from '../../database/tenant-context';
 import { AppError } from '../../utils/app-error';
+import { normalizePhoneForStorage } from '../../utils/phone-normalizer';
 import {
   adjustStockSchema,
   contactSchema,
@@ -21,10 +22,81 @@ import {
   orderListSchema,
   parse,
   productSchema,
+  searchProductsSchema,
+  productDetailSchema,
+  searchContactsSchema,
+  createToolContactSchema,
+  listToolOrdersSchema,
+  orderDetailSchema,
 } from './commerce.schemas';
 
 type Tx = Prisma.TransactionClient;
 const Money = Decimal.clone({ precision: 40 });
+const contactSelect = {
+  id: true,
+  name: true,
+  phone: true,
+  email: true,
+  customFields: true,
+} satisfies Prisma.ContactSelect;
+const productSelect = {
+  id: true,
+  sku: true,
+  name: true,
+  price: true,
+  stock: true,
+  trackInventory: true,
+  customFields: true,
+} satisfies Prisma.ProductSelect;
+const publicContact = (contact: Pick<Contact, keyof typeof contactSelect>) => ({
+  id: contact.id,
+  name: contact.name,
+  phone: contact.phone,
+  email: contact.email,
+  custom_fields: contact.customFields,
+});
+const publicProduct = (product: Pick<Product, keyof typeof productSelect>) => ({
+  id: product.id,
+  sku: product.sku,
+  name: product.name,
+  price: product.price.toFixed(2),
+  stock: product.stock,
+  track_inventory: product.trackInventory,
+  custom_fields: product.customFields,
+});
+const phoneIdentities = (phone: string) => {
+  const canonical = normalizePhoneForStorage(phone);
+  if (!canonical) throw AppError.badRequest('El teléfono debe contener dígitos.');
+  return [...new Set([phone, canonical, `+${canonical}`])];
+};
+const catalogTextFilter = (q?: string) =>
+  q
+    ? {
+        AND: q.split(/\s+/).map((term) => ({
+          searchText: { contains: term, mode: 'insensitive' as const },
+        })),
+      }
+    : {};
+export interface OrderSummary {
+  id: string;
+  status: Order['status'];
+  subtotal: string;
+  tax: string;
+  total: string;
+  created_at: string;
+  items_count: number;
+  contact_name: string;
+}
+export type OrderDetail = Omit<OrderSummary, 'items_count'> & {
+  notes: Order['notes'];
+  items: {
+    product_name: string;
+    sku: string;
+    quantity: number;
+    unit_price: string;
+    line_total: string;
+  }[];
+};
 
 function active() {
   return { tenantId: requireTenantId(), deletedAt: null };
@@ -94,6 +166,168 @@ async function move(
 
 export class CommerceService {
   constructor(private readonly db: PrismaClient) {}
+
+  async searchProducts(input: unknown = {}): Promise<ReturnType<typeof publicProduct>[]> {
+    const { q, in_stock_only, limit, offset } = parse(searchProductsSchema, input);
+    const rows = await this.db.product.findMany({
+      where: {
+        ...active(),
+        ...catalogTextFilter(q),
+        ...(in_stock_only ? { OR: [{ trackInventory: false }, { stock: { gt: 0 } }] } : {}),
+      },
+      select: productSelect,
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: limit,
+      skip: offset,
+    });
+    return rows.map(publicProduct);
+  }
+
+  async getProductDetail(
+    input: unknown,
+  ): Promise<ReturnType<typeof publicProduct> & { description: Product['description'] }> {
+    const { product_id, sku } = parse(productDetailSchema, input);
+    const product = await this.db.product.findFirstOrThrow({
+      where: { ...active(), id: product_id, sku },
+      select: { ...productSelect, description: true },
+    });
+    return { ...publicProduct(product), description: product.description };
+  }
+
+  async searchContacts(
+    input: unknown = {},
+    trustedContactId?: string,
+  ): Promise<ReturnType<typeof publicContact>[]> {
+    const { q, phone, email, limit, offset } = parse(searchContactsSchema, input);
+    const rows = await this.db.contact.findMany({
+      where: {
+        ...active(),
+        id: trustedContactId ? parse(idSchema, trustedContactId) : undefined,
+        ...catalogTextFilter(q),
+        phone: phone ? { in: phoneIdentities(phone) } : undefined,
+        email: email ? { equals: email, mode: 'insensitive' } : undefined,
+      },
+      select: contactSelect,
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: limit,
+      skip: offset,
+    });
+    return rows.map(publicContact);
+  }
+
+  async findOrCreateContact(
+    input: unknown,
+  ): Promise<ReturnType<typeof publicContact> & { already_existed: boolean }> {
+    const { name, phone, email, custom_fields } = parse(createToolContactSchema, input);
+    const tenantId = requireTenantId();
+    return this.db.$transaction(async (tx) => {
+      // Serializa altas de IA por tenant: también protege coincidencias por teléfono O correo.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`commerce:contacts:${tenantId}`}, 0))`;
+      const identities: Prisma.ContactWhereInput[] = [
+        ...(phone ? [{ phone: { in: phoneIdentities(phone) } }] : []),
+        ...(email ? [{ email: { equals: email, mode: 'insensitive' as const } }] : []),
+      ];
+      const existing = identities.length
+        ? await tx.contact.findFirst({
+            where: { ...active(), OR: identities },
+            select: contactSelect,
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          })
+        : undefined;
+      if (existing) return { ...publicContact(existing), already_existed: true };
+      const contact = await tx.contact.create({
+        data: {
+          tenantId,
+          name,
+          phone: phone ? normalizePhoneForStorage(phone) : undefined,
+          email: email?.toLowerCase(),
+          customFields: custom_fields,
+        },
+        select: contactSelect,
+      });
+      return { ...publicContact(contact), already_existed: false };
+    });
+  }
+
+  async listOrderSummaries(input: unknown = {}): Promise<OrderSummary[]> {
+    const { contact_id, status, limit, offset } = parse(listToolOrdersSchema, input);
+    const rows = await this.db.order.findMany({
+      where: { ...active(), contactId: contact_id, status },
+      select: {
+        id: true,
+        status: true,
+        subtotal: true,
+        tax: true,
+        total: true,
+        createdAt: true,
+        contact: { select: { name: true } },
+        _count: { select: { items: { where: active() } } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit,
+      skip: offset,
+    });
+    return rows.map((order) => ({
+      id: order.id,
+      status: order.status,
+      subtotal: order.subtotal.toFixed(2),
+      tax: order.tax.toFixed(2),
+      total: order.total.toFixed(2),
+      created_at: order.createdAt.toISOString(),
+      items_count: order._count.items,
+      contact_name: order.contact.name,
+    }));
+  }
+
+  async getOrderDetail(input: unknown, trustedContactId?: string): Promise<OrderDetail> {
+    const { order_id } = parse(orderDetailSchema, input);
+    const order = await this.db.order.findFirstOrThrow({
+      where: { ...active(), id: order_id, contactId: trustedContactId },
+      include: {
+        contact: { select: { name: true } },
+        items: {
+          where: active(),
+          orderBy: { id: 'asc' },
+          include: { product: { select: { name: true, sku: true } } },
+        },
+      },
+    });
+    return {
+      id: order.id,
+      status: order.status,
+      subtotal: order.subtotal.toFixed(2),
+      tax: order.tax.toFixed(2),
+      total: order.total.toFixed(2),
+      created_at: order.createdAt.toISOString(),
+      contact_name: order.contact.name,
+      notes: order.notes,
+      items: order.items.map((item) => ({
+        product_name: item.product.name,
+        sku: item.product.sku,
+        quantity: item.quantity,
+        unit_price: item.unitPrice.toFixed(2),
+        line_total: item.lineTotal.toFixed(2),
+      })),
+    };
+  }
+
+  /** Actor histórico de la automatización; nunca se obtiene de argumentos del modelo. */
+  async resolveSalesActor(): Promise<string> {
+    const tenantId = requireTenantId();
+    const tenant = await this.db.tenant.findUniqueOrThrow({
+      where: { id: tenantId },
+      select: { ownerId: true },
+    });
+    const member = tenant.ownerId
+      ? await this.db.tenantMembership.findFirst({
+          where: { tenantId, userId: tenant.ownerId, status: 'active', user: { isActive: true } },
+          select: { userId: true },
+        })
+      : undefined;
+    if (!member)
+      throw AppError.forbidden('La automatización requiere un responsable activo del tenant.');
+    return member.userId;
+  }
 
   async listContacts(query: unknown = {}): Promise<Contact[]> {
     return this.db.contact.findMany({

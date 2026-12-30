@@ -544,6 +544,20 @@ describe('Session isolation and rejected-operation state preservation', () => {
       searchCatalog: ['query', 'category', 'maxPrice', 'onlyInStock', 'limit'],
       searchKnowledgeBase: ['query', 'category', 'limit'],
       validateNeighborhood: ['query', 'codigoPostal'],
+      search_products: ['q', 'in_stock_only', 'limit', 'offset'],
+      get_product_detail: ['product_id', 'sku'],
+      search_contacts: ['q', 'phone', 'email', 'limit', 'offset'],
+      create_contact: ['name', 'phone', 'email', 'custom_fields'],
+      list_orders: ['contact_id', 'status', 'limit', 'offset'],
+      get_order_detail: ['order_id'],
+      cancel_order: ['order_id'],
+      get_board_schema: ['boardId'],
+      list_board_items: ['boardId', 'q', 'filters', 'expand_relations', 'limit', 'offset'],
+      create_board_item: ['boardId', 'title', 'values', 'position'],
+      update_board_item: ['boardId', 'itemId', 'title', 'values', 'position'],
+      delete_board_item: ['boardId', 'itemId'],
+      create_order: ['contactId', 'items', 'notes'],
+      adjust_stock: ['productId', 'delta', 'reason', 'notes'],
     };
     expect(Object.keys(INTERNAL_TOOL_CATALOG).sort()).toEqual(Object.keys(keys).sort());
     for (const [key, fields] of Object.entries(keys)) {

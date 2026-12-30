@@ -21,7 +21,25 @@ function actor(req: Request) {
 }
 export function commerceController(
   service: CommerceService,
-): Record<keyof CommerceService, RequestHandler> {
+): Record<
+  | 'listContacts'
+  | 'createContact'
+  | 'getContact'
+  | 'updateContact'
+  | 'deleteContact'
+  | 'listProducts'
+  | 'createProduct'
+  | 'getProduct'
+  | 'updateProduct'
+  | 'deleteProduct'
+  | 'listMovements'
+  | 'adjustStock'
+  | 'listOrders'
+  | 'createOrder'
+  | 'getOrder'
+  | 'cancelOrder',
+  RequestHandler
+> {
   return {
     listContacts: handle((req) => service.listContacts(req.query)),
     createContact: handle((req) => service.createContact(req.body), 201),

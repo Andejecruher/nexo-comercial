@@ -18,6 +18,20 @@ import { AIToolDefinition, ToolEffectClass } from '../core/types';
 const INTERNAL_TOOL_EFFECT_CLASS: Record<string, ToolEffectClass> = {
   // Lecturas verificadas
   validateNeighborhood: 'verified_read',
+  search_products: 'verified_read',
+  get_product_detail: 'verified_read',
+  search_contacts: 'verified_read',
+  list_orders: 'verified_read',
+  get_order_detail: 'verified_read',
+  get_board_schema: 'verified_read',
+  list_board_items: 'verified_read',
+  create_contact: 'non_idempotent_write',
+  create_order: 'non_idempotent_write',
+  adjust_stock: 'non_idempotent_write',
+  cancel_order: 'non_idempotent_write',
+  create_board_item: 'non_idempotent_write',
+  update_board_item: 'non_idempotent_write',
+  delete_board_item: 'non_idempotent_write',
   // Escrituras sin idempotencia demostrada (mutaciones de dominio/estado)
   upsertContactProfile: 'non_idempotent_write',
   tagContact: 'non_idempotent_write',

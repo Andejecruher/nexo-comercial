@@ -8,15 +8,15 @@ Instrucciones para agentes de código que trabajan en este repositorio. Se carga
 
 ### Stack real detectado
 
-| Capa | Tecnología | Evidencia |
-| --- | --- | --- |
-| Monorepo | pnpm workspaces | `pnpm-workspace.yaml`, `package.json` raíz |
-| Frontend | Next.js 16 (App Router), React 19, TypeScript 5.7, Tailwind CSS 4, shadcn/ui (new-york, RSC), Radix UI, Zustand, React Hook Form + Zod 3, Socket.IO client, framer-motion | `frontend/package.json`, `frontend/components.json` |
-| Backend | Node.js + Express 4, TypeScript 5.9, Prisma 5.22, PostgreSQL, Zod 4, JWT + bcryptjs, Socket.IO, Google Pub/Sub, Cloud Tasks, OpenAI SDK | `backend/package.json`, `backend/src/server.ts` |
-| Procesos backend | API (`src/server.ts`), worker inbox/outbox (`src/worker.ts`), relay realtime (`src/realtime-relay.ts`) | `backend/src/` |
-| Base de datos | PostgreSQL vía Prisma; schema en `backend/prisma/schema.prisma`; migraciones y seeds en `backend/prisma/` | `backend/prisma/` |
-| Tests | Backend: Jest + Supertest (`backend/src/__tests__/`). Frontend: Vitest + Testing Library (`frontend/tests/`) + test estructural | `backend/package.json`, `frontend/package.json` |
-| Infra / CI-CD | Docker Compose dev/qa/prod, Caddy, GCP (Cloud SQL, Cloud Run, Pub/Sub, Cloud Tasks), GitHub Actions (`quality.yml`, `backend-ci.yml`), Makefile, Husky + lint-staged | `docker-compose*.yml`, `.github/workflows/`, `Makefile` |
+| Capa             | Tecnología                                                                                                                                                                | Evidencia                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Monorepo         | pnpm workspaces                                                                                                                                                           | `pnpm-workspace.yaml`, `package.json` raíz              |
+| Frontend         | Next.js 16 (App Router), React 19, TypeScript 5.7, Tailwind CSS 4, shadcn/ui (new-york, RSC), Radix UI, Zustand, React Hook Form + Zod 3, Socket.IO client, framer-motion | `frontend/package.json`, `frontend/components.json`     |
+| Backend          | Node.js + Express 4, TypeScript 5.9, Prisma 5.22, PostgreSQL, Zod 4, JWT + bcryptjs, Socket.IO, Google Pub/Sub, Cloud Tasks, OpenAI SDK                                   | `backend/package.json`, `backend/src/server.ts`         |
+| Procesos backend | API (`src/server.ts`), worker inbox/outbox (`src/worker.ts`), relay realtime (`src/realtime-relay.ts`)                                                                    | `backend/src/`                                          |
+| Base de datos    | PostgreSQL vía Prisma; schema en `backend/prisma/schema.prisma`; migraciones y seeds en `backend/prisma/`                                                                 | `backend/prisma/`                                       |
+| Tests            | Backend: Jest + Supertest (`backend/src/__tests__/`). Frontend: Vitest + Testing Library (`frontend/tests/`) + test estructural                                           | `backend/package.json`, `frontend/package.json`         |
+| Infra / CI-CD    | Docker Compose dev/qa/prod, Caddy, GCP (Cloud SQL, Cloud Run, Pub/Sub, Cloud Tasks), GitHub Actions (`quality.yml`, `backend-ci.yml`), Makefile, Husky + lint-staged      | `docker-compose*.yml`, `.github/workflows/`, `Makefile` |
 
 ### Estructura de carpetas
 
@@ -86,25 +86,25 @@ Contexto ampliado: `docs/ARQUITECTURA.md`, `docs/technical-guide.md`, `docs/back
 
 Cada skill se lee de su `SKILL.md` (y sus `references/` solo cuando el propio `SKILL.md` lo indique). **Obligatorio** = leerla completa ANTES de editar archivos de esa área. Nunca cargues skills de un área que la tarea no toca: es ruido de contexto.
 
-| Skill | Ruta exacta | Área | Obligatoria antes de editar cuando… | No aplica cuando… |
-| --- | --- | --- | --- | --- |
-| `accessibility` | `.agents/skills/accessibility/SKILL.md` | Frontend | creás o modificás UI interactiva: formularios, modales, menús, tablas, navegación, toasts, componentes con foco/teclado/ARIA | tarea de backend, base de datos o infraestructura; cambios puramente visuales sin interacción |
-| `animate` | `.agents/skills/animate/SKILL.md` | Frontend | agregás o cambiás animaciones/transiciones web (framer-motion, CSS transitions/keyframes), o decidís si algo debe animarse | no hay movimiento involucrado |
-| `animation-performance` | `.agents/skills/animation-performance/SKILL.md` | Frontend | una animación se siente lenta o con jank; elegís qué propiedades animar; dudás entre CSS y JS por performance; usás `will-change` o capas GPU | tareas sin animación o de backend |
-| `apple-design` | `.agents/skills/apple-design/SKILL.md` | Frontend | construís o revisás UI con gestos, drag/swipe, sheets, springs, transiciones interrumpibles, materiales, tipografía óptica o `prefers-reduced-motion` | formularios CRUD simples sin interacción física |
-| `design-taste-frontend` | `.agents/skills/design-taste-frontend/SKILL.md` | Frontend | diseñás o rediseñás páginas, landings, dashboards, portfolios o componentes visuales; hay que criticar/mejorar UI genérica | backend, migraciones, CI; cambios funcionales sin superficie visual |
-| `frontend-design` | `.agents/skills/frontend-design/SKILL.md` | Frontend | creás una interfaz o pantalla nueva, o embellecés UI existente | cambios de lógica sin UI |
-| `responsive-design` | `.agents/skills/responsive-design/SKILL.md` | Frontend | armás o ajustás layouts, breakpoints, container queries, tipografía fluida o comportamiento móvil/desktop | tareas que no alteran layout |
-| `seo` | `.agents/skills/seo/SKILL.md` | Frontend (solo superficie pública) | tocás rutas de `app/(public)`, metadata, `opengraph-image`, `manifest.ts`, sitemap, structured data o contenido indexable | rutas `(admin)`/`(auth)`/`onboarding`, backend, base de datos |
-| `taste-copywriting` | `.agents/skills/taste-copywriting/SKILL.md` | Frontend (copy) | escribís o editás texto visible: botones, labels, empty states, errores, formularios, landing, navegación | cambios sin copy de UI (lógica, datos, estilos puros) |
-| `learn-taste` | `.agents/skills/learn-taste/SKILL.md` | Frontend (diseño) | el usuario pide convertir correcciones de diseño en reglas (`DESIGN.md`, skill de proyecto o lint). Tiene `disable-model-invocation: true`: solo se usa si el usuario la invoca | cualquier tarea normal; nunca se auto-activa |
-| `nodejs-backend-patterns` | `.agents/skills/nodejs-backend-patterns/SKILL.md` | Backend | creás o modificás rutas, controllers, services, middlewares, repositorios, integraciones o APIs REST | frontend, migraciones Prisma, CI |
-| `nodejs-best-practices` | `.agents/skills/nodejs-best-practices/SKILL.md` | Backend | tomás decisiones de arquitectura, async/concurrencia, seguridad o estructura de un servicio Node | frontend; cambios triviales de una línea sin decisión de diseño |
-| `prisma-cli` | `.agents/skills/prisma-cli/SKILL.md` | Base de datos / migraciones | ejecutás comandos `prisma` (`generate`, `migrate dev/deploy`, `db`, `seed`, `studio`, `mcp`) o cambiás el schema | no se toca `backend/prisma/` |
-| `prisma-client-api` | `.agents/skills/prisma-client-api/SKILL.md` | Base de datos (acceso desde backend) | escribís queries Prisma: `findMany`, `create`, `update`, `delete`, `$transaction`, filtros, includes, raw queries | frontend o cambios que no consultan la DB |
-| `prisma-database-setup` | `.agents/skills/prisma-database-setup/SKILL.md` | Base de datos / infraestructura | configurás una base nueva, cambiás de proveedor o diagnosticás conexión (Postgres/MySQL/SQLite/Mongo…) | operación diaria sobre el esquema existente |
-| `prisma-postgres` | `.agents/skills/prisma-postgres/SKILL.md` | Base de datos / infraestructura | SOLO si se adopta Prisma Postgres (Console, `create-db`, Management API/SDK). El repo hoy usa PostgreSQL propio (Cloud SQL/Docker) | por defecto, en cualquier tarea de este repo |
-| `animate-expo` | `.agents/skills/animate-expo/SKILL.md` | Sin área en este repo | nunca por defecto: no hay app React Native/Expo en Nexo Comercial. Solo si el usuario pide explícitamente mobile/Expo | frontend web, backend, DB, infra |
+| Skill                     | Ruta exacta                                       | Área                                 | Obligatoria antes de editar cuando…                                                                                                                                             | No aplica cuando…                                                                             |
+| ------------------------- | ------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `accessibility`           | `.agents/skills/accessibility/SKILL.md`           | Frontend                             | creás o modificás UI interactiva: formularios, modales, menús, tablas, navegación, toasts, componentes con foco/teclado/ARIA                                                    | tarea de backend, base de datos o infraestructura; cambios puramente visuales sin interacción |
+| `animate`                 | `.agents/skills/animate/SKILL.md`                 | Frontend                             | agregás o cambiás animaciones/transiciones web (framer-motion, CSS transitions/keyframes), o decidís si algo debe animarse                                                      | no hay movimiento involucrado                                                                 |
+| `animation-performance`   | `.agents/skills/animation-performance/SKILL.md`   | Frontend                             | una animación se siente lenta o con jank; elegís qué propiedades animar; dudás entre CSS y JS por performance; usás `will-change` o capas GPU                                   | tareas sin animación o de backend                                                             |
+| `apple-design`            | `.agents/skills/apple-design/SKILL.md`            | Frontend                             | construís o revisás UI con gestos, drag/swipe, sheets, springs, transiciones interrumpibles, materiales, tipografía óptica o `prefers-reduced-motion`                           | formularios CRUD simples sin interacción física                                               |
+| `design-taste-frontend`   | `.agents/skills/design-taste-frontend/SKILL.md`   | Frontend                             | diseñás o rediseñás páginas, landings, dashboards, portfolios o componentes visuales; hay que criticar/mejorar UI genérica                                                      | backend, migraciones, CI; cambios funcionales sin superficie visual                           |
+| `frontend-design`         | `.agents/skills/frontend-design/SKILL.md`         | Frontend                             | creás una interfaz o pantalla nueva, o embellecés UI existente                                                                                                                  | cambios de lógica sin UI                                                                      |
+| `responsive-design`       | `.agents/skills/responsive-design/SKILL.md`       | Frontend                             | armás o ajustás layouts, breakpoints, container queries, tipografía fluida o comportamiento móvil/desktop                                                                       | tareas que no alteran layout                                                                  |
+| `seo`                     | `.agents/skills/seo/SKILL.md`                     | Frontend (solo superficie pública)   | tocás rutas de `app/(public)`, metadata, `opengraph-image`, `manifest.ts`, sitemap, structured data o contenido indexable                                                       | rutas `(admin)`/`(auth)`/`onboarding`, backend, base de datos                                 |
+| `taste-copywriting`       | `.agents/skills/taste-copywriting/SKILL.md`       | Frontend (copy)                      | escribís o editás texto visible: botones, labels, empty states, errores, formularios, landing, navegación                                                                       | cambios sin copy de UI (lógica, datos, estilos puros)                                         |
+| `learn-taste`             | `.agents/skills/learn-taste/SKILL.md`             | Frontend (diseño)                    | el usuario pide convertir correcciones de diseño en reglas (`DESIGN.md`, skill de proyecto o lint). Tiene `disable-model-invocation: true`: solo se usa si el usuario la invoca | cualquier tarea normal; nunca se auto-activa                                                  |
+| `nodejs-backend-patterns` | `.agents/skills/nodejs-backend-patterns/SKILL.md` | Backend                              | creás o modificás rutas, controllers, services, middlewares, repositorios, integraciones o APIs REST                                                                            | frontend, migraciones Prisma, CI                                                              |
+| `nodejs-best-practices`   | `.agents/skills/nodejs-best-practices/SKILL.md`   | Backend                              | tomás decisiones de arquitectura, async/concurrencia, seguridad o estructura de un servicio Node                                                                                | frontend; cambios triviales de una línea sin decisión de diseño                               |
+| `prisma-cli`              | `.agents/skills/prisma-cli/SKILL.md`              | Base de datos / migraciones          | ejecutás comandos `prisma` (`generate`, `migrate dev/deploy`, `db`, `seed`, `studio`, `mcp`) o cambiás el schema                                                                | no se toca `backend/prisma/`                                                                  |
+| `prisma-client-api`       | `.agents/skills/prisma-client-api/SKILL.md`       | Base de datos (acceso desde backend) | escribís queries Prisma: `findMany`, `create`, `update`, `delete`, `$transaction`, filtros, includes, raw queries                                                               | frontend o cambios que no consultan la DB                                                     |
+| `prisma-database-setup`   | `.agents/skills/prisma-database-setup/SKILL.md`   | Base de datos / infraestructura      | configurás una base nueva, cambiás de proveedor o diagnosticás conexión (Postgres/MySQL/SQLite/Mongo…)                                                                          | operación diaria sobre el esquema existente                                                   |
+| `prisma-postgres`         | `.agents/skills/prisma-postgres/SKILL.md`         | Base de datos / infraestructura      | SOLO si se adopta Prisma Postgres (Console, `create-db`, Management API/SDK). El repo hoy usa PostgreSQL propio (Cloud SQL/Docker)                                              | por defecto, en cualquier tarea de este repo                                                  |
+| `animate-expo`            | `.agents/skills/animate-expo/SKILL.md`            | Sin área en este repo                | nunca por defecto: no hay app React Native/Expo en Nexo Comercial. Solo si el usuario pide explícitamente mobile/Expo                                                           | frontend web, backend, DB, infra                                                              |
 
 ### Áreas sin skill instalada
 
@@ -124,6 +124,7 @@ Cada vez que modifiques código cubierto por una skill, la respuesta final debe 
 
 ```markdown
 ## Skills aplicadas
+
 - `.agents/skills/<skill>/SKILL.md` — criterios aplicados: <2–4 criterios concretos de esa skill>
 ```
 
@@ -153,7 +154,7 @@ pnpm --dir frontend format:check       # prettier --check
 pnpm --dir frontend build              # next build
 pnpm --dir frontend test               # structure test + vitest run (todo)
 pnpm --dir frontend check              # typecheck + lint + format:check
-# test puntual (omite el structure test): 
+# test puntual (omite el structure test):
 pnpm --dir frontend exec vitest run tests/shared/some.test.ts
 ```
 

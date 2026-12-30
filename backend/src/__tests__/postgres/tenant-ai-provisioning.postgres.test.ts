@@ -109,7 +109,7 @@ it('bootstraps the shared catalog and creates isolated AI modules during concurr
 
   const globals = await globalTools();
   expect(globals.map(({ internalKey }) => internalKey)).toEqual(toolKeys);
-  expect(globals).toHaveLength(10);
+  expect(globals).toHaveLength(24);
   expect(globals.every(({ kind, isActive }) => kind === 'internal' && isActive)).toBe(true);
   for (const tool of globalsBefore) {
     expect(globals.find(({ internalKey }) => internalKey === tool.internalKey)?.id).toBe(tool.id);
@@ -132,7 +132,9 @@ it('bootstraps the shared catalog and creates isolated AI modules during concurr
     for (const department of state.departments) {
       expect(department.serviceSchedule).toEqual({
         timezone: tenant.timezone,
-        days: Object.fromEntries([1, 2, 3, 4, 5].map((day) => [day, [{ open: '09:00', close: '18:00' }]])),
+        days: Object.fromEntries(
+          [1, 2, 3, 4, 5].map((day) => [day, [{ open: '09:00', close: '18:00' }]]),
+        ),
       });
       expect(department.schedules).toHaveLength(7);
       expect(department.schedules.filter(({ isOpen }) => isOpen)).toHaveLength(5);
@@ -144,9 +146,15 @@ it('bootstraps the shared catalog and creates isolated AI modules during concurr
     }
     expect(state.prompts).toHaveLength(3);
     expect(state.agentTopics).toHaveLength(3);
-    expect(state.topicTools).toHaveLength(23);
+    expect(state.topicTools).toHaveLength(35);
     expect([...new Set(state.topicTools.map(({ toolId }) => keyById.get(toolId)))].sort()).toEqual(
-      toolKeys,
+      [
+        ...new Set(
+          commercialTemplate
+            .buildDefaultCommercialAiTemplate()
+            .topics.flatMap(({ tools }) => tools),
+        ),
+      ].sort(),
     );
     const expectedTopics = commercialTemplate.buildDefaultCommercialAiTemplate().topics;
     for (const topic of state.topics) {
@@ -220,7 +228,7 @@ it('rolls back the tenant and owner when the tenant-scoped AI phase fails', asyn
     await expect(service.provision(registration)).rejects.toThrow('AI_PROVISIONING_TEST_FAILURE');
     expect(await db.tenant.findUnique({ where: { slug: registration.slug } })).toBeNull();
     expect(await db.user.findUnique({ where: { email: registration.contactEmail } })).toBeNull();
-    expect(await globalTools()).toHaveLength(10);
+    expect(await globalTools()).toHaveLength(24);
   } finally {
     spy.mockRestore();
   }

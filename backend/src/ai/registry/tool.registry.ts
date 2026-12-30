@@ -3,6 +3,13 @@ import { visibleTopicTools } from '../../database/ai-tool-scope';
 import { requireTenantId } from '../../database/tenant-context';
 import { AIToolDefinition } from '../core/types';
 import { getInternalToolContract } from './internal-tool.catalog';
+import {
+  isCommerceToolAllowed,
+  isCommerceToolName,
+  type CommerceProfile,
+  commerceInputSchema,
+  customerContactInputSchema,
+} from './commerce-tool.registry';
 
 const toMethod = (value: string | undefined): 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' => {
   if (
@@ -51,7 +58,10 @@ const asString = (value: unknown): string | undefined =>
 export class ToolRegistry {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getToolsForTopic(topicId: string): Promise<AIToolDefinition[]> {
+  async getToolsForTopic(
+    topicId: string,
+    profile: CommerceProfile = 'customer',
+  ): Promise<AIToolDefinition[]> {
     const tenantId = requireTenantId();
     const links = await this.prisma.aiTopicTool.findMany({
       where: {
@@ -134,14 +144,25 @@ export class ToolRegistry {
     });
     return definitions.flatMap((definition) => {
       if (definition.kind === 'external') return [definition];
+      if (
+        definition.internalKey &&
+        isCommerceToolName(definition.internalKey) &&
+        !isCommerceToolAllowed(definition.internalKey, profile)
+      )
+        return [];
       const contract = getInternalToolContract(definition.internalKey);
       if (!contract) return [];
       // Un seed viejo o una configuración persistida no puede reabrir el input de identidad.
       return [
         {
           ...definition,
-          description: contract.description,
-          inputSchema: contract.inputSchema,
+          ...(profile === 'customer' && definition.internalKey === 'create_contact'
+            ? {
+                description:
+                  'Registra el contacto de esta conversación con su nombre y, si lo proporcionó, su correo. El teléfono lo aporta el servidor. Devuelve contact_id para create_order.',
+                inputSchema: commerceInputSchema(customerContactInputSchema),
+              }
+            : { description: contract.description, inputSchema: contract.inputSchema }),
         },
       ];
     });

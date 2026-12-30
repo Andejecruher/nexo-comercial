@@ -75,3 +75,35 @@ export const listSchema = z.object({
 export const orderListSchema = listSchema.extend({
   status: z.enum(['draft', 'pending', 'paid', 'shipped', 'completed', 'cancelled']).optional(),
 });
+
+const toolPage = {
+  limit: z.int().min(1).max(25).default(10),
+  offset: z.int().min(0).max(2147483647).default(0),
+};
+export const searchProductsSchema = z.strictObject({
+  q: z.string().trim().max(250).optional(),
+  in_stock_only: z.boolean().default(false),
+  ...toolPage,
+});
+export const productDetailSchema = z
+  .strictObject({ product_id: idSchema.optional(), sku: name.optional() })
+  .refine((data) => Boolean(data.product_id || data.sku), 'Indica product_id o sku.');
+export const searchContactsSchema = z.strictObject({
+  q: z.string().trim().max(250).optional(),
+  phone: z.string().trim().min(1).max(60).optional(),
+  email: z.email().max(254).optional(),
+  ...toolPage,
+  limit: z.int().min(1).max(20).default(10),
+});
+export const createToolContactSchema = z.strictObject({
+  name,
+  phone: z.string().trim().min(1).max(60).optional(),
+  email: z.email().max(254).optional(),
+  custom_fields: customFields.optional(),
+});
+export const listToolOrdersSchema = z.strictObject({
+  contact_id: idSchema.optional(),
+  status: orderListSchema.shape.status,
+  ...toolPage,
+});
+export const orderDetailSchema = z.strictObject({ order_id: idSchema });

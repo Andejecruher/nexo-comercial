@@ -109,7 +109,7 @@ const STEP_FIELDS: Record<TraceStepType, readonly string[]> = {
     'finishReason',
     'toolCallsRequestedCount',
   ],
-  tool_call: ['toolKind', 'internalKey', 'httpMethod', 'httpStatus', 'errorCategory'],
+  tool_call: ['toolKind', 'internalKey', 'httpMethod', 'httpStatus', 'errorCategory', 'errorMessage'],
   tool_rejected: ['rejectionReason', 'toolName'],
   state_transition: ['confirmed', 'source'],
   guardrail: ['reason', 'action'],
@@ -208,6 +208,10 @@ function publicStepMetadata(
       const state = selectScalars(jsonObject(source[key]), STATE_FIELDS, secrets);
       if (Object.keys(state).length) result[key] = state;
     }
+  }
+  if (stepType === 'tool_call') {
+    const errorMessage = publicText(source.errorMessage, secrets, 1024);
+    if (errorMessage) result.errorMessage = errorMessage;
   }
   return result;
 }

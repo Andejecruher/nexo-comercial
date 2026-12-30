@@ -1,6 +1,7 @@
 import { runWithTenant } from '../../../src/database/tenant-context';
 import type { SeedTenant } from '../core/tenant.seed';
 import type { SeedPrisma } from '../shared/utils';
+import { seedJafraCommerce, jafraSeedId } from './jafra-commerce.seed';
 
 const DEMO_IDS = {
   conversation: '7d3f2c10-1a2b-4c3d-8e4f-5a6b7c8d9e01',
@@ -13,10 +14,7 @@ const DEMO_CITIZEN_PHONE = '+525500009001';
  * conversación, ticket y evento. Todo idempotente y todo con `tenantId`
  * explícito (claves compuestas `tenantId_*` donde el esquema las define).
  */
-export async function seedTenantDemoData(
-  prisma: SeedPrisma,
-  tenant: SeedTenant,
-): Promise<void> {
+export async function seedTenantDemoData(prisma: SeedPrisma, tenant: SeedTenant): Promise<void> {
   await runWithTenant(tenant.id, async () => {
     const tag = await prisma.tag.upsert({
       where: { tenantId_name: { tenantId: tenant.id, name: 'demo' } },
@@ -32,23 +30,37 @@ export async function seedTenantDemoData(
 
     const citizen = await prisma.citizen.upsert({
       where: { tenantId_phone: { tenantId: tenant.id, phone: DEMO_CITIZEN_PHONE } },
-      update: { name: 'Ciudadano Demo', consentGiven: true, consentAt: new Date(0) },
+      update: { name: 'María Fernanda López', consentGiven: true, consentAt: new Date(0) },
       create: {
         tenantId: tenant.id,
         phone: DEMO_CITIZEN_PHONE,
-        name: 'Ciudadano Demo',
+        name: 'María Fernanda López',
         consentGiven: true,
         consentAt: new Date(0),
       },
       select: { id: true },
     });
 
-    // Conversation no tiene unique por tenant: se usa un id fijo e idempotente.
+    // Reutiliza también el demo anterior: PostgreSQL impide dos conversaciones canónicas
+    // para el mismo tenant/contacto/canal/línea, aunque sus UUIDs sean distintos.
+    const canonical = await prisma.conversation.findFirst({
+      where: {
+        tenantId: tenant.id,
+        citizenId: citizen.id,
+        channel: 'whatsapp',
+        communicationLineId: null,
+        isCanonical: true,
+      },
+      select: { id: true },
+    });
     const conversation = await prisma.conversation.upsert({
-      where: { id: DEMO_IDS.conversation },
+      where: {
+        id: canonical?.id ?? jafraSeedId(tenant.id, DEMO_IDS.conversation),
+        tenantId: tenant.id,
+      },
       update: { citizenId: citizen.id, status: 'open', isCanonical: true },
       create: {
-        id: DEMO_IDS.conversation,
+        id: jafraSeedId(tenant.id, DEMO_IDS.conversation),
         tenantId: tenant.id,
         citizenId: citizen.id,
         status: 'open',
@@ -104,4 +116,5 @@ export async function seedTenantDemoData(
       `✅ Tenant demo data ready (tag=${tag.id}, citizen=${citizen.id}, conversation=${conversation.id}, ticket=${ticket.id})`,
     );
   });
+  await seedJafraCommerce(prisma, tenant);
 }

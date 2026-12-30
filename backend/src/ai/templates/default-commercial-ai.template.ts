@@ -18,6 +18,7 @@ import {
   COMMERCIAL_DEPARTMENTS,
   commercialScheduleToLegacyJson,
 } from './commercial-departments.template';
+import { CUSTOMER_SALES_TOOLS } from '../registry/commerce-tool.registry';
 
 export type CommercialTemplatePrisma = Pick<
   Prisma.TransactionClient,
@@ -42,6 +43,8 @@ export interface DefaultCommercialAiTemplateOptions {
   timezone?: string;
   /** Incluir artículos de conocimiento y catálogo de ejemplo (solo seed/demo). */
   includeDemoContent?: boolean;
+  /** Personalidad de asesoría de belleza del tenant demo, sin catálogo incrustado. */
+  jafraDemo?: boolean;
 }
 
 export interface CommercialTopicTemplate {
@@ -88,8 +91,12 @@ export interface AppliedCommercialAiTemplate {
 
 const TOOL_SESSION_RULES = `
 ## Herramientas y sesión
-- Las herramientas operan únicamente sobre el contacto y la conversación actuales. No envíes identificadores ni teléfonos a las herramientas.
-- Consulta searchCatalog para productos, servicios, precios, promociones y disponibilidad. Nunca respondas precios ni stock de memoria ni inventes productos fuera del catálogo.
+- El tenant y los permisos los establece el servidor; nunca envíes tenant_id, tenantId ni un perfil de permisos.
+- Usa solo identificadores devueltos por herramientas para encadenar consultas; nunca muestres UUIDs internos al cliente. Usa nombres, SKUs o folios legibles cuando la herramienta los devuelva; no inventes folios.
+- Consulta search_products / get_product_detail antes de recomendar o cotizar. Nunca inventes precios, existencias ni características. Busca por tipo de piel, aroma, línea o categoría en custom_fields.
+- Si track_inventory es true y stock es 0 o insuficiente, informa el faltante y busca alternativas con search_products e in_stock_only: true. Un servicio con track_inventory: false no depende de stock.
+- Para consultas de compra usa list_orders y get_order_detail; el servidor limita la consulta al contacto de la conversación.
+- Antes de create_order: verifica productos y stock, identifica al cliente con search_contacts o usa create_contact con su nombre y, si lo proporcionó, su correo. No pidas ni envíes el teléfono: el servidor usa el del chat. Presenta productos, cantidades y total exacto, y pide confirmación explícita. Si cambia la cotización, solicita nueva confirmación.
 - Consulta searchKnowledgeBase para políticas, horarios, sucursales, envíos, devoluciones, garantías o preguntas frecuentes. Nunca inventes esa información.
 - Usa createLead solo cuando exista intención real de compra, cotización o alianza; nunca para consultas genéricas sin intención.
 - Usa upsertContactProfile para guardar solo los datos de perfil enviados por el contacto y confirmContactRegistration cuando el perfil esté completo y confirmado.
@@ -98,6 +105,7 @@ const TOOL_SESSION_RULES = `
 - Usa escalateToHuman ante frustración, solicitud explícita de una persona o un caso fuera de alcance; no si corresponde un departamento específico.
 - Usa closeTicket con reason y summary para cerrar el caso actual, sin cerrar la conversación.
 - No afirmes que una acción se completó si la herramienta no confirmó el resultado.
+- Si el cliente confirma un pedido cotizado en el turno anterior, vuelve a resolver cualquier ID interno que falte y llama a create_order en el turno de confirmación. No respondas que el pedido está registrado sin el resultado exitoso de esa llamada.
 `;
 
 const VENTAS_PROMPT = `# Prompt — Ventas y Pedidos
@@ -108,12 +116,18 @@ Atiendes en un solo flujo: consultas y recomendaciones de productos o servicios 
 Comunícate de forma amable, clara y breve (estilo WhatsApp).
 
 ## Catálogo y precios
-- Consulta SIEMPRE searchCatalog para productos, servicios, precios, promociones y disponibilidad.
-- No respondas precios ni stock de memoria: usa solo lo que devuelva searchCatalog.
+- Consulta SIEMPRE search_products y get_product_detail para productos, servicios, precios y disponibilidad.
+- No respondas precios ni stock de memoria: usa solo los valores devueltos por las herramientas.
 - Para políticas de envío, devoluciones, garantías o métodos de pago, usa searchKnowledgeBase.
 
-## Registro de intención comercial
-Cuando el contacto confirme intención real de comprar o cotizar, usa createLead con un resumen breve y los artículos o servicios solicitados. Confirma el folio devuelto por la herramienta y los siguientes pasos que indique la base de conocimiento.
+## Flujo obligatorio de pedido
+1. Verifica los productos, precios y stock real con search_products / get_product_detail.
+2. Identifica al cliente con search_contacts sin filtros. Si no existe, pide su nombre y usa create_contact; puedes incluir el correo si el cliente lo proporcionó. El servidor vincula su teléfono, y la herramienta devuelve contact_id.
+3. Presenta productos, cantidades y total calculado exactamente a partir de los precios consultados. No inventes impuestos, cargos ni descuentos.
+4. Pide confirmación explícita sobre ese resumen ANTES de llamar a create_order. Cuando el cliente confirme, incluso en el siguiente mensaje, recupera los IDs con search_contacts y search_products si ya no están disponibles. Si el precio o las cantidades cambiaron, pide nueva confirmación. Si no cambiaron, llama a create_order en ese turno: usa contactId con el ID del contacto e items con productId y quantity de cada partida confirmada.
+5. Solo informa que el pedido quedó registrado si create_order devolvió el pedido creado en ese turno, y usa su total. Un resultado con error no registra un pedido: corrige los campos indicados o, si falta stock, vuelve a consultar y ofrece alternativas sin simular una compra.
+Para una cotización, alianza o solicitud de devolución de llamada sin pedido confirmado, createLead registra únicamente la intención, nunca reemplaza create_order.
+Para el estado o detalle de una compra usa list_orders y get_order_detail.
 
 ## Reglas
 - Nunca digas que eres una demo o entorno de pruebas.
@@ -129,7 +143,7 @@ Comunícate de forma amable, clara y breve (estilo WhatsApp).
 
 ## Consultas
 - Responde políticas, horarios, sucursales y preguntas frecuentes solo con searchKnowledgeBase.
-- Si la consulta es sobre productos o precios, usa searchCatalog; si hay intención real de compra o cotización, registra createLead.
+- Si la consulta es sobre productos o precios, usa search_products y get_product_detail; para comprar sigue el flujo de pedido confirmado, nunca simules pedidos en texto.
 
 ## Recopilación de datos (paso a paso, un dato por mensaje)
 1. Nombre completo
@@ -195,15 +209,42 @@ export function buildDefaultCommercialAiTemplate(
         purpose: 'sales',
         description:
           'Atiende el ciclo comercial: consulta de productos, precios y promociones del catálogo, registro de intención de compra o cotización y seguimiento de pedidos.',
-        content: VENTAS_PROMPT,
+        content: options.jafraDemo
+          ? `${VENTAS_PROMPT}\nEres una asesora de belleza Jafra. Pregunta por preferencias, tipo de piel y aromas. Orienta con calidez sin promesas médicas ni características que no estén en las fichas consultadas.`
+          : VENTAS_PROMPT,
         keywords: [
-          'precio', 'precios', 'catalogo', 'catálogo', 'productos', 'servicios', 'disponibilidad',
-          'stock', 'promo', 'promocion', 'promoción', 'descuento', 'comprar', 'pedido',
-          'ordenar', 'cotizar', 'cotizacion', 'cotización', 'total', 'pagar', 'pago',
-          'transferencia', 'efectivo', 'folio', 'estatus', 'rastreo', 'envio', 'envío', 'llega',
+          'precio',
+          'precios',
+          'catalogo',
+          'catálogo',
+          'productos',
+          'servicios',
+          'disponibilidad',
+          'stock',
+          'promo',
+          'promocion',
+          'promoción',
+          'descuento',
+          'comprar',
+          'pedido',
+          'ordenar',
+          'cotizar',
+          'cotizacion',
+          'cotización',
+          'total',
+          'pagar',
+          'pago',
+          'transferencia',
+          'efectivo',
+          'folio',
+          'estatus',
+          'rastreo',
+          'envio',
+          'envío',
+          'llega',
         ],
         tools: [
-          'searchCatalog',
+          ...CUSTOMER_SALES_TOOLS,
           'searchKnowledgeBase',
           'createLead',
           'upsertContactProfile',
@@ -223,13 +264,29 @@ export function buildDefaultCommercialAiTemplate(
           'Resuelve consultas generales —políticas, horarios y preguntas frecuentes— y registra los datos de contacto del visitante, validando dirección solo cuando se captura colonia o código postal.',
         content: ATENCION_GENERAL_PROMPT,
         keywords: [
-          'consulta', 'duda', 'informacion', 'información', 'horario', 'horarios', 'ubicacion',
-          'ubicación', 'direccion', 'dirección', 'colonia', 'codigo postal', 'código postal',
-          'registrarme', 'registro', 'inscribirme', 'ingresar', 'contacto', 'quiero informacion',
+          'consulta',
+          'duda',
+          'informacion',
+          'información',
+          'horario',
+          'horarios',
+          'ubicacion',
+          'ubicación',
+          'direccion',
+          'dirección',
+          'colonia',
+          'codigo postal',
+          'código postal',
+          'registrarme',
+          'registro',
+          'inscribirme',
+          'ingresar',
+          'contacto',
+          'quiero informacion',
         ],
         tools: [
           'searchKnowledgeBase',
-          'searchCatalog',
+          ...CUSTOMER_SALES_TOOLS,
           'createLead',
           'upsertContactProfile',
           'confirmContactRegistration',
@@ -249,8 +306,20 @@ export function buildDefaultCommercialAiTemplate(
           'Canaliza solicitudes explícitas de atención con una persona del equipo, así como reportes de garantía, productos dañados, faltantes o inconformidades.',
         content: SOPORTE_PROMPT,
         keywords: [
-          'asesor', 'humano', 'persona', 'agente', 'garantia', 'garantía', 'devolucion',
-          'devolución', 'dañado', 'roto', 'incompleto', 'queja', 'reclamo', 'problema',
+          'asesor',
+          'humano',
+          'persona',
+          'agente',
+          'garantia',
+          'garantía',
+          'devolucion',
+          'devolución',
+          'dañado',
+          'roto',
+          'incompleto',
+          'queja',
+          'reclamo',
+          'problema',
         ],
         tools: ['searchKnowledgeBase', 'tagContact', 'escalateToHuman', 'closeTicket'],
         isDefault: false,
@@ -294,12 +363,50 @@ export function buildDefaultCommercialAiTemplate(
       },
     ],
     demoCatalogItems: [
-      { sku: 'DEMO-001', name: 'Camiseta básica de algodón', category: 'Ropa', shortDescription: 'Camiseta de algodón en varios colores y tallas.', price: 299 },
-      { sku: 'DEMO-002', name: 'Mochila urbana 20 L', category: 'Accesorios', shortDescription: 'Mochila con compartimento para portátil.', price: 749, promoPrice: 599 },
-      { sku: 'DEMO-003', name: 'Audífonos inalámbricos', category: 'Electrónica', shortDescription: 'Audífonos Bluetooth con estuche de carga.', price: 899 },
-      { sku: 'DEMO-004', name: 'Botella térmica 750 ml', category: 'Accesorios', shortDescription: 'Mantiene la bebida fría o caliente por horas.', price: 349 },
-      { sku: 'DEMO-005', name: 'Cuaderno argollado A5', category: 'Papelería', shortDescription: 'Cuaderno de 100 hojas rayadas.', price: 129 },
-      { sku: 'DEMO-006', name: 'Kit de escritorio', category: 'Papelería', shortDescription: 'Set básico de artículos de escritorio.', price: 459, promoPrice: 389 },
+      {
+        sku: 'DEMO-001',
+        name: 'Camiseta básica de algodón',
+        category: 'Ropa',
+        shortDescription: 'Camiseta de algodón en varios colores y tallas.',
+        price: 299,
+      },
+      {
+        sku: 'DEMO-002',
+        name: 'Mochila urbana 20 L',
+        category: 'Accesorios',
+        shortDescription: 'Mochila con compartimento para portátil.',
+        price: 749,
+        promoPrice: 599,
+      },
+      {
+        sku: 'DEMO-003',
+        name: 'Audífonos inalámbricos',
+        category: 'Electrónica',
+        shortDescription: 'Audífonos Bluetooth con estuche de carga.',
+        price: 899,
+      },
+      {
+        sku: 'DEMO-004',
+        name: 'Botella térmica 750 ml',
+        category: 'Accesorios',
+        shortDescription: 'Mantiene la bebida fría o caliente por horas.',
+        price: 349,
+      },
+      {
+        sku: 'DEMO-005',
+        name: 'Cuaderno argollado A5',
+        category: 'Papelería',
+        shortDescription: 'Cuaderno de 100 hojas rayadas.',
+        price: 129,
+      },
+      {
+        sku: 'DEMO-006',
+        name: 'Kit de escritorio',
+        category: 'Papelería',
+        shortDescription: 'Set básico de artículos de escritorio.',
+        price: 459,
+        promoPrice: 389,
+      },
     ],
   };
 }
@@ -319,7 +426,12 @@ export async function applyDefaultCommercialAiTemplate(
   const timezone = resolveTimeZone(options.timezone);
   const neededToolKeys = [...new Set(template.topics.flatMap((topic) => topic.tools))];
   const toolRows = await prisma.aiTool.findMany({
-    where: { tenantId: null, kind: 'internal', isActive: true, internalKey: { in: neededToolKeys } },
+    where: {
+      tenantId: null,
+      kind: 'internal',
+      isActive: true,
+      internalKey: { in: neededToolKeys },
+    },
     select: { id: true, internalKey: true },
   });
   const toolIdByKey = new Map(
@@ -439,7 +551,12 @@ export async function applyDefaultCommercialAiTemplate(
 
     await prisma.aiAgentTopic.upsert({
       where: { agentId_topicId: { agentId: agent.id, topicId: topicRow.id } },
-      update: { promptId: prompt.id, priority: (index + 1) * 10, isDefault: topic.isDefault, isActive: true },
+      update: {
+        promptId: prompt.id,
+        priority: (index + 1) * 10,
+        isDefault: topic.isDefault,
+        isActive: true,
+      },
       create: {
         tenantId,
         agentId: agent.id,
@@ -452,6 +569,11 @@ export async function applyDefaultCommercialAiTemplate(
     });
 
     // La validación de dirección solo se ofrece donde el tópico la declara.
+    // Deshabilita el catálogo legado en estos tópicos: inventario y pedidos tienen una sola fuente.
+    await prisma.aiTopicTool.updateMany({
+      where: { tenantId, topicId: topicRow.id, tool: { internalKey: 'searchCatalog' } },
+      data: { isActive: false },
+    });
     if (!topic.tools.includes('validateNeighborhood')) {
       await prisma.aiTopicTool.updateMany({
         where: { tenantId, topicId: topicRow.id, toolId: toolIdByKey.get('validateNeighborhood') },

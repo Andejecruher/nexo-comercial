@@ -221,6 +221,7 @@ it('retains the received HTTP status if the upstream body fails', async () => {
         httpMethod: 'POST',
         httpStatus: 206,
         errorCategory: 'execution_error',
+        errorMessage: 'incomplete body',
       },
     }),
   );
@@ -319,7 +320,7 @@ it.each([
           toolKind: 'external',
           httpMethod: 'POST',
           httpStatus: status,
-          ...(status === 503 ? { errorCategory: 'http_error' } : {}),
+          ...(status === 503 ? { errorCategory: 'http_error', errorMessage: 'External tool HTTP 503' } : {}),
         },
       }),
     );

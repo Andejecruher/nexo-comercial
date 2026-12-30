@@ -12,11 +12,15 @@ import {
   isWriteEffect,
   UNCERTAIN_EXTERNAL_EFFECT_CODE,
 } from '../security/tool-effect-classification';
-import { AppError } from '../../utils/app-error';
+import { AppError, ValidationError } from '../../utils/app-error';
 import { assertToolOwnership } from '../security/tool-ownership';
 import { ExternalToolRunner } from './external-tool.runner';
-import { InternalToolRunner } from './internal-tool.runner';
-import type { ToolExecutionContext } from '../core/tool-execution-context';
+import { InternalToolRunner, logCommerceToolRejection } from './internal-tool.runner';
+import {
+  requireToolExecutionContext,
+  type ToolExecutionContext,
+} from '../core/tool-execution-context';
+import { COMMERCE_TOOL_SCHEMAS, isCommerceToolName } from '../registry/commerce-tool.registry';
 
 export interface ToolRunnerContext extends ToolExecutionContext {
   correlationId: string;
@@ -34,6 +38,35 @@ type ToolRejectionReason =
   | 'tool_ownership_denied'
   | 'tenant_suspended'
   | 'reexecution_blocked';
+
+function rejectedCommerceCall(tool: AIToolDefinition, error: unknown) {
+  const key = tool.internalKey ?? tool.name;
+  if (
+    tool.kind !== 'internal' ||
+    !isCommerceToolName(key) ||
+    !(error instanceof AppError) ||
+    ![400, 403, 404, 409].includes(error.statusCode)
+  )
+    return undefined;
+
+  return {
+    error: error.code ?? 'COMMERCE_REQUEST_REJECTED',
+    message: error.message,
+    ...(error instanceof ValidationError
+      ? {
+          // No incluir valores ni rutas arbitrarias aportadas por el modelo.
+          issues: error.issues.slice(0, 10).map(({ path }) => {
+            const field = path.split('.')[0];
+            return {
+              field: Object.prototype.hasOwnProperty.call(COMMERCE_TOOL_SCHEMAS[key].shape, field)
+                ? field
+                : 'input',
+            };
+          }),
+        }
+      : {}),
+  };
+}
 
 export class ToolRunner {
   private fsmRouter?: FsmRouterV2;
@@ -66,6 +99,14 @@ export class ToolRunner {
     const tool = allowedTools.find((candidate) => candidate.name === call.name);
     if (!tool) {
       if (observation) await this.recordToolRejection(observation, call.name, 'not_allowed');
+      if (isCommerceToolName(call.name)) {
+        const session = requireToolExecutionContext(context);
+        logCommerceToolRejection(call.name, 'not_allowed', session);
+        return {
+          error: 'TOOL_NOT_ALLOWED',
+          message: 'La herramienta no está disponible para este tópico y perfil.',
+        };
+      }
       throw new Error(`Tool ${call.name} is not allowed for current topic`);
     }
     try {
@@ -212,6 +253,7 @@ export class ToolRunner {
 
       return result;
     } catch (error) {
+      const rejection = rejectedCommerceCall(tool, error);
       const message = error instanceof Error ? error.message : String(error);
       const isNetworkOrTimeout =
         error instanceof Error &&
@@ -221,9 +263,11 @@ export class ToolRunner {
           /fetch failed/i.test(message) ||
           /network/i.test(message));
       const uncertain =
-        (tool.kind === 'external' && isNetworkOrTimeout) ||
-        (isUncertaintySensitive(effectClass) && isNetworkOrTimeout);
-      const recordedMessage = uncertain ? `${UNCERTAIN_EXTERNAL_EFFECT_CODE}: ${message}` : message;
+        !rejection &&
+        isNetworkOrTimeout &&
+        (tool.kind === 'external' || isUncertaintySensitive(effectClass));
+      const recordedMessage =
+        rejection?.error ?? (uncertain ? `${UNCERTAIN_EXTERNAL_EFFECT_CODE}: ${message}` : message);
       const rejectedHttpStatus =
         httpStatus !== undefined && (httpStatus < 200 || httpStatus >= 300);
       const finishedAt = Date.now();
@@ -234,13 +278,16 @@ export class ToolRunner {
         await this.logger.failToolCall(callId, recordedMessage, durationMs, httpStatus);
       }
       if (observation) {
-        const errorCategory = rejectedHttpStatus
-          ? 'http_error'
-          : uncertain
-            ? 'uncertain_external_effect'
-            : isNetworkOrTimeout
-              ? 'network_or_timeout'
-              : 'execution_error';
+        const errorCategory =
+          rejection?.error === 'VALIDATION_ERROR'
+            ? 'validation_error'
+            : rejectedHttpStatus
+              ? 'http_error'
+              : uncertain
+                ? 'uncertain_external_effect'
+                : isNetworkOrTimeout
+                  ? 'network_or_timeout'
+                  : 'execution_error';
         await this.recordToolCall(
           observation,
           callId,
@@ -249,8 +296,11 @@ export class ToolRunner {
           finishedAt,
           httpStatus,
           errorCategory,
+          recordedMessage,
         );
       }
+      // Se registra como fallida, pero el modelo puede corregir un rechazo determinista.
+      if (rejection) return rejection;
       const thrown = new Error(recordedMessage);
       if (error instanceof Error) thrown.stack = error.stack;
       throw thrown;
@@ -265,6 +315,7 @@ export class ToolRunner {
     finishedAt: number,
     httpStatus?: number,
     errorCategory?: string,
+    errorMessage?: string,
   ): Promise<void> {
     return observation.recorder.recordToolCall({
       name: tool.name,
@@ -280,6 +331,7 @@ export class ToolRunner {
         httpMethod: tool.kind === 'external' ? (tool.externalMethod ?? 'POST') : undefined,
         httpStatus,
         errorCategory,
+        ...(errorMessage ? { errorMessage } : {}),
       },
     });
   }
