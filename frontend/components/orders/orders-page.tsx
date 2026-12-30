@@ -1,10 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { MoreHorizontal } from 'lucide-react';
+import { OrderContactDialog } from '@/components/orders/OrderContactDialog';
+import { OrderDetailDialog } from '@/components/orders/OrderDetailDialog';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Dialog,
@@ -54,9 +65,14 @@ export function OrdersPage() {
   const [more, setMore] = useState(false);
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<OrderDetail>();
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [contactId, setContactId] = useState<string>();
+  const [contactDialogOpen, setContactDialogOpen] = useState(false);
   const [cancel, setCancel] = useState<Order>();
   const [busy, setBusy] = useState(false);
   const listRequest = useRef(0);
+  const detailRequest = useRef(0);
   const load = useCallback(
     async (offset = 0) => {
       const request = ++listRequest.current;
@@ -79,19 +95,34 @@ export function OrdersPage() {
     void load();
   }, [load]);
   async function showDetail(id: string) {
+    const request = ++detailRequest.current;
     setError('');
+    setDetail(undefined);
+    setDetailOpen(true);
+    setDetailLoading(true);
     try {
-      setDetail(await ordersApi.detail(id));
+      const orderDetail = await ordersApi.detail(id);
+      if (request === detailRequest.current) setDetail(orderDetail);
     } catch (e) {
-      setError(errorMessage(e));
+      if (request === detailRequest.current) {
+        setDetailOpen(false);
+        setError(errorMessage(e));
+      }
+    } finally {
+      if (request === detailRequest.current) setDetailLoading(false);
     }
   }
+  const showContact = (id: string) => {
+    setContactId(id);
+    setContactDialogOpen(true);
+  };
   async function cancelOrder() {
     if (!cancel) return;
     setBusy(true);
     try {
       await ordersApi.cancel(cancel.id);
       setCancel(undefined);
+      setDetailOpen(false);
       setDetail(undefined);
       await load();
     } catch (e) {
@@ -140,52 +171,126 @@ export function OrdersPage() {
           </Button>
         </div>
       )}
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-card shadow-sm">
-        <table className="w-full min-w-[600px] text-left text-sm">
-          <thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold tracking-wider text-slate-500 uppercase">
+      <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
+        <table className="w-full min-w-[760px] text-left text-sm">
+          <thead className="border-b bg-muted/50 text-xs font-semibold tracking-wide text-muted-foreground">
             <tr>
-              <th className="px-4 py-3">Contacto</th>
-              <th className="px-4 py-3">Fecha</th>
-              <th className="px-4 py-3">Estado</th>
-              <th className="px-4 py-3">Total</th>
-              <th className="px-4 py-3">Acciones</th>
+              <th scope="col" className="px-4 py-3">
+                Folio
+              </th>
+              <th scope="col" className="px-4 py-3">
+                Contacto
+              </th>
+              <th scope="col" className="px-4 py-3">
+                Fecha
+              </th>
+              <th scope="col" className="px-4 py-3">
+                Estado
+              </th>
+              <th scope="col" className="px-4 py-3">
+                Total
+              </th>
+              <th scope="col" className="px-4 py-3 text-right">
+                Acciones
+              </th>
             </tr>
           </thead>
           <tbody>
             {loading && orders.length === 0 ? (
               <tr>
-                <td colSpan={5} className="p-4">
+                <td colSpan={6} className="p-4">
                   <Skeleton className="h-12 w-full" />
                   <span className="sr-only">Cargando pedidos</span>
                 </td>
               </tr>
             ) : (
-              orders.map((order) => (
-                <tr key={order.id} className="border-b border-slate-100 hover:bg-slate-50/50">
-                  <td className="px-4 py-3.5">{order.contact.name}</td>
-                  <td className="px-4 py-3.5">
-                    {new Date(order.createdAt).toLocaleDateString('es-MX')}
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <Badge variant="outline">{statuses[order.status]}</Badge>
-                  </td>
-                  <td className="px-4 py-3.5">{money(cents(order.total))}</td>
-                  <td className="px-4 py-3.5">
-                    <Button variant="ghost" onClick={() => void showDetail(order.id)}>
-                      Ver detalle
-                    </Button>
-                    {order.status !== 'cancelled' && (
-                      <Button variant="ghost" onClick={() => setCancel(order)}>
-                        Cancelar pedido
+              orders.map((order) => {
+                const initials = order.contact.name
+                  .trim()
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((part) => part[0])
+                  .join('')
+                  .toLocaleUpperCase('es-MX');
+                return (
+                  <tr
+                    key={order.id}
+                    className="border-b border-border/70 transition-colors hover:bg-muted/40"
+                  >
+                    <td className="px-4 py-3.5 font-mono text-xs">
+                      #{order.id.slice(0, 8).toLocaleUpperCase('es-MX')}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="h-auto justify-start gap-2 p-0 text-left text-foreground"
+                        aria-label={`Ver contacto ${order.contact.name}`}
+                        onClick={() => showContact(order.contact.id)}
+                      >
+                        <Avatar className="size-8">
+                          <AvatarFallback>{initials || '—'}</AvatarFallback>
+                        </Avatar>
+                        <span>{order.contact.name}</span>
                       </Button>
-                    )}
-                  </td>
-                </tr>
-              ))
+                    </td>
+                    <td className="px-4 py-3.5">
+                      {new Date(order.createdAt).toLocaleDateString('es-MX', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <Badge variant={order.status === 'cancelled' ? 'destructive' : 'outline'}>
+                        {statuses[order.status] ?? order.status}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3.5 font-medium">{money(cents(order.total))}</td>
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void showDetail(order.id)}
+                        >
+                          Ver detalle
+                        </Button>
+                        {order.status !== 'cancelled' && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Más acciones para pedido ${order.id.slice(0, 8)}`}
+                              >
+                                <MoreHorizontal />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuGroup>
+                                <DropdownMenuItem
+                                  className="text-destructive focus:text-destructive"
+                                  onSelect={() => setCancel(order)}
+                                >
+                                  Cancelar pedido
+                                </DropdownMenuItem>
+                              </DropdownMenuGroup>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
             )}
             {!loading && orders.length === 0 && !error && (
               <tr>
-                <td colSpan={5} className="p-8 text-center text-muted-foreground">
+                <td colSpan={6} className="p-8 text-center text-muted-foreground">
                   No hay pedidos para este estado.
                 </td>
               </tr>
@@ -207,39 +312,30 @@ export function OrdersPage() {
           }}
         />
       )}
-      <Dialog
-        open={!!detail}
+      <OrderDetailDialog
+        open={detailOpen}
+        detail={detail}
+        loading={detailLoading}
         onOpenChange={(value) => {
-          if (!value) setDetail(undefined);
+          setDetailOpen(value);
+          if (!value) {
+            detailRequest.current++;
+            setDetail(undefined);
+          }
         }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Detalle del pedido</DialogTitle>
-            <DialogDescription>
-              {detail?.contact.name} · {detail && statuses[detail.status]}
-            </DialogDescription>
-          </DialogHeader>
-          {detail && (
-            <div className="space-y-3">
-              <ul className="space-y-2">
-                {detail.items.map((item) => (
-                  <li key={item.id} className="flex justify-between gap-4">
-                    <span>
-                      {item.product.name} × {item.quantity}
-                    </span>
-                    <span>{money(cents(item.lineTotal))}</span>
-                  </li>
-                ))}
-              </ul>
-              <p>Subtotal: {money(cents(detail.subtotal))}</p>
-              <p>Impuestos: {money(cents(detail.tax))}</p>
-              <p className="font-semibold">Total: {money(cents(detail.total))}</p>
-              {detail.notes && <p className="text-muted-foreground">{detail.notes}</p>}
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+        onContactClick={showContact}
+        onCancel={() => {
+          if (detail) setCancel(detail);
+        }}
+      />
+      <OrderContactDialog
+        contactId={contactId}
+        open={contactDialogOpen}
+        onOpenChange={(value) => {
+          setContactDialogOpen(value);
+          if (!value) setContactId(undefined);
+        }}
+      />
       <ConfirmDialog
         open={!!cancel}
         title="Cancelar pedido"

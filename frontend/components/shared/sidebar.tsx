@@ -1,8 +1,25 @@
 'use client';
 
 import { BrandLogo } from '@/components/shared/brand/brand-logo';
+import { SidebarNavigationProvider } from '@/components/shared/sidebar-navigation-context';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import { usePermissions } from '@/hooks/shared/usePermissions';
 import { useTenant } from '@/hooks/shared/useTenant';
+import {
+  DEFAULT_NAVIGATION_TITLES,
+  useTenantNavigationTitles,
+  type NavigationSectionKey,
+} from '@/hooks/shared/useTenantNavigationTitles';
 import type { Permission } from '@/lib/shared/auth-guards';
 import type { UserRole } from '@/lib/shared/auth-storage';
 import { cn } from '@/lib/shared/utils';
@@ -10,19 +27,21 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
   Bot,
+  BriefcaseBusiness,
   Building2,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
   Flag,
   KeyRound,
+  MapPin,
   Megaphone,
   MessageSquare,
   MessagesSquare,
   NotepadTextDashed,
-  Package,
-  ShoppingCart,
-  LayoutGrid,
+  PackageSearch,
+  Pencil,
+  ReceiptText,
   Settings,
   ShieldUserIcon,
   Tag,
@@ -46,6 +65,7 @@ type NavChild = {
   platformOnly?: boolean;
 };
 type NavItem = {
+  sectionKey: NavigationSectionKey;
   icon: NavIcon;
   label: string;
   href?: string;
@@ -58,42 +78,25 @@ type NavItem = {
 
 const NAV_ITEMS: NavItem[] = [
   {
-    icon: ShoppingCart,
-    label: 'GESTIÓN COMERCIAL',
-    children: [
-      {
-        icon: Package,
-        label: 'Inventario',
-        href: '/inventory',
-        requiredPermissions: ['inventario.view'],
-      },
-      {
-        icon: ShoppingCart,
-        label: 'Pedidos',
-        href: '/orders',
-        requiredPermissions: ['pedidos.view'],
-      },
-      {
-        icon: LayoutGrid,
-        label: 'Tableros',
-        href: '/boards',
-        requiredPermissions: ['tableros.view'],
-      },
-    ],
-  },
-  {
+    sectionKey: 'attention',
     icon: Bell,
-    label: 'GESTIÓN DE WHATSAPP',
+    label: DEFAULT_NAVIGATION_TITLES.attention,
     children: [
+      {
+        icon: CalendarDays,
+        label: 'Calendario',
+        href: '/admin/eventos',
+        requiredPermissions: ['eventos.view'],
+      },
       {
         icon: TrendingUp,
-        label: 'Indicadores de Atencion',
+        label: 'Indicadores de atención',
         href: '/admin/indicadores/atencion',
         requiredPermissions: ['indicadores_atencion.view'],
       },
       {
         icon: MessageSquare,
-        label: 'Bandeja de entrada',
+        label: 'Conversaciones',
         href: '/admin/conversaciones',
         requiredPermissions: ['conversaciones.view'],
       },
@@ -111,13 +114,13 @@ const NAV_ITEMS: NavItem[] = [
       },
       {
         icon: Megaphone,
-        label: 'Crear Campana',
+        label: 'Crear campaña',
         href: '/admin/campanas',
         requiredPermissions: ['campanas_whatsapp.view'],
       },
       {
         icon: MessagesSquare,
-        label: 'Mensajes Masivos',
+        label: 'Mensajes masivos',
         href: '/admin/mensajes-masivos',
         requiredPermissions: ['mensajes_masivos.view'],
       },
@@ -130,20 +133,34 @@ const NAV_ITEMS: NavItem[] = [
     ],
   },
   {
-    icon: Flag,
-    label: 'GESTIÓN DE CAMPAÑA',
+    sectionKey: 'commercial',
+    icon: BriefcaseBusiness,
+    label: DEFAULT_NAVIGATION_TITLES.commercial,
     children: [
       {
-        icon: CalendarDays,
-        label: 'Jornadas y Eventos',
-        href: '/admin/eventos',
-        requiredPermissions: ['eventos.view'],
+        icon: PackageSearch,
+        label: 'Inventario',
+        href: '/inventory',
+        requiredPermissions: ['inventario.view'],
+      },
+      {
+        icon: ReceiptText,
+        label: 'Pedidos',
+        href: '/orders',
+        requiredPermissions: ['pedidos.view'],
       },
     ],
   },
   {
+    sectionKey: 'campaigns',
+    icon: Flag,
+    label: DEFAULT_NAVIGATION_TITLES.campaigns,
+    children: [],
+  },
+  {
+    sectionKey: 'settings',
     icon: Settings,
-    label: 'CONFIGURACIÓN DE PLATAFORMA',
+    label: DEFAULT_NAVIGATION_TITLES.settings,
     children: [
       {
         icon: Settings,
@@ -162,6 +179,12 @@ const NAV_ITEMS: NavItem[] = [
             label: 'Departamentos',
             href: '/admin/departamentos',
             requiredPermissions: ['departamentos.view'],
+          },
+          {
+            icon: MapPin,
+            label: 'Territorio',
+            href: '/admin/barrios',
+            requiredPermissions: ['barrios.view'],
           },
           {
             icon: Tag,
@@ -186,7 +209,6 @@ const NAV_ITEMS: NavItem[] = [
             label: 'Permisos',
             href: '/admin/accesos/permissions',
             requiredPermissions: ['permissions.view'],
-            platformOnly: true,
           },
         ],
       },
@@ -208,15 +230,20 @@ function hasActiveDescendant(child: NavChild, activePath?: string): boolean {
 interface SidebarProps {
   activePath?: string;
   onNavigate?: () => void;
+  navigationExtension?: React.ReactNode;
 }
 
-export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
+export function AdminSidebar({ activePath, onNavigate, navigationExtension }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [openSubgroups, setOpenSubgroups] = useState<Record<string, boolean>>({});
+  const [titleDialog, setTitleDialog] = useState<NavigationSectionKey>();
+  const [titleDraft, setTitleDraft] = useState('');
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
   const { can, roles, isPlatformAdmin } = usePermissions();
   const { activeTenant } = useTenant();
+  const tenantId = activeTenant?.tenant.id;
+  const { titles, updateTitle } = useTenantNavigationTitles(tenantId);
 
   useEffect(
     () => () => {
@@ -241,13 +268,15 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
     (!item.requiredPermissions || item.requiredPermissions.some((permission) => can(permission))) &&
     (!item.requiredRoles || item.requiredRoles.some((role) => roles.includes(role)));
 
-  const visibleNavItems = NAV_ITEMS.filter(canShowItem)
-    .map((item) =>
-      item.children
-        ? { ...item, children: item.children.filter(canShowChild).map(filterChild) }
-        : item,
-    )
-    .filter((item) => !item.children || item.children.length > 0);
+  const visibleNavItems = NAV_ITEMS.map((item) => ({
+    ...item,
+    label: titles[item.sectionKey],
+    children: (item.children ?? []).filter(canShowChild).map(filterChild),
+  })).filter((item) =>
+    item.sectionKey === 'campaigns'
+      ? navigationExtension !== undefined && navigationExtension !== null
+      : canShowItem(item) && item.children?.length,
+  );
 
   const isSubgroupOpen = (child: NavChild) => openSubgroups[child.href] ?? false;
 
@@ -271,6 +300,18 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
 
   const handleNavigation = () => {
     onNavigate?.();
+  };
+
+  const editSectionTitle = (sectionKey: NavigationSectionKey, currentTitle: string) => {
+    setTitleDraft(currentTitle);
+    setTitleDialog(sectionKey);
+  };
+
+  const saveSectionTitle = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!titleDialog || !titleDraft.trim()) return;
+    updateTitle(titleDialog, titleDraft);
+    setTitleDialog(undefined);
   };
 
   const renderChild = (child: NavChild) => {
@@ -437,44 +478,68 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
       {/* Nav */}
       <nav className="flex-1 py-4 px-2 space-y-5 overflow-y-auto">
         {visibleNavItems.map((item) => {
+          if (item.sectionKey === 'campaigns') {
+            return (
+              <SidebarNavigationProvider
+                key={item.sectionKey}
+                value={{
+                  collapsed,
+                  onNavigate,
+                  sectionTitle: item.label,
+                  onEditSectionTitle: () => editSectionTitle(item.sectionKey, item.label),
+                }}
+              >
+                {navigationExtension}
+              </SidebarNavigationProvider>
+            );
+          }
+
           const Icon = item.icon;
           const hasChildren = !!item.children?.length;
 
-          // Group with subitems
           if (hasChildren) {
+            const canEditTitle = Boolean(tenantId);
             return (
-              <div key={item.label}>
-                {/* Group header: title + icon on the right */}
+              <section key={item.sectionKey} aria-label={item.label}>
                 <div
-                  className={cn(
-                    'flex items-center py-2 px-3 transition-colors w-full select-none',
-                    collapsed ? 'justify-center' : 'justify-between gap-3',
-                  )}
+                  className={cn('flex items-center gap-1 px-2 py-1', collapsed && 'justify-center')}
                 >
-                  <AnimatePresence>
-                    {!collapsed && (
-                      <motion.span
-                        initial={{ opacity: 0, x: -5 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -5 }}
-                        transition={{ duration: 0.15 }}
-                        className="text-[10px] font-bold tracking-wider uppercase whitespace-nowrap text-sidebar-foreground/50"
-                      >
-                        {item.label}
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
-                  <Icon
+                  <div
                     className={cn(
-                      'w-4 h-4 shrink-0 text-sidebar-foreground/50',
-                      collapsed && 'w-5 h-5',
+                      'flex min-w-0 flex-1 items-center gap-2',
+                      collapsed && 'justify-center',
                     )}
-                  />
+                  >
+                    <Icon
+                      className={cn(
+                        'size-4 shrink-0 text-sidebar-foreground/50',
+                        collapsed && 'size-5',
+                      )}
+                      aria-hidden="true"
+                    />
+                    {!collapsed && (
+                      <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-sidebar-foreground/70">
+                        {item.label}
+                      </span>
+                    )}
+                  </div>
+                  {!collapsed && canEditTitle && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Editar título ${item.label}`}
+                      title={`Editar título ${item.label}`}
+                      onClick={() => editSectionTitle(item.sectionKey, item.label)}
+                      className="shrink-0 opacity-50 transition-opacity hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      <Pencil aria-hidden="true" />
+                    </Button>
+                  )}
                 </div>
 
-                {/* Subitems - always expanded */}
-                <div className="mt-1 space-y-1">{item.children!.map(renderChild)}</div>
-              </div>
+                <div className="mt-1 flex flex-col gap-1">{item.children!.map(renderChild)}</div>
+              </section>
             );
           }
 
@@ -537,6 +602,42 @@ export function AdminSidebar({ activePath, onNavigate }: SidebarProps) {
           );
         })}
       </nav>
+      <Dialog
+        open={!!titleDialog}
+        onOpenChange={(open) => {
+          if (!open) setTitleDialog(undefined);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Personalizar sección</DialogTitle>
+            <DialogDescription>El nombre se guarda por tenant en este navegador.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={saveSectionTitle} className="flex flex-col gap-5">
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="sidebar-section-title">Título de la sección</FieldLabel>
+                <Input
+                  id="sidebar-section-title"
+                  value={titleDraft}
+                  onChange={(event) => setTitleDraft(event.target.value.slice(0, 50))}
+                  maxLength={50}
+                  required
+                  autoFocus
+                />
+              </Field>
+            </FieldGroup>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setTitleDialog(undefined)}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={!titleDraft.trim()}>
+                Guardar título
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </motion.aside>
   );
 }

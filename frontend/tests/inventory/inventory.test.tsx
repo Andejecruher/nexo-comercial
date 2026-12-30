@@ -13,7 +13,7 @@ const product = {
   cost: '3.00',
   stock: 5,
   trackInventory: true,
-  customFields: { origen: 'Sur', nested: { a: 1 } },
+  customFields: { origen: 'Sur', nested: { a: 1 }, categoria: 'Bebidas' },
 };
 describe('Inventario', () => {
   beforeEach(() => {
@@ -54,7 +54,11 @@ describe('Inventario', () => {
   });
   it('conserva campos personalizados complejos al editar', async () => {
     render(<Inventory />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Editar' }));
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Más acciones para Café' }), {
+      key: 'Enter',
+      code: 'Enter',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Editar' }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Nombre'), { target: { value: 'Café nuevo' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar' }));
@@ -64,10 +68,35 @@ describe('Inventario', () => {
         'PATCH',
         expect.objectContaining({
           name: 'Café nuevo',
-          customFields: { origen: 'Sur', nested: { a: 1 } },
+          customFields: { origen: 'Sur', nested: { a: 1 }, categoria: 'Bebidas' },
         }),
       ),
     );
+  });
+  it('muestra los campos restantes desde el popover', async () => {
+    render(<Inventory />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Ver 1 campo personalizado más de Café' }),
+    );
+    expect(await screen.findByText('categoria')).toBeInTheDocument();
+    expect(screen.getByText('Bebidas')).toBeInTheDocument();
+  });
+  it('abre la ficha lateral con los movimientos del producto', async () => {
+    render(<Inventory />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Café' }));
+    expect(await screen.findByRole('heading', { name: 'Café' })).toBeInTheDocument();
+    expect(screen.getByText('Historial de movimientos')).toBeInTheDocument();
+  });
+  it('archiva producto solo después de confirmar', async () => {
+    render(<Inventory />);
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Más acciones para Café' }), {
+      key: 'Enter',
+      code: 'Enter',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Archivar producto' }));
+    const confirmation = screen.getByRole('alertdialog');
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Archivar producto' }));
+    await waitFor(() => expect(commerce).toHaveBeenCalledWith('/products/p1', 'DELETE'));
   });
   it('envía un ajuste y presenta errores del servidor', async () => {
     vi.mocked(commerce).mockImplementation(async (path, method) => {
@@ -76,7 +105,7 @@ describe('Inventario', () => {
       return path.includes('movements') ? [] : [product];
     });
     render(<Inventory />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Ajustar stock' }));
+    fireEvent.click(await screen.findByRole('button', { name: '± Stock' }));
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Cantidad'), { target: { value: '2' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar ajuste' }));

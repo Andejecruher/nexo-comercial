@@ -37,7 +37,13 @@ const STATUS_OPTIONS: { value: OnlineStatus; label: string; color: string; dot: 
   { value: 'offline', label: 'Desconectado', color: 'text-muted-foreground', dot: 'bg-gray-400' },
 ];
 
-export function AdminLayout({ children }: { children: React.ReactNode }) {
+export function AdminLayout({
+  children,
+  navigationExtension,
+}: {
+  children: React.ReactNode;
+  navigationExtension?: React.ReactNode;
+}) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
   const isMobile = useIsMobile();
@@ -221,7 +227,11 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
                 <SheetTitle>Menú de navegación</SheetTitle>
                 <SheetDescription>Secciones del panel de administración.</SheetDescription>
               </SheetHeader>
-              <AdminSidebar activePath={pathname} onNavigate={() => setSidebarOpen(false)} />
+              <AdminSidebar
+                activePath={pathname}
+                onNavigate={() => setSidebarOpen(false)}
+                navigationExtension={navigationExtension}
+              />
             </SheetContent>
           </Sheet>
 
@@ -338,7 +348,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   // Desktop Layout
   return (
     <div className="flex h-dvh max-h-dvh min-h-0 overflow-hidden bg-background">
-      <AdminSidebar activePath={pathname} />
+      <AdminSidebar activePath={pathname} navigationExtension={navigationExtension} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top bar */}
         <div className="flex items-center justify-between px-6 h-16 border-b border-border bg-card shrink-0">
