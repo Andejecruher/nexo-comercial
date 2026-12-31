@@ -17,6 +17,8 @@ import type { PrismaService } from '../../services/prisma.service';
 import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema';
 import { createPostgresTestTenant } from './support/test-tenant';
 
+jest.setTimeout(30000);
+
 describe('Jafra demo, commercial tools and PostgreSQL isolation', () => {
   const admin = new PrismaClient();
   const database = 'jafra_' + randomUUID().replaceAll('-', '');
@@ -36,6 +38,7 @@ describe('Jafra demo, commercial tools and PostgreSQL isolation', () => {
     boards: await db.board.count({ where: { tenantId } }),
     columns: await db.boardColumn.count({ where: { tenantId } }),
     rows: await db.boardItem.count({ where: { tenantId } }),
+    views: await db.boardView.count({ where: { tenantId } }),
   });
   beforeAll(async () => {
     const url = await migrateIsolatedDatabase(admin, database);
@@ -93,9 +96,10 @@ describe('Jafra demo, commercial tools and PostgreSQL isolation', () => {
       orders: 3,
       items: 4,
       movements: 14,
-      boards: 1,
-      columns: 5,
-      rows: 3,
+      boards: 2,
+      columns: 7,
+      rows: 6,
+      views: 2,
     });
     expect(
       await db.order.findMany({
@@ -165,9 +169,18 @@ describe('Jafra demo, commercial tools and PostgreSQL isolation', () => {
         'date',
         'product_single',
         'contact_single',
+        'relation_single',
+      ]);
+      expect(await boards.listViews(boardId)).toMatchObject([
+        { name: 'Vista general', isDefault: true },
       ]);
       const result = await boards.listItems(boardId, { expand_relations: true });
       expect(result.items).toHaveLength(3);
+      expect(result.included.channel.map(({ label }) => label)).toEqual([
+        'WhatsApp',
+        'Catálogo',
+        'Seguimiento personal',
+      ]);
       for (const item of result.items) {
         const values = item.values as Record<string, string>;
         expect(

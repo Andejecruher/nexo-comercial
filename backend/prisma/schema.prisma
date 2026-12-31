@@ -2515,7 +2515,10 @@ model BoardColumn {
   position       Int             @default(0)
   isRequired     Boolean         @default(false) @map("is_required")
 
+  files          BoardFile[]
+
   @@unique([tenantId, boardId, key])
+  @@unique([tenantId, boardId, id])
   @@index([tenantId, boardId])
   @@map("board_columns")
 }
@@ -2536,11 +2539,13 @@ model BoardItem {
   ownerUserId   String?            @map("owner_user_id") @db.Uuid
   scopeGroupIds String[]           @default([]) @map("scope_group_ids") @db.Uuid
   history       BoardItemHistory[]
+  files         BoardFile[]
   searchText    String             @default("") @map("search_text")
 
   @@unique([tenantId, boardId, id])
   @@index([tenantId, boardId])
   @@index([values], type: Gin)
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "board_items_search_trgm")
   @@map("board_items")
 }
 
@@ -2562,6 +2567,26 @@ model BoardItemHistory {
 
   @@index([tenantId, boardId, itemId, createdAt])
   @@map("board_item_history")
+}
+
+model BoardFile {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String      @map("tenant_id") @db.Uuid
+  boardId    String      @map("board_id") @db.Uuid
+  itemId     String      @map("item_id") @db.Uuid
+  columnId   String      @map("column_id") @db.Uuid
+  item       BoardItem   @relation(fields: [tenantId, boardId, itemId], references: [tenantId, boardId, id], onDelete: Cascade)
+  column     BoardColumn @relation(fields: [tenantId, boardId, columnId], references: [tenantId, boardId, id], onDelete: Cascade)
+  name       String
+  mime       String
+  size       Int
+  bytes      Bytes
+  detachedAt DateTime? @map("detached_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([tenantId, boardId, itemId, columnId], map: "board_files_item_column")
+  @@index([tenantId, boardId, columnId], map: "board_files_column")
+  @@map("board_files")
 }
 
 model BoardView {

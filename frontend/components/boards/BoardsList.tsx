@@ -1,190 +1,113 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import useSWR from 'swr';
 import { boardsApi, type Board } from '@/lib/boards/api';
+import { useOptionalTenant } from '@/hooks/shared/useTenant';
+import { usePermissions } from '@/hooks/shared/usePermissions';
+import { BoardActions } from '@/components/boards/BoardActions';
+import { CreateBoardDialog } from '@/components/boards/CreateBoardDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export function BoardsList() {
-  const [boards, setBoards] = useState<Board[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
-  const [hasNext, setHasNext] = useState(false);
-  const requestId = useRef(0);
-  const load = useCallback(async () => {
-    const current = ++requestId.current;
-    setLoading(true);
-    try {
-      const result = await boardsApi.list(offset);
-      if (current !== requestId.current) return;
-      setBoards(result.slice(0, 50));
-      setHasNext(result.length > 50);
-      setError('');
-    } catch (e) {
-      if (current === requestId.current)
-        setError(e instanceof Error ? e.message : 'No se pudieron cargar los tableros.');
-    } finally {
-      if (current === requestId.current) setLoading(false);
-    }
-  }, [offset]);
-  useEffect(() => {
-    const pending = requestId;
-    void load();
-    return () => {
-      pending.current++;
-    };
-  }, [load]);
-  async function create(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) {
-      setError('Ingresa un nombre para el tablero.');
-      return;
-    }
-    setBusy(true);
-    try {
-      await boardsApi.create(name.trim(), description.trim());
-      setOpen(false);
-      setName('');
-      setDescription('');
-      if (offset === 0) await load();
-      else setOffset(0);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudo crear el tablero.');
-    } finally {
-      setBusy(false);
-    }
-  }
+  const tenantId = useOptionalTenant()?.activeTenant?.tenant.id;
+  const { can } = usePermissions();
+  const router = useRouter();
+  const { data, error, isLoading, mutate } = useSWR<Board[]>(
+    tenantId ? ['commerce-boards', tenantId, offset, query] : null,
+    () => boardsApi.list(offset, query),
+    { revalidateOnFocus: false },
+  );
+  const boards = (data ?? []).slice(0, 50);
   return (
     <div className="h-full space-y-6 overflow-y-auto p-4 md:p-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-semibold">Tableros</h2>
+          <h1 className="text-2xl font-semibold">Tableros</h1>
           <p className="text-muted-foreground">Organiza la información de tu equipo.</p>
         </div>
-        <Button
-          className="cursor-pointer"
-          onClick={() => {
-            setError('');
-            setOpen(true);
-          }}
-        >
-          Crear tablero
-        </Button>
+        {can('tableros.create') && <Button onClick={() => setOpen(true)}>Nuevo tablero</Button>}
       </div>
+      <Input
+        aria-label="Buscar tableros"
+        placeholder="Buscar tableros..."
+        value={query}
+        onChange={(event) => {
+          setOffset(0);
+          setQuery(event.target.value);
+        }}
+        className="max-w-md"
+      />
       {error && (
-        <div role="alert" className="text-destructive">
-          {error}{' '}
-          <Button variant="link" onClick={() => void load()}>
+        <p role="alert" className="text-destructive">
+          No se pudieron cargar los tableros.{' '}
+          <Button variant="link" onClick={() => void mutate()}>
             Reintentar
+          </Button>
+        </p>
+      )}
+      {isLoading ? (
+        <div
+          role="status"
+          aria-label="Cargando tableros"
+          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <Skeleton className="h-36" />
+          <Skeleton className="h-36" />
+        </div>
+      ) : boards.length ? (
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {boards.map((board) => (
+            <li key={board.id} className="flex min-w-0 flex-col rounded-xl border bg-card p-4">
+              <Link href={`/boards/${board.id}`} className="font-medium hover:underline">
+                {board.name}
+              </Link>
+              <p className="mt-1 flex-1 text-sm text-muted-foreground">
+                {board.description || 'Sin descripción'}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center gap-1">
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/boards/${board.id}/settings`}>Configurar</Link>
+                </Button>
+                <BoardActions board={board} onChanged={() => void mutate()} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="rounded-xl border p-6 text-muted-foreground">
+          {query ? 'No se encontraron tableros.' : 'Aún no hay tableros. Crea uno para empezar.'}
+        </p>
+      )}
+      {(offset > 0 || (data?.length ?? 0) > 50) && (
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="outline"
+            disabled={!offset}
+            onClick={() => setOffset(Math.max(0, offset - 50))}
+          >
+            Anterior
+          </Button>
+          <Button
+            variant="outline"
+            disabled={(data?.length ?? 0) <= 50}
+            onClick={() => setOffset(offset + 50)}
+          >
+            Siguiente
           </Button>
         </div>
       )}
-      {loading ? (
-        <div role="status" aria-label="Cargando tableros" className="space-y-3">
-          <Skeleton className="h-16 bg-muted" />
-          <Skeleton className="h-16 bg-muted" />
-        </div>
-      ) : boards.length ? (
-        <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
-          <ul>
-            {boards.map((board) => (
-              <li key={board.id} className="border-b last:border-0">
-                <Link
-                  className="block p-4 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
-                  href={`/boards/${board.id}`}
-                >
-                  <span className="font-medium">{board.name}</span>
-                  {board.description && (
-                    <p className="text-sm text-muted-foreground">{board.description}</p>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : (
-        <Empty>
-          <EmptyHeader>
-            <EmptyTitle>Aún no hay tableros</EmptyTitle>
-            <EmptyDescription>
-              Crea un tablero para empezar a organizar tus registros.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      )}
-      {!loading && (offset > 0 || hasNext) && (
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-sm text-muted-foreground">Página {offset / 50 + 1}</span>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - 50))}
-            >
-              Anterior
-            </Button>
-            <Button variant="outline" disabled={!hasNext} onClick={() => setOffset(offset + 50)}>
-              Siguiente
-            </Button>
-          </div>
-        </div>
-      )}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Crear tablero</DialogTitle>
-            <DialogDescription>Asigna un nombre y una descripción opcional.</DialogDescription>
-          </DialogHeader>
-          <form onSubmit={create} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="board-name">Nombre</Label>
-              <Input
-                id="board-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={250}
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="board-description">Descripción</Label>
-              <Textarea
-                id="board-description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                maxLength={5000}
-              />
-            </div>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-            <DialogFooter>
-              <Button type="submit" disabled={busy}>
-                {busy ? 'Creando…' : 'Crear tablero'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <CreateBoardDialog
+        open={open}
+        onOpenChange={setOpen}
+        onCreated={(board) => router.push(`/boards/${board.id}`)}
+      />
     </div>
   );
 }

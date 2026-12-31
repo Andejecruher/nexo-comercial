@@ -1,108 +1,67 @@
 import { describe, expect, it, vi } from 'vitest';
-import { boardsApi, operators, requiredMissing, type Column } from '@/lib/boards/api';
+import { boardsApi, type BoardApiError, requiredMissing, type Column } from '@/lib/boards/api';
 import { apiClient } from '@/lib/shared/api-client';
 vi.mock('@/lib/shared/api-client', () => ({
-  apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+  apiClient: {
+    get: vi.fn(),
+    post: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
+    getBlob: vi.fn(),
+    postBlob: vi.fn(),
+  },
 }));
-const column = (type: Column['type'], id: string, isRequired = true): Column => ({
-  id,
-  name: id,
+const column = (type: Column['type'], key: string): Column => ({
+  id: key,
+  key,
+  name: key,
   type,
-  isRequired,
+  isRequired: true,
+  isConfidential: false,
   position: 0,
   config: {},
 });
-describe('tableros', () => {
-  it('valida obligatorios sin rechazar false ni cero', () => {
+describe('API de tableros', () => {
+  it('valida por key sin rechazar false ni cero', () =>
     expect(
-      requiredMissing([column('boolean', 'a'), column('number', 'b'), column('text', 'c')], {
+      requiredMissing([column('boolean', 'a'), column('number', 'b'), column('string', 'c')], {
         a: false,
         b: 0,
         c: '',
       }),
-    ).toEqual(['c']);
-  });
-  it('ofrece operadores apropiados al tipo', () => {
-    expect(operators('text')).toContain('contains');
-    expect(operators('date')).toContain('gte');
-    expect(operators('status')).toEqual(['eq', 'neq']);
-  });
-  it('envía filtros y solicita relaciones expandidas', async () => {
+    ).toEqual(['c']));
+  it('envía consulta y señal de cancelación', async () => {
+    const signal = new AbortController().signal;
     vi.mocked(apiClient.post).mockResolvedValueOnce({
       ok: true,
-      data: { success: true, data: { items: [], total: 0 } },
+      data: { success: true, data: { items: [], total: 0, included: {} } },
     });
-    await boardsApi.search(
-      'board',
-      'consulta',
-      [{ column_id: 'column', operator: 'eq', value: false }],
-      50,
+    await boardsApi.search('b', { q: 'prueba', page: 1, pageSize: 20 }, signal);
+    expect(apiClient.post).toHaveBeenCalledWith(
+      '/commerce/boards/b/items/search',
+      { q: 'prueba', page: 1, pageSize: 20 },
+      { signal },
     );
-    expect(apiClient.post).toHaveBeenCalledWith('/commerce/boards/board/items/search', {
-      q: 'consulta',
-      filters: [{ column_id: 'column', operator: 'eq', value: false }],
-      offset: 50,
-      limit: 50,
-      expand_relations: true,
-    });
   });
-  it('crea tableros con icono mediante el endpoint actual', async () => {
-    const board = { id: 'board-1', name: 'Ventas', description: 'Pipeline', icon: 'briefcase' };
-    vi.mocked(apiClient.post).mockResolvedValueOnce({
-      ok: true,
-      data: { success: true, data: board },
-    });
-
-    await expect(boardsApi.create('Ventas', 'Pipeline', 'briefcase')).resolves.toEqual(board);
-    expect(apiClient.post).toHaveBeenCalledWith('/commerce/boards', {
-      name: 'Ventas',
-      description: 'Pipeline',
-      icon: 'briefcase',
-    });
-  });
-  it('actualiza columnas y conserva el orden enviado al endpoint existente', async () => {
-    vi.mocked(apiClient.patch)
-      .mockResolvedValueOnce({
-        ok: true,
-        data: {
-          success: true,
-          data: {
-            ...column('status', 'col-status'),
-            name: 'Estado',
-            config: { options: [{ label: 'Pendiente', color: '#711b2c' }] },
-          },
-        },
-      })
-      .mockResolvedValueOnce({ ok: true, data: { success: true, data: [] } });
-
-    await boardsApi.updateColumn('board-1', 'col-status', {
-      name: 'Estado',
-      type: 'status',
-      config: { options: [{ label: 'Pendiente', color: '#711b2c' }] },
-      isRequired: true,
-    });
-    await boardsApi.reorderColumns('board-1', ['col-status', 'col-title']);
-
-    expect(apiClient.patch).toHaveBeenNthCalledWith(
-      1,
-      '/commerce/boards/board-1/columns/col-status',
-      {
-        name: 'Estado',
-        type: 'status',
-        config: { options: [{ label: 'Pendiente', color: '#711b2c' }] },
-        isRequired: true,
-      },
-    );
-    expect(apiClient.patch).toHaveBeenNthCalledWith(2, '/commerce/boards/board-1/columns/reorder', {
-      columnIds: ['col-status', 'col-title'],
-    });
-  });
-  it('propaga errores del servidor', async () => {
-    vi.mocked(apiClient.get).mockResolvedValueOnce({
+  it('conserva el código HTTP de conflictos', async () => {
+    vi.mocked(apiClient.patch).mockResolvedValueOnce({
       ok: false,
-      status: 400,
-      message: 'Error de validación',
+      status: 409,
+      message: 'La vista cambió en otra sesión',
     });
-    await expect(boardsApi.list()).rejects.toThrow('Error de validación');
+    await expect(boardsApi.updateView('b', 'v', { expectedRevision: 1 })).rejects.toMatchObject({
+      status: 409,
+      message: 'La vista cambió en otra sesión',
+    } satisfies Partial<BoardApiError>);
+  });
+  it('envía revisión y operación al desvincular', async () => {
+    vi.mocked(apiClient.delete).mockResolvedValueOnce({
+      ok: true,
+      data: { success: true, data: { revision: 2 } },
+    });
+    await boardsApi.removeFile('b', 'i', 'c', 'f', 1, 'unlink');
+    expect(apiClient.delete).toHaveBeenCalledWith('/commerce/boards/b/items/i/files/c/f', {
+      body: { expectedRevision: 1, operation: 'unlink' },
+    });
   });
 });

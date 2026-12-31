@@ -113,9 +113,7 @@ export const COMMERCE_TOOL_SCHEMAS = {
   get_order_detail: orderDetailSchema,
   cancel_order: orderDetailSchema,
   get_board_schema: boardKey,
-  list_board_items: boardKey.extend(itemSearchSchema.shape).extend({
-    limit: z.int().min(1).max(25).default(10),
-  }),
+  list_board_items: boardKey.extend(itemSearchSchema.shape),
   create_board_item: boardKey.extend(itemSchema.shape),
   update_board_item: itemKey.extend(itemPatchSchema.shape),
   delete_board_item: itemKey,
@@ -157,6 +155,8 @@ export function createCommerceToolRegistry(
   const actorId = authorizedActorId ? parse(idSchema, authorizedActorId) : undefined;
   const actor = () => (actorId ? Promise.resolve(actorId) : commerce.resolveSalesActor());
   const tenantId = requireTenantId();
+  const boardAction = <T>(permission: string, action: () => Promise<T>) =>
+    boards.runForTool(actorId, permission, action);
   const ownContact = async () => {
     if (access.profile !== 'customer') return undefined;
     const [contact] = await commerce.searchContacts({ phone: access.phone, limit: 1 });
@@ -235,34 +235,45 @@ export function createCommerceToolRegistry(
       async ({ order_id }) => commerce.cancelOrder(order_id, await actor()),
     ),
     get_board_schema: tool(
-      'Consulta el tablero y sus columnas activas.',
+      'Consulta las columnas activas y sus keys inmutables para leer y escribir celdas.',
       schemas.get_board_schema,
       tenantId,
-      ({ boardId }) => boards.getBoardSchema(boardId),
+      ({ boardId }) => boardAction('tableros.view', () => boards.getBoardSchema(boardId)),
     ),
     list_board_items: tool(
-      'Busca y filtra filas activas del tablero.',
+      'Busca filas visibles. Usa column_id en filtros y page/pageSize para paginar.',
       schemas.list_board_items,
       tenantId,
-      ({ boardId, ...search }) => boards.listItems(boardId, search),
+      ({ boardId, ...search }) =>
+        boardAction('tableros.view', () =>
+          boards.listItems(boardId, {
+            ...search,
+            ...(search.offset !== undefined || search.limit !== undefined
+              ? { limit: search.limit ?? 10 }
+              : { pageSize: search.pageSize ?? 10 }),
+          }),
+        ),
     ),
     create_board_item: tool(
-      'Agrega una fila al tablero.',
+      'Agrega una fila con values indexado por key de campo.',
       schemas.create_board_item,
       tenantId,
-      ({ boardId, ...data }) => boards.createItem(boardId, data),
+      ({ boardId, ...data }) =>
+        boardAction('tableros.update', () => boards.createItem(boardId, data)),
     ),
     update_board_item: tool(
-      'Edita una fila del tablero.',
+      'Edita una fila por key de campo e indica la revisión actual en expectedRevision.',
       schemas.update_board_item,
       tenantId,
-      ({ boardId, itemId, ...data }) => boards.updateItem(boardId, itemId, data),
+      ({ boardId, itemId, ...data }) =>
+        boardAction('tableros.update', () => boards.updateItem(boardId, itemId, data)),
     ),
     delete_board_item: tool(
-      'Archiva una fila del tablero.',
+      'Elimina definitivamente una fila del tablero.',
       schemas.delete_board_item,
       tenantId,
-      ({ boardId, itemId }) => boards.deleteItem(boardId, itemId),
+      ({ boardId, itemId }) =>
+        boardAction('tableros.update', () => boards.deleteItem(boardId, itemId)),
     ),
     create_order: tool(
       'Crea un pedido con los precios e inventario del catálogo.',

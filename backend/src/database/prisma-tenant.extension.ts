@@ -37,6 +37,7 @@ export const TENANT_OPERATIONAL_MODELS = [
   'BoardColumn',
   'BoardItem',
   'BoardItemHistory',
+  'BoardFile',
   'BoardView',
   'Product',
   'Order',

@@ -204,6 +204,7 @@ export async function seedJafraCommerce(prisma: SeedPrisma, tenant: SeedTenant):
         const tenantId = tenant.id;
         const id = (key: string) => jafraSeedId(tenantId, key);
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`jafra:seed:${tenantId}`}, 0))`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${tenantId}::text, 77))`;
         const owner = await tx.tenant.findUniqueOrThrow({
           where: { id: tenantId },
           select: { ownerId: true },
@@ -367,6 +368,49 @@ export async function seedJafraCommerce(prisma: SeedPrisma, tenant: SeedTenant):
             description: 'Campañas demo vinculadas al inventario y a clientes reales del tenant.',
           },
         });
+        const channels = await tx.board.upsert({
+          where: { id: id('commercial-channels-board'), tenantId },
+          update: {},
+          create: {
+            id: id('commercial-channels-board'),
+            tenantId,
+            name: 'Canales comerciales Jafra',
+          },
+        });
+        for (const demo of [board, channels]) {
+          if (!(await tx.boardView.count({ where: { tenantId, boardId: demo.id } }))) {
+            await tx.boardView.create({
+              data: {
+                id: id(`view:${demo.id}`),
+                tenantId,
+                boardId: demo.id,
+                name: 'Vista general',
+                isDefault: true,
+              },
+            });
+          }
+        }
+        const channelField = await tx.boardColumn.upsert({
+          where: { id: id('channel:label'), tenantId },
+          update: {},
+          create: {
+            id: id('channel:label'),
+            tenantId,
+            boardId: channels.id,
+            key: 'canal',
+            name: 'Canal',
+            type: 'string',
+          },
+        });
+        const channelNames = ['WhatsApp', 'Catálogo', 'Seguimiento personal'];
+        for (const [position, title] of channelNames.entries()) {
+          const data = { title, position, values: { [channelField.key]: title } };
+          await tx.boardItem.upsert({
+            where: { id: id(`channel:${position}`), tenantId },
+            update: data,
+            create: { ...data, id: id(`channel:${position}`), tenantId, boardId: channels.id },
+          });
+        }
         const columns: {
           key: string;
           name: string;
@@ -399,6 +443,12 @@ export async function seedJafraCommerce(prisma: SeedPrisma, tenant: SeedTenant):
             name: 'Cliente objetivo / VIP',
             type: 'contact_single',
             config: {},
+          },
+          {
+            key: 'channel',
+            name: 'Canal comercial',
+            type: 'relation_single',
+            config: { toBoardId: channels.id, displayFieldId: channelField.id },
           },
         ];
         const fieldKeys: Record<string, string> = {};
@@ -449,7 +499,8 @@ export async function seedJafraCommerce(prisma: SeedPrisma, tenant: SeedTenant):
               [fieldKeys.status]:
                 'opcion-' + (['Planeada', 'Activa', 'Cerrada'].indexOf(campaign.status) + 1),
               [fieldKeys.budget]: campaign.budget,
-              [fieldKeys.launch]: `2026-12-${10 + position}`,
+              [fieldKeys.launch]: `2026-12-${10 + position}T00:00:00.000Z`,
+              [fieldKeys.channel]: id(`channel:${position}`),
               [fieldKeys.product]: productIds.get(campaign.sku)!,
               [fieldKeys.contact]: contacts[campaign.contact],
             },

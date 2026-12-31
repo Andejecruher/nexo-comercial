@@ -63,8 +63,9 @@ async function request<T>(
   } = options;
 
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  const isBinary = typeof Blob !== 'undefined' && body instanceof Blob;
   const headers: Record<string, string> = {
-    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(isFormData || isBinary ? {} : { 'Content-Type': 'application/json' }),
     ...(extraHeaders as Record<string, string>),
   };
 
@@ -92,7 +93,7 @@ async function request<T>(
     const res = await fetch(`${API_BASE}${API_PREFIX}${path}`, {
       ...init,
       headers,
-      body: body !== undefined ? (isFormData ? body : JSON.stringify(body)) : undefined,
+      body: body !== undefined ? (isFormData || isBinary ? body : JSON.stringify(body)) : undefined,
     });
 
     if (res.status === 401 && !skipAuth && !hasRetriedAuth) {
@@ -207,6 +208,8 @@ export async function tryRefreshToken(): Promise<boolean> {
 // ─── Métodos públicos ─────────────────────────────────────────────────────────
 
 export const apiClient = {
+  postBlob: (path: string, body?: unknown, opts?: RequestOptions) =>
+    request<Blob>(path, { ...opts, method: 'POST', body, responseType: 'blob' }),
   getBlob: (path: string, opts?: Omit<RequestOptions, 'body'>) =>
     request<Blob>(path, { ...opts, method: 'GET', responseType: 'blob' }),
   get: <T>(path: string, opts?: Omit<RequestOptions, 'body'>) =>

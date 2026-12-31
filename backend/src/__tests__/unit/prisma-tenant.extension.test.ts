@@ -32,22 +32,25 @@ describe('prisma tenant isolation extension — argument scoping', () => {
     jest.restoreAllMocks();
   });
 
-  it('documents 55 operational tenant-scoped models and 2 hybrid models', () => {
-    expect(TENANT_OPERATIONAL_MODELS).toHaveLength(55);
-    expect(TENANT_SCOPED_MODELS).toHaveLength(57);
+  it('documents 58 operational tenant-scoped models and 2 hybrid models', () => {
+    expect(TENANT_OPERATIONAL_MODELS).toHaveLength(58);
+    expect(TENANT_SCOPED_MODELS).toHaveLength(60);
     expect(HYBRID_TENANT_MODELS).toEqual(['AiTool', 'AuditLog']);
   });
 
-  it.each(['Board', 'BoardColumn', 'BoardItem'])('scopes %s to the active tenant', (model) => {
-    expectSecurityError(() => scope(model, 'findMany', {}), 'TENANT_CONTEXT_MISSING');
-    runWithTenant(T1, () => {
-      expect(scope(model, 'findMany', {})).toEqual({ where: { tenantId: T1 } });
-      expectSecurityError(
-        () => scope(model, 'update', { where: { id: 'row', tenantId: T2 }, data: {} }),
-        'TENANT_ISOLATION_VIOLATION',
-      );
-    });
-  });
+  it.each(['Board', 'BoardColumn', 'BoardItem', 'BoardItemHistory', 'BoardView', 'BoardFile'])(
+    'scopes %s to the active tenant',
+    (model) => {
+      expectSecurityError(() => scope(model, 'findMany', {}), 'TENANT_CONTEXT_MISSING');
+      runWithTenant(T1, () => {
+        expect(scope(model, 'findMany', {})).toEqual({ where: { tenantId: T1 } });
+        expectSecurityError(
+          () => scope(model, 'update', { where: { id: 'row', tenantId: T2 }, data: {} }),
+          'TENANT_ISOLATION_VIOLATION',
+        );
+      });
+    },
+  );
 
   it('fails closed and scopes reads and writes for AiTraceStep', () => {
     expectSecurityError(() => scope('AiTraceStep', 'findMany', {}), 'TENANT_CONTEXT_MISSING');

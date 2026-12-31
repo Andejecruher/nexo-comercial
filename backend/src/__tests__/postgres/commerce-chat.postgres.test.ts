@@ -57,6 +57,7 @@ const toolResult = (request: ProviderRequest, name: string): unknown => {
 describe('Jafra customer chat through the production tool runner', () => {
   const admin = new PrismaClient();
   const database = 'commerce_chat_' + randomUUID().replaceAll('-', '');
+  const originalNvidiaApiKey = env.NVIDIA_API_KEY;
   let db: PrismaClient;
   beforeAll(async () => {
     const url = await migrateIsolatedDatabase(admin, database);
@@ -67,7 +68,10 @@ describe('Jafra customer chat through the production tool runner', () => {
     await dropIsolatedDatabase(admin, database);
     await admin.$disconnect();
   });
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    env.NVIDIA_API_KEY = originalNvidiaApiKey;
+    jest.restoreAllMocks();
+  });
 
   it('quotes, recovers from validation and commits a confirmed order without panel credentials', async () => {
     const tenant = { ...(await createPostgresTestTenant(db, 'jafra-chat')), name: 'Jafra' };
@@ -82,11 +86,12 @@ describe('Jafra customer chat through the production tool runner', () => {
     const prisma = scoped as unknown as PrismaService;
     await seedJafraCommerce(scoped, tenant);
     await runAsSystem(() => db.$transaction(ensureGlobalInternalTools), 'test:commerce-chat');
-    jest.replaceProperty(env, 'NVIDIA_API_KEY', 'local-test-only');
+    env.NVIDIA_API_KEY = 'local-test-only';
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const info = jest.spyOn(console, 'log').mockImplementation(() => undefined);
 
     await runWithTenant(tenant.id, async () => {
+      const seededItemCount = await prisma.boardItem.count();
       const applied = await applyDefaultCommercialAiTemplate(prisma, tenant.id, {
         jafraDemo: true,
       });
@@ -260,7 +265,7 @@ describe('Jafra customer chat through the production tool runner', () => {
       expect((await prisma.product.findUniqueOrThrow({ where: { id: productId } })).stock).toBe(
         before.stock - 2,
       );
-      expect(await prisma.boardItem.count()).toBe(3);
+      expect(await prisma.boardItem.count()).toBe(seededItemCount);
       expect(
         await prisma.aiToolCall.findMany({
           where: { runId: quote.runId, toolName: 'create_contact' },

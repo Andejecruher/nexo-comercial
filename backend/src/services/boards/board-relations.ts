@@ -189,6 +189,7 @@ export async function presentItems(
   columns: BoardColumn[],
   items: BoardItem[],
   actor: BoardActor,
+  includeConfidential = actor.admin,
 ): Promise<PresentedItem[]> {
   const output = items.map((item) => ({
     ...item,
@@ -197,7 +198,7 @@ export async function presentItems(
     redactedFields: [] as string[],
   }));
   for (const field of columns) {
-    if (field.isConfidential && !actor.admin) {
+    if (field.isConfidential && !includeConfidential) {
       for (const row of output) {
         row.values[field.key] = null;
         row.redactedFields.push(field.key);
@@ -217,7 +218,7 @@ export async function presentItems(
     const where = { tenantId: board.tenantId, boardId: targetId, deletedAt: null };
     const dest = await tx.boardColumn.findFirst({ where: { ...where, id: cfg.targetFieldId } });
     if (!dest) continue;
-    if ((source.isConfidential || dest.isConfidential) && !actor.admin) {
+    if ((source.isConfidential || dest.isConfidential) && !includeConfidential) {
       for (const row of output) row.redactedFields.push(field.key);
       continue;
     }
@@ -226,6 +227,32 @@ export async function presentItems(
     const byId = new Map(
       targets.filter((r) => rowVisible(destBoard, r, actor)).map((r) => [r.id, cells(r)[dest.key]]),
     );
+    if (dest.type.startsWith('relation_')) {
+      const { toBoardId } = parse(relationConfig, dest.config);
+      const relatedBoard = await tx.board.findFirst({
+        where: { tenantId: board.tenantId, id: toBoardId, deletedAt: null },
+      });
+      if (!relatedBoard || !boardVisible(relatedBoard, actor)) continue;
+      const relatedRows = await tx.boardItem.findMany({
+        where: {
+          tenantId: board.tenantId,
+          boardId: toBoardId,
+          deletedAt: null,
+          id: { in: [...new Set([...byId.values()].flatMap(idsOf))] },
+        },
+      });
+      const allowed = new Set(
+        relatedRows.filter((row) => rowVisible(relatedBoard, row, actor)).map((row) => row.id),
+      );
+      for (const [id, value] of byId) {
+        if (Array.isArray(value))
+          byId.set(
+            id,
+            idsOf(value).filter((target) => allowed.has(target)),
+          );
+        else if (typeof value === 'string' && !allowed.has(value)) byId.delete(id);
+      }
+    }
     for (const row of output) {
       const values: (string | number | boolean)[] = [];
       for (const id of idsOf(row.values[source.key])) {
