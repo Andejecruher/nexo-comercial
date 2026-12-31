@@ -67,6 +67,13 @@ export function boardsController(
   service: BoardsService,
 ): Record<keyof BoardsService, RequestHandler> {
   return {
+    getRecord: handle((req) => service.getRecord(req.params.boardId, req.params.itemId)),
+    restoreBoard: handle((req) => service.restoreBoard(req.params.boardId)),
+    bulkCreate: handle((req) => service.bulkCreate(req.params.boardId, req.body), 201),
+    history: handle((req) => service.history(req.params.boardId, req.params.itemId)),
+    changeRelation: handle((req) =>
+      service.changeRelation(req.params.boardId, req.params.itemId, req.params.columnId, req.body),
+    ),
     listBoards: handle((req) => service.listBoards(req.query)),
     createBoard: handle((req) => service.createBoard(req.body), 201),
     getBoardSchema: handle((req) => service.getBoardSchema(req.params.boardId)),

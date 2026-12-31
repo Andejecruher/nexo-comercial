@@ -4,6 +4,8 @@ import { authMiddleware } from '../middlewares/auth.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
 import { requirePermissions } from '../middlewares/permission.middleware';
 import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
+import { resolveBoardActor, runWithBoardActor } from '../services/boards/board-access';
+import { AppError } from '../utils/app-error';
 import { BoardsService } from '../services/boards/boards.service';
 import { CommerceService } from '../services/commerce/commerce.service';
 import type { PrismaService } from '../services/prisma.service';
@@ -43,6 +45,12 @@ export function createCommerceRouter(prisma: PrismaService): Router {
     .post(permit('pedidos.create'), ctrl.createOrder);
   router.get('/orders/:id', permit('pedidos.view'), ctrl.getOrder);
   router.post('/orders/:id/cancel', permit('pedidos.cancel'), ctrl.cancelOrder);
+  router.use('/boards', (req, _res, next) => {
+    if (!req.user) return next(AppError.unauthorized());
+    void resolveBoardActor(prisma, req.user.id)
+      .then((actor) => runWithBoardActor(actor, next))
+      .catch(next);
+  });
   const boards = boardsController(new BoardsService(prisma));
   router
     .route('/boards')
@@ -60,10 +68,19 @@ export function createCommerceRouter(prisma: PrismaService): Router {
     .route('/boards/:boardId/columns/:columnId')
     .patch(updateBoard, boards.updateColumn)
     .delete(updateBoard, boards.deleteColumn);
+  router.post('/boards/:boardId/restore', updateBoard, boards.restoreBoard);
+  router.post('/boards/:boardId/items/bulk', updateBoard, boards.bulkCreate);
+  router.get('/boards/:boardId/items/:itemId/history', permit('tableros.view'), boards.history);
+  router.post(
+    '/boards/:boardId/items/:itemId/relations/:columnId',
+    updateBoard,
+    boards.changeRelation,
+  );
   router.post('/boards/:boardId/items/search', permit('tableros.view'), boards.listItems);
   router.post('/boards/:boardId/items', updateBoard, boards.createItem);
   router
     .route('/boards/:boardId/items/:itemId')
+    .get(permit('tableros.view'), boards.getRecord)
     .patch(updateBoard, boards.updateItem)
     .delete(updateBoard, boards.deleteItem);
   return router;

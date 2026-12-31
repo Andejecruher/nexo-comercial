@@ -67,6 +67,7 @@ export const envSchema = z.object({
 
   // ── Persistencia / Infraestructura ────────────────────────────────────────
   DATABASE_URL: requiredString('DATABASE_URL'),
+  BOARD_BULK_LIMIT: z.coerce.number().int().min(1).max(10000).default(500),
   /**
    * Prisma pool size (`connection_limit` on the Cloud SQL socket URL).
    * Omit to default: 8 when WORKERS_ENABLED, otherwise 1.

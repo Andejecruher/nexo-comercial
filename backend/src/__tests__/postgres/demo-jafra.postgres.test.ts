@@ -160,11 +160,11 @@ describe('Jafra demo, commercial tools and PostgreSQL isolation', () => {
       const schema = await boards.getBoardSchema(boardId);
       expect(schema.board.name).toBe('Campañas y Seguimiento Jafra');
       expect(schema.columns.map((column) => column.type)).toEqual([
-        'status',
+        'enum',
         'number',
         'date',
-        'relation',
-        'relation',
+        'product_single',
+        'contact_single',
       ]);
       const result = await boards.listItems(boardId, { expand_relations: true });
       expect(result.items).toHaveLength(3);
@@ -172,15 +172,17 @@ describe('Jafra demo, commercial tools and PostgreSQL isolation', () => {
         const values = item.values as Record<string, string>;
         expect(
           await db.product.count({
-            where: { tenantId: tenant.id, id: values[jafraSeedId(tenant.id, 'column:product')] },
+            where: { tenantId: tenant.id, id: values.product },
           }),
         ).toBe(1);
         expect(
           await db.contact.count({
-            where: { tenantId: tenant.id, id: values[jafraSeedId(tenant.id, 'column:contact')] },
+            where: { tenantId: tenant.id, id: values.contact },
           }),
         ).toBe(1);
-        expect(item.searchText).toContain(item.title);
+        expect(item).toMatchObject({
+          relations: { product: { id: values.product }, contact: { id: values.contact } },
+        });
       }
     }));
 
