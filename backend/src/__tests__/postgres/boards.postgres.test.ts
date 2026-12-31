@@ -4,7 +4,8 @@ import { setTimeout as pause } from 'node:timers/promises';
 import request from 'supertest';
 import { createCommerceToolRegistry } from '../../ai/registry/commerce-tool.registry';
 import { tenantIsolationExtension } from '../../database/prisma-tenant.extension';
-import { runWithTenant } from '../../database/tenant-context';
+import { runWithBoardActor } from '../../services/boards/board-access';
+import { runWithTenant as inTenant } from '../../database/tenant-context';
 import { createCommerceRouter } from '../../routes/commerce.routes';
 import { BoardsService } from '../../services/boards/boards.service';
 import { CommerceService } from '../../services/commerce/commerce.service';
@@ -26,6 +27,12 @@ describe('Tableros dinámicos en PostgreSQL', () => {
   let other: string;
   let actor: string;
 
+  function runWithTenant<T>(tenantId: string, fn: () => T) {
+    return inTenant(tenantId, () =>
+      runWithBoardActor({ admin: true, userId: actor, roles: ['TENANT_ADMIN'], groupIds: [] }, fn),
+    );
+  }
+
   beforeAll(async () => {
     const url = await migrateIsolatedDatabase(admin, database);
     db = new PrismaClient({ datasourceUrl: url.toString() });
@@ -39,7 +46,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
         data: { email: 'boards@example.test', hashedPassword: 'test' },
       })
     ).id;
-    await db.tenantMembership.create({ data: { tenantId: tenant, userId: actor } });
+    await db.tenantMembership.create({ data: { tenantId: tenant, userId: actor, isOwner: true } });
   }, 90000);
 
   afterAll(async () => {
@@ -81,7 +88,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
     await auth('get', origin).expect(({ body }) => expect(body.data).toHaveLength(1));
     await auth('patch', board).send({ name: 'Ventas', icon: null }).expect(200);
     const c1 = await auth('post', board + '/columns')
-      .send({ name: 'Texto', type: 'text' })
+      .send({ name: 'Texto', type: 'string' })
       .expect(201);
     const c2 = await auth('post', board + '/columns')
       .send({ name: 'Fecha', type: 'date' })
@@ -89,10 +96,10 @@ describe('Tableros dinámicos en PostgreSQL', () => {
     const column1 = c1.body.data.id as string;
     const column2 = c2.body.data.id as string;
     await auth('patch', board + '/columns/reorder')
-      .send({ columnIds: [column2, column2] })
+      .send({ expectedRevision: 3, columnIds: [column2, column2] })
       .expect(400);
     await auth('patch', board + '/columns/reorder')
-      .send({ columnIds: [column2, column1] })
+      .send({ expectedRevision: 3, columnIds: [column2, column1] })
       .expect(200);
     await auth('patch', board + '/columns/' + column1)
       .send({ name: 'Etiqueta' })
@@ -109,12 +116,12 @@ describe('Tableros dinámicos en PostgreSQL', () => {
     const createdItem = await auth('post', board + '/items')
       .send({
         title: 'Fila',
-        values: { [column1]: 'Oeste' },
+        values: { texto: 'Oeste' },
       })
       .expect(201);
     const itemId = createdItem.body.data.id as string;
     await auth('patch', board + '/items/' + itemId)
-      .send({ values: { [column2]: '2024-02-29' } })
+      .send({ expectedRevision: 1, values: { fecha: '2024-02-29' } })
       .expect(200);
     await auth('post', board + '/items/search')
       .send({ q: 'Oeste' })
@@ -141,11 +148,57 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       await db.boardColumn.count({
         where: { boardId, tenantId: tenant, deletedAt: { not: null } },
       }),
-    ).toBe(2);
+    ).toBe(1);
     expect(
       await db.boardItem.findFirst({ where: { id: second.body.data.id, tenantId: tenant } }),
-    ).toHaveProperty('deletedAt', expect.any(Date));
-  });
+    ).toHaveProperty('deletedAt', null);
+    const restored = await auth('post', board + '/restore').expect(200);
+    expect(restored.body.data).toMatchObject({ deletedAt: null, purgeAt: null });
+    await auth('get', board + '/items/' + second.body.data.id).expect(200);
+    await auth('delete', board).expect(200);
+    await db.board.update({
+      where: { id: boardId, tenantId: tenant },
+      data: { purgeAt: new Date(0) },
+    });
+    await auth('post', board + '/restore').expect(404);
+  }, 30000);
+
+  it('restaura dentro de 30 días para el propietario o un administrador del tenant', async () => {
+    const app = createTestApp((app) => {
+      app.use('/commerce', createCommerceRouter(scoped as PrismaService));
+    });
+    const permissions = ['tableros.create', 'tableros.update', 'tableros.delete'];
+    const bearerFor = (userId: string, email: string) =>
+      'Bearer ' + signAccessToken({ id: userId, email, fullName: null, roles: ['COORDINADOR'] });
+    async function createMember(email: string) {
+      const user = await db.user.create({ data: { email, hashedPassword: 'test' } });
+      await db.tenantMembership.create({ data: { tenantId: tenant, userId: user.id } });
+      await grantTestCommercePermissions(db, tenant, user.id, permissions);
+      return bearerFor(user.id, email);
+    }
+    const owner = await createMember('board-owner@example.test');
+    const otherMember = await createMember('other-board-member@example.test');
+    await grantTestCommercePermissions(db, tenant, actor, permissions);
+    const administrator = bearerFor(actor, 'boards@example.test');
+    const created = await request(app)
+      .post('/commerce/boards')
+      .set('Authorization', owner)
+      .send({ name: 'Tablero recuperable', visibility: 'private' })
+      .expect(201);
+    const board = `/commerce/boards/${created.body.data.id as string}`;
+    const archived = await request(app).delete(board).set('Authorization', owner).expect(200);
+    const { deletedAt, purgeAt } = archived.body.data as { deletedAt: string; purgeAt: string };
+    expect(Date.parse(purgeAt) - Date.parse(deletedAt)).toBe(30 * 24 * 60 * 60 * 1000);
+
+    await request(app).post(`${board}/restore`).set('Authorization', otherMember).expect(404);
+    await request(app).post(`${board}/restore`).set('Authorization', owner).expect(200);
+    await request(app).delete(board).set('Authorization', owner).expect(200);
+    await request(app)
+      .post(`${board}/restore`)
+      .set('Authorization', administrator)
+      .expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ deletedAt: null, purgeAt: null }));
+  }, 30000);
 
   it('valida los seis tipos, claves, requerido, nulidad y cambios de esquema', () =>
     runWithTenant(tenant, async () => {
@@ -155,62 +208,72 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       const number = await create('Total', 'number');
       const date = await create('Fecha', 'date');
       const bool = await create('Pagado', 'boolean');
-      const text = await create('Cliente', 'text', undefined, true);
-      const status = await create('Estado', 'status', { options: [{ label: 'Abierto' }] });
-      const relation = await create('Persona', 'relation', { target_entity: 'contacts' });
+      const text = await create('Cliente', 'string', undefined, true);
+      const status = await create('Estado', 'enum', {
+        options: [{ id: 'abierto', label: 'Abierto', order: 0 }],
+      });
+      const relation = await create('Persona', 'contact_single');
       const contact = await commerce.createContact({ name: 'Carla' });
       const values = {
-        [text.id]: 'Nexo',
-        [date.id]: '2024-02-29',
-        [number.id]: 0,
-        [bool.id]: false,
-        [status.id]: 'Abierto',
-        [relation.id]: contact.id,
+        [text.key]: 'Nexo',
+        [date.key]: '2024-02-29',
+        [number.key]: 0,
+        [bool.key]: false,
+        [status.key]: 'abierto',
+        [relation.key]: contact.id,
       };
       const createWith = async (patch: Record<string, unknown>) =>
         boards.createItem(board.id, { title: 'Primera', values: { ...values, ...patch } });
 
       for (const invalid of [
-        { [number.id]: '0' },
-        { [date.id]: '2023-02-29' },
-        { [date.id]: '0000-01-01' },
-        { [bool.id]: 0 },
-        { [text.id]: '  ' },
-        { [text.id]: 1 },
-        { [status.id]: 'Desconocido' },
+        { [number.key]: '0' },
+        { [date.key]: '2023-02-29' },
+        { [date.key]: '0000-01-01' },
+        { [bool.key]: 0 },
+        { [text.key]: '  ' },
+        { [text.key]: 1 },
+        { [status.key]: 'Desconocido' },
         { [randomUUID()]: true },
-        { [relation.id]: 'Carla' },
-        { [bool.id]: null },
+        { [relation.key]: 'Carla' },
       ]) {
         await expect(createWith(invalid)).rejects.toMatchObject({ statusCode: 400 });
       }
       const item = await createWith({});
-      expect(item.values).toEqual(values);
+      expect(item.values).toEqual({ ...values, [date.key]: '2024-02-29T00:00:00.000Z' });
       await expect(
-        boards.updateItem(board.id, item.id, { values: { [text.id]: null } }),
+        boards.updateItem(board.id, item.id, {
+          expectedRevision: item.revision,
+          values: { [text.key]: null },
+        }),
       ).rejects.toMatchObject({ statusCode: 400 });
       await expect(
-        boards.updateItem(board.id, item.id, { values: { [randomUUID()]: null } }),
+        boards.updateItem(board.id, item.id, {
+          expectedRevision: item.revision,
+          values: { [randomUUID()]: null },
+        }),
       ).rejects.toMatchObject({ statusCode: 400 });
       await expect(
         boards.updateColumn(board.id, status.id, {
-          config: { options: [{ label: 'Cerrado' }] },
+          config: { options: [{ id: 'cerrado', label: 'Cerrado', order: 0 }] },
         }),
       ).rejects.toMatchObject({ statusCode: 409 });
       await expect(
         boards.updateColumn(board.id, number.id, { type: 'date' }),
-      ).rejects.toMatchObject({ statusCode: 409 });
-      await expect(create('Obligatoria', 'text', undefined, true)).rejects.toMatchObject({
+      ).rejects.toMatchObject({ statusCode: 400 });
+      await expect(create('Obligatoria', 'string', undefined, true)).rejects.toMatchObject({
         statusCode: 409,
       });
-      const required = await create('Obligatoria', 'text');
+      const required = await create('Obligatoria', 'string');
       await boards.updateItem(board.id, item.id, {
-        values: { [required.id]: 'Completo', [bool.id]: null },
+        expectedRevision: item.revision,
+        values: { [required.key]: 'Completo', [bool.key]: null },
       });
       await boards.updateColumn(board.id, required.id, { isRequired: true });
       expect((await boards.listItems(board.id)).items[0].values).toEqual({
-        ...Object.fromEntries(Object.entries(values).filter(([column]) => column !== bool.id)),
-        [required.id]: 'Completo',
+        ...values,
+        [date.key]: '2024-02-29T00:00:00.000Z',
+        [bool.key]: null,
+        [required.key]: 'Completo',
       });
     }));
 
@@ -219,32 +282,37 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       const board = await boards.createBoard({ name: 'Filtros' });
       const punctuation = "O'Reilly [%] (_)";
       const amount = await boards.createColumn(board.id, { name: "Importe ' --", type: 'number' });
-      const label = await boards.createColumn(board.id, { name: punctuation, type: 'text' });
+      const label = await boards.createColumn(board.id, { name: punctuation, type: 'string' });
       const status = await boards.createColumn(board.id, {
         name: 'Estado',
-        type: 'status',
-        config: { options: [{ label: punctuation }, { label: 'Pendiente' }] },
+        type: 'enum',
+        config: {
+          options: [
+            { id: 'principal', label: punctuation, order: 0 },
+            { id: 'pendiente', label: 'Pendiente', order: 1 },
+          ],
+        },
       });
       const date = await boards.createColumn(board.id, { name: 'Fecha', type: 'date' });
       const flag = await boards.createColumn(board.id, { name: 'Activo', type: 'boolean' });
       const main = await boards.createItem(board.id, {
         title: 'Zona comercial',
         values: {
-          [amount.id]: 14.25,
-          [label.id]: punctuation,
-          [status.id]: punctuation,
-          [date.id]: '2024-02-29',
-          [flag.id]: false,
+          [amount.key]: 14.25,
+          [label.key]: punctuation,
+          [status.key]: 'principal',
+          [date.key]: '2024-02-29',
+          [flag.key]: false,
         },
       });
       const second = await boards.createItem(board.id, {
         title: 'Otra zona',
         values: {
-          [amount.id]: 2,
-          [label.id]: 'REILLY',
-          [status.id]: 'Pendiente',
-          [date.id]: '2024-01-01',
-          [flag.id]: true,
+          [amount.key]: 2,
+          [label.key]: 'REILLY',
+          [status.key]: 'pendiente',
+          [date.key]: '2024-01-01',
+          [flag.key]: true,
         },
       });
       await boards.createItem(board.id, { title: 'Sin importe' });
@@ -260,7 +328,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
           filter(amount.id, 'gt', 10),
           filter(amount.id, 'lte', 14.25),
           filter(label.id, 'contains', '[%]'),
-          filter(status.id, 'eq', punctuation),
+          filter(status.id, 'eq', 'principal'),
           filter(date.id, 'gte', '2024-02-28'),
           filter(flag.id, 'eq', false),
         ],
@@ -268,7 +336,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       );
       expect(match.items.map((item) => item.id)).toEqual([main.id]);
       expect(
-        (await search([filter(status.id, 'neq', punctuation)])).items.map((item) => item.id),
+        (await search([filter(status.id, 'neq', 'principal')])).items.map((item) => item.id),
       ).toEqual([second.id]);
       expect(await search([filter(amount.id, 'lt', 0)])).toEqual({ items: [], total: 0 });
       expect(await search([], 'comercial')).toMatchObject({ total: 1, items: [{ id: main.id }] });
@@ -296,7 +364,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       });
       const precise = await boards.createItem(board.id, {
         title: 'Importe exacto',
-        values: { [amount.id]: 1234567890123456 },
+        values: { [amount.key]: 1234567890123456 },
       });
       expect((await search([filter(amount.id, 'eq', 1234567890123456)])).items).toMatchObject([
         { id: precise.id },
@@ -320,39 +388,43 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       );
       const person = await boards.createColumn(board.id, {
         name: 'Cliente',
-        type: 'relation',
-        config: { target_entity: 'contacts' },
+        type: 'contact_single',
       });
       const thing = await boards.createColumn(board.id, {
         name: 'Producto',
-        type: 'relation',
-        config: { target_entity: 'products' },
+        type: 'product_single',
       });
       await expect(
         boards.createItem(board.id, {
           title: 'Externa',
-          values: { [person.id]: outsider.id },
+          values: { [person.key]: outsider.id },
         }),
       ).rejects.toMatchObject({ statusCode: 400 });
       const item = await boards.createItem(board.id, {
         title: 'Local',
-        values: { [person.id]: contact.id, [thing.id]: product.id },
+        values: { [person.key]: contact.id, [thing.key]: product.id },
       });
       const expanded = await boards.listItems(board.id, { expand_relations: true });
       expect(JSON.parse(JSON.stringify(expanded.items[0]))).toMatchObject({
         relations: {
-          [person.id]: { id: contact.id, name: 'Local', email: 'local@example.test' },
-          [thing.id]: { id: product.id, name: 'Servicio', price: '42.5' },
+          [person.key]: { id: contact.id, name: 'Local', email: 'local@example.test' },
+          [thing.key]: { id: product.id, name: 'Servicio', price: '42.5' },
         },
       });
       await commerce.deleteContact(contact.id);
       const archived = await boards.listItems(board.id, { expand_relations: true });
-      expect(archived.items[0]).toMatchObject({ values: { [person.id]: contact.id } });
-      expect(archived.items[0]).not.toHaveProperty(['relations', person.id]);
+      expect(archived.items[0]).toMatchObject({ values: { [person.key]: contact.id } });
+      expect(archived.items[0]).not.toHaveProperty(['relations', person.key]);
       await expect(
-        boards.updateItem(board.id, item.id, { values: { [person.id]: outsider.id } }),
+        boards.updateItem(board.id, item.id, {
+          expectedRevision: item.revision,
+          values: { [person.key]: outsider.id },
+        }),
       ).rejects.toMatchObject({ statusCode: 400 });
-      await boards.updateItem(board.id, item.id, { values: { [person.id]: null } });
+      await boards.updateItem(board.id, item.id, {
+        expectedRevision: item.revision,
+        values: { [person.key]: null },
+      });
       return board.id;
     });
     await runWithTenant(other, async () => {
@@ -368,7 +440,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
     runWithTenant(tenant, async () => {
       const board = await boards.createBoard({ name: 'Concurrente' });
       const [column, item] = await Promise.allSettled([
-        boards.createColumn(board.id, { name: 'Necesaria', type: 'text', isRequired: true }),
+        boards.createColumn(board.id, { name: 'Necesaria', type: 'string', isRequired: true }),
         boards.createItem(board.id, { title: 'Sin valor' }),
       ]);
       expect([column, item].filter((result) => result.status === 'fulfilled')).toHaveLength(1);
@@ -383,8 +455,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       const board = await boards.createBoard({ name: 'Referencia concurrente' });
       const person = await boards.createColumn(board.id, {
         name: 'Cliente',
-        type: 'relation',
-        config: { target_entity: 'contacts' },
+        type: 'contact_single',
       });
       const contact = await commerce.createContact({ name: 'En archivo' });
       const { writing } = await db
@@ -396,7 +467,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
           const writing = Promise.allSettled([
             boards.createItem(board.id, {
               title: 'Debe fallar',
-              values: { [person.id]: contact.id },
+              values: { [person.key]: contact.id },
             }),
           ]);
           for (let attempt = 0; attempt < 40; attempt += 1) {
@@ -422,6 +493,184 @@ describe('Tableros dinámicos en PostgreSQL', () => {
         { status: 'rejected', reason: { statusCode: 400 } },
       ]);
       expect(await boards.listItems(board.id)).toEqual({ items: [], total: 0 });
+    }));
+
+  it('mantiene pares, reemplazos e historial atómicos y limita los lookups por permisos', () =>
+    runWithTenant(tenant, async () => {
+      const a = await boards.createBoard({ name: 'Clientes' }),
+        b = await boards.createBoard({ name: 'Agentes', visibility: 'private' });
+      const name = await boards.createColumn(a.id, {
+        name: 'Nombre',
+        type: 'string',
+        isRequired: true,
+      });
+      const secret = await boards.createColumn(b.id, {
+        name: 'Comisión',
+        type: 'number',
+        isConfidential: true,
+        defaultValue: 9,
+      });
+      const links = await boards.createColumn(b.id, {
+        name: 'Clientes',
+        type: 'relation_multi',
+        config: { toBoardId: a.id, displayFieldId: name.id },
+      });
+      const link = await boards.createColumn(a.id, {
+        name: 'Agente',
+        type: 'relation_single',
+        config: { toBoardId: b.id, displayFieldId: secret.id, pairedFieldId: links.id },
+      });
+      const lookup = await boards.createColumn(a.id, {
+        name: 'Comisión',
+        type: 'lookup',
+        config: { relationFieldId: link.id, targetFieldId: secret.id, aggregation: 'firstValue' },
+      });
+      await expect(boards.updateColumn(a.id, name.id, { key: 'otra' })).rejects.toMatchObject({
+        statusCode: 400,
+      });
+      await expect(boards.updateColumn(a.id, name.id, { id: randomUUID() })).rejects.toMatchObject({
+        statusCode: 400,
+      });
+      await expect(boards.deleteColumn(b.id, secret.id)).rejects.toMatchObject({ statusCode: 409 });
+      await expect(boards.deleteColumn(a.id, link.id)).rejects.toMatchObject({ statusCode: 409 });
+      await expect(boards.deleteBoard(b.id)).rejects.toMatchObject({ statusCode: 409 });
+      const first = await boards.createItem(b.id, {}),
+        second = await boards.createItem(b.id, { values: { [secret.key]: null } });
+      const item = await boards.createItem(a.id, {
+        values: { [name.key]: 'Ana', [link.key]: first.id },
+      });
+      expect(item.values[lookup.key]).toBe(9);
+      expect((await boards.listItems(b.id)).items[0].values[links.key]).toEqual([item.id]);
+      expect(await boards.history(a.id, item.id)).toHaveLength(0);
+      await boards.updateItem(a.id, item.id, {
+        values: { [name.key]: 'Ana' },
+        expectedRevision: item.revision,
+      });
+      expect(await boards.history(a.id, item.id)).toHaveLength(0);
+      await expect(
+        boards.updateItem(a.id, item.id, {
+          values: { [name.key]: null },
+          expectedRevision: item.revision,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      await expect(
+        boards.updateItem(a.id, item.id, {
+          values: { [lookup.key]: 2 },
+          expectedRevision: item.revision,
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      const changed = await boards.changeRelation(a.id, item.id, link.id, {
+        targetId: second.id,
+        operation: 'link',
+        expectedRevision: item.revision,
+      });
+      expect(changed.values[lookup.key]).toBeNull();
+      expect((await boards.listItems(b.id)).items.map((r) => r.values[links.key])).toEqual([
+        [],
+        [item.id],
+      ]);
+      const history = await boards.history(a.id, item.id);
+      expect(history).toHaveLength(1);
+      expect(history[0]).toMatchObject({
+        actorUserId: actor,
+        changes: [{ fieldKey: link.key, previousValue: first.id, newValue: second.id }],
+      });
+      await expect(
+        boards.updateItem(a.id, item.id, {
+          values: { [name.key]: 'Otro' },
+          expectedRevision: item.revision,
+        }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      const relinked = await boards.changeRelation(a.id, item.id, link.id, {
+        targetId: first.id,
+        operation: 'link',
+        expectedRevision: changed.revision,
+      });
+      const reader = { userId: randomUUID(), admin: false, roles: [], groupIds: [] };
+      const view = () => runWithBoardActor(reader, () => boards.listItems(a.id));
+      expect((await view()).items[0].values[lookup.key]).toBeNull();
+      await boards.updateBoard(b.id, { visibility: 'public' });
+      expect((await view()).items[0]).toMatchObject({
+        values: { [lookup.key]: null },
+        redactedFields: [lookup.key],
+      });
+      await boards.updateColumn(b.id, links.id, { isConfidential: true });
+      await expect(
+        runWithBoardActor(reader, () =>
+          boards.changeRelation(a.id, item.id, link.id, {
+            targetId: second.id,
+            operation: 'link',
+            expectedRevision: relinked.revision,
+          }),
+        ),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(await boards.getRecord(a.id, item.id)).toMatchObject({
+        revision: relinked.revision,
+        values: { [link.key]: first.id },
+      });
+      expect(await boards.history(a.id, item.id)).toHaveLength(2);
+      await boards.deleteItem(a.id, item.id);
+      expect(
+        await db.boardItemHistory.count({ where: { tenantId: tenant, itemId: item.id } }),
+      ).toBe(0);
+      expect((await boards.listItems(b.id)).items[0].values[links.key]).toEqual([]);
+    }));
+
+  it('desplaza el inverso single, preserva la revisión y rechaza pares multi-multi', () =>
+    runWithTenant(tenant, async () => {
+      const board = await boards.createBoard({ name: 'Mentoría' });
+      const title = await boards.createColumn(board.id, { name: 'Título', type: 'string' });
+      const duplicate = await boards.createColumn(board.id, { name: 'Título', type: 'string' });
+      expect(duplicate.key).toBe('titulo_1');
+      const target = { toBoardId: board.id, displayFieldId: title.id };
+      const mentor = await boards.createColumn(board.id, {
+        name: 'Mentor',
+        type: 'relation_single',
+        config: target,
+      });
+      const mentee = await boards.createColumn(board.id, {
+        name: 'Alumno',
+        type: 'relation_single',
+        config: { ...target, pairedFieldId: mentor.id },
+      });
+      const multi = await boards.createColumn(board.id, {
+        name: 'Afines',
+        type: 'relation_multi',
+        config: target,
+      });
+      await expect(
+        boards.createColumn(board.id, {
+          name: 'Otros',
+          type: 'relation_multi',
+          config: { ...target, pairedFieldId: multi.id },
+        }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      const bulk = await boards.bulkCreate(board.id, {
+        rows: [{}, {}, {}, { values: { inexistente: '1' } }],
+      });
+      expect(bulk.summary).toEqual({ total: 4, created: 3, failed: 1 });
+      const [a, b, c] = bulk.created;
+      for (const row of [a, b])
+        await boards.changeRelation(board.id, row.id, mentee.id, {
+          expectedRevision: row.revision,
+          targetId: c.id,
+          operation: 'link',
+        });
+      const result = (await boards.listItems(board.id)).items;
+      expect(result.find((r) => r.id === a.id)?.values[mentee.key]).toBeNull();
+      expect(result.find((r) => r.id === b.id)?.values[mentee.key]).toBe(c.id);
+      expect(result.find((r) => r.id === c.id)?.values[mentor.key]).toBe(b.id);
+      await boards.updateColumn(board.id, mentee.id, { config: target });
+      const fields = (await boards.getBoardSchema(board.id)).columns;
+      expect(fields.find((col) => col.id === mentor.id)?.config).toEqual(target);
+      expect((await boards.getRecord(board.id, c.id)).values[mentor.key]).toBe(b.id);
+      await boards.deleteColumn(board.id, mentee.id);
+      await expect(
+        boards.reorderColumns(board.id, {
+          columnIds: (await boards.getBoardSchema(board.id)).columns.map((c) => c.id),
+          expectedRevision: 1,
+        }),
+      ).rejects.toMatchObject({ statusCode: 409 });
     }));
 
   it('ejecuta el registro tipado solo con un tenant autorizado en contexto', () =>
@@ -457,6 +706,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       await tools.update_board_item.execute({
         boardId: board.id,
         itemId: item.id,
+        expectedRevision: item.revision,
         title: 'Actualizada',
       });
       expect(

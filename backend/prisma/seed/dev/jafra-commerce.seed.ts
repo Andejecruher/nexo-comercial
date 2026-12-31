@@ -376,31 +376,47 @@ export async function seedJafraCommerce(prisma: SeedPrisma, tenant: SeedTenant):
           {
             key: 'status',
             name: 'Estado',
-            type: 'status',
-            config: { options: [{ label: 'Planeada' }, { label: 'Activa' }, { label: 'Cerrada' }] },
+            type: 'enum',
+            config: {
+              options: ['Planeada', 'Activa', 'Cerrada'].map((label, order) => ({
+                id: 'opcion-' + (order + 1),
+                label,
+                order,
+                color: '#64748b',
+              })),
+            },
           },
           { key: 'budget', name: 'Presupuesto', type: 'number', config: {} },
           { key: 'launch', name: 'Fecha de lanzamiento', type: 'date', config: {} },
           {
             key: 'product',
             name: 'Producto destacado',
-            type: 'relation',
-            config: { target_entity: 'products' },
+            type: 'product_single',
+            config: {},
           },
           {
             key: 'contact',
             name: 'Cliente objetivo / VIP',
-            type: 'relation',
-            config: { target_entity: 'contacts' },
+            type: 'contact_single',
+            config: {},
           },
         ];
+        const fieldKeys: Record<string, string> = {};
         for (const [position, column] of columns.entries()) {
           const { key, ...data } = column;
-          await tx.boardColumn.upsert({
+          const field = await tx.boardColumn.upsert({
             where: { id: id(`column:${key}`), tenantId },
             update: { ...data, position },
-            create: { ...data, position, id: id(`column:${key}`), tenantId, boardId: board.id },
+            create: {
+              ...data,
+              key,
+              position,
+              id: id(`column:${key}`),
+              tenantId,
+              boardId: board.id,
+            },
           });
+          fieldKeys[key] = field.key;
         }
         const campaigns = [
           {
@@ -430,11 +446,12 @@ export async function seedJafraCommerce(prisma: SeedPrisma, tenant: SeedTenant):
             title: campaign.title,
             position,
             values: {
-              [id('column:status')]: campaign.status,
-              [id('column:budget')]: campaign.budget,
-              [id('column:launch')]: `2026-12-${10 + position}`,
-              [id('column:product')]: productIds.get(campaign.sku)!,
-              [id('column:contact')]: contacts[campaign.contact],
+              [fieldKeys.status]:
+                'opcion-' + (['Planeada', 'Activa', 'Cerrada'].indexOf(campaign.status) + 1),
+              [fieldKeys.budget]: campaign.budget,
+              [fieldKeys.launch]: `2026-12-${10 + position}`,
+              [fieldKeys.product]: productIds.get(campaign.sku)!,
+              [fieldKeys.contact]: contacts[campaign.contact],
             },
           };
           await tx.boardItem.upsert({

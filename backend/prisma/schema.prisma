@@ -2455,65 +2455,130 @@ model StockMovement {
 }
 
 enum BoardColumnType {
-  text
+  string
   number
   date
   boolean
-  status
-  relation
+  enum
+  enum_multi
+  relation_single
+  relation_multi
+  contact_single
+  contact_multi
+  product_single
+  product_multi
+  lookup
+  files
 }
 
 model Board {
-  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId    String        @map("tenant_id") @db.Uuid
-  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt   DateTime?     @map("deleted_at") @db.Timestamptz(6)
-  name        String
-  description String?
-  icon        String?
-  columns     BoardColumn[]
-  items       BoardItem[]
+  id                      String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId                String          @map("tenant_id") @db.Uuid
+  tenant                  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt               DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt               DateTime?       @map("deleted_at") @db.Timestamptz(6)
+  name                    String
+  description             String?
+  icon                    String?
+  visibility              BoardVisibility @default(public)
+  sharedUserIds           String[]        @default([]) @map("shared_user_ids") @db.Uuid
+  sharedRoles             String[]        @default([]) @map("shared_roles")
+  ownerUserId             String?         @map("owner_user_id") @db.Uuid
+  rowLevelSecurityEnabled Boolean         @default(false) @map("row_level_security_enabled")
+  defaultSort             Json            @default("[]") @map("default_sort")
+  purgeAt                 DateTime?       @map("purge_at") @db.Timestamptz(6)
+  schemaRevision          Int             @default(1) @map("schema_revision")
+  views                   BoardView[]
+  columns                 BoardColumn[]
+  items                   BoardItem[]
 
   @@unique([tenantId, id])
   @@map("boards")
 }
 
 model BoardColumn {
-  id         String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId   String          @map("tenant_id") @db.Uuid
-  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  boardId    String          @map("board_id") @db.Uuid
-  board      Board           @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Restrict)
-  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt  DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt  DateTime?       @map("deleted_at") @db.Timestamptz(6)
-  name       String
-  type       BoardColumnType
-  config     Json            @default("{}") @db.JsonB
-  position   Int             @default(0)
-  isRequired Boolean         @default(false) @map("is_required")
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String          @map("tenant_id") @db.Uuid
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  boardId        String          @map("board_id") @db.Uuid
+  board          Board           @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Restrict)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime?       @map("deleted_at") @db.Timestamptz(6)
+  name           String
+  key            String
+  isConfidential Boolean         @default(false) @map("is_confidential")
+  defaultValue   Json?           @map("default_value")
+  type           BoardColumnType
+  config         Json            @default("{}") @db.JsonB
+  position       Int             @default(0)
+  isRequired     Boolean         @default(false) @map("is_required")
 
+  @@unique([tenantId, boardId, key])
   @@index([tenantId, boardId])
   @@map("board_columns")
 }
 
 model BoardItem {
-  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId   String    @map("tenant_id") @db.Uuid
-  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  boardId    String    @map("board_id") @db.Uuid
-  board      Board     @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Restrict)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(6)
-  title      String
-  values     Json      @default("{}") @db.JsonB
-  position   Int       @default(0)
-  searchText String    @default("") @map("search_text")
+  id            String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String             @map("tenant_id") @db.Uuid
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  boardId       String             @map("board_id") @db.Uuid
+  board         Board              @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Restrict)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  title         String
+  values        Json               @default("{}") @db.JsonB
+  position      Int                @default(0)
+  revision      Int                @default(1)
+  ownerUserId   String?            @map("owner_user_id") @db.Uuid
+  scopeGroupIds String[]           @default([]) @map("scope_group_ids") @db.Uuid
+  history       BoardItemHistory[]
+  searchText    String             @default("") @map("search_text")
 
+  @@unique([tenantId, boardId, id])
   @@index([tenantId, boardId])
   @@index([values], type: Gin)
   @@map("board_items")
+}
+
+enum BoardVisibility {
+  public
+  private
+  shared
+}
+
+model BoardItemHistory {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  boardId     String    @map("board_id") @db.Uuid
+  itemId      String    @map("item_id") @db.Uuid
+  actorUserId String?   @map("actor_user_id") @db.Uuid
+  changes     Json
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  item        BoardItem @relation(fields: [tenantId, boardId, itemId], references: [tenantId, boardId, id], onDelete: Cascade)
+
+  @@index([tenantId, boardId, itemId, createdAt])
+  @@map("board_item_history")
+}
+
+model BoardView {
+  id                String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String  @map("tenant_id") @db.Uuid
+  boardId           String  @map("board_id") @db.Uuid
+  board             Board   @relation(fields: [tenantId, boardId], references: [tenantId, id], onDelete: Cascade)
+  name              String
+  description       String?
+  icon              String?
+  type              String  @default("table")
+  filters           Json    @default("[]")
+  sort              Json    @default("[]")
+  visibleProperties Json    @default("[]") @map("visible_properties")
+  isDefault         Boolean @default(false) @map("is_default")
+  revision          Int     @default(1)
+
+  @@index([tenantId, boardId])
+  @@map("board_views")
 }
