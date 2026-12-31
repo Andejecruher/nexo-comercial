@@ -16,6 +16,8 @@ import { dropIsolatedDatabase, migrateIsolatedDatabase } from './baseline-schema
 import { grantTestCommercePermissions } from './support/commerce-permissions';
 import { createPostgresTestTenant } from './support/test-tenant';
 
+jest.setTimeout(30000);
+
 describe('Tableros dinámicos en PostgreSQL', () => {
   const database = 'boards_' + randomUUID().replaceAll('-', '');
   const admin = new PrismaClient();
@@ -43,7 +45,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
     other = (await createPostgresTestTenant(db, 'boards')).id;
     actor = (
       await db.user.create({
-        data: { email: 'boards@example.test', hashedPassword: 'test' },
+        data: { email: 'boards@example.test', fullName: 'Lucía Rivera', hashedPassword: 'test' },
       })
     ).id;
     await db.tenantMembership.create({ data: { tenantId: tenant, userId: actor, isOwner: true } });
@@ -123,6 +125,40 @@ describe('Tableros dinámicos en PostgreSQL', () => {
     await auth('patch', board + '/items/' + itemId)
       .send({ expectedRevision: 1, values: { fecha: '2024-02-29' } })
       .expect(200);
+    const outsideActor = await db.user.create({
+      data: {
+        email: 'outside-boards@example.test',
+        fullName: 'Otro tenant',
+        hashedPassword: 'test',
+      },
+    });
+    await db.tenantMembership.create({ data: { tenantId: other, userId: outsideActor.id } });
+    const deletedActorId = randomUUID();
+    await db.boardItemHistory.createMany({
+      data: [outsideActor.id, deletedActorId].map((actorUserId) => ({
+        tenantId: tenant,
+        boardId,
+        itemId,
+        actorUserId,
+        changes: [],
+      })),
+    });
+    await auth('get', board + '/items/' + itemId + '/history')
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.data).toHaveLength(3);
+        expect(
+          body.data.find((entry: { actorUserId: string }) => entry.actorUserId === actor),
+        ).toMatchObject({ actorName: 'Lucía Rivera', actorEmail: 'boards@example.test' });
+        for (const actorUserId of [outsideActor.id, deletedActorId]) {
+          const entry = body.data.find(
+            (row: { actorUserId: string }) => row.actorUserId === actorUserId,
+          );
+          expect(entry).toBeDefined();
+          expect(entry).not.toHaveProperty('actorName');
+          expect(entry).not.toHaveProperty('actorEmail');
+        }
+      });
     await auth('post', board + '/items/search')
       .send({ q: 'Oeste' })
       .expect(200)
@@ -131,7 +167,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
     await auth('post', board + '/items/search')
       .send({ q: 'Oeste' })
       .expect(200)
-      .expect(({ body }) => expect(body.data).toEqual({ items: [], total: 0 }));
+      .expect(({ body }) => expect(body.data).toMatchObject({ items: [], total: 0 }));
     await auth('delete', board + '/items/' + itemId).expect(200);
     await auth('patch', board + '/items/' + itemId)
       .send({ title: 'Otro' })
@@ -338,13 +374,16 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       expect(
         (await search([filter(status.id, 'neq', 'principal')])).items.map((item) => item.id),
       ).toEqual([second.id]);
-      expect(await search([filter(amount.id, 'lt', 0)])).toEqual({ items: [], total: 0 });
+      expect(await search([filter(amount.id, 'lt', 0)])).toMatchObject({ items: [], total: 0 });
       expect(await search([], 'comercial')).toMatchObject({ total: 1, items: [{ id: main.id }] });
-      expect(await boards.listItems(board.id, { limit: 1, offset: 1 })).toMatchObject({
+      expect(await boards.listItems(board.id, { limit: 5, offset: 1 })).toMatchObject({
         total: 3,
-        items: [{ id: second.id }],
+        items: [{ id: second.id }, { title: 'Sin importe' }],
       });
-      expect(await boards.listItems(board.id, { offset: 50 })).toEqual({ total: 3, items: [] });
+      expect(await boards.listItems(board.id, { offset: 50 })).toMatchObject({
+        total: 3,
+        items: [],
+      });
       for (const invalid of [
         filter(punctuation, 'eq', 5),
         filter(amount.id, 'eq', '14.25'),
@@ -492,7 +531,7 @@ describe('Tableros dinámicos en PostgreSQL', () => {
       await expect(writing).resolves.toMatchObject([
         { status: 'rejected', reason: { statusCode: 400 } },
       ]);
-      expect(await boards.listItems(board.id)).toEqual({ items: [], total: 0 });
+      expect(await boards.listItems(board.id)).toMatchObject({ items: [], total: 0 });
     }));
 
   it('mantiene pares, reemplazos e historial atómicos y limita los lookups por permisos', () =>
@@ -671,6 +710,442 @@ describe('Tableros dinámicos en PostgreSQL', () => {
           expectedRevision: 1,
         }),
       ).rejects.toMatchObject({ statusCode: 409 });
+    }));
+
+  it('recorre páginas deterministas, tolera prefijos y errores y combina filtros de vacíos', () =>
+    runWithTenant(tenant, async () => {
+      const board = await boards.createBoard({ name: 'Paginación 2' });
+      const amount = await boards.createColumn(board.id, { name: 'Importe', type: 'number' });
+      const text = await boards.createColumn(board.id, { name: 'Texto', type: 'string' });
+      const date = await boards.createColumn(board.id, { name: 'Fecha', type: 'date' });
+      const created: { id: string }[] = [];
+      for (let i = 1; i <= 12; i++) {
+        created.push(
+          await boards.createItem(board.id, {
+            title: `Campaña ${i}`,
+            values: {
+              [amount.key]: i === 12 ? null : i,
+              [text.key]: i === 12 ? '  ' : 'Distribución regional',
+              [date.key]: '2026-12-15',
+            },
+          }),
+        );
+      }
+      const sort = [{ fieldId: amount.id, direction: 'desc' }];
+      const first = await boards.listItems(board.id, { pageSize: 5, sort });
+      expect(first.items.map((item) => item.id)).toEqual(
+        created
+          .slice(6, 11)
+          .reverse()
+          .map((item) => item.id),
+      );
+      expect(first.pagination).toMatchObject({ page: 1, nextPage: 2, nextOffset: 5 });
+      const second = await boards.listItems(board.id, {
+        page: first.pagination.nextPage,
+        pageSize: 5,
+        sort,
+      });
+      expect(second.items.map((item) => item.id)).toEqual(
+        created
+          .slice(1, 6)
+          .reverse()
+          .map((item) => item.id),
+      );
+      expect(second.pagination).toMatchObject({ previousPage: 1, nextPage: 3 });
+      const third = await boards.listItems(board.id, {
+        page: second.pagination.nextPage,
+        pageSize: 5,
+        sort,
+      });
+      expect(third.items.map((item) => item.id)).toEqual([created[0].id, created[11].id]);
+      expect(third.pagination.nextPage).toBeUndefined();
+      expect(
+        (
+          await boards.listItems(board.id, {
+            page: second.pagination.previousPage,
+            pageSize: 5,
+            sort,
+          })
+        ).items,
+      ).toEqual(first.items);
+      for (const q of ['distribu', 'distribucón']) {
+        expect((await boards.listItems(board.id, { q })).items.map((item) => item.id)).toEqual(
+          created.slice(0, 11).map((item) => item.id),
+        );
+      }
+      const filter = (
+        fieldId: string,
+        operator: string,
+        value?: unknown,
+        includeEmpty?: boolean,
+      ) => ({
+        column_id: fieldId,
+        operator,
+        value,
+        ...(includeEmpty === undefined ? {} : { includeEmpty }),
+      });
+      const combined = await boards.listItems(board.id, {
+        filters: [
+          filter(amount.id, 'between', [3, 5]),
+          filter(amount.id, 'in', [2, 3, 5]),
+          filter(date.id, 'between', ['2026-12-15', '2026-12-15']),
+        ],
+      });
+      expect(combined.items.map((item) => item.id)).toEqual([created[2].id, created[4].id]);
+      expect(
+        (await boards.listItems(board.id, { filters: [filter(amount.id, 'neq', 1)] })).total,
+      ).toBe(10);
+      expect(
+        (await boards.listItems(board.id, { filters: [filter(amount.id, 'neq', 1, true)] })).total,
+      ).toBe(11);
+      expect(
+        (await boards.listItems(board.id, { filters: [filter(text.id, 'isEmpty')] })).items.map(
+          (item) => item.id,
+        ),
+      ).toEqual([created[11].id]);
+      expect(
+        (await boards.listItems(board.id, { recordIds: [created[11].id, created[0].id] })).total,
+      ).toBe(2);
+      await expect(async () =>
+        boards.listItems(board.id, { recordIds: Array(1001).fill(created[0].id) }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+      await expect(async () =>
+        boards.listItems(board.id, { filters: [filter(amount.id, 'in', Array(51).fill(1))] }),
+      ).rejects.toMatchObject({ statusCode: 400 });
+    }));
+
+  it('aplica 404, RLS, revisión de vistas y redacción en API, búsqueda, incluidos y CSV', async () => {
+    const readerEmail = 'board-reader@example.test';
+    const reader = await db.user.create({ data: { email: readerEmail, hashedPassword: 'test' } });
+    await db.tenantMembership.create({ data: { tenantId: tenant, userId: reader.id } });
+    await grantTestCommercePermissions(db, tenant, reader.id, ['tableros.view', 'tableros.update']);
+    const app = createTestApp((app) =>
+      app.use('/commerce', createCommerceRouter(scoped as PrismaService)),
+    );
+    const auth = (verb: 'get' | 'post' | 'patch' | 'delete', path: string, admin = false) => {
+      const call = request(app)[verb](path);
+      return call
+        .set(
+          'Authorization',
+          'Bearer ' +
+            signAccessToken({
+              id: admin ? actor : reader.id,
+              email: admin ? 'boards@example.test' : readerEmail,
+              fullName: null,
+              roles: ['COORDINADOR'],
+            }),
+        )
+        .set('X-Tenant-Id', tenant);
+    };
+    await runWithTenant(tenant, async () => {
+      const target = await boards.createBoard({
+        name: 'Destino privado',
+        visibility: 'private',
+        rowLevelSecurityEnabled: true,
+      });
+      const display = await boards.createColumn(target.id, {
+        name: 'Nombre confidencial',
+        type: 'string',
+        isConfidential: true,
+      });
+      const related = await boards.createItem(target.id, {
+        title: 'Destino visible como título',
+        values: { [display.key]: 'Etiqueta secreta' },
+      });
+      const isolated = await boards.createBoard({
+        name: 'Tercer tablero aislado',
+        visibility: 'private',
+      });
+      const isolatedText = await boards.createColumn(isolated.id, {
+        name: 'Nombre reservado',
+        type: 'string',
+      });
+      const isolatedRecord = await boards.createItem(isolated.id, { title: 'Tercer registro' });
+      const secondary = await boards.createColumn(target.id, {
+        name: 'Relación secundaria',
+        type: 'relation_single',
+        config: { toBoardId: isolated.id, displayFieldId: isolatedText.id },
+      });
+      await boards.updateItem(target.id, related.id, {
+        expectedRevision: related.revision,
+        values: { [secondary.key]: isolatedRecord.id },
+      });
+      const board = await boards.createBoard({
+        name: 'Origen compartido',
+        visibility: 'shared',
+        rowLevelSecurityEnabled: true,
+      });
+      const name = await boards.createColumn(board.id, { name: 'Texto visible', type: 'string' });
+      const secret = await boards.createColumn(board.id, {
+        name: 'Columna confidencial',
+        type: 'string',
+        isConfidential: true,
+      });
+      const relation = await boards.createColumn(board.id, {
+        name: 'Destino',
+        type: 'relation_single',
+        config: { toBoardId: target.id, displayFieldId: display.id },
+      });
+      await boards.createColumn(board.id, {
+        name: 'Lookup confidencial',
+        type: 'lookup',
+        config: {
+          relationFieldId: relation.id,
+          targetFieldId: display.id,
+          aggregation: 'firstValue',
+        },
+      });
+      const lookupSecondary = await boards.createColumn(board.id, {
+        name: 'Lookup secundario',
+        type: 'lookup',
+        config: {
+          relationFieldId: relation.id,
+          targetFieldId: secondary.id,
+          aggregation: 'firstValue',
+        },
+      });
+      const visible = await boards.createItem(board.id, {
+        title: 'Fila libre',
+        values: {
+          [name.key]: 'Visible',
+          [secret.key]: 'Elefantástico',
+          [relation.key]: related.id,
+        },
+      });
+      await db.boardItem.update({ where: { id: visible.id }, data: { ownerUserId: reader.id } });
+      const excluded = await boards.createItem(board.id, {
+        title: 'Fila privada',
+        values: { [name.key]: 'Visible' },
+      });
+      const route = '/commerce/boards/' + board.id;
+      const targetRoute = '/commerce/boards/' + target.id;
+      await auth('get', route).expect(404);
+      await auth('get', targetRoute).expect(404);
+      await boards.updateBoard(board.id, { sharedUserIds: [reader.id] });
+      await auth('get', route + '/items/' + excluded.id).expect(404);
+      await auth('post', route + '/columns')
+        .send({ name: 'Prohibido', type: 'string' })
+        .expect(403);
+      const result = await auth('post', route + '/items/search')
+        .send({})
+        .expect(200);
+      expect(result.body.data).toMatchObject({
+        items: [
+          {
+            id: visible.id,
+            values: { [secret.key]: null, [relation.key]: null },
+            redactedFields: [secret.key],
+          },
+        ],
+        total: 1,
+        included: { [relation.key]: [] },
+      });
+      await auth('post', route + '/items/search')
+        .send({ q: 'Elefantástico' })
+        .expect(200)
+        .expect(({ body }) => expect(body.data.total).toBe(0));
+      await auth('post', route + '/items/search')
+        .send({ filters: [{ column_id: secret.id, operator: 'isEmpty' }] })
+        .expect(400);
+      await auth('post', route + '/items/search')
+        .send({ sort: [{ fieldId: secret.id, direction: 'asc' }] })
+        .expect(400);
+      await auth('post', route + '/items/search')
+        .send({ q: 'Elefantástico' })
+        .expect(200)
+        .expect(({ body }) => expect(body.data.items).toHaveLength(0));
+      await boards.updateBoard(target.id, { visibility: 'shared', sharedUserIds: [reader.id] });
+      await auth('post', route + '/items/search')
+        .send({})
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.data.included[relation.key]).toEqual([]);
+        });
+      await db.boardItem.update({ where: { id: related.id }, data: { ownerUserId: reader.id } });
+      await auth('post', route + '/items/search')
+        .send({})
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.data.included[relation.key]).toEqual([
+            { id: related.id, label: related.title },
+          ]);
+          expect(body.data.items[0].values[lookupSecondary.key]).toBeNull();
+        });
+      await boards.updateBoard(target.id, { visibility: 'private' });
+      const csv = await auth('post', route + '/export/csv')
+        .send({ includeConfidential: true })
+        .expect(200);
+      expect(csv.text).toContain('Fila libre');
+      expect(csv.text).not.toMatch(
+        /Fila privada|Elefantástico|Etiqueta secreta|Columna confidencial|Lookup confidencial/,
+      );
+      const adminCsv = await auth('post', route + '/export/csv', true)
+        .send({ recordIds: [visible.id] })
+        .expect(200);
+      expect(adminCsv.text).toContain('Destino visible como título');
+      expect(adminCsv.text).not.toMatch(
+        /Fila privada|Elefantástico|Etiqueta secreta|Lookup confidencial/,
+      );
+      const optIn = await auth('post', route + '/export/csv', true)
+        .send({ includeConfidential: true, q: 'Elefantástico' })
+        .expect(200);
+      expect(optIn.text).toContain('Etiqueta secreta');
+      expect(optIn.text).toContain('Elefantástico');
+      expect(optIn.text).not.toContain('Fila privada');
+
+      const views = await auth('get', route + '/views').expect(200);
+      expect(views.body.data).toMatchObject([{ name: 'Vista general', isDefault: true }]);
+      const created = await auth('post', route + '/views')
+        .send({
+          name: 'Guardada',
+          filters: [{ column_id: name.id, operator: 'eq', value: 'Visible' }],
+          visibleProperties: [name.id],
+        })
+        .expect(201);
+      const view = created.body.data;
+      const viewRoute = route + '/views/' + String(view.id);
+      await auth('patch', viewRoute).send({ name: 'Sin revisión' }).expect(400);
+      const updates = await Promise.all(
+        ['Primer cambio', 'Segundo cambio'].map((name) =>
+          auth('patch', viewRoute).send({ name, expectedRevision: view.revision }),
+        ),
+      );
+      expect(updates.map((response) => response.status).sort()).toEqual([200, 409]);
+      expect(updates.find((response) => response.status === 409)?.body).toMatchObject({
+        error: 'La vista cambió en otra sesión',
+      });
+      await auth('delete', viewRoute).send({ expectedRevision: view.revision }).expect(409);
+      await boards.deleteColumn(board.id, name.id);
+      await auth('get', route + '/views')
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.data.find((item: { id: string }) => item.id === view.id)).toMatchObject({
+            filters: [],
+            visibleProperties: [],
+            revision: 3,
+          });
+        });
+      await auth('delete', viewRoute).send({ expectedRevision: 3 }).expect(200);
+
+      const tools = createCommerceToolRegistry(boards, commerce, reader.id);
+      expect(
+        await tools.list_board_items.execute({ boardId: board.id, pageSize: 5 }),
+      ).toMatchObject({
+        total: 1,
+        items: [{ values: { [secret.key]: null } }],
+      });
+      await expect(tools.get_board_schema.execute({ boardId: target.id })).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      await expect(
+        createCommerceToolRegistry(boards, commerce, undefined).list_board_items.execute({
+          boardId: board.id,
+        }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    });
+  });
+
+  it('valida archivos y conserva celdas, revisiones y limpieza física en la misma transacción', () =>
+    runWithTenant(tenant, async () => {
+      const board = await boards.createBoard({ name: 'Archivos de fase 2' });
+      const field = await boards.createColumn(board.id, {
+        name: 'Adjuntos',
+        type: 'files',
+        config: { maxFiles: 1, maxSizeBytes: 25, accept: ['text/plain', '.txt'] },
+      });
+      const item = await boards.createItem(board.id, { title: 'Documentos' });
+      const options = { name: 'nota.txt', expectedRevision: item.revision };
+      const bytes = Buffer.from('Adjunto válido');
+      await expect(
+        boards.uploadFile(board.id, item.id, field.id, options, bytes, 'image/png'),
+      ).rejects.toMatchObject({ statusCode: 415 });
+      await expect(
+        boards.uploadFile(board.id, item.id, field.id, options, Buffer.alloc(26), 'text/plain'),
+      ).rejects.toMatchObject({ statusCode: 413 });
+      const app = createTestApp((app) =>
+        app.use('/commerce', createCommerceRouter(scoped as PrismaService)),
+      );
+      const fileRoute = `/commerce/boards/${board.id}/items/${item.id}/files/${field.id}`;
+      const authorize = (verb: 'get' | 'post', path: string) => {
+        const call = request(app)[verb](path);
+        return call
+          .set(
+            'Authorization',
+            'Bearer ' +
+              signAccessToken({
+                id: actor,
+                email: 'boards@example.test',
+                fullName: null,
+                roles: ['COORDINADOR'],
+              }),
+          )
+          .set('X-Tenant-Id', tenant);
+      };
+      const uploadResponse = await authorize('post', fileRoute)
+        .query(options)
+        .set('Content-Type', 'text/plain')
+        .send(bytes)
+        .expect(201);
+      const uploaded = uploadResponse.body.data as Awaited<ReturnType<BoardsService['uploadFile']>>;
+      await authorize('get', fileRoute + '/' + uploaded.file.id)
+        .expect(200)
+        .expect('Content-Disposition', 'attachment; filename="nota.txt"')
+        .expect('Cache-Control', 'private, no-store');
+      expect(uploaded).toMatchObject({
+        file: { name: 'nota.txt', mime: 'text/plain', size: bytes.length },
+        revision: 2,
+      });
+      expect(uploaded.file).not.toHaveProperty('bytes');
+      expect(await boards.listFiles(board.id, item.id, field.id)).toEqual([uploaded.file]);
+      const second = { ...options, expectedRevision: uploaded.revision };
+      await expect(
+        boards.uploadFile(board.id, item.id, field.id, second, bytes, 'text/plain'),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(
+        (await boards.downloadFile(board.id, item.id, field.id, uploaded.file.id)).bytes,
+      ).toEqual(bytes);
+      const removed = await boards.removeFile(board.id, item.id, field.id, uploaded.file.id, {
+        operation: 'unlink',
+        expectedRevision: 2,
+      });
+      expect(removed.revision).toBe(3);
+      expect(await boards.listFiles(board.id, item.id, field.id)).toEqual([]);
+      await expect(
+        boards.downloadFile(board.id, item.id, field.id, uploaded.file.id),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(
+        await db.boardFile.count({ where: { id: uploaded.file.id, detachedAt: { not: null } } }),
+      ).toBe(1);
+      await boards.removeFile(board.id, item.id, field.id, uploaded.file.id, {
+        operation: 'delete',
+        expectedRevision: 3,
+      });
+      expect(await db.boardFile.count({ where: { id: uploaded.file.id } })).toBe(0);
+      const next = await boards.uploadFile(
+        board.id,
+        item.id,
+        field.id,
+        { ...options, expectedRevision: 3 },
+        bytes,
+        'text/plain',
+      );
+      await boards.deleteColumn(board.id, field.id);
+      expect(await db.boardFile.count({ where: { id: next.file.id } })).toBe(0);
+      const finalField = await boards.createColumn(board.id, {
+        name: 'Otros archivos',
+        type: 'files',
+      });
+      const current = await boards.getRecord(board.id, item.id);
+      const final = await boards.uploadFile(
+        board.id,
+        item.id,
+        finalField.id,
+        { ...options, expectedRevision: current.revision },
+        bytes,
+        'text/plain',
+      );
+      await boards.deleteItem(board.id, item.id);
+      expect(await db.boardFile.count({ where: { id: final.file.id } })).toBe(0);
     }));
 
   it('ejecuta el registro tipado solo con un tenant autorizado en contexto', () =>

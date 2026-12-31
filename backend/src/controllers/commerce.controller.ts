@@ -65,8 +65,67 @@ export function commerceController(
 
 export function boardsController(
   service: BoardsService,
-): Record<keyof BoardsService, RequestHandler> {
+): Record<Exclude<keyof BoardsService, 'runForTool' | 'assertBoardVisible'>, RequestHandler> {
   return {
+    listViews: handle((req) => service.listViews(req.params.boardId)),
+    createView: handle((req) => service.createView(req.params.boardId, req.body), 201),
+    updateView: handle((req) =>
+      service.updateView(req.params.boardId, req.params.viewId, req.body),
+    ),
+    deleteView: handle((req) =>
+      service.deleteView(req.params.boardId, req.params.viewId, req.body),
+    ),
+    listFiles: handle((req) =>
+      service.listFiles(req.params.boardId, req.params.itemId, req.params.columnId),
+    ),
+    uploadFile: handle(
+      (req) =>
+        service.uploadFile(
+          req.params.boardId,
+          req.params.itemId,
+          req.params.columnId,
+          req.query,
+          req.body,
+          req.get('Content-Type'),
+        ),
+      201,
+    ),
+    removeFile: handle((req) =>
+      service.removeFile(
+        req.params.boardId,
+        req.params.itemId,
+        req.params.columnId,
+        req.params.fileId,
+        req.body,
+      ),
+    ),
+    downloadFile: (req, res, next) => {
+      void service
+        .downloadFile(req.params.boardId, req.params.itemId, req.params.columnId, req.params.fileId)
+        .then((file) => {
+          res
+            .attachment(file.name)
+            .type(file.mime)
+            .set({
+              'Cache-Control': 'private, no-store',
+              'X-Content-Type-Options': 'nosniff',
+            })
+            .send(Buffer.from(file.bytes));
+        })
+        .catch((error: unknown) => next(mapPrismaError(error)));
+    },
+    exportCsv: (req, res, next) => {
+      void service
+        .exportCsv(req.params.boardId, req.body)
+        .then((csv) => {
+          res
+            .attachment('tablero.csv')
+            .type('text/csv')
+            .set('Cache-Control', 'private, no-store')
+            .send(csv);
+        })
+        .catch((error: unknown) => next(mapPrismaError(error)));
+    },
     getRecord: handle((req) => service.getRecord(req.params.boardId, req.params.itemId)),
     restoreBoard: handle((req) => service.restoreBoard(req.params.boardId)),
     bulkCreate: handle((req) => service.bulkCreate(req.params.boardId, req.body), 201),

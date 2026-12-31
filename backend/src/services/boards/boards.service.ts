@@ -5,6 +5,7 @@ import {
   type BoardColumn,
   type BoardItem,
   type BoardItemHistory,
+  type BoardView,
 } from '@prisma/client';
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
@@ -12,7 +13,35 @@ import { env } from '../../config/env.config';
 import { requireTenantId } from '../../database/tenant-context';
 import { AppError } from '../../utils/app-error';
 import { parse } from '../commerce/commerce.schemas';
-import { boardVisible, currentBoardActor, rowVisible } from './board-access';
+import {
+  currentBoardActor,
+  resolveBoardActor,
+  rowVisible,
+  runWithBoardActor,
+} from './board-access';
+import { AuthorizationService } from '../authorization.service';
+import type { PrismaService } from '../prisma.service';
+import {
+  fileConfigSchema,
+  fileRemoveSchema,
+  postgresBoardFileStorage,
+  validateUpload,
+  type BoardFileStorage,
+  type FileMetadata,
+} from './board-files';
+import { includeLabels, labelValue, type Included } from './board-included';
+import { orderBy, queryRecords } from './board-query';
+import {
+  applyView,
+  ensureDefault,
+  findView,
+  listViews,
+  presentView,
+  removeFieldFromViews,
+  setDefault,
+  viewData,
+  type PresentedView,
+} from './board-views';
 import {
   cells,
   legacyExpansion,
@@ -24,20 +53,26 @@ import {
   type Tx,
   type PresentedItem,
 } from './board-relations';
-import { checkedCell, columnConfig, fieldKey, idsOf, itemPredicate } from './board-values';
+import { checkedCell, columnConfig, fieldKey, idsOf } from './board-values';
 import {
   boardIdSchema,
   boardListSchema,
   boardPatchSchema,
   boardSchema,
+  cellSchema,
   columnPatchSchema,
   columnSchema,
+  csvSearchSchema,
   enumConfig,
   itemPatchSchema,
   itemSchema,
   itemSearchSchema,
+  lookupConfig,
   relationConfig,
   reorderSchema,
+  revisionSchema,
+  viewPatchSchema,
+  viewSchema,
   type Cell,
 } from './boards.schemas';
 
@@ -181,28 +216,37 @@ async function validateBoardSettings(
     if (new Set(roles.map((r) => r.slug)).size !== new Set(data.sharedRoles).size)
       throw AppError.badRequest('Selecciona roles del tenant.');
   }
-  const ids =
-    data.defaultSort
-      ?.map((s) => s.fieldId)
-      .filter((id) => !['created_at', 'updated_at'].includes(id)) ?? [];
-  if (ids.length) {
-    const count = boardId
-      ? await tx.boardColumn.count({
-          where: {
-            ...active(),
-            boardId,
-            id: { in: ids },
-            type: { in: ['string', 'number', 'boolean', 'date', 'enum'] },
-          },
-        })
-      : 0;
-    if (count !== new Set(ids).size)
-      throw AppError.badRequest('El orden requiere campos activos del tablero.');
+  if (data.defaultSort) {
+    const columns = boardId ? await listColumns(tx, boardId) : [];
+    orderBy(columns, data.defaultSort, currentBoardActor());
   }
 }
 
 export class BoardsService {
-  constructor(private readonly db: PrismaClient) {}
+  constructor(
+    private readonly db: PrismaClient,
+    private readonly files: BoardFileStorage = postgresBoardFileStorage,
+  ) {}
+  async runForTool<T>(
+    userId: string | undefined,
+    permission: string,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    if (!userId) throw AppError.forbidden('Se requiere un usuario autorizado para Tableros.');
+    const [actor, profile] = await Promise.all([
+      resolveBoardActor(this.db, userId),
+      new AuthorizationService(this.db as PrismaService).getAuthenticatedUserProfile(
+        userId,
+        requireTenantId(),
+      ),
+    ]);
+    if (
+      !profile ||
+      (!actor.admin && (!actor.roles.length || !profile.permissions.includes(permission)))
+    )
+      throw AppError.forbidden('El actor no tiene permiso para esta operación de Tableros.');
+    return runWithBoardActor(actor, action);
+  }
   private locked<T>(callback: (tx: Tx) => Promise<T>, write = true) {
     const tenantId = requireTenantId();
     return this.db.$transaction(
@@ -224,24 +268,42 @@ export class BoardsService {
       write,
     );
   }
+  async assertBoardVisible(id: string): Promise<void> {
+    await targetBoard(this.db, requireTenantId(), uuid(id), currentBoardActor());
+  }
   async listBoards(query: unknown = {}): Promise<Board[]> {
     const { q, limit, offset } = parse(boardListSchema, query);
-    return (
-      await this.db.board.findMany({
-        where: { ...active(), name: q ? { contains: q, mode: 'insensitive' } : undefined },
-        orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      })
-    )
-      .filter((b) => boardVisible(b, currentBoardActor()))
-      .slice(offset, (offset ?? 0) + (limit ?? 100));
+    const actor = currentBoardActor();
+    const access: Prisma.BoardWhereInput[] = [{ visibility: 'public' }];
+    if (actor.userId) {
+      access.push(
+        { ownerUserId: actor.userId },
+        {
+          visibility: 'shared',
+          OR: [{ sharedUserIds: { has: actor.userId } }, { sharedRoles: { hasSome: actor.roles } }],
+        },
+      );
+    }
+    return this.db.board.findMany({
+      where: {
+        ...active(),
+        name: q ? { contains: q, mode: 'insensitive' } : undefined,
+        OR: actor.admin ? undefined : access,
+      },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      take: limit ?? 100,
+      skip: offset,
+    });
   }
   createBoard(input: unknown): Promise<Board> {
     const data = parse(boardSchema, input);
     return this.locked(async (tx) => {
       await validateBoardSettings(tx, data);
-      return tx.board.create({
+      const board = await tx.board.create({
         data: { ...data, tenantId: requireTenantId(), ownerUserId: currentBoardActor().userId },
       });
+      await listViews(tx, board);
+      return board;
     });
   }
   getBoardSchema(id: string): Promise<{ board: Board; columns: BoardColumn[] }> {
@@ -250,7 +312,9 @@ export class BoardsService {
       async (tx, board) => ({
         board,
         columns: (await listColumns(tx, board.id)).map((c) =>
-          c.isConfidential && !currentBoardActor().admin ? { ...c, defaultValue: null } : c,
+          c.isConfidential && !currentBoardActor().admin
+            ? { ...c, config: {}, defaultValue: null }
+            : c,
         ),
       }),
       false,
@@ -442,6 +506,18 @@ export class BoardsService {
       )
         throw AppError.conflict('Otro campo depende de este campo.');
       await tx.$executeRaw`UPDATE board_items SET "values"="values"-${field.key}::text, revision=revision+1,updated_at=now() WHERE tenant_id=${b.tenantId}::uuid AND board_id=${b.id}::uuid AND "values" ? ${field.key}::text`;
+      if (field.type === 'files') await this.files.clearColumn(tx, b.tenantId, b.id, field.id);
+      const currentSort = Array.isArray(b.defaultSort) ? b.defaultSort : [];
+      const defaultSort = currentSort.filter(
+        (part) =>
+          !part || typeof part !== 'object' || Array.isArray(part) || part.fieldId !== field.id,
+      );
+      if (defaultSort.length !== currentSort.length)
+        await tx.board.update({
+          where: { ...active(), id: b.id },
+          data: { defaultSort: defaultSort as Prisma.InputJsonArray },
+        });
+      await removeFieldFromViews(tx, b, field.id);
       await bump(tx, b.id);
       return tx.boardColumn.update({ where, data: { deletedAt: new Date() } });
     });
@@ -479,7 +555,9 @@ export class BoardsService {
       },
     });
     await syncPairs(tx, b, item, cols, {}, values, actor);
-    return (await presentItems(tx, b, cols, [await getItem(tx, b, item.id)], actor))[0];
+    const visible = await presentItems(tx, b, cols, [await getItem(tx, b, item.id)], actor);
+    await includeLabels(tx, b, cols, visible, actor);
+    return visible[0];
   }
   createItem(id: string, input: unknown): Promise<PresentedItem> {
     return this.withBoard(id, (tx, b) => this.create(tx, b, input));
@@ -531,7 +609,9 @@ export class BoardsService {
     );
     await persistItem(tx, item, after, actor, data.title, data.position);
     await syncPairs(tx, b, item, cols, before, after, actor);
-    return (await presentItems(tx, b, cols, [await getItem(tx, b, item.id)], actor))[0];
+    const visible = await presentItems(tx, b, cols, [await getItem(tx, b, item.id)], actor);
+    await includeLabels(tx, b, cols, visible, actor);
+    return visible[0];
   }
   updateItem(id: string, itemId: string, input: unknown): Promise<PresentedItem> {
     return this.withBoard(id, async (tx, b) =>
@@ -614,100 +694,404 @@ export class BoardsService {
       id,
       async (tx, board) => {
         const item = await getItem(tx, board, itemId);
-        return (
-          await presentItems(
-            tx,
-            board,
-            await listColumns(tx, board.id),
-            [item],
-            currentBoardActor(),
-          )
-        )[0];
+        const columns = await listColumns(tx, board.id),
+          actor = currentBoardActor();
+        const visible = await presentItems(tx, board, columns, [item], actor);
+        await includeLabels(tx, board, columns, visible, actor);
+        return visible[0];
       },
       false,
     );
   }
-  history(id: string, itemId: string): Promise<BoardItemHistory[]> {
+  history(
+    id: string,
+    itemId: string,
+  ): Promise<(BoardItemHistory & { actorName?: string; actorEmail?: string })[]> {
     return this.withBoard(
       id,
       async (tx, b) => {
         const item = await getItem(tx, b, itemId),
           actor = currentBoardActor();
-        const permitted = new Set(
-          (await listColumns(tx, b.id)).filter((c) => !c.isConfidential).map((c) => c.key),
-        );
-        const rows = await tx.boardItemHistory.findMany({
+        const entries = await tx.boardItemHistory.findMany({
           where: { tenantId: b.tenantId, boardId: b.id, itemId: item.id },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         });
-        return rows.map((row) => ({
+        const actorIds = [...new Set(entries.flatMap((entry) => entry.actorUserId ?? []))];
+        const memberships = actorIds.length
+          ? await tx.tenantMembership.findMany({
+              where: { tenantId: b.tenantId, userId: { in: actorIds } },
+              select: { userId: true, user: { select: { fullName: true, email: true } } },
+            })
+          : [];
+        const users = new Map(memberships.map(({ userId, user }) => [userId, user]));
+        const rows = entries.map((entry) => {
+          const user = entry.actorUserId ? users.get(entry.actorUserId) : undefined;
+          return {
+            ...entry,
+            actorName: user?.fullName?.trim() || undefined,
+            actorEmail: user?.email,
+          };
+        });
+        if (actor.admin) return rows;
+
+        const columns = (await listColumns(tx, b.id)).filter((column) => !column.isConfidential);
+        const permitted = new Set([...columns.map((column) => column.key), '$title', '$position']);
+        const changes = z.array(
+          z.object({ fieldKey: z.string(), previousValue: cellSchema, newValue: cellSchema }),
+        );
+        const history = rows.map((row) => ({
           ...row,
-          changes: actor.admin
-            ? row.changes
-            : Array.isArray(row.changes)
-              ? row.changes.filter(
-                  (c) =>
-                    c &&
-                    typeof c === 'object' &&
-                    !Array.isArray(c) &&
-                    typeof c.fieldKey === 'string' &&
-                    (permitted.has(c.fieldKey) || ['$title', '$position'].includes(c.fieldKey)),
-                )
-              : [],
+          changes: (changes.safeParse(row.changes).data ?? []).filter((change) =>
+            permitted.has(change.fieldKey),
+          ),
         }));
+        const relations = columns.filter((column) => column.type.startsWith('relation_'));
+        if (!relations.length) return history;
+
+        const relatedKeys = new Set(relations.map((column) => column.key));
+        const records: PresentedItem[] = [];
+        const references = history
+          .flatMap((row) => row.changes)
+          .filter((change) => relatedKeys.has(change.fieldKey))
+          .map((change) => {
+            const previous: PresentedItem = {
+              ...item,
+              values: { [change.fieldKey]: change.previousValue },
+              redactedFields: [],
+            };
+            const next: PresentedItem = {
+              ...item,
+              values: { [change.fieldKey]: change.newValue },
+              redactedFields: [],
+            };
+            records.push(previous, next);
+            return { change, previous, next };
+          });
+        await includeLabels(tx, b, relations, records, actor);
+        for (const { change, previous, next } of references) {
+          change.previousValue = parse(cellSchema, previous.values[change.fieldKey]);
+          change.newValue = parse(cellSchema, next.values[change.fieldKey]);
+        }
+        return history;
       },
       false,
     );
   }
-  listItems(id: string, input: unknown = {}): Promise<{ items: PresentedItem[]; total: number }> {
-    const {
-      q,
-      expand_relations,
-      filters = [],
-      limit = 100,
-      offset = 0,
-    } = parse(itemSearchSchema, input);
+  listItems(
+    id: string,
+    input: unknown = {},
+  ): Promise<{
+    items: PresentedItem[];
+    total: number;
+    included: Included;
+    pagination: {
+      page: number;
+      pageSize: number;
+      previousPage: number | undefined;
+      nextPage: number | undefined;
+      previousOffset: number | undefined;
+      nextOffset: number | undefined;
+    };
+  }> {
+    const search = parse(itemSearchSchema, input);
+    if (
+      (search.page !== undefined || search.pageSize !== undefined) &&
+      (search.offset !== undefined || search.limit !== undefined)
+    )
+      throw AppError.badRequest('Usa page y pageSize, o bien offset y limit.');
+    const pageSize = search.pageSize ?? search.limit ?? 100;
+    const offset = search.offset ?? ((search.page ?? 1) - 1) * pageSize;
+    const page = Math.floor(offset / pageSize) + 1;
     return this.withBoard(
       id,
-      async (tx, b) => {
-        const cols = await listColumns(tx, b.id),
-          actor = currentBoardActor(),
-          predicates = filters.map((f) => {
-            const col = cols.find((c) => c.id === f.column_id);
-            if (
-              !col ||
-              (!actor.admin && col.isConfidential) ||
-              ['lookup', 'files'].includes(col.type)
-            )
-              throw AppError.badRequest('Campo no disponible para filtros.');
-            return itemPredicate(col, f);
-          });
-        if (q) {
-          const keys = cols
-            .filter((c) => c.type === 'string' && (actor.admin || !c.isConfidential))
-            .map((c) => c.key);
-          predicates.push(
-            Prisma.sql`(strpos(lower(title),lower(${q}))>0 OR EXISTS (SELECT 1 FROM jsonb_each_text("values") cell WHERE cell.key=ANY(${keys}::text[]) AND strpos(lower(cell.value),lower(${q}))>0))`,
-          );
-        }
-        if (b.rowLevelSecurityEnabled && !actor.admin)
-          predicates.push(
-            Prisma.sql`(owner_user_id=${actor.userId ?? null}::uuid OR scope_group_ids && ${actor.groupIds}::uuid[])`,
-          );
-        const where = Prisma.sql`FROM board_items WHERE tenant_id=${b.tenantId}::uuid AND board_id=${b.id}::uuid AND deleted_at IS NULL ${predicates.length ? Prisma.sql`AND ${Prisma.join(predicates, ' AND ')}` : Prisma.empty}`;
-        const [{ count }] = await tx.$queryRaw<{ count: bigint }[]>`SELECT count(*) ${where}`;
-        const ids = await tx.$queryRaw<
-          { id: string }[]
-        >`SELECT id ${where} ORDER BY position,id LIMIT ${limit} OFFSET ${offset}`;
-        const rows = await tx.boardItem.findMany({
-          where: { ...active(), boardId: b.id, id: { in: ids.map((r) => r.id) } },
-          orderBy: [{ position: 'asc' }, { id: 'asc' }],
-        });
-        const visible = await presentItems(tx, b, cols, rows, actor);
+      async (tx, board) => {
+        const cols = await listColumns(tx, board.id);
+        const actor = currentBoardActor();
+        const effective = await applyView(tx, board, cols, actor, search);
+        const { total, rows } = await queryRecords(
+          tx,
+          board,
+          cols,
+          actor,
+          effective,
+          effective.sort,
+          offset,
+          pageSize,
+        );
+        const visible = await presentItems(tx, board, cols, rows, actor);
+        const included = await includeLabels(tx, board, cols, visible, actor);
         return {
-          items: expand_relations ? await legacyExpansion(tx, b, cols, visible) : visible,
-          total: Number(count),
+          items: search.expand_relations
+            ? await legacyExpansion(tx, board, cols, visible)
+            : visible,
+          total,
+          included,
+          pagination: {
+            page,
+            pageSize,
+            previousPage: page > 1 ? page - 1 : undefined,
+            nextPage: offset + pageSize < total ? page + 1 : undefined,
+            previousOffset: offset > 0 ? Math.max(0, offset - pageSize) : undefined,
+            nextOffset: offset + pageSize < total ? offset + pageSize : undefined,
+          },
         };
+      },
+      false,
+    );
+  }
+
+  listViews(id: string): Promise<PresentedView[]> {
+    return this.withBoard(id, async (tx, board) => {
+      const columns = await listColumns(tx, board.id);
+      return (await listViews(tx, board)).map((view) =>
+        presentView(view, columns, currentBoardActor()),
+      );
+    });
+  }
+  createView(id: string, input: unknown): Promise<PresentedView> {
+    const data = parse(viewSchema, input);
+    return this.withBoard(id, async (tx, board) => {
+      const columns = await listColumns(tx, board.id),
+        actor = currentBoardActor();
+      const validated = viewData(data, columns, actor);
+      if (data.isDefault) await setDefault(tx, board);
+      const view = await tx.boardView.create({
+        data: { ...validated, name: data.name, tenantId: board.tenantId, boardId: board.id },
+      });
+      await ensureDefault(tx, board);
+      return presentView(await findView(tx, board, view.id), columns, actor);
+    });
+  }
+  updateView(id: string, viewId: string, input: unknown): Promise<PresentedView> {
+    const { expectedRevision, ...data } = parse(viewPatchSchema, input);
+    return this.withBoard(id, async (tx, board) => {
+      const view = await findView(tx, board, uuid(viewId));
+      this.checkViewRevision(view, expectedRevision);
+      const cols = await listColumns(tx, board.id),
+        actor = currentBoardActor();
+      const validated = viewData(data, cols, actor);
+      if (data.isDefault) await setDefault(tx, board, view.id);
+      await tx.boardView.update({
+        where: {
+          id: view.id,
+          tenantId: board.tenantId,
+          boardId: board.id,
+          revision: expectedRevision,
+        },
+        data: { ...validated, revision: { increment: 1 } },
+      });
+      await ensureDefault(tx, board);
+      return presentView(await findView(tx, board, view.id), cols, actor);
+    });
+  }
+  deleteView(id: string, viewId: string, input: unknown): Promise<{ id: string }> {
+    const { expectedRevision } = parse(revisionSchema, input);
+    return this.withBoard(id, async (tx, board) => {
+      const view = await findView(tx, board, uuid(viewId));
+      this.checkViewRevision(view, expectedRevision);
+      await tx.boardView.delete({
+        where: {
+          id: view.id,
+          tenantId: board.tenantId,
+          boardId: board.id,
+          revision: expectedRevision,
+        },
+      });
+      await ensureDefault(tx, board);
+      return { id: view.id };
+    });
+  }
+  private checkViewRevision(view: BoardView, expected: number) {
+    if (view.revision !== expected) throw AppError.conflict('La vista cambió en otra sesión');
+  }
+
+  private async fileCell(tx: Tx, board: Board, itemId: string, columnId: string) {
+    const item = await getItem(tx, board, itemId);
+    const field = await tx.boardColumn.findFirst({
+      where: { ...active(), boardId: board.id, id: uuid(columnId), type: 'files' },
+    });
+    const actor = currentBoardActor();
+    if (!field || (field.isConfidential && !actor.admin))
+      throw AppError.notFound('Campo de archivos no encontrado.');
+    return {
+      item,
+      field,
+      actor,
+      cell: { tenantId: board.tenantId, boardId: board.id, id: item.id, columnId: field.id },
+    };
+  }
+  listFiles(id: string, itemId: string, columnId: string): Promise<FileMetadata[]> {
+    return this.withBoard(
+      id,
+      async (tx, board) => {
+        const { cell } = await this.fileCell(tx, board, itemId, columnId);
+        return this.files.list(tx, cell);
+      },
+      false,
+    );
+  }
+  uploadFile(
+    id: string,
+    itemId: string,
+    columnId: string,
+    input: unknown,
+    bytes: Buffer,
+    mime?: string,
+  ): Promise<{ file: FileMetadata; revision: number }> {
+    return this.withBoard(id, async (tx, board) => {
+      const { item, field, cell, actor } = await this.fileCell(tx, board, itemId, columnId);
+      const config = parse(fileConfigSchema, field.config);
+      const file = await validateUpload(field, input, bytes, mime);
+      if (item.revision !== file.expectedRevision)
+        throw AppError.conflict('El registro cambió en otra sesión.');
+      const values = cells(item);
+      const attached = idsOf(values[field.key]);
+      if (attached.length >= (config.maxFiles ?? 1000))
+        throw AppError.conflict('El campo alcanzó su límite de archivos.');
+      const stored = await this.files.put(tx, cell, file);
+      const updated = await persistItem(
+        tx,
+        item,
+        { ...values, [field.key]: [...attached, stored.id] },
+        actor,
+      );
+      return { file: stored, revision: updated.revision };
+    });
+  }
+  downloadFile(
+    id: string,
+    itemId: string,
+    columnId: string,
+    fileId: string,
+  ): Promise<FileMetadata & { bytes: Buffer }> {
+    return this.withBoard(
+      id,
+      async (tx, board) => {
+        const { cell, item, field } = await this.fileCell(tx, board, itemId, columnId);
+        const id = uuid(fileId);
+        const file = idsOf(cells(item)[field.key]).includes(id)
+          ? await this.files.get(tx, cell, id)
+          : undefined;
+        if (!file) throw AppError.notFound('Archivo no encontrado.');
+        return file;
+      },
+      false,
+    );
+  }
+  removeFile(
+    id: string,
+    itemId: string,
+    columnId: string,
+    fileId: string,
+    input: unknown,
+  ): Promise<{ id: string; revision: number }> {
+    const { expectedRevision, operation } = parse(fileRemoveSchema, input);
+    return this.withBoard(id, async (tx, board) => {
+      const { item, field, actor, cell } = await this.fileCell(tx, board, itemId, columnId);
+      if (item.revision !== expectedRevision)
+        throw AppError.conflict('El registro cambió en otra sesión.');
+      const id = uuid(fileId);
+      const data = cells(item);
+      const before = idsOf(data[field.key]);
+      const after = before.filter((value) => value !== id);
+      if (before.length !== after.length) checkedCell(field, after);
+      if (!(await this.files.remove(tx, cell, id, operation)))
+        throw AppError.notFound('Archivo no encontrado.');
+      const updated =
+        before.length !== after.length
+          ? await persistItem(tx, item, { ...data, [field.key]: after }, actor)
+          : item;
+      return { id, revision: updated.revision };
+    });
+  }
+
+  exportCsv(id: string, input: unknown = {}): Promise<string> {
+    const search = parse(csvSearchSchema, input);
+    return this.withBoard(
+      id,
+      async (tx, board) => {
+        const actor = currentBoardActor();
+        const presentation = {
+          ...actor,
+          admin: actor.admin && search.includeConfidential === true,
+        };
+        const columns = await listColumns(tx, board.id);
+        const effective = await applyView(tx, board, columns, actor, search);
+        const lookupTargets = new Map<string, string>();
+        if (!presentation.admin) {
+          for (const column of columns.filter((field) => field.type === 'lookup')) {
+            const config = parse(lookupConfig, column.config);
+            const source = columns.find((field) => field.id === config.relationFieldId);
+            if (!source) continue;
+            if (source.isConfidential) lookupTargets.set(column.id, source.id);
+            else lookupTargets.set(column.id, config.targetFieldId);
+          }
+        }
+        const confidential = new Set(
+          (
+            await tx.boardColumn.findMany({
+              where: { ...active(), isConfidential: true, id: { in: [...lookupTargets.values()] } },
+              select: { id: true },
+            })
+          ).map((column) => column.id),
+        );
+        const fields = columns.filter(
+          (column) =>
+            presentation.admin ||
+            (!column.isConfidential &&
+              !confidential.has(lookupTargets.get(column.id) ?? column.id)),
+        );
+        const escape = (value: string) => {
+          const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(value) ? "'" + value : value;
+          return '"' + safe.replaceAll('"', '""') + '"';
+        };
+        const lines = [['Título', ...fields.map((column) => column.name)].map(escape).join(',')];
+        for (let offset = 0, done = false; !done; offset += 100) {
+          const { rows, total } = await queryRecords(
+            tx,
+            board,
+            columns,
+            actor,
+            effective,
+            effective.sort,
+            offset,
+            100,
+          );
+          const visible = await presentItems(tx, board, columns, rows, actor, presentation.admin);
+          const included = await includeLabels(
+            tx,
+            board,
+            columns,
+            visible,
+            actor,
+            presentation.admin,
+          );
+          const labels = new Map(
+            Object.entries(included).map(([key, entries]) => [
+              key,
+              new Map(entries.map(({ id, label }) => [id, label])),
+            ]),
+          );
+          for (const record of visible) {
+            lines.push(
+              [
+                record.title,
+                ...fields.map((column) => {
+                  const label = labels.get(column.key);
+                  return label
+                    ? idsOf(record.values[column.key])
+                        .map((id) => label.get(id) ?? '')
+                        .join(', ')
+                    : labelValue(column, record.values[column.key]);
+                }),
+              ]
+                .map(escape)
+                .join(','),
+            );
+          }
+          done = offset + rows.length >= total || !rows.length;
+        }
+        return lines.join('\r\n') + '\r\n';
       },
       false,
     );

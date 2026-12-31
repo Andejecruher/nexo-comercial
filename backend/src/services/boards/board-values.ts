@@ -3,6 +3,7 @@ import { Prisma, type BoardColumn } from '@prisma/client';
 import { z } from 'zod';
 import { AppError } from '../../utils/app-error';
 import { parse } from '../commerce/commerce.schemas';
+import { fileConfigSchema } from './board-files';
 import {
   boardIdSchema,
   cellTextSchema,
@@ -10,7 +11,6 @@ import {
   lookupConfig,
   relationConfig,
   type Cell,
-  type ItemFilter,
 } from './boards.schemas';
 
 export type Field = Pick<BoardColumn, 'key' | 'name' | 'type' | 'config' | 'isRequired'>;
@@ -57,15 +57,7 @@ export function columnConfig(type: BoardColumn['type'], config: unknown): Prisma
       data,
     );
   if (type === 'lookup') return parse(lookupConfig, data);
-  if (type === 'files')
-    return parse(
-      z.strictObject({
-        maxSizeBytes: z.int().positive().max(31457280).default(31457280),
-        maxFiles: z.int().positive().optional(),
-        accept: z.array(z.string().max(128)).max(50).optional(),
-      }),
-      data,
-    );
+  if (type === 'files') return parse(fileConfigSchema, data);
   return parse(z.strictObject({}), data);
 }
 export function checkedCell(field: Field, input: unknown): Cell | undefined {
@@ -105,29 +97,4 @@ export function checkedCell(field: Field, input: unknown): Cell | undefined {
   if (new Set(normalized).size !== normalized.length)
     throw AppError.badRequest('Hay valores duplicados en ' + field.name);
   return multi ? normalized : normalized[0];
-}
-export function itemPredicate(column: BoardColumn, filter: ItemFilter): Prisma.Sql {
-  const cell = Prisma.sql`("values" ->> ${column.key}::text)`;
-  const value = checkedCell({ ...column, isRequired: false }, filter.value);
-  if (filter.operator === 'contains') {
-    if (column.type !== 'string') throw AppError.badRequest('contains requiere texto.');
-    return Prisma.sql`strpos(lower(${cell}),lower(${value}::text))>0`;
-  }
-  if (!['eq', 'neq'].includes(filter.operator) && !['number', 'date'].includes(column.type))
-    throw AppError.badRequest('El operador requiere números o fechas.');
-  const cast =
-    column.type === 'number'
-      ? Prisma.sql`numeric`
-      : column.type === 'date'
-        ? Prisma.sql`timestamptz`
-        : Prisma.sql`text`;
-  const op = {
-    eq: Prisma.sql`=`,
-    neq: Prisma.sql`<>`,
-    gt: Prisma.sql`>`,
-    gte: Prisma.sql`>=`,
-    lt: Prisma.sql`<`,
-    lte: Prisma.sql`<=`,
-  }[filter.operator];
-  return Prisma.sql`${cell}::${cast} ${op} ${String(value)}::${cast}`;
 }

@@ -9,6 +9,7 @@ describe('Nuevo tablero desde navegación', () => {
   it('guarda el nombre, descripción e icono en el endpoint existente', async () => {
     const board = {
       id: 'board-1',
+      schemaRevision: 1,
       name: 'Ventas',
       description: 'Seguimiento comercial',
       icon: 'chart',

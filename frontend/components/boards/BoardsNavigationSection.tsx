@@ -1,5 +1,7 @@
 'use client';
 
+import { requestBoardNavigation } from '@/components/boards/BoardNavigationGuard';
+import { BoardActions } from '@/components/boards/BoardActions';
 import { CreateBoardDialog, getBoardIcon } from '@/components/boards/CreateBoardDialog';
 import { Button } from '@/components/ui/button';
 import { useSidebarNavigationContext } from '@/components/shared/sidebar-navigation-context';
@@ -31,10 +33,17 @@ export function BoardsNavigationSection() {
     mutate: mutateBoards,
   } = useSWR<Board[]>(
     canViewBoards ? ['commerce-boards', tenantId] : null,
-    () => boardsApi.list(0),
+    async () => {
+      const all: Board[] = [];
+      for (let offset = 0; ; offset += 50) {
+        const page = await boardsApi.list(offset);
+        all.push(...page.slice(0, 50));
+        if (page.length <= 50) return all;
+      }
+    },
     { revalidateOnFocus: false },
   );
-  const boards = (boardData ?? []).slice(0, 50);
+  const boards = boardData ?? [];
 
   if (!canViewBoards) return null;
 
@@ -115,21 +124,23 @@ export function BoardsNavigationSection() {
                   const BoardIcon = getBoardIcon(board.icon);
                   const isActive = pathname === `/boards/${board.id}`;
                   return (
-                    <Link
-                      key={board.id}
-                      href={`/boards/${board.id}`}
-                      onClick={onNavigate}
-                      aria-current={isActive ? 'page' : undefined}
-                      className={cn(
-                        'flex min-w-0 items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors',
-                        isActive
-                          ? 'bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm'
-                          : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-                      )}
-                    >
-                      <BoardIcon className="size-5 shrink-0" aria-hidden="true" />
-                      <span className="min-w-0 truncate">{board.name}</span>
-                    </Link>
+                    <div key={board.id} className="flex min-w-0 items-center">
+                      <Link
+                        href={`/boards/${board.id}`}
+                        onClick={onNavigate}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={cn(
+                          'flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors',
+                          isActive
+                            ? 'bg-sidebar-primary text-sidebar-primary-foreground font-semibold shadow-sm'
+                            : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+                        )}
+                      >
+                        <BoardIcon className="size-5 shrink-0" aria-hidden="true" />
+                        <span className="min-w-0 truncate">{board.name}</span>
+                      </Link>
+                      <BoardActions board={board} onChanged={() => void mutateBoards()} />
+                    </div>
                   );
                 })}
                 {canCreateBoards && (
@@ -157,8 +168,10 @@ export function BoardsNavigationSection() {
             (current) => [board, ...(current ?? []).filter((item) => item.id !== board.id)],
             { revalidate: false },
           );
-          router.push(`/boards/${board.id}`);
-          onNavigate?.();
+          requestBoardNavigation(`/boards/${board.id}`, () => {
+            router.push(`/boards/${board.id}`);
+            onNavigate?.();
+          });
         }}
       />
     </section>

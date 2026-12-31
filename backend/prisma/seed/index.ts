@@ -24,7 +24,10 @@ async function seedGlobalCatalogs(prisma: SeedPrisma): Promise<void> {
     await seedRoles(prisma);
     await seedPermissions(prisma);
     await seedRolePermissions(prisma);
-    await prisma.$transaction(ensureGlobalInternalTools, { isolationLevel: 'ReadCommitted' });
+    await prisma.$transaction(ensureGlobalInternalTools, {
+      isolationLevel: 'ReadCommitted',
+      timeout: 30_000,
+    });
   }, 'seed:global-catalogs');
 }
 

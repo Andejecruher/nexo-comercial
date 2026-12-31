@@ -8,7 +8,7 @@ export type NavigationTitles = Record<NavigationSectionKey, string>;
 export const DEFAULT_NAVIGATION_TITLES: NavigationTitles = {
   attention: 'Atención y Agenda',
   commercial: 'Gestión Comercial',
-  campaigns: 'Gestión de Campañas',
+  campaigns: 'Tableros',
   settings: 'Configuración de la plataforma',
 };
 

@@ -2,15 +2,16 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ColumnTypePicker } from '@/components/boards/ColumnTypePicker';
 
-describe('Selector de tipo de columna', () => {
-  it('presenta los seis tipos con explicaciones y actualiza la selección', () => {
-    const onValueChange = vi.fn();
-    render(<ColumnTypePicker value="text" onValueChange={onValueChange} />);
-
-    expect(screen.getAllByRole('radio')).toHaveLength(6);
-    expect(screen.getByText('Nombres y notas')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('radio', { name: /Estado/ }));
-
-    expect(onValueChange).toHaveBeenCalledWith('status');
+describe('Selector de tipo de campo', () => {
+  it('ofrece los tipos del contrato y permite seleccionar uno', () => {
+    const change = vi.fn();
+    render(<ColumnTypePicker value="string" onValueChange={change} />);
+    fireEvent.change(screen.getByLabelText('Tipo de campo'), { target: { value: 'enum_multi' } });
+    expect(change).toHaveBeenCalledWith('enum_multi');
+    expect(screen.getByRole('option', { name: 'Archivos' })).toBeInTheDocument();
+  });
+  it('bloquea el tipo después de la creación', () => {
+    render(<ColumnTypePicker value="number" onValueChange={vi.fn()} disabled />);
+    expect(screen.getByLabelText('Tipo de campo')).toBeDisabled();
   });
 });

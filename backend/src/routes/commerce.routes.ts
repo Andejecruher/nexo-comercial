@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { raw, Router, type ErrorRequestHandler } from 'express';
 import { boardsController, commerceController } from '../controllers/commerce.controller';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { requirePanelRole } from '../middlewares/panel-role.middleware';
@@ -6,9 +6,23 @@ import { requirePermissions } from '../middlewares/permission.middleware';
 import { createTenantContextMiddleware } from '../middlewares/tenant-context.middleware';
 import { resolveBoardActor, runWithBoardActor } from '../services/boards/board-access';
 import { AppError } from '../utils/app-error';
+import { MAX_BOARD_FILE_BYTES } from '../services/boards/board-files';
 import { BoardsService } from '../services/boards/boards.service';
 import { CommerceService } from '../services/commerce/commerce.service';
 import type { PrismaService } from '../services/prisma.service';
+
+const fileUploadError: ErrorRequestHandler = (error: unknown, _req, _res, next) => {
+  const type = (error as { type?: string } | undefined)?.type;
+  if (type === 'entity.too.large')
+    return next(
+      new AppError('El archivo supera el tamaño permitido.', 413, 'BOARD_FILE_TOO_LARGE'),
+    );
+  if (type === 'encoding.unsupported')
+    return next(
+      new AppError('El archivo debe enviarse sin compresión.', 415, 'UNSUPPORTED_ENCODING'),
+    );
+  return next(error);
+};
 
 export function createCommerceRouter(prisma: PrismaService): Router {
   const router = Router();
@@ -51,7 +65,16 @@ export function createCommerceRouter(prisma: PrismaService): Router {
       .then((actor) => runWithBoardActor(actor, next))
       .catch(next);
   });
-  const boards = boardsController(new BoardsService(prisma));
+  const boardsService = new BoardsService(prisma);
+  const boards = boardsController(boardsService);
+  router.param('boardId', (req, _res, next, boardId: string) => {
+    // La restauración tiene una comprobación propia para tableros archivados.
+    if (req.route.path === '/boards/:boardId/restore') return next();
+    void boardsService
+      .assertBoardVisible(boardId)
+      .then(() => next())
+      .catch(next);
+  });
   router
     .route('/boards')
     .get(permit('tableros.view'), boards.listBoards)
@@ -62,6 +85,30 @@ export function createCommerceRouter(prisma: PrismaService): Router {
     .patch(permit('tableros.update'), boards.updateBoard)
     .delete(permit('tableros.delete'), boards.deleteBoard);
   const updateBoard = permit('tableros.update');
+  const viewBoard = permit('tableros.view');
+  router
+    .route('/boards/:boardId/views')
+    .get(viewBoard, boards.listViews)
+    .post(updateBoard, boards.createView);
+  router
+    .route('/boards/:boardId/views/:viewId')
+    .patch(updateBoard, boards.updateView)
+    .delete(updateBoard, boards.deleteView);
+  router.post('/boards/:boardId/export/csv', viewBoard, boards.exportCsv);
+  const files = '/boards/:boardId/items/:itemId/files/:columnId';
+  router
+    .route(files)
+    .get(viewBoard, boards.listFiles)
+    .post(
+      updateBoard,
+      raw({ type: '*/*', limit: MAX_BOARD_FILE_BYTES, inflate: false }),
+      fileUploadError,
+      boards.uploadFile,
+    );
+  router
+    .route(files + '/:fileId')
+    .get(viewBoard, boards.downloadFile)
+    .delete(updateBoard, boards.removeFile);
   router.post('/boards/:boardId/columns', updateBoard, boards.createColumn);
   router.patch('/boards/:boardId/columns/reorder', updateBoard, boards.reorderColumns);
   router
